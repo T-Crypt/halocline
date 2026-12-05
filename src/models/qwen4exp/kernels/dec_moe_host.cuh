@@ -75,7 +75,7 @@ bool dec_moe_glue_ok(const NativeExpertLayout& L) {
     }
     bool td = false;
     switch (L.d_type) {
-#define DM_OK(T) case T: td = kSplit<T>; break;
+#define DM_OK(T) case T: td = kSplit<T> && L.n_ff % Fmt<T>::qk == 0; break;   // a partial quant block: the split rows read past it
         DM_D_FMTS(DM_OK)
 #undef DM_OK
         default: break;

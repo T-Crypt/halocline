@@ -1695,6 +1695,7 @@ if(BUILD_TESTING)
   halo_gpu_test(NAME dec_moe_parity_nvfp4 COMMAND dec_moe_parity --nvfp4)   # synthetic experts: no GGUF needed
   halo_gpu_test(NAME dec_moe_parity_kq COMMAND dec_moe_parity --kq)   # synthetic experts at the real geometry (K-quant gate/up with Q5_1 / Q8_0 down, i-quant gate/up with Q5_0 down)
   halo_gpu_test(NAME dec_moe_parity_a3b COMMAND dec_moe_parity --a3b)   # synthetic Q8_0 experts at the Qwen4-35B-A3B geometry (n_ff 512)
+  halo_cpu_test(NAME dec_moe_coverage_a3b COMMAND dec_moe_parity --a3b --coverage-only)   # the A3B coverage and refusals, on the host
   endif()
   # native expert pairs on synthetic ggml-quantized weights at 2560/640: GPU and CPU experts against the float
   # reference, GPU dequantizers against to_float.

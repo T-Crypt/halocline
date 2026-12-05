@@ -1,0 +1,2 @@
+# dec_moe.cu.o: base fe14340 vs candidate f9070a9, cuobjdump -sass per-function hashes
+# 172 functions in each; no function changed, added or removed (the guard is host-side)

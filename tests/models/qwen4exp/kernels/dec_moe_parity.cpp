@@ -79,7 +79,11 @@ void report(const char* what, int layer, size_t ndiff, size_t n) {
 size_t ndiff_rows(const std::vector<float>& a, const std::vector<float>& b, const std::vector<int>& rows) {
     size_t d = 0;
     for (int r : rows)
-        for (int64_t c = 0; c < H; ++c) d += std::memcmp(&a[(size_t) r * H + c], &b[(size_t) r * H + c], 4) != 0;
+        for (int64_t c = 0; c < H; ++c) {
+            const size_t i = (size_t) r * H + c;
+            // two NaN rows compare equal under memcmp: a non-finite output is a failure, not a match
+            d += !std::isfinite(a[i]) || !std::isfinite(b[i]) || std::memcmp(&a[i], &b[i], 4) != 0;
+        }
     return d;
 }
 
@@ -199,13 +203,14 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 2) {
         std::fprintf(stderr, "usage: dec_moe_parity <shard1.gguf> [layer,layer,...] [--bench]\n       dec_moe_parity --nvfp4 [--bench]\n"
-                     "       dec_moe_parity --kq [--bench]\n       dec_moe_parity --a3b [--bench]\n");
+                     "       dec_moe_parity --kq [--bench]\n       dec_moe_parity --a3b [--bench] [--coverage-only]\n");
         return 2;
     }
-    bool bench = false;
+    bool bench = false, coverage_only = false;
     std::vector<int> layers;
     for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--bench") == 0) { bench = true; continue; }
+        if (std::strcmp(argv[i], "--coverage-only") == 0) { coverage_only = true; continue; }
         std::stringstream ss(argv[i]);
         std::string t;
         while (std::getline(ss, t, ',')) layers.push_back(std::atoi(t.c_str()));
@@ -232,6 +237,22 @@ int main(int argc, char** argv) {
         if (K::dec_moe_formats_ok(12, 7, H, FF) || K::dec_moe_formats_ok(23, 6, H, FF)) {
             std::printf("FAIL: a K = 40 down format is covered at n_ff %lld\n", (long long) FF);
             ++g_fail;
+        }
+        for (const auto& p : std::vector<std::pair<int, int>>{{8, 8}, {12, 14}, {13, 14}, {14, 14}})
+            if (!K::dec_moe_formats_ok(p.first, p.second, H, FF)) {
+                std::printf("FAIL: gate/up %d, down %d is not covered at the A3B width\n", p.first, p.second);
+                ++g_fail;
+            }
+        // the refusals: a width with a partial 32-block, an n_embd the K tiles do not divide, and a glue
+        // layout whose down format ends in a partial quant block (Q6_K at n_ff 640: 2.5 blocks)
+        if (K::dec_moe_formats_ok(14, 14, H, 513) || K::dec_moe_formats_ok(14, 14, 2049, FF) ||
+            K::dec_moe_glue_ok(K::native_expert_layout(14, 14, 2560, 640))) {
+            std::printf("FAIL: an invalid Q6_K/Q6_K expert geometry was accepted\n");
+            ++g_fail;
+        }
+        if (coverage_only) {
+            std::printf("dec_moe_parity: %s\n", g_fail ? "FAILED" : "A3B coverage and invalid-shape refusals passed");
+            return g_fail ? 1 : 0;
         }
         fmt[0] = {8, 8}; fmt[1] = {12, 14}; fmt[2] = {13, 14}; fmt[3] = {14, 14};
         auto_layers = {0, 1, 2, 3};

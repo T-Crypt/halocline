@@ -75,9 +75,7 @@ int main() {
     write(dir / "a3b.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 256), {});
     {
         const GgufFile a3b((dir / "a3b.gguf").string());
-        const std::string e = model::check_architecture(a3b);
-        check(e.find("Qwen4-35B-A3B") != std::string::npos, "the A3B shape is refused by name");
-        check(e.find("not finished") != std::string::npos, "the A3B shape is refused until its kernels are done");
+        check(model::check_architecture(a3b).empty(), "the A3B geometry is accepted");
         core::ModelGeometry g;
         kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
         check(models::qwen4exp::read_geometry(a3b, g).empty() && models::qwen4exp::shape_of(g, shape) &&
