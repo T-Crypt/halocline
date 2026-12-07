@@ -1,0 +1,38 @@
+{
+  "engine": {
+    "resident-experts": true,
+    "pool-affinity": "all",
+    "prefill-cpu-share": 0,
+    "spec": 8,
+    "temperature": 1.0,
+    "top-p": 0.95,
+    "top-k": 20,
+    "min-p": 0.0,
+    "vram-reserve-mib": 1000,
+    "ram-reserve-mib": 0,
+    "prompt-cache-every": 8192,
+    "prompt-cache": 3,
+    "adapt-swaps": 96
+  },
+  "models": [
+    {
+      "model": "/home/sam/projects/halocline/models/QFN-UD-IQ3_XXS-draft64.halo",
+      "alias": "qwen3.8-flash-next",
+      "gpu": "0",
+      "vision": "dynamic",
+      "kv": "int8",
+      "max-context": 262144,
+      "parallel": 3,
+      "short-read": 64,
+      "slot-full-context": true,
+      "prefill": "auto:4096",
+      "kv-resident": 32768
+    }
+  ],
+  "server": {
+    "host": "0.0.0.0",
+    "port": 9931,
+    "allowed_host": ["halocline.samlambert.ca"]
+  },
+  "version": 2
+}

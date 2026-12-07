@@ -1,0 +1,7 @@
+name, driver_version, memory.total [MiB], power.limit [W], power.max_limit [W], pcie.link.gen.max, pcie.link.gen.current, pcie.link.width.max, pcie.link.width.current, clocks.max.sm [MHz], clocks.current.sm [MHz], utilization.gpu [%]
+NVIDIA GeForce RTX 4090, 620.85.02, 24564 MiB, 450.00 W, 480.00 W, 4, 4, 16, 16, 3105 MHz, 2730 MHz, 100 %
+sysfs dir /sys/bus/pci/devices/0000:01:00.0
+max_link_speed 16.0 GT/s PCIe
+current_link_speed 16.0 GT/s PCIe
+max_link_width 16
+current_link_width 16

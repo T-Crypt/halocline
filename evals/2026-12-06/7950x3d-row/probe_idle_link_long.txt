@@ -1,0 +1,4 @@
+idle_gen,width=1, 16
+startup 256MiB x4 warm=1: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+probe 64MiB x6 warm=1: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+cold 64MiB x6 warm=0: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s

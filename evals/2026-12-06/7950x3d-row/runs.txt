@@ -1,0 +1,7 @@
+== what runs ==
+5f7c6eeb99cae9af91323b0bde89b1b1d9d983eb7df7dc3a62d3c0c67dbbae57  /home/sam/projects/halocline/build/upstream-stage/bin/halocline
+bbdba47da784480b1a42d5f7dcef8a6f2934c4646ddfaefc31aa24e749b05b2b  /home/sam/projects/halocline/build/upstream-stage/bin/halocline-bench
+5f7c05b30271fec22763da1501fdc0e5f94644999a4ebbb171d57e95989f3c5c  /home/sam/projects/halocline/build/upstream-stage/bin/halocline-probe
+-rw-r--r-- 1 sam sam 87610473963 Dec  2 20:58 /home/sam/projects/halocline/models/QFN-UD-IQ3_XXS-draft64.halo
+taskset 0-7
+berth lease held as halocline, unit stopped

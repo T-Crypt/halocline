@@ -1,0 +1,63 @@
+{
+ "start": "2026-12-06T09:43:36.029943-05:00",
+ "url": "http://127.0.0.1:9931",
+ "service": "halo",
+ "model": "qwen3.8-flash-next",
+ "context": 262144,
+ "gpu": "NVIDIA GeForce RTX 4090, 450.00 W, 23462 MiB, 24564 MiB",
+ "community": {
+  "decode": {
+   "conv": {
+    "prompt_tokens": 38,
+    "out_tokens": 999,
+    "ttft_s": 0.33324802800052566,
+    "decode_s": 7.067652088999239,
+    "finish": "stop",
+    "pp_tps": 114.02918189193323,
+    "tg_tps": 141.2067243028815
+   },
+   "struct": {
+    "prompt_tokens": 98,
+    "out_tokens": 7230,
+    "ttft_s": 0.5265502480006035,
+    "decode_s": 32.20085127799939,
+    "finish": "stop",
+    "pp_tps": 186.11709019627637,
+    "tg_tps": 224.4971705123546
+   },
+   "prose": {
+    "prompt_tokens": 19,
+    "out_tokens": 1200,
+    "ttft_s": 0.23593386500033375,
+    "decode_s": 8.594754423999802,
+    "finish": "length",
+    "pp_tps": 80.53104203575491,
+    "tg_tps": 139.50369502727605
+   }
+  },
+  "prefill": {
+   "16K": {
+    "prompt_tokens": 16697,
+    "out_tokens": 1,
+    "ttft_s": 5.522789000000557,
+    "decode_s": 0.0001526689993625041,
+    "finish": "length",
+    "pp_tps": 3023.2913116902196,
+    "tg_tps": null
+   },
+   "64K": {
+    "prompt_tokens": 66637,
+    "out_tokens": 1,
+    "ttft_s": 15.82734894100031,
+    "decode_s": 0.01047504999951343,
+    "finish": "length",
+    "pp_tps": 4210.243942204288,
+    "tg_tps": null
+   }
+  },
+  "decode_tps": 196.93603058028225
+ },
+ "ecc": {
+  "skipped": "the ECC check reads the Windows event log"
+ }
+}

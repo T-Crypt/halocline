@@ -1,0 +1,8 @@
+halocline-bench: starting /home/sam/projects/halocline/build/upstream-stage/bin/halocline (log: /home/sam/projects/halocline/evals/2026-12-06/7950x3d-row/timing/frac-auto/engine.log)
+halocline-bench: loading 51.4 GiB: cuda0 0.0 / 4.5 GiB
+halocline-bench: loading cuda0 20.8 / 20.8 GiB done (4 s)
+halocline-bench: loading ram 30.4 / 30.4 GiB done (6 s)
+halocline-bench: engine ready in 11 s
+  run 1 conv    167.5 tok/s, 1067 tokens
+  run 1 struct  328.2 tok/s, 7230 tokens
+  run 1 prose   173.9 tok/s, 1200 tokens

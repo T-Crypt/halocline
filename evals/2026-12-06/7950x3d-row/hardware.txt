@@ -1,0 +1,4 @@
+hardware (measured before the engine starts)
+  CPU   AMD Ryzen 9 7950X3D, 16 cores
+  RAM   read 62.1 GB/s
+  GPU   RTX 4090  24 GiB  sm_89  16384 CUDA cores  power 450 W  PCIe 4.0 x16  host-to-device 26.8 GB/s

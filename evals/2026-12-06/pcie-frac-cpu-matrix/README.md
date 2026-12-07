@@ -27,8 +27,10 @@ instead of 0.55, and asked whether that pushes decode onto the CPU. This directo
    `cpu_capacity` 1024 with SMT on, so the hybrid rule never applies and `--pool-affinity p-cores` starts the same 23
    (`runs/affinity-pcores`). Workers matter more as the hit rate falls: 8 workers lose 1.7% of struct at the auto cache
    and 7.6% with `--expert-cache 1500` (table 5).
-6. **The probe is not fooled by an idle link here.** The link idles at Gen1; the startup probe's four 256 MiB bursts read
-   23.9 GB/s each, `halocline-probe`'s 64 MiB bursts read the same, and a cold 1 MiB copy reads above 20 GB/s
+6. **The probe is not fooled by an idle link here.** The link idles at Gen1; the startup probe's bursts read
+   23.9 GB/s each (four 256 MiB bursts on the build that ran; the probe now drives 64 MiB bursts until the link reports
+   its device maximum in sysfs, three more after that, and the 32-burst bound otherwise), `halocline-probe`'s 64 MiB
+   bursts read the same, and a cold 1 MiB copy reads above 20 GB/s
    (`probe_idle_link.txt`). 6.8 GB/s is the figure for a link that carries about 8 GB/s: Gen4 x4, Gen3 x8 or Gen2 x16.
 
 ## Tables

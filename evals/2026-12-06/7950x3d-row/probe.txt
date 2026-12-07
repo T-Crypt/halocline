@@ -1,0 +1,19 @@
+halocline-probe: starting the engine
+halocline-probe: loading 51.4 GiB: cuda0 0.0 / 4.5 GiB
+halocline-probe: loading cuda0 20.7 / 20.7 GiB done (4 s)
+halocline-probe: loading ram 30.5 / 30.5 GiB done (6 s)
+halocline-probe: engine ready in 11 s
+halocline-probe: adaptive tier at the given swap count: PROBE end adapt every=1 swaps=96 decay=0.850 moved=0 kept=0 ms=0
+  cold conv   160.0 tok/s, 400 tokens
+  cold struct 207.1 tok/s, 400 tokens
+  cold prose  144.1 tok/s, 400 tokens
+halocline-probe: warning: adapt test: ERR PROBE adapt: no free RAM place for an evicted expert
+halocline-probe: 9.2 s after READY
+halocline-probe
+  4090 905 GB/s | PCIe 26.8 GB/s | RAM 63 GB/s
+  experts 4090 8603 / RAM rest | KV fp16 | ctx 8k
+  decode cold  prose 144 conv 160 struct 207 tok/s (measured)
+  config: 
+  wall  21.2 s
+
+  Measured on this machine. Hand-tuned settings can still beat these.

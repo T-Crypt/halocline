@@ -1,0 +1,24 @@
+idle_gen=1 startup 256MiB x4 warm=1: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 startup 256MiB x4 warm=1: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 startup 256MiB x4 warm=1: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 probe 64MiB x6 warm=1: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 probe 64MiB x6 warm=1: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 probe 64MiB x6 warm=1: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 1MiB x6 warm=0: 22.9 25.2 25.2 25.3 25.2 25.3  best 25.3 GB/s
+idle_gen=1 cold 1MiB x6 warm=0: 24.3 25.2 25.3 25.2 25.2 25.2  best 25.3 GB/s
+idle_gen=1 cold 1MiB x6 warm=0: 23.7 25.2 25.3 25.2 25.2 25.1  best 25.3 GB/s
+idle_gen=1 cold 4MiB x6 warm=0: 26.2 26.4 26.4 26.4 26.4 26.4  best 26.4 GB/s
+idle_gen=1 cold 4MiB x6 warm=0: 25.5 26.4 26.4 26.4 26.4 26.4  best 26.4 GB/s
+idle_gen=1 cold 4MiB x6 warm=0: 26.1 26.4 26.4 26.4 26.4 26.4  best 26.4 GB/s
+idle_gen=1 cold 16MiB x6 warm=0: 26.5 26.7 26.7 26.7 26.7 26.7  best 26.7 GB/s
+idle_gen=1 cold 16MiB x6 warm=0: 26.5 26.7 26.7 26.7 26.7 26.8  best 26.8 GB/s
+idle_gen=1 cold 16MiB x6 warm=0: 26.6 26.7 26.7 26.7 26.8 26.7  best 26.8 GB/s
+idle_gen=1 cold 64MiB x6 warm=0: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 64MiB x6 warm=0: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 64MiB x6 warm=0: 26.8 26.8 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 256MiB x4 warm=0: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 256MiB x4 warm=0: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 cold 256MiB x4 warm=0: 26.8 26.8 26.8 26.8  best 26.8 GB/s
+idle_gen=1 pageable 256MiB x4 warm=1: 22.0 23.2 23.2 23.2  best 23.2 GB/s
+idle_gen=1 pageable 256MiB x4 warm=1: 21.8 23.0 22.9 22.8  best 23.0 GB/s
+idle_gen=1 pageable 256MiB x4 warm=1: 21.9 23.2 23.1 23.4  best 23.4 GB/s

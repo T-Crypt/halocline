@@ -1,0 +1,8 @@
+The serving unit's own probe lines, from the engine log of the pack it serves
+(~/.cache/halo/<pack-hash>/engine.log, 150 serve starts in the file, the last three here).
+Each burst reports the link speed and width the kernel recorded when that burst finished.
+Every one of these starts ends at the rate the slot is capable of; the early bursts do not.
+
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.9[2.5x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.8[2.5x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 7.0[5.0x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 4.5[2.5x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
