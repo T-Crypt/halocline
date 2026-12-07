@@ -1,0 +1,66 @@
+name: Bug report
+description: A build, run, or quality problem.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a security vulnerability here. Use the private advisory link in the issue menu.
+        Read the model page and [docs/testing.md](https://github.com/T-Crypt/halocline/blob/main/docs/testing.md) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command, the model pack, and what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Keep it small enough that someone else can run it.
+      placeholder: |
+        1. Build with ...
+        2. Run `halocline serve ...`
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Fill in what you have; leave the rest.
+      value: |
+        OS:
+        GPU:
+        Driver:
+        CUDA:
+        Python:
+        Model and pack:
+        Commit:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server log or the build output. Remove secrets and personal data.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I read docs/testing.md and the model page.
+          required: true
+        - label: I searched the existing issues.
+          required: true
+        - label: This is not a security report.
+          required: true

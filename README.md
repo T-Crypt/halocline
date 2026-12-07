@@ -213,6 +213,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before you write code. The scope is sm_8
 change merges only when the builds in this README keep their speed and quality within the measured range. The full
 checks are in [docs/testing.md](docs/testing.md).
 
+Report a security issue privately through [SECURITY.md](SECURITY.md). Do not open a public issue for a
+vulnerability.
+
 ## Lineage and licence
 
 Halocline starts from a one-time snapshot and has no upstream after it. The code comes from:

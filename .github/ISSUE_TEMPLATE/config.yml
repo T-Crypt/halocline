@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/T-Crypt/halocline/security/advisories/new
+    about: Use the private advisory. Do not open a public issue.
+  - name: Read the research site
+    url: https://t-crypt.github.io/halocline/
+    about: Measurements, model pages and the open questions.
+  - name: Contributing
+    url: https://github.com/T-Crypt/halocline/blob/main/CONTRIBUTING.md
+    about: Scope, gates and code style.

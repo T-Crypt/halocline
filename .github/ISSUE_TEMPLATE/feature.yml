@@ -1,0 +1,35 @@
+name: Feature request
+description: A change in scope for this engine and this card.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/T-Crypt/halocline/blob/main/CONTRIBUTING.md) first. The scope is sm_89 and the Qwen4 family on Linux x64.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Speed, quality and memory
+      description: Name the numbers or the run you would use to decide.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: I read CONTRIBUTING.md and this fits the scope.
+          required: true
+        - label: I searched the existing issues and the research site.
+          required: true
