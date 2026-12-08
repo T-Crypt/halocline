@@ -126,6 +126,12 @@ struct Options : CommonOptions {
     int cvec_single = -1;                  ///< --cvec-dir single:L (project mode): layer L's direction everywhere
     /// --serve: also keep a checkpoint every N freshly read prompt tokens (0 = only at the last turn boundary)
     int64_t prompt_cache_every = 16384;
+    /// `--vision-weights resident|on-demand` (`--serve --vision`): where the image encoder's weights wait between
+    /// images.  `resident` (default) keeps the page-locked host copy the startup warm-up made for the life of the
+    /// process, so an image costs only the upload to the borrowed device region.  `on-demand` reads the model file's
+    /// `vision/mmproj` again for each image, uploads, and ends the copy: an engine that is not encoding holds none of
+    /// it, and each image pays for the read and the pin again (a few hundred ms for a Qwen3-VL projector).
+    std::string vision_weights = "resident";
 };
 
 }  // namespace halo::models::qwen4exp

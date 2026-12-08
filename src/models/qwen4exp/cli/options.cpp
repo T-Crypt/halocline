@@ -86,6 +86,10 @@ std::optional<int> prepare_input_options(Options& o) {
         halo::log::error("halo generate", "--kv must be fp16, int8, q4_0 or k8v4");
         return 2;
     }
+    if (o.vision_weights != "resident" && o.vision_weights != "on-demand") {
+        halo::log::error("halo generate", "--vision-weights must be resident or on-demand");
+        return 2;
+    }
     return std::nullopt;
 }
 

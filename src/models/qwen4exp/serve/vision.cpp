@@ -10,11 +10,12 @@ namespace halo::models::qwen4exp::serve {
 // ---- ENC <image> <out> [<image> <out> ...] and ENCV <video> <out> [k=v ...] (--vision), between requests and
 // between batch windows.  The images (or the video's sampled frames) are decoded on the host first; then the
 // encoder borrows the last expert-cache slots (the prompt path's way: their rows are marked missing for the time),
-// stages its weights from the model file into pinned memory and uploads them into the borrowed region (the pinned
-// copy is released as soon as the upload is done), encodes each picture (or each two-frame group) on its own stream,
-// and the slots get their experts back from RAM before anything else reads the cache.  One reply line per image,
-// `ENC OK <n> <nx> <ny> <ms>`; for a video one line, `ENC OK <groups> <nx> <ny> <ms> <time,time,...>`, and its file
-// holds one record per group; or a single `ENC ERR <message>`.
+// uploads its weights into the borrowed region (with `--vision-weights on-demand` it stages them from the model file
+// into pinned memory first, and ends that copy as soon as it has uploaded), encodes each picture (or each two-frame
+// group) on its own stream, and the slots get their experts back from RAM before anything else reads the cache.
+// One reply line per image: `ENC OK <n> <nx> <ny> <ms>`; for a video one line,
+// `ENC OK <groups> <nx> <ny> <ms> <time,time,...>`, and its file holds one record per group; or a single
+// `ENC ERR <message>`.
 void QfnRuntime::enc_command(const std::string& cmd) {
     auto reply_err = [&](const std::string& m, bool logged = false) {
         if (!logged) halo::log::warn("halo serve", "image encoder: refused: %s", m.c_str());
@@ -137,23 +138,28 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     }
     const int tokens = std::max(max_patches / 4, geo.min_tokens);
     const auto t_dec = Clock::now();
-    // The encoder's weights are staged for this request: the projector is opened again from the model's
+    // `--vision-weights on-demand`: this request stages its own copy of the encoder's weights, so an engine that is
+    // not encoding holds no page-locked copy of them.  The projector is opened again from the model's
     // `vision/mmproj` range, its weights copied into one host image, and the mapping let go at once (the image is a
     // copy).  This runs before the cache is quieted, so the time the file's pages take to come back is not held over
-    // the slots that are decoding; and the image is released as soon as it has uploaded, so an engine started with
-    // --vision holds no page-locked copy of the encoder between requests.  The scope ends the image on a refusal
-    // too, and `release_weights` does nothing when nothing is staged.
+    // the slots that are decoding.  The image is ended as soon as it has uploaded (below), and the scope below ends
+    // it on a refusal too.  The default, `resident`, uploads the copy the startup warm-up made and keeps it.
+    const bool on_demand = o.vision_weights == "on-demand";
     struct HostWeights {
         halo::vision::CudaEncoder& enc;
-        explicit HostWeights(halo::vision::CudaEncoder& e) : enc(e) {}
-        ~HostWeights() { enc.release_weights(); }
-    } host_weights{vis_enc};
+        const bool keep;
+        ~HostWeights() { if (!keep) enc.release_weights(); }
+    } host_weights{vis_enc, !on_demand};
     std::string serr;
-    halo::vision::Mmproj mp;
-    const bool staged = mp.open(vis_range, serr) && vis_enc.stage(mp, true, serr);
-    mp.release();
+    if (on_demand) {
+        halo::vision::Mmproj mp;
+        if (!mp.open(vis_range, serr) || !vis_enc.stage(mp, true, serr)) {
+            reply_err("the image encoder's weights: " + serr);
+            return;
+        }
+        mp.release();
+    }
     const auto t_stage = Clock::now();
-    if (!staged) { reply_err("the image encoder's weights: " + serr); return; }
     // the work that touches the cache starts from a quiet cache and device
     std::string e;
     if (ba_job) { ba_thr.join(); ba_job = false; }
@@ -217,7 +223,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     const auto t_up = Clock::now();
     // `attach` waited for its stream, so the weights are on the device and the host copy has nothing left to give:
     // the encode reads the region, not the image.  The next request stages its own.
-    vis_enc.release_weights();
+    if (on_demand) vis_enc.release_weights();
     const auto t_unpin = Clock::now();
     for (size_t i = 0; ok && i < jobs.size(); ++i) {
         const Job& j = jobs[i];
