@@ -178,7 +178,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `vision` | entry | `off`, `dynamic`, `cpu`, GPU number | `off` | Image input. A GPU number runs a sidecar encoder on that card. `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
-| `vision-weights` | engine | `resident`, `on-demand` | `resident` | With `dynamic`: where the encoder's weights wait between images. `on-demand` reads them from the model file again for each image and holds no page-locked copy between them, at a few hundred ms per image. |
+| `vision-weights` | engine | `resident`, `on-demand` | `resident` | With `dynamic`: where the encoder's weights wait between images. `on-demand` reads them from the model file again for each image and holds no page-locked copy between them: 869 MiB back at idle, 363 to 374 ms per image, and a peak 862 to 871 MiB above `resident`'s (1.7 GiB over its own idle RSS, against `resident`'s 233 MiB). `on-demand` opens the pack by path for each image, so a pack replaced under a running engine leaves the next image reading the new file at the old offset. [running](../running.md#vision---vision) |
 | `image-url-host` | server | `HOST` or `HOST:PORT`, repeatable | none | Allow `http(s)` image URLs on this host from other machines. [image sources](image-sources.md) |
 | `image-dir` | server | directory, repeatable | none | Allow image files under this directory from other machines. [image sources](image-sources.md) |
 | `image-remote-only` | server | switch | off | Treat this machine's requests as remote too. [image sources](image-sources.md) |

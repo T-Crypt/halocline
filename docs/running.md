@@ -150,6 +150,21 @@ machine: 9.87 s median a picture against 13.05 s at the sidecar's default of 16)
 The first vision check is [`halocline-vision`](../evals/2026-11-19/halocline-vision/). Which images a request may name:
 [image sources](configuration/image-sources.md). An image may not sit in a system prompt.
 
+`--vision-weights resident | on-demand` (config: `"vision-weights"` in the engine entry) says where the encoder's
+weights wait between images, and only `dynamic` is affected. `resident` is what `--vision` did before 2026-12-07: the
+start makes one page-locked copy of the projector and keeps it for the life of the process, so an image costs only the
+upload into the borrowed slots. `on-demand` has each image open the model's `vision/mmproj` range, stage its own pinned
+copy, and end that copy once the upload has finished, so an engine that is not encoding holds none of it. Measured on
+the 869 MiB projector of the sparse UD-IQ3_XXS pack, the two arms alternating on one build
+([`vision-weights-on-demand`](../evals/2026-12-07/vision-weights-on-demand/)): `on-demand` idles 869 to 871 MiB lower,
+every image costs 363 to 374 ms more (`stage` 301 to 311 ms and `unpin` 62 to 63 ms of the engine's line), and its peak
+during an image sits 1.7 GiB above its own idle RSS where `resident`'s peak sits 233 MiB above its own, 862 to 871 MiB
+higher peak to peak. The peak is why `resident` is the default: `on-demand` is for a host that wants the RAM back
+between images and can afford the top of an image. `on-demand` opens the pack by path for each image, so a `.halo` file
+replaced while the server runs (a release swap renames the new file over the old one) leaves the next image reading the
+new file at the old offset: the loading mappings keep the old inode for everything else, and the projector parse
+refuses most such files, but the outcome depends on what the new file holds.
+
 ## Video
 
 With image input on, a user message names a video as it names an image, from the same
