@@ -1,0 +1,12 @@
+# encoder_cuda.cu.o: base ada2bcb (main) against this pull request's branch c14697a, per-function hashes
+# from `cuobjdump -sass`, normalized and hashed by tools/halocline/sass_gate.py's func_hashes.  Both objects
+# come from one build tree and the same nvcc invocation; the sources differ only in the two files this pull
+# request touches (src/vision/encoder_cuda.cu gains `CudaEncoder::release_weights`, which only calls the
+# `release_image` that was already there, and include/halo/vision/encoder_cuda.hpp gains its declaration and
+# a comment).  Main's copy of both files is byte-identical at 9270015, the branch's base.
+# The object holds one device function, `probe_kernel`, the empty kernel probe_device launches to check the
+# card has a usable cubin; the rest of the file is host code.  It hashes the same on both sides.
+# Re-check with
+#   tools/halocline/sass_gate.py compare-funcs gates/vision-weights-on-demand/sass-old.funcs.txt \
+#       gates/vision-weights-on-demand/sass-new.funcs.txt
+1 identical, 0 differ, 0 gone, 0 new
