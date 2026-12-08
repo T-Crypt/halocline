@@ -1,0 +1,32 @@
+build-final exit=0 2026-12-08T13:03:43-05:00
+installed /home/sam/projects/halocline/build/upstream-stage/bin/halocline as bin/halocline 2026-12-08T13:03:43-05:00
+== phase 1-resident arm=resident restart-to-ready=21s  2026-12-08T13:04:06-05:00
+   head c14697a  engine sha256 b53f483cef93abbd01abf9451330f014cf9a7eaab91d7faab96bea7e0179258f
+   config vision-weights: "vision-weights": "resident"
+   engine line: image encoder ready: 869 MiB of weights (held in pinned memory), an image borrows up to 1.55 GiB of expert-cache slots while it is read (1.3 s)
+   loadavg 10.47 7.86 7.30 1/1627 1962658
+   gpu: 450.00 W, 0x0000000000000400, 23519 MiB, 100 %, 47.79
+   measure.py exit=0  2026-12-08T13:04:09-05:00
+== phase 2-on-demand arm=on-demand restart-to-ready=21s  2026-12-08T13:04:31-05:00
+   head c14697a  engine sha256 b53f483cef93abbd01abf9451330f014cf9a7eaab91d7faab96bea7e0179258f
+   config vision-weights: "vision-weights": "on-demand"
+   engine line: image encoder ready: 869 MiB of weights (pinned per image, none between them), an image borrows up to 1.55 GiB of expert-cache slots while it is read (0.9 s)
+   loadavg 8.42 7.60 7.23 1/1634 1963192
+   gpu: 450.00 W, 0x0000000000000001, 23517 MiB, 100 %, 44.85
+   measure.py exit=0  2026-12-08T13:04:35-05:00
+== phase 3-on-demand-20 arm=on-demand restart-to-ready=0s  2026-12-08T13:04:35-05:00
+   head c14697a  engine sha256 b53f483cef93abbd01abf9451330f014cf9a7eaab91d7faab96bea7e0179258f
+   config vision-weights: "vision-weights": "on-demand"
+   engine line: image encoder ready: 869 MiB of weights (pinned per image, none between them), an image borrows up to 1.55 GiB of expert-cache slots while it is read (0.9 s)
+   loadavg 7.83 7.49 7.20 1/1635 1963332
+   gpu: 450.00 W, 0x0000000000000400, 23555 MiB, 0 %, 43.22
+   measure.py exit=0  2026-12-08T13:05:13-05:00
+== phase 4-resident arm=resident restart-to-ready=20s  2026-12-08T13:05:35-05:00
+   head c14697a  engine sha256 b53f483cef93abbd01abf9451330f014cf9a7eaab91d7faab96bea7e0179258f
+   config vision-weights: "vision-weights": "resident"
+   engine line: image encoder ready: 869 MiB of weights (held in pinned memory), an image borrows up to 1.55 GiB of expert-cache slots while it is read (0.8 s)
+   loadavg 5.19 6.75 6.96 6/1696 1965016
+   gpu: 450.00 W, 0x0000000000000400, 23520 MiB, 100 %, 49.19
+   measure.py exit=0  2026-12-08T13:05:39-05:00
+ALL PHASES DONE 2026-12-08T13:06:02-05:00
+restored the previous bin/halocline 2026-12-08T13:06:02-05:00
