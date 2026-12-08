@@ -1,0 +1,42 @@
+before   VmRSS 50049240 kB  RssAnon 44840892 kB  VmHWM 51822984 kB  MemAvailable 9900148 kB  load 9.13 8.93 7.87
+image 1065 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 2 ms, stage 416 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 972 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 2 ms, stage 334 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 37 ms
+image 955 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 330 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 953 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 336 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 8 ms, refill 37 ms
+image 941 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 336 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 8 ms, refill 37 ms
+image 937 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 337 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 917 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 329 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 7 ms, refill 37 ms
+image 929 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 330 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 37 ms
+image 912 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 327 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 8 ms, refill 37 ms
+image 915 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 328 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 37 ms
+image 921 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 328 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 908 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 328 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 8 ms, refill 37 ms
+image 897 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 330 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 896 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 329 ms, lend 0 ms, weights 34 ms, unpin 65 ms, encode 8 ms, refill 37 ms
+image 910 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 338 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 7 ms, refill 37 ms
+image 900 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 2 ms, stage 335 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 8 ms, refill 37 ms
+image 890 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 334 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 7 ms, refill 37 ms
+image 899 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 334 ms, lend 0 ms, weights 34 ms, unpin 66 ms, encode 7 ms, refill 37 ms
+image 901 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 335 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 37 ms
+image 883 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 330 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 38 ms
+after    VmRSS 50049148 kB  RssAnon 44840912 kB  VmHWM 51823272 kB  MemAvailable 9902408 kB  load 5.86 8.10 7.63

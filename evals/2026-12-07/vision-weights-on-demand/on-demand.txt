@@ -1,0 +1,6 @@
+before   VmRSS 50049004 kB  RssAnon 44840656 kB  VmHWM 51764008 kB  MemAvailable 9904496 kB  load 7.53 8.77 7.77
+image 1030 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 2 ms, stage 394 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 7 ms, refill 37 ms
+image 962 ms, prompt 253 tokens, completion 1
+         halo serve: image encoder: 1 image(s) up to 196 tokens in 484 cache slots (0.91 GiB), 484 expert rows lent; decode 1 ms, stage 338 ms, lend 0 ms, weights 34 ms, unpin 67 ms, encode 8 ms, refill 37 ms
+after    VmRSS 50049004 kB  RssAnon 44840656 kB  VmHWM 51822984 kB  MemAvailable 9940852 kB  load 6.93 8.62 7.73
