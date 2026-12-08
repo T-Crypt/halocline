@@ -30,6 +30,11 @@ IMAGE_REQUEST_BYTES = 1 << 30                   # one request's images, as the e
 IMAGE_WAITING_BYTES = 2 << 30                   # all requests' read images waiting for their turn to encode
 VIDEO_REQUEST_BYTES = 1 << 30                   # one request's videos, as read
 VIDEO_MAX_TOKENS = 8192                         # one video's merged tokens over all its groups (--video-max-tokens)
+IMAGE_MAX_TOKENS = 4096                         # one image's most merged tokens: Geometry::max_tokens, the ceiling
+                                                # fit_size scales a picture into (include/halo/vision/preprocess.hpp);
+                                                # an encoder only raises it by --max-tokens, which no caller here sets
+VIDEO_MAX_FRAMES = 768                          # a video's most sampled frames: VideoOptions::max_frames
+                                                # (include/halo/vision/video.hpp), which no caller here raises
 # what Pillow decodes for a client: formats whose header gives the size that decoding will produce, and whose cost is
 # in proportion. Out: EPS (runs Ghostscript), ICO (the size checked is not the size decoded), JPEG 2000 (seconds of
 # work that stall the server).

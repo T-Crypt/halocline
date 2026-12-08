@@ -142,6 +142,23 @@ class Prompt(unittest.TestCase):
             svc.prepare(user(VIDEO), None, {})
             self.assertEqual(vision.jobs[0][2], {"max_tokens": 2048})
 
+    def test_a_count_prices_a_video_at_least_what_its_prompt_costs(self):
+        # /v1/messages/count_tokens and /v1/chat/completions/count_tokens neither read nor decode the video, so the
+        # price they give is the most its encoder can charge: it must never fall short of the prompt the engine runs
+        with tempfile.TemporaryDirectory() as d:
+            vision = FakeVision(d)
+            tok, svc = service(vision)
+            plain, _, _ = svc.prepare(user({"type": "text", "text": "watch "}), None, {})
+            video = user({"type": "text", "text": "watch "}, VIDEO)
+            ids, _, _ = svc.prepare(video, None, {})
+            self.assertGreaterEqual(svc.media_reserve(video), len(ids) - len(plain))
+            wide = user(VIDEO, VIDEO, {"type": "image", "source": "a.png"})
+            ids, _, _ = svc.prepare(wide, None, {})
+            self.assertGreaterEqual(svc.media_reserve(wide), len(ids) - len(plain))
+            vision.jobs.clear()
+            svc.media_reserve(wide)                             # pricing it stays free: no read, no decode
+            self.assertEqual(vision.jobs, [])
+
 
 class Refusals(unittest.TestCase):
     def refused(self, svc, messages, words):

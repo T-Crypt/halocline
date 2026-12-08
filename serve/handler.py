@@ -865,16 +865,16 @@ def make_handler(target: Service | Router):
         def _count_chat_tokens(self, req):
             """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
 
-            The same rule as `_count_tokens`: media is neither read nor encoded, so an image or a video counts as the
-            marker its template puts in the prompt, and a count costs no fetch and no encoder run. Like that counter it
-            refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and not the generation's
-            sampling, grammar or logprob options. `output_max` is the room the prompt leaves for the answer, the same
-            arithmetic the completion's own overflow check applies."""
+            The same rule as `_count_tokens`: media is neither read nor encoded, so each image and video is priced at
+            the most its encoder can charge for one (Service.media_reserve), and a count costs no fetch and no encoder
+            run. Like that counter it refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and
+            not the generation's sampling, grammar or logprob options. `output_max` is the room the prompt leaves for
+            the answer, the same arithmetic the completion's own overflow check applies."""
             messages, tools, kw, _ = self._openai_input(req)   # the head the completion parses; force is unused here
             check_format(req.get("response_format"))
             self.svc.reasoning_budget(req)
             stop_strings(req)
-            count = len(self.svc.encode_prompt(messages, tools, kw))
+            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
             context = self.svc.engine.max_context
             self._json(200, {"input_tokens": count, "context_max": context,
                              "output_max": max(0, context - CTX_SLACK - count)})
@@ -901,11 +901,13 @@ def make_handler(target: Service | Router):
             self._json(200, {"content": text})
 
         def _count_tokens(self, req):
-            """Anthropic's token count: the rendered, tokenized prompt, without running the model."""
+            """Anthropic's token count: the rendered, tokenized prompt, without running the model. Media is priced as
+            in `_count_chat_tokens`: each image and video at the most its encoder can charge for one."""
             messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
             tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
             stop_strings(req)                                 # same 400 as the request itself
-            self._json(200, {"input_tokens": len(self.svc.encode_prompt(messages, tools, kw))})
+            count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
+            self._json(200, {"input_tokens": count})
 
         def _anthropic(self, req):
             messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)

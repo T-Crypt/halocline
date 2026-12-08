@@ -20,7 +20,8 @@ from serve.models import Dialect, dialect_for
 from serve.prompt import CTX_SLACK, PromptText, overflow_error, room_error
 from serve.util.text import Detokenizer, StopMatcher, control_literals, stop_strings
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused, ImageSources
-from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision
+from serve.engine.vision import (IMAGE_MAX_TOKENS, IMAGE_WAITING_BYTES, VIDEO_MAX_FRAMES, VIDEO_MAX_TOKENS,
+                                 VIDEO_REQUEST_BYTES, Vision)
 from serve.api.grammar import grammar_spec, unenforced
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, Channels as LogprobChannels, entry as logprob_entry
 from serve.config import GRAMMAR_DEFAULT
@@ -1064,6 +1065,29 @@ class Service:
         finally:
             with self.images_lock:
                 self.images_waiting -= held
+
+    def media_reserve(self, messages) -> int:
+        """What a counted request's media can add to its prompt, priced without reading or encoding it.
+
+        A count sees the marker the template leaves in the text, while the prompt the engine runs holds the media's
+        rows: `_expand_images` replaces an image's one pad with the rows `fit_size` scales the picture into, and a
+        video's marker becomes each group's time, its start and end, and that group's pads. Each item is therefore
+        priced at the most its encoder can charge for it, so a counted `output_max` is room a completion can only
+        leave more of, never less."""
+        return sum(self.video_reserve() if item["type"] == "video" else IMAGE_MAX_TOKENS - 1
+                   for item in media_of(messages))
+
+    def video_reserve(self) -> int:
+        """The most one video can add to a counted prompt: its rows, which the max_tokens the server gives the
+        encoder bounds at `video_max_tokens` over all its groups (VideoOptions::max_tokens), plus what each group
+        brings around them, the groups being at most VideoOptions::max_frames sampled frames paired, less the marker
+        the template puts in the text for the video."""
+        if not self.dialect.video_pad:
+            return 0                            # a model that reads no video takes no video request at all
+        one = len(self.tok.encode(self.dialect.video_text([999.9], 0), parse_special=True))
+        # 999.9: longer than the 600 s a source may run (VideoOptions::max_seconds), so it prints no fewer tokens
+        marker = len(self.tok.encode(self.dialect.video_marker, parse_special=True))
+        return self.video_max_tokens + (VIDEO_MAX_FRAMES // 2) * one - marker
 
     def _expand_images(self, ids: list[int], counts: list[int]) -> list[int]:
         """Each image's pad expanded to one per image token; a pad not after <|vision_start|> is message text."""

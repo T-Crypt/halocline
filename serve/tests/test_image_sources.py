@@ -26,7 +26,7 @@ from serve.engine import image_source  # noqa: E402
 from serve.engine.image_source import (ImageRefused, ImageSources, file_url_path, image_sources_of,  # noqa: E402
                                        is_public_address, load_image, parse_url_host, windows_path_refused)
 from serve.engine.mock import MockEngine  # noqa: E402
-from serve.engine.vision import Vision  # noqa: E402
+from serve.engine.vision import IMAGE_MAX_TOKENS, VIDEO_MAX_TOKENS, Vision  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.handler import Server, make_handler, serve  # noqa: E402
 from serve.security import lan_addresses, loopback_peer, remote_reason  # noqa: E402
@@ -505,8 +505,12 @@ class EveryFrontend(ImageServer):
         self.start(peer=(("203.0.113.9", 1),))
         with mock.patch.object(image_source, "_read_allowed_file") as read:
             body = frontends(str(self.image))["anthropic path"][1]
-            self.assertEqual(self.post("/v1/messages/count_tokens", body)[0], 200)
+            status, raw = self.post("/v1/messages/count_tokens", body)
+        self.assertEqual(status, 200, raw)
         read.assert_not_called()
+        self.assertEqual(self.vision.got, [])
+        # the source was never read, yet the count still leaves room for what its encoder will charge
+        self.assertGreaterEqual(json.loads(raw)["input_tokens"], IMAGE_MAX_TOKENS)
 
     def test_chat_count_tokens_reads_nothing(self):
         # /v1/chat/completions/count_tokens follows the same rule: media is named, never read and never encoded,
@@ -517,13 +521,26 @@ class EveryFrontend(ImageServer):
         self.assertEqual(status, 200, raw)
         read.assert_not_called()
         self.assertEqual(self.vision.got, [])
-        # what that rule costs: a counter's image is its template marker, the completion's is the encoder's tokens
+        # what the count pays for never reading: an image is priced at the most its encoder can charge, so the room
+        # it reports is room the completion can only leave more of (RecordingVision encodes this PNG to 2 tokens)
         body = openai_body(DATA)
         counted = json.loads(self.post("/v1/chat/completions/count_tokens", body)[1])["input_tokens"]
         self.assertEqual(self.vision.got, [])
         completed = json.loads(self.post("/v1/chat/completions", body)[1])
         self.assertEqual(self.vision.got, [PNG])
-        self.assertLess(counted, completed["usage"]["prompt_tokens"])
+        self.assertGreaterEqual(counted, completed["usage"]["prompt_tokens"])
+        self.assertEqual(counted, completed["usage"]["prompt_tokens"] + IMAGE_MAX_TOKENS - 2)
+
+    def test_count_tokens_prices_a_video_it_never_reads(self):
+        # a video is counted like an image: the counter names its source and leaves it alone, so its price is the most
+        # its encoder can charge (the rows over all its groups alone reach video_max_tokens)
+        self.start(peer=(("203.0.113.9", 1),))
+        body = {"model": MODEL, "max_tokens": 2, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "video", "source": "clip.mp4"}]}]}
+        status, raw = self.post("/v1/messages/count_tokens", body)
+        self.assertEqual(status, 200, raw)
+        self.assertGreaterEqual(json.loads(raw)["input_tokens"], VIDEO_MAX_TOKENS)
+        self.assertEqual(self.vision.got, [])
 
     def test_service_default_is_remote(self):
         # a caller that names no access gets the remote policy
