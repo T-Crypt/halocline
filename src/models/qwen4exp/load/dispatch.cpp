@@ -25,6 +25,7 @@ int dispatch(Context& context) {
     auto& main_cs = *context.main_cs;
     auto& ple_table = *context.ple_table;
     auto& vis_enc = *context.vis_enc;
+    auto& vis_range = context.srcs->vision;
     auto& kv_floor = *context.kv_floor;
     auto& bslot_ss = *context.bslot_ss;
     auto& slot_cap = *context.slot_cap;
@@ -114,6 +115,7 @@ int dispatch(Context& context) {
             .main_cs = main_cs,
             .ple_table = ple_table,
             .vis_enc = vis_enc,
+            .vis_range = vis_range,
             .kv_floor = kv_floor,
             .bslot_ss = bslot_ss,
             .slot_cap = slot_cap,

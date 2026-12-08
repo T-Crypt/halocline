@@ -164,12 +164,16 @@ int vision(Context& context) {
         const bool warm = vis_enc.encode(patches, sz, out);
         vis_enc.detach();
         cudaFree(tmp);
+        // this stage was only a warm-up: an ENC request opens the projector and stages its own copy, and releases it
+        // once it has uploaded, so the engine holds no page-locked encoder weights while it serves
+        vis_enc.release_weights();
         if (!warm) {
             halo::log::error("halo generate", "the image encoder warm-up failed: %s", vis_enc.last_error().c_str());
             return 1;
         }
-        halo::log::info("halo serve", "image encoder staged: %.0f MiB of weights in pinned memory, an image borrows up "
-                             "to %.2f GiB of expert-cache slots while it is read (%.1f s)",
+        halo::log::info("halo serve", "image encoder ready: %.0f MiB of weights, staged from the model file into "
+                             "pinned memory for each image, an image borrows up to %.2f GiB of expert-cache slots "
+                             "while it is read (%.1f s)",
                      (double) vis_enc.weights_bytes() / 1048576.0, (double) tmp_bytes / 1073741824.0,
                      std::chrono::duration<double>(Clock::now() - t0).count());
     }

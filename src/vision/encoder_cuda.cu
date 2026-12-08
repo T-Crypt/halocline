@@ -361,6 +361,7 @@ bool CudaEncoder::encode(const std::vector<float>& patches, Size canvas, std::ve
 
 bool CudaEncoder::stage(const Mmproj& mp, bool pinned, std::string& err) { return impl_->stage(mp, pinned, err); }
 bool CudaEncoder::create(std::string& err) { return impl_->create(err); }
+void CudaEncoder::release_weights() { impl_->release_image(); }
 size_t CudaEncoder::weights_bytes() const { return impl_->wbytes; }
 size_t CudaEncoder::arena_bytes(int max_tokens) const { return impl_->arena_bytes(max_tokens); }
 bool CudaEncoder::attach(void* arena, size_t bytes, int max_tokens, std::string& err) {

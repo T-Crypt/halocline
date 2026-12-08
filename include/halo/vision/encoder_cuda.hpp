@@ -28,8 +28,13 @@ public:
     /// `attach` places the weights and the work buffers for `max_tokens` merged tokens in the device region
     /// [arena, arena + bytes) (at least `arena_bytes(max_tokens)`) and uploads the weights.  `detach` waits for the
     /// stream and forgets the region; the encoder can attach to another region (or this one again) afterwards.
+    /// The host image is only needed while the weights upload: one that stages per request calls `release_weights`
+    /// once `attach` has returned (it waits for its stream) and so holds no page-locked memory between requests,
+    /// calling `stage` again for the next.  `arena_bytes` does not change when the image is released, so how much to
+    /// borrow is decided either way, and `stage` releases whatever image it held before making the new one.
     bool stage(const Mmproj& mp, bool pinned, std::string& err);
     bool create(std::string& err);
+    void release_weights();
     size_t weights_bytes() const;
     size_t arena_bytes(int max_tokens) const;
     bool attach(void* arena, size_t bytes, int max_tokens, std::string& err);

@@ -10,8 +10,9 @@ namespace halo::models::qwen4exp::serve {
 // ---- ENC <image> <out> [<image> <out> ...] and ENCV <video> <out> [k=v ...] (--vision), between requests and
 // between batch windows.  The images (or the video's sampled frames) are decoded on the host first; then the
 // encoder borrows the last expert-cache slots (the prompt path's way: their rows are marked missing for the time),
-// uploads its weights from the pinned copy, encodes each picture (or each two-frame group) on its own stream, and
-// the slots get their experts back from RAM before anything else reads the cache.  One reply line per image,
+// stages its weights from the model file into pinned memory and uploads them into the borrowed region (the pinned
+// copy is released as soon as the upload is done), encodes each picture (or each two-frame group) on its own stream,
+// and the slots get their experts back from RAM before anything else reads the cache.  One reply line per image,
 // `ENC OK <n> <nx> <ny> <ms>`; for a video one line, `ENC OK <groups> <nx> <ny> <ms> <time,time,...>`, and its file
 // holds one record per group; or a single `ENC ERR <message>`.
 void QfnRuntime::enc_command(const std::string& cmd) {
@@ -136,6 +137,23 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     }
     const int tokens = std::max(max_patches / 4, geo.min_tokens);
     const auto t_dec = Clock::now();
+    // The encoder's weights are staged for this request: the projector is opened again from the model's
+    // `vision/mmproj` range, its weights copied into one host image, and the mapping let go at once (the image is a
+    // copy).  This runs before the cache is quieted, so the time the file's pages take to come back is not held over
+    // the slots that are decoding; and the image is released as soon as it has uploaded, so an engine started with
+    // --vision holds no page-locked copy of the encoder between requests.  The scope ends the image on a refusal
+    // too, and `release_weights` does nothing when nothing is staged.
+    struct HostWeights {
+        halo::vision::CudaEncoder& enc;
+        explicit HostWeights(halo::vision::CudaEncoder& e) : enc(e) {}
+        ~HostWeights() { enc.release_weights(); }
+    } host_weights{vis_enc};
+    std::string serr;
+    halo::vision::Mmproj mp;
+    const bool staged = mp.open(vis_range, serr) && vis_enc.stage(mp, true, serr);
+    mp.release();
+    const auto t_stage = Clock::now();
+    if (!staged) { reply_err("the image encoder's weights: " + serr); return; }
     // the work that touches the cache starts from a quiet cache and device
     std::string e;
     if (ba_job) { ba_thr.join(); ba_job = false; }
@@ -197,6 +215,10 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     bool ok = vis_enc.attach(p.cache->device_slot(first), part_bytes(p, first), tokens, eerr);
     if (!ok && eerr.empty()) eerr = "the encoder could not be placed";
     const auto t_up = Clock::now();
+    // `attach` waited for its stream, so the weights are on the device and the host copy has nothing left to give:
+    // the encode reads the region, not the image.  The next request stages its own.
+    vis_enc.release_weights();
+    const auto t_unpin = Clock::now();
     for (size_t i = 0; ok && i < jobs.size(); ++i) {
         const Job& j = jobs[i];
         const auto ti = Clock::now();
@@ -247,14 +269,18 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     const auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
     if (video)
         halo::log::info("halo serve", "video encoder: %d groups of %d tokens in %lld cache slots (%.2f GiB), "
-                             "%lld expert rows lent; decode %.0f ms (%s), lend %.0f ms, weights %.0f ms, encode %.0f ms, refill %.0f ms",
+                             "%lld expert rows lent; decode %.0f ms (%s), stage %.0f ms, lend %.0f ms, weights %.0f ms, "
+                             "unpin %.0f ms, encode %.0f ms, refill %.0f ms",
                      groups, tokens, (long long) k, (double) vis_enc.arena_bytes(tokens) / 1073741824.0, (long long) n_lent,
-                     ms(t0, t_dec), (decoder + borrow_note).c_str(), ms(t_dec, t_lent), ms(t_lent, t_up), ms(t_up, t_enc), ms(t_enc, Clock::now()));
+                     ms(t0, t_dec), (decoder + borrow_note).c_str(), ms(t_dec, t_stage), ms(t_stage, t_lent), ms(t_lent, t_up),
+                     ms(t_up, t_unpin), ms(t_unpin, t_enc), ms(t_enc, Clock::now()));
     else
         halo::log::info("halo serve", "image encoder: %zu image(s) up to %d tokens in %lld cache slots (%.2f GiB), "
-                             "%lld expert rows lent; decode %.0f ms, lend %.0f ms, weights %.0f ms, encode %.0f ms, refill %.0f ms",
+                             "%lld expert rows lent; decode %.0f ms, stage %.0f ms, lend %.0f ms, weights %.0f ms, "
+                             "unpin %.0f ms, encode %.0f ms, refill %.0f ms",
                      jobs.size(), tokens, (long long) k, (double) vis_enc.arena_bytes(tokens) / 1073741824.0, (long long) n_lent,
-                     ms(t0, t_dec), ms(t_dec, t_lent), ms(t_lent, t_up), ms(t_up, t_enc), ms(t_enc, Clock::now()));
+                     ms(t0, t_dec), ms(t_dec, t_stage), ms(t_stage, t_lent), ms(t_lent, t_up),
+                     ms(t_up, t_unpin), ms(t_unpin, t_enc), ms(t_enc, Clock::now()));
     if (!ok) { reply_err(eerr); return; }
     for (const std::string& d : done) std::printf("%s\n", d.c_str());
     std::fflush(stdout);

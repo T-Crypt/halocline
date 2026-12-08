@@ -14,6 +14,7 @@
 namespace halo::core {
 class ModelFile;
 class MtpDrafter;
+struct FileRange;
 }  // namespace halo::core
 namespace halo::kernels { class PleTable; }
 namespace halo::kernels::cpu { class ExpertPool; }
@@ -45,6 +46,9 @@ struct Context {
     void* const& main_cs;
     halo::kernels::PleTable& ple_table;
     halo::vision::CudaEncoder& vis_enc;
+    // an ENC request stages the encoder's weights itself: the model file's `vision/mmproj` range, whose bytes the
+    // loading frames hold for the life of the server
+    const halo::core::FileRange& vis_range;
     const int64_t& kv_floor;
     std::vector<std::vector<engine_local::SlotSession>>& bslot_ss;
     std::vector<int64_t>& slot_cap;
