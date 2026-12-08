@@ -29,9 +29,14 @@ class FakeVision:
 
     def __init__(self, d, state="on FFmpeg 8 (test)", video=VideoRows(2, 3, [0.25, 1.375]), image_rows=4):
         self.dir, self.state, self.video, self.image_rows, self.jobs = Path(d), state, video, image_rows, []
+        self.info = {"media_max_tokens": 4096, "media_max_frames": 768}      # what its start line states
 
     def video_state(self):
         return self.state
+
+    def media_caps(self):
+        """The ceilings this fake encodes at, as a real encoder states them on its start line."""
+        return self.info["media_max_tokens"], self.info["media_max_frames"]
 
     def read(self, sources, allowed=None):
         return [s.encode() for s in sources]
@@ -177,6 +182,17 @@ class Refusals(unittest.TestCase):
             for bad in ({"fps": 0}, {"fps": 61}, {"fps": "2"}, {"max_frames": 3}, {"max_frames": 769}, {"max_frames": 8.5}):
                 with self.subTest(bad=bad):
                     self.refused(svc, user(dict(VIDEO, **bad)), "fps|max_frames")
+
+    def test_the_frame_bound_is_what_the_encoder_states(self):
+        """769 frames is refused because this encoder states 768; state a different number and the bound moves with
+        it, which is the proof the server reads the encoder's figure rather than keeping a copy of it."""
+        with tempfile.TemporaryDirectory() as d:
+            vision = FakeVision(d)
+            _, svc = service(vision)
+            self.refused(svc, user(dict(VIDEO, max_frames=769)), "from 4 to 768")
+            vision.info["media_max_frames"] = 100
+            self.refused(svc, user(dict(VIDEO, max_frames=101)), "from 4 to 100")
+            svc.prepare(user(dict(VIDEO, max_frames=100)), None, {})     # now it fits what the encoder says
 
 
 FAKE = r'''

@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from serve.engine import lifeline
+from serve.engine.errors import EngineError
 from serve.engine.image_source import VIDEO, ImageSources, load_image
-from serve.engine.process import frame_pipes
+from serve.engine.process import frame_pipes, info_facts
 from serve.util.console import tagged
 
 # Reads of the encoder's pipe have a timeout: a read that never returns would hold the request turn for good.
@@ -30,11 +31,8 @@ IMAGE_REQUEST_BYTES = 1 << 30                   # one request's images, as the e
 IMAGE_WAITING_BYTES = 2 << 30                   # all requests' read images waiting for their turn to encode
 VIDEO_REQUEST_BYTES = 1 << 30                   # one request's videos, as read
 VIDEO_MAX_TOKENS = 8192                         # one video's merged tokens over all its groups (--video-max-tokens)
-IMAGE_MAX_TOKENS = 4096                         # one image's most merged tokens: Geometry::max_tokens, the ceiling
-                                                # fit_size scales a picture into (include/halo/vision/preprocess.hpp);
-                                                # an encoder only raises it by --max-tokens, which no caller here sets
-VIDEO_MAX_FRAMES = 768                          # a video's most sampled frames: VideoOptions::max_frames
-                                                # (include/halo/vision/video.hpp), which no caller here raises
+# The ceilings a counted prompt holds room for are the encoder's own and it states them on its start line: read them
+# through `Vision.media_caps`, never a copy here (its --max-tokens can raise the picture one).
 # what Pillow decodes for a client: formats whose header gives the size that decoding will produce, and whose cost is
 # in proportion. Out: EPS (runs Ghostscript), ICO (the size checked is not the size decoded), JPEG 2000 (seconds of
 # work that stall the server).
@@ -109,6 +107,7 @@ class Vision:
         self.stopped = False
         self.ready_s = 0.0                              # last start's time to READY
         self.proc = None
+        self._info: dict = {}                       # what its start lines stated, as `stated` gives them
         if start:
             try:
                 self._start()
@@ -129,16 +128,23 @@ class Vision:
         self.proc = lifeline.popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log or subprocess.DEVNULL,
                                    text=True, encoding="utf-8", bufsize=1, env=env)
         frame_pipes(self.proc, False)
-        try:
-            line = self._readline(VISION_READY_S, "the vision encoder did not start")
-        except RuntimeError:                            # silent: it was ended, and is not left half-started
-            self.stopped = True
-            raise
-        if line.startswith("VIDEO "):                    # whether it reads video, before READY
-            self.video = line[6:].strip()
-            line = self._readline(VISION_READY_S, "the vision encoder did not start")
-        if not line.startswith("READY"):
-            raise RuntimeError("the vision encoder did not start: " + line.strip())
+        facts: dict = {}
+        video = None
+        while True:                                     # its start lines, in the order it prints them
+            try:
+                line = self._readline(VISION_READY_S, "the vision encoder did not start")
+            except RuntimeError:                        # silent: it was ended, and is not left half-started
+                self.stopped = True
+                raise
+            if line.startswith("INFO "):                # the ceilings it encodes with (media_caps)
+                facts.update(info_facts(line))
+            elif line.startswith("VIDEO "):             # whether it reads video
+                video = line[6:].strip()
+            elif line.startswith("READY"):
+                break
+            else:
+                raise RuntimeError("the vision encoder did not start: " + line.strip()) from None
+        self._info, self.video = facts, video
         self.ready_s = time.time() - t0
         self.stopped = False
 
@@ -172,6 +178,24 @@ class Vision:
     def video_state(self):
         """Whether the encoder reads video ("on ..." / "off <reason>"); None before it has said."""
         return self.video
+
+    def stated(self) -> dict:
+        """What this encoder's start lines said, as its last `INFO` line said them (empty while it is down)."""
+        return self._info
+
+    def media_caps(self) -> tuple[int, int]:
+        """The encoder's own ceilings, as (most merged tokens one picture, most frames one video samples).
+
+        A counted prompt holds room for media it has not read, so it needs the most an encode can charge; the encoder
+        is the only one who knows, and its `--max-tokens` can raise the picture ceiling, so a copy of the defaults
+        here would price a request too cheap. EngineError when it has stated neither: a count is never a guess."""
+        facts = self.stated()
+        image, frames = facts.get("media_max_tokens"), facts.get("media_max_frames")
+        if not (isinstance(image, int) and isinstance(frames, int)):
+            raise EngineError("this vision encoder states no media ceilings: its start lines carry no "
+                              "media_max_tokens and media_max_frames (its INFO line), so a counted prompt "
+                              "cannot be priced for its media")
+        return image, frames
 
     def read_video(self, source, allowed: ImageSources | None = None) -> bytes:
         """A video's bytes, read under the request's policy (VIDEO_MAX_BYTES at most). Decoding is the encoder's."""
@@ -447,6 +471,10 @@ class EngineVision(Vision):
     def video_state(self):
         """Whether the engine's encoder reads video, from its start lines; None before the engine has run."""
         return getattr(self.engine, "video", None)
+
+    def stated(self) -> dict:
+        """The engine process is this encoder, and it keeps the INFO facts it stated; none before one exists."""
+        return self.engine.info if self.engine else {}
 
     def _encv(self, video: Path, out: Path, words: str) -> str:
         """ENCV over the engine's own pipe: the engine borrows its slots once for the video's groups."""
