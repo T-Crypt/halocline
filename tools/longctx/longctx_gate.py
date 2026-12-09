@@ -203,7 +203,8 @@ def cmd_loops(a, extra) -> int:
                 for c in range(min(a.chunks, h["n_chunk"])):
                     prompt = base_prefix(b, c)[: limit - a.max_new - MARGIN]   # the deepest bucket leaves room to generate
                     for s in seeds:
-                        r = eng.gen(prompt, a.max_new, seed=s, **keys)
+                        # --no-seed: s only numbers the repeat (a seeded request keeps drafts by its own draws alone)
+                        r = eng.gen(prompt, a.max_new, seed=None if a.no_seed else s, **keys)
                         m = M.degeneration(r["tokens"], max_period=a.max_period, min_reps=a.min_reps)
                         row = {"bucket": h["first"], "chunk": c, "seed": s, "prompt_tokens": len(prompt), **m, "finish": r["finish"],
                                "reused": r["reused"], "tokens_out": r["tokens"]}
@@ -213,7 +214,8 @@ def cmd_loops(a, extra) -> int:
                     print(f"  depth {h['first']} chunk {c}: {len(seeds)} seeds", flush=True)
     finally:
         eng.close()
-    write_summary(out, {"kind": "loops", "engine_flags": extra, "sampling": keys, "seeds": seeds, "max_new": a.max_new,
+    write_summary(out, {"kind": "loops", "engine_flags": extra, "sampling": keys, "seeds": seeds, "no_seed": a.no_seed,
+                        "max_new": a.max_new,
                         "buckets": loops_summary(rows), "generations": str(out / "generations.jsonl")})
     return 0
 
@@ -479,6 +481,8 @@ def main(argv=None) -> int:
     p.add_argument("--bases", nargs="+", required=True)
     p.add_argument("--chunks", type=int, default=8)
     p.add_argument("--seeds", default="0-3")
+    p.add_argument("--no-seed", action="store_true",
+                   help="send no seed (--seeds then numbers the repeats): the sampled arm where drafts are drawn")
     p.add_argument("--max-new", type=int, default=2048)
     p.add_argument("--qsa-min", type=int, default=None)
     p.add_argument("--context-limit", type=int, default=0, help="default: the profile's context; prompts are cut to fit")
