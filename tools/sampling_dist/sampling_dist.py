@@ -15,6 +15,10 @@ runs' first-token histograms.
 `compare` takes, per prompt, the candidate's metric minus reference A's and checks it against the reference build's
 own spread: B minus A (other seeds), resampled over prompts (bootstrap, 95%), made symmetric about 0 (ref_bound). The
 candidate passes a metric when its mean difference lies inside that interval. The candidate shares A's seeds, so an identical build differs by 0.
+
+`run --no-seed` sends no seed (`--seeds` then numbers the repeats). A request with its own seed keeps a draft only where
+its own draw is the draft, so a change to how drafts are kept by speculative sampling shows only in unseeded runs; the
+candidate then differs from A by sampling noise too, which B minus A already measures.
 """
 from __future__ import annotations
 
@@ -55,6 +59,10 @@ def load_prompts(path) -> list[dict]:
 def request_body(a, prompt: dict, seed: int) -> dict:
     body = {"model": a.model, "messages": prompt["messages"], "seed": seed, "temperature": a.temperature, "top_p": a.top_p,
             "top_k": a.top_k, "max_tokens": a.max_tokens, "logprobs": True, "top_logprobs": 10, "stream": False}
+    if getattr(a, "no_seed", False):
+        # `seed` then only numbers the repeat: a request with its own seed keeps a draft only where its own draw is the
+        # draft (sampler.hpp, draw_drafts), so speculative sampling runs for unseeded requests alone
+        del body["seed"]
     body.update(json.loads(a.extra) if a.extra else {})
     return body
 
@@ -82,7 +90,8 @@ def run(a) -> int:
     seeds = seeds_of(a.seeds)
     t0 = time.time()
     with open(a.out, "w", encoding="utf-8") as f:
-        f.write(json.dumps({"meta": {"url": a.url, "model": a.model, "seeds": seeds, "temperature": a.temperature,
+        f.write(json.dumps({"meta": {"url": a.url, "model": a.model, "seeds": seeds, "no_seed": a.no_seed,
+                                     "temperature": a.temperature,
                                      "top_p": a.top_p, "top_k": a.top_k, "max_tokens": a.max_tokens, "extra": a.extra,
                                      "prompts": str(a.prompts), "label": a.label}}) + "\n")
         for p in prompts:
@@ -171,6 +180,7 @@ def main(argv=None) -> int:
     p.add_argument("--model", required=True)
     p.add_argument("--prompts", default=str(Path(__file__).with_name("prompts.jsonl")))
     p.add_argument("--seeds", default="0-31")
+    p.add_argument("--no-seed", action="store_true", help="send no seed; --seeds only numbers the repeats")
     p.add_argument("--temperature", type=float, default=1.0)   # Qwen3.8's sampling defaults (general.sampling.*)
     p.add_argument("--top-p", type=float, default=0.95)
     p.add_argument("--top-k", type=int, default=20)
