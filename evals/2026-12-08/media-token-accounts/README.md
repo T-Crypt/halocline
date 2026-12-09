@@ -113,23 +113,29 @@ runner does not. Every other registered name is common to the two, so the legs d
 ## The new tests against `main`, `tests-against-main.txt`
 
 Every case this change adds is run twice: against `ada2bcb`'s `serve/` with these test files, then against this
-branch's head. Against `main` all seven fail; here all seven pass.
+branch's head, whose sha the file names. Twelve of the seventeen do not pass there; the five that do are each named in
+the file with what they still pin. The file names the base tree too: a `--detach` worktree at `ada2bcb` with this
+branch's `serve/tests` copied over, so the tests are the branch's and the code is the base's. The halves report 17 and
+24 tests for one reason: `test_protocol_facts` does not import on the base, so it is one loader error there and eight
+cases here.
 
 ```
-Ran 7 tests in 2.131s
-FAILED (failures=7, errors=2)      # ada2bcb's serve/
-Ran 7 tests in 2.137s
+Ran 17 tests in 5.287s
+FAILED (failures=9, errors=5)      # ada2bcb's serve/
+Ran 24 tests in 5.334s
 OK                                 # this branch's head
 ```
 
 The failures are the symptoms named in the change, not import noise. A 400 answers with `n_prompt_tokens`, `n_ctx` and
-`output_max` all `None`. Raising the picture ceiling the encoder states by 1000 moves a counted image by exactly 1000
-here; on `main` the count stays at 251, the marker alone, because it never reads what the encoder states. A counted
-video's price follows its stated frame ceiling by one group's cost per pair of frames; on `main` the same video counts
-at 251 where at least 8192 was asked. A stated frame bound of 100 refuses a 101-frame request; `main` bounds at the
-typed 768 and raises nothing. An encoder that states neither ceiling answers 500 naming `media_max_tokens`; `main`
-answers 200 with a count. The two errors are `test_protocol_facts`, which does not import on `main` at all, since
-`serve.prompt` has no `ExceedsContext` there.
+`output_max` all `None`, and the engine-counted route has no `n_ctx` key at all. Raising the picture ceiling the encoder
+states by 1000 moves a counted image by exactly 1000 here; on `main` the count stays at 251, the marker alone, because
+it never reads what the encoder states. A counted video's price follows its stated frame ceiling by one group's cost
+per pair of frames; on `main` the same video counts at 251 where at least 8192 was asked. A stated frame bound of 100
+refuses a 101-frame request; `main` bounds at the typed 768 and raises nothing. An encoder that states neither ceiling
+answers 500 naming `media_max_tokens` here and 200 with a count there, and an engine that has not said READY answers
+503 asking for the model to be loaded where `main` answers 200. A sidecar's `INFO` line stops being a start failure: on
+`main` the reader walks onto it and calls the encoder broken, which is what the new `test_vision_start_lines` shows by
+starting a real `Vision` over a fake sidecar.
 
 The ceilings these cases state are unlike `main`'s typed 4096 tokens and 768 frames on purpose. A test that stated the
 defaults would pass against the copy it is meant to catch.
