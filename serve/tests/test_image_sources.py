@@ -26,7 +26,7 @@ from serve.engine import image_source  # noqa: E402
 from serve.engine.image_source import (ImageRefused, ImageSources, file_url_path, image_sources_of,  # noqa: E402
                                        is_public_address, load_image, parse_url_host, windows_path_refused)
 from serve.engine.mock import MockEngine  # noqa: E402
-from serve.engine.vision import VIDEO_MAX_TOKENS, Vision  # noqa: E402
+from serve.engine.vision import EngineVision, VIDEO_MAX_TOKENS, Vision  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.handler import Server, make_handler, serve  # noqa: E402
 from serve.security import lan_addresses, loopback_peer, remote_reason  # noqa: E402
@@ -66,6 +66,13 @@ class RecordingVision(Vision):
 
     def alive(self):
         return True
+
+
+class EngineRecordingVision(RecordingVision):
+    """The same fake, answering for a missing ceiling as `EngineVision` does: an engine that has never been attached
+    has said no READY and so has stated nothing yet, which is a not-ready state rather than a server fault."""
+    engine = None
+    media_caps_error = EngineVision.media_caps_error
 
 
 class ImageServer(unittest.TestCase):
@@ -583,6 +590,19 @@ class EveryFrontend(ImageServer):
         status, raw = self.post("/v1/chat/completions/count_tokens", openai_body(DATA))
         self.assertEqual(status, 500, raw)
         self.assertIn("media_max_tokens", json.loads(raw)["error"]["message"])
+
+    def test_a_count_before_the_model_has_stated_anything_is_not_ready(self):
+        """The engine states its ceilings on its INFO line, which comes before its first READY, so an engine that has
+        not said READY has nothing to price media with yet. That is not-ready and answers 503, as the routes answer an
+        engine that is starting; the 500 above is the encoder that is up and states no ceilings, which is the server's
+        fault. `EngineVision.media_caps_error` is the split, and the message says what to do."""
+        self.vision = EngineRecordingVision()
+        self.vision.info = {}
+        self.svc.vision = self.vision
+        self.start(peer=(("203.0.113.9", 1),))
+        status, raw = self.post("/v1/chat/completions/count_tokens", openai_body(DATA))
+        self.assertEqual(status, 503, raw)
+        self.assertIn("load the model", json.loads(raw)["error"]["message"])
 
     def test_service_default_is_remote(self):
         # a caller that names no access gets the remote policy

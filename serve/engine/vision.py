@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from serve.engine import lifeline
-from serve.engine.errors import EngineError
+from serve.engine.errors import EngineError, EngineStarting
 from serve.engine.image_source import VIDEO, ImageSources, load_image
 from serve.engine.process import frame_pipes, info_facts
 from serve.util.console import tagged
@@ -32,7 +32,8 @@ IMAGE_WAITING_BYTES = 2 << 30                   # all requests' read images wait
 VIDEO_REQUEST_BYTES = 1 << 30                   # one request's videos, as read
 VIDEO_MAX_TOKENS = 8192                         # one video's merged tokens over all its groups (--video-max-tokens)
 # The ceilings a counted prompt holds room for are the encoder's own and it states them on its start line: read them
-# through `Vision.media_caps`, never a copy here (its --max-tokens can raise the picture one).
+# through `Vision.media_caps`, never a copy here (a sidecar started with --max-tokens encodes a larger picture than
+# the default, and the engine states its own figure, so neither number is this file's to know).
 # what Pillow decodes for a client: formats whose header gives the size that decoding will produce, and whose cost is
 # in proportion. Out: EPS (runs Ghostscript), ICO (the size checked is not the size decoded), JPEG 2000 (seconds of
 # work that stall the server).
@@ -180,22 +181,31 @@ class Vision:
         return self.video
 
     def stated(self) -> dict:
-        """What this encoder's start lines said, as its last `INFO` line said them (empty while it is down)."""
+        """What this encoder's `INFO` start lines said, one dict across them all (empty while it is down)."""
         return self._info
 
     def media_caps(self) -> tuple[int, int]:
         """The encoder's own ceilings, as (most merged tokens one picture, most frames one video samples).
 
-        A counted prompt holds room for media it has not read, so it needs the most an encode can charge; the encoder
-        is the only one who knows, and its `--max-tokens` can raise the picture ceiling, so a copy of the defaults
-        here would price a request too cheap. EngineError when it has stated neither: a count is never a guess."""
+        A counted prompt holds room for media it has not read, so it needs the figure an encode aims at; the encoder
+        is the only one who knows it, and a sidecar started with `--max-tokens` encodes a larger picture than the
+        default, so a copy of the defaults here would price such a request too cheap. What it states is the volume the
+        encode fits a picture into rather than a hard cap on the rows it ends with, which matters to whoever prices a
+        prompt with it (issue #60). The error for an encoder that states neither figure is `media_caps_error`: a count
+        is never a guess."""
         facts = self.stated()
         image, frames = facts.get("media_max_tokens"), facts.get("media_max_frames")
         if not (isinstance(image, int) and isinstance(frames, int)):
-            raise EngineError("this vision encoder states no media ceilings: its start lines carry no "
-                              "media_max_tokens and media_max_frames (its INFO line), so a counted prompt "
-                              "cannot be priced for its media")
+            raise self.media_caps_error()
         return image, frames
+
+    def media_caps_error(self) -> RuntimeError:
+        """Why this encoder has no ceilings to price a counted prompt with, as the error to raise. An encoder that is
+        up and states none is a server that cannot price the request, so the count fails as a server fault (a 500).
+        Ceilings an in-engine encoder has not had the chance to state are a different thing: see `EngineVision`."""
+        return EngineError("this vision encoder states no media ceilings: its start lines do not state both "
+                           "media_max_tokens and media_max_frames (its INFO line), so a counted prompt "
+                           "cannot be priced for its media")
 
     def read_video(self, source, allowed: ImageSources | None = None) -> bytes:
         """A video's bytes, read under the request's policy (VIDEO_MAX_BYTES at most). Decoding is the encoder's."""
@@ -475,6 +485,20 @@ class EngineVision(Vision):
     def stated(self) -> dict:
         """The engine process is this encoder, and it keeps the INFO facts it stated; none before one exists."""
         return self.engine.info if self.engine else {}
+
+    def media_caps_error(self) -> RuntimeError:
+        """The two answers an in-engine encoder gives when `media_caps` finds no ceilings. Its INFO line comes before
+        its first READY, so an engine that has said no READY (`max_context`, which READY sets, is not there yet) has
+        not had the chance to state them: that is not-ready, answered as the two `Service` sites that also plan before
+        READY answer it, and the message says what to do about it. An engine that is up and states no ceilings keeps
+        the base class's answer, which is the server's fault."""
+        engine = self.engine
+        if engine is None or getattr(engine, "max_context", 0) <= 0:
+            if getattr(engine, "starting", False):
+                return EngineStarting("the engine is starting (a minute or two); try again shortly")
+            return EngineStarting("the media ceilings come with the model's start lines: load the model first, "
+                                  "then count again")
+        return super().media_caps_error()
 
     def _encv(self, video: Path, out: Path, words: str) -> str:
         """ENCV over the engine's own pipe: the engine borrows its slots once for the video's groups."""
