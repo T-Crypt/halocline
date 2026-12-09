@@ -1,0 +1,90 @@
+# What a media token count holds room for
+
+Qwen3.8-Flash-Next UD-IQ3_XXS (`QFN-UD-IQ3_XXS-draft64.halo`) with its Qwen3-VL projector, RTX 4090 at 450 W, 62 GiB
+host, Linux 7.3.8. The server is the served user unit on 127.0.0.1:9931 with `"vision": "dynamic"`, and the engine and
+sidecar it answers with are the digests in `run-record.txt` (`bin/halocline` `1ebe7eaeb6b309f0...`, `bin/halocline-vision`
+`1ac0d028a561aff2...`), loaded and answering since 19:19:43 with `NRestarts=0`. `steps.sh` produced every `.txt` here;
+it starts nothing, installs nothing and reconfigures nothing, so a rerun is safe against a serving engine.
+
+Two things had to be true at once: a count that reads no source and encodes nothing still cannot fall short of the
+prompt its completion will hold, and the ceilings behind that price belong to the encoder, not to the server. The
+figures below are the two halves: the count's price, and what the encoder really charged for the same picture.
+
+## The price a count holds, `count-ceilings.txt`
+
+The URLs in this probe are unreachable on purpose. A count reads nothing, so an image it will never fetch is priced
+the same as one it has: `https://images.invalid/1.png`.
+
+| request | `input_tokens` | delta |
+| --- | --- | --- |
+| text only | 53 | |
+| one image | 4,151 | +4,098 |
+| two images | 8,249 | +4,098 |
+| three images | 12,347 | +4,098 |
+| one video | 12,085 | +12,032 |
+| two images and two videos | 32,260 | = 4,098 x 2 + 12,032 x 2 |
+
+Linear and additive in what the encoder states: `media_max_tokens=4096` plus the two tokens of a picture's own marker,
+and one video's reserve from `media_max_frames=768` and the server's own `video-max-tokens`. The sidecar states both
+figures on its own start line, in `run-record.txt`, and the server keeps no copy of either - which is the point of the
+change: an encoder started with `--max-tokens` 8192 moves the counted price of every picture with it, and the server
+has nothing left to fall out of step.
+
+## What the encoder really charges, `ceiling-vs-completion.txt`
+
+Same server, one real picture: 1632x1600, 11,687 bytes of PNG, sent as a `data:` URL (a count never reads it, and a
+completion encodes it). Its pixels are a gradient, because `fit_size` scales by geometry: the token count follows the
+size, not the content.
+
+| what | tokens |
+| --- | --- |
+| counted, text only | 53 |
+| counted, with the picture | 4,151 |
+| the completion's `usage.input_tokens` | 2,605 |
+
+The count is an upper bound and leaves 1,546 tokens of room, which is what a client sizing `max_tokens` from
+`output_max` needs. What the change replaces is the first row: the old count priced a picture at the marker its
+template leaves in the text and nothing else, so the same request answered 53 and then ran a 2,605-token prompt - the
+count was 2,552 short of the prompt its own room figure was meant to size. That row is read off the old code rather
+than measured against the pre-change binary, which this host no longer holds: at `b8fd0d5` both routes counted
+`len(self.svc.encode_prompt(messages, tools, kw))` with no media term (`_count_chat_tokens` at 877, `_count_tokens` at
+908), and their own docstring said why the price was that low - "media is neither read nor encoded, so an image or a
+video counts as the marker its template puts in the prompt, and a count costs no fetch and no encoder run". The change
+keeps that cost property and moves the price.
+
+The over-price is bounded and known: at most `media_max_tokens` per picture, which here is 1,546 tokens on top of what
+a 1632x1600 picture actually costs. The count is never the number to bill a user by; it is the number to refuse a
+request by, and for that direction only an upper bound is safe.
+
+## The 400's counts, `overflow-fields.txt`
+
+A tiny prompt and a 400,000-token cap, so the budget overflows and nothing large is sent or prefilled. All three
+frontends now answer with the same three fields, and they are the engine's own numbers, not the server's guess:
+
+```
+n_prompt_tokens=53, n_ctx=262144, output_max=262083
+```
+
+`output_max` is `262144 - 8 - 53`: the same figure `/v1/chat/completions/count_tokens` publishes under that name, so a
+client that counted first reads back the field it already knows. Before this change all three read back absent.
+
+## The cpu leg, with the engine up and down
+
+`ctest -L cpu` against this tree, the engine serving, fails one test of 103 (`cpu-suite-engine-serving.txt`):
+
+```
+17 - file_expert_source_test (Failed)                  cpu
+99% tests passed, 1 tests failed out of 103
+```
+
+It asks the driver for pinned memory (`cudaHostAlloc`) and gets `out of memory (2)` while the engine holds the card
+with `resident-experts`. A standalone probe built with the same `nvcc` (`/opt/cuda/bin/nvcc`, which is not on `PATH`)
+fails the same way at both 1000 B and 1 MiB, and raising the unit's `LimitMEMLOCK` does not change it, so it is the
+allocation and not the limit. The same leg with the engine stopped passes (`cpu-suite-engine-down.txt`):
+
+```
+100% tests passed out of 103
+```
+
+The engine came back ready on the second health poll after that leg, with `NRestarts=0`. CI's copy of the leg runs with
+no GPU visible and passes on `main`, which is what says this is the host and not the change.

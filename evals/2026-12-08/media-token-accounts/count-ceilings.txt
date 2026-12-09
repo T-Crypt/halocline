@@ -1,0 +1,4 @@
+text 53; image 4151; two 8249; three 12347
+per image: 4098 (first adds 4098)  -> the picture ceiling the encoder states, less its marker
+one video adds 12032
+two images and two videos: 32260 = 4098 x 2 + 12032 x 2 ?

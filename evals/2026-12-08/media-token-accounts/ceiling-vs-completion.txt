@@ -1,0 +1,6 @@
+the picture: 1632x1600, 11687 bytes of PNG, sent as a 15606 character data: URL
+counted text only      53 tokens
+counted with the image 4151 tokens  (+4098: the picture ceiling the encoder states, less its marker)
+the completion held    2605 tokens  (usage.input_tokens, the encoder's rows spliced into the prompt)
+the count is an upper bound: 4151 >= 2605, room to spare 1546
+what the count held before the change: 53 tokens (the marker alone), which is 2552 short

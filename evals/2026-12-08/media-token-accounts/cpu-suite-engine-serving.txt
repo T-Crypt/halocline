@@ -1,0 +1,25 @@
+=== ctest -L cpu, engine serving (the cpu leg of tools/verify.sh build on this tree), 2026-12-08T19:17:19-05:00
+PASS  converter tests
+PASS  migration tests
+PASS  every test carries a cpu or gpu label
+FAIL  cpu suite (ctest -L cpu)
+       97/103 Test #176: bf16_bits_test .......................   Passed    3.17 sec
+       98/103 Test  #61: convert_tests ........................   Passed    3.72 sec
+       99/103 Test #129: platform_memory_test .................   Passed    3.98 sec
+      100/103 Test #199: iq1s_parity_cpu ......................   Passed    4.99 sec
+      101/103 Test #217: native_expert_parity_q8k_quant .......   Passed   15.92 sec
+      102/103 Test #226: pool_stress ..........................   Passed   20.24 sec
+      103/103 Test #227: pool_native_test .....................   Passed   24.14 sec
+      
+      99% tests passed, 1 tests failed out of 103
+      
+      Label Time Summary:
+      avx2      =   0.27 sec*proc (1 test)
+      avx512    =   0.35 sec*proc (1 test)
+      cpu       =  90.99 sec*proc (103 tests)
+      
+      Total Test time (real) =  24.15 sec
+      
+      The following tests FAILED:
+      	 17 - file_expert_source_test (Failed)                  cpu
+      Errors while running CTest
