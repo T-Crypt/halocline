@@ -39,8 +39,9 @@ Sources: [`a3b-q8kxl-kld`](../../evals/2026-12-06/a3b-q8kxl-kld/) for UD-Q8_K_XL
 | UD-Q8_K_XL | 0.02120 | 0.02164 | [`a3b-q8kxl-same-weights`](../../evals/2026-12-07/a3b-q8kxl-same-weights/), [`a3b-q8kxl-kld`](../../evals/2026-12-06/a3b-q8kxl-kld/) |
 | UD-Q6_K_XL | 0.03053 | 0.02690 | [`a3b-q6kxl-kld-vs-llamacpp`](../../evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/) |
 
-At UD-Q8_K_XL the two engines score the same against BF16. Halocline's lead at UD-Q6_K_XL does not repeat there, so do
-not read it as an engine difference until the floor below has a BF16 figure.
+At UD-Q8_K_XL the two engines score the same against BF16. Halocline's lead at UD-Q6_K_XL (0.0036) does not repeat
+there, and it is about the size of the 0.0026 spread between two lossless arithmetic paths on BF16 (below), so it does
+not show an engine difference.
 
 The floor: a llama.cpp base written from the UD-Q8_K_XL GGUF itself reads back exactly (KLD 0) when llama.cpp scores
 in the batch shape that wrote it. Any other way of doing the same arithmetic costs about 0.0175: a different batch
@@ -49,8 +50,14 @@ tokens flipped. Halocline against that same-weights base scores 0.0194 (fp16 KV)
 positions. So about 0.0175 of the UD-Q8_K_XL row above comes from this floor, which no weight change can remove, and
 the gate cannot rank two lossless kernels on this model. The dense Qwen3.8-27B does not show it (0.00582 at
 UD-Q4_K_XL). The suspected cause, untested, is the router: a small change in activations flips a token's expert
-choice. The run is [`a3b-q8kxl-same-weights`](../../evals/2026-12-07/a3b-q8kxl-same-weights/); issues #42 and #43
-track the BF16 floor and a reference that measures arithmetic error before the router.
+choice. The run is [`a3b-q8kxl-same-weights`](../../evals/2026-12-07/a3b-q8kxl-same-weights/); issue #43 tracks a
+reference that measures arithmetic error before the router.
+
+The floor on BF16 (2026-12-09): the BF16 GGUF scored against the BF16 base it wrote reads back at KLD 0 in the base's
+batch shape (one top-1 flip in 4,080 positions). Another batch shape costs 0.0162 and the CPU's experts on the CPU
+cost 0.0136, each with about 4.5% of top-1 tokens flipped. So the floor is there without any quantization, a little
+lower than on Q8 (0.0136 against 0.0173 for the same flag). The UD-Q8_K_XL row sits 0.005 to 0.008 above it. The run
+is [`a3b-bf16-same-weights`](../../evals/2026-12-09/a3b-bf16-same-weights/).
 
 ## Speed
 
@@ -165,8 +172,7 @@ run without the drafter.
 
 ## Not measured yet
 
-- The BF16 floor: BF16 scored against its own base in another batch shape. On this model a KLD row means something
-  only as its excess over that figure.
+- A count of routing flips between two llama.cpp runs, and whether the flipped positions carry the floor's KLD.
 - Greedy identity against llama.cpp on UD-Q8_K_XL. KLD against llama.cpp has run (above).
 - Prefill at 16K and 64K on UD-Q8_K_XL.
 - Generation at 1,048,576 tokens. 500,000 is measured (above); 1M is a memory question.

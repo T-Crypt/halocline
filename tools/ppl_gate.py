@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Perplexity and KL divergence through the decode path, against a llama.cpp base.
 
-The base is `llama-perplexity --kl-divergence-base`'s file (wikitext-2, 512-token chunks, second half scored). The
+The base is `llama-perplexity --kl-divergence-base`'s file (wikitext-2, 512-token chunks, second half scored), or a
+depth base from tools/depth_kld ("_logitsF": the scored window starts at the stored `first`, after a long prefix). The
 engine runs as `--serve` with the model plus --ppl-base and --ppl-out; per chunk it reads the first half as a prompt
 and teacher-forces the rest through verify windows of T tokens (see the engine's ppl_gate.hpp). Flags this tool does
 not know are passed to the engine as they are; it sets only what the measurement needs (--spec 5,
@@ -27,12 +28,24 @@ ENGINE_BIN = Path(__file__).resolve().parents[1] / "build" / "bin" / "halocline"
 
 
 def read_base(path: str):
+    """(n_ctx, n_vocab, n_chunk, first, chunks): `first` is n_ctx/2 in a stock base, stored after n_chunk in a depth base."""
     with open(path, "rb") as f:
-        if f.read(8) != b"_logits_":
+        magic = f.read(8)
+        if magic not in (b"_logits_", b"_logitsF"):
             sys.exit(f"{path}: not a llama.cpp KL-divergence base")
         n_ctx, n_vocab, n_chunk = struct.unpack("<Iii", f.read(12))
+        first = struct.unpack("<i", f.read(4))[0] if magic == b"_logitsF" else n_ctx // 2
+        if not 1 <= first <= n_ctx - 2:
+            sys.exit(f"{path}: scored window start {first} is outside 1 .. n_ctx-2 (n_ctx {n_ctx})")
         toks = struct.unpack(f"<{n_ctx * n_chunk}i", f.read(4 * n_ctx * n_chunk))
-    return n_ctx, n_vocab, n_chunk, [toks[k * n_ctx:(k + 1) * n_ctx] for k in range(n_chunk)]
+    return n_ctx, n_vocab, n_chunk, first, [toks[k * n_ctx:(k + 1) * n_ctx] for k in range(n_chunk)]
+
+
+def context_for(n_ctx: int) -> int:
+    """--max-context for a base of n_ctx tokens: the engine admits prompt + max_new + 8 <= context, and a chunk's prompt
+    plus its teacher-forced rows are n_ctx tokens (evals/2026-11-17/halocline-d8-depth ran depth + 1,033 for 1,024 rows).
+    4096 for the stock 512-token gate."""
+    return max(4096, n_ctx + 8)
 
 
 def summary(rows_path: str, extra: dict | None = None) -> str:
@@ -106,10 +119,9 @@ def set_args(args: list[str], extra: list[str]) -> list[str]:
 
 
 def run(a) -> int:
-    n_ctx, n_vocab, n_chunk, chunks = read_base(a.base)
-    first = n_ctx // 2
+    n_ctx, n_vocab, n_chunk, first, chunks = read_base(a.base)
     args = ["--model", str(Path(a.model).resolve()), "--spec", "5",
-            "--adapt-swaps", "0", "--max-context", "4096"]
+            "--adapt-swaps", "0", "--max-context", str(context_for(n_ctx))]
     if gpu_count() > 1:
         args += ["--gpu", "0,1"]
     args = set_args(args, a.engine_args + ["--ppl-base", str(Path(a.base).resolve())])

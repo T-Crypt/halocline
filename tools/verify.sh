@@ -28,6 +28,8 @@ step "tool tests" "$PY" -m unittest tools.test_bench_flags tools.test_config_exa
     tools.test_tokenizer tools.test_greedy_identity tools.test_package_release -q
 step "converter tests" "$PY" -m unittest discover -s tools/convert -p 'test_*.py' -q
 step "migration tests" "$PY" -m unittest discover -s tools/migrations -p 'test_*.py' -q
+step "long-context gate tests" "$PY" -m unittest discover -s tools/longctx -p 'test_*.py' -q
+step "depth KLD tests" "$PY" -m unittest discover -s tools/depth_kld -p 'test_*.py' -q
 if [[ -n "$B" ]]; then
   # the conversation cache keeps 4 GiB of its volume free (src/core/conversation_store.cpp kSpaceFloor), so its test
   # cannot write on a small tmpfs /tmp; the engine's temp_dir() honours TMPDIR (src/platform/file.cpp) for this case
