@@ -104,27 +104,38 @@ client that counted first reads back the field it already knows. Before this cha
 
 ## The cpu leg, with the engine up and down
 
-`ctest -L cpu` against this tree, the engine serving, fails one test of 103 (`cpu-suite-engine-serving.txt`):
+The cpu legs run on the tree's own in-tree `build/` (configured with `BUILD_TESTING=ON`, 103 tests registered), which is
+where `tools/verify.sh` runs the leg too. `ctest -L cpu -j $(nproc) --output-on-failure` with this host's engine serving
+fails one test in 23.56 s (`cpu-suite-engine-serving.txt`):
 
 ```
 17 - file_expert_source_test (Failed)                  cpu
 99% tests passed, 1 tests failed out of 103
 ```
 
-It asks the driver for pinned memory (`cudaHostAlloc`) and gets `out of memory (2)` while the engine holds the card
-with `resident-experts`. A standalone probe built with the same `nvcc` (`/opt/cuda/bin/nvcc`, which is not on `PATH`)
-fails the same way at both 1000 B and 1 MiB, and raising the unit's `LimitMEMLOCK` does not change it, so it is the
-allocation and not the limit. The same leg with the engine stopped passes (`cpu-suite-engine-down.txt`):
+What it prints is one line, `file_expert_source_test: cannot allocate pinned memory`: it asks the driver for pinned
+memory while the engine holds the card with `resident-experts`. A standalone probe built with the same `nvcc`
+(`/opt/cuda/bin/nvcc`, which is not on `PATH`) shows the call itself, `cudaHostAlloc` returning `out of memory (2)` at
+both 1000 B and 1 MiB, and raising the unit's `LimitMEMLOCK` does not change it, so it is the allocation and not the
+limit. The same leg with the engine stopped passes in 24.46 s (`cpu-suite-engine-down.txt`):
 
 ```
 100% tests passed out of 103
 ```
 
-The engine came back ready on the second health poll after that leg, with `NRestarts=0`. CI's copy of the leg runs with
-no GPU visible and passes on `main`, which is what says this is the host and not the change. CI's run of this branch
-(`.github/workflows/ci.yml`, leg "build (sm_89) and CPU suite") reports 102 of 102 rather than 103: `ffmpeg_abi_test` is
-registered only when `find_path` finds `libavformat/avformat.h` (`CMakeLists.txt:586-590`), which this host has and the
-runner does not. Every other registered name is common to the two, so the legs differ only by that one registration.
+The engine came back ready on the fifth health poll after that leg (about 25 s), with `NRestarts=0`, and a one-token
+completion answered before anything else ran. CI's copy of the leg runs with no GPU visible and passes on `main`, which
+is what says this is the host and not the change. CI's run of this branch (`.github/workflows/ci.yml`, leg "build
+(sm_89) and CPU suite") reports 102 of 102 rather than 103: `ffmpeg_abi_test` is registered only when `find_path` finds
+`libavformat/avformat.h` (`CMakeLists.txt:586-590`), which this host has and the runner does not. Every other registered
+name is common to the two, so the legs differ only by that one registration.
+
+Both legs come from an in-tree `build/` for a reason worth knowing before reproducing them. A build directory outside
+the tree adds a second failure that has nothing to do with the change: `platform_system_test` asserts that
+`install_root()` (`src/platform/file.cpp:221`, which walks two components up from the running executable and returns the
+first candidate holding `serve/server.py`) is a prefix of its own path, and a test binary run from a build dir that is
+not under the tree has no such root. Configured at `8830353` with only files in this directory dirty, `build rc=0`, and
+`platform_system_test` passes in that layout while it fails outside it.
 
 ## The new tests against `main`, `tests-against-main.txt`
 
