@@ -119,8 +119,8 @@ public:
         // whether the in-engine encoder reads video: FFmpeg found, for a model that reads the shared patches
         if (o.vision_in_engine && sessions_[0]->reads_patches()) std::printf("%s\n", halo::vision::video_line().c_str());
         // the ceilings that encoder charges for a picture and a video, on the INFO line the server reads its other
-        // facts from. They belong there whether or not its weights are loaded yet: `vision-weights on-demand` keeps
-        // them on disk until the first encode, and a counted prompt needs the room before then.
+        // facts from. A counted prompt needs the room before anything is encoded, and these are the options the encode
+        // sites build, so they hold whether or not the weights are in memory yet.
         std::string start_words = identity_words() + sessions_[0]->info_words();
         if (o.vision_in_engine)
             start_words += " " + halo::vision::media_words(halo::vision::Geometry{}, halo::vision::VideoOptions{});

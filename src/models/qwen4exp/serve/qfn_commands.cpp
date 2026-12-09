@@ -137,9 +137,9 @@ void QfnRuntime::print_info() {
         // whether the in-engine encoder reads video (FFmpeg found at run time), for the server's start line
         if (o.vision_in_engine) {
             std::printf("%s\n", halo::vision::video_line().c_str());
-            // the ceilings that encoder charges for one picture and one video: a counted prompt holds room for them
-            // before any encode, and with `--vision-weights on-demand` no weights are loaded yet to be asked, so they
-            // come from the options this process would encode with (see media_words)
+            // the ceilings that encoder charges for one picture and one video: the server prices a counted prompt
+            // from them before anything is encoded, and they are the options its encode sites build (see media_words),
+            // so the line holds whether or not the weights are in memory yet
             std::printf("INFO %s\n", halo::vision::media_words(halo::vision::Geometry{},
                                                                halo::vision::VideoOptions{}).c_str());
         }
