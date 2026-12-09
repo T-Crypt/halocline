@@ -19,7 +19,7 @@ Checked against `main` at `ada2bcb`.
 
 | # | Item | Status | Gate to start engine work |
 |---|---|---|---|
-| 1 | Long-context quality gate: depth KLD at 32K, 128K and 262K past the QSA threshold, loop and repetition metrics, route record/replay, retrieval at depth | in progress in a separate PR; its gate definitions live there, not here (*link pending*) | none: measurement only, touches no fused kernel |
+| 1 | Long-context quality gate: depth KLD at 32K, 128K and 262K past the QSA threshold, loop and repetition metrics, route record/replay, retrieval at depth | harness in [PR 62](https://github.com/T-Crypt/halocline/pull/62), not merged and not run on the card; limits provisional until calibrated. Gate definitions: `docs/longctx-gates.md`, harness: `tools/longctx/` (both land with PR 62) | none: measurement only, touches no fused kernel |
 | 2 | Rotated int8 K (and V) at the same 1,056 B cell | pilot defined, not run | rotated int8 halves attention-output error in at least 8 of 10 QSA layers on real dumps |
 | 3 | DFlash2 block drafter on A3B (port of the dense path's drafter, stock RadixArk weights) | pilot defined, not run | predicted tok/s beats today's MTP by at least 15% on 2 of 3 fixtures |
 | 4 | A3B MoE prefill on a grouped, token-sorted expert GEMM | scoped, not profiled | a profile at 16K shows routed experts dominate prefill time |
