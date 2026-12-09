@@ -1,0 +1,21 @@
+{
+ "about": "Limits for tools/longctx/longctx_gate.py gate. Every limit compares a candidate with current main on the same positions, prompts and seeds; none is an absolute KLD. 'provisional': true means no main baseline has run on the card yet, and the limit must be recalibrated as docs/longctx-gates.md says before it blocks a merge.",
+ "gates": {
+  "depth_kld_identity": {"provisional": false, "rule": "--lossless: rows.tsv byte-identical to main at every bucket"},
+  "depth_kld_mean": {"provisional": true, "max_upper95": 0.0011,
+   "why": "candidate minus main mean KLD, one-sided 95% upper bound, per bucket; 0.0011 is what int8 KV already costs over fp16 at 512 tokens (evals/2026-12-07/a3b-q8kxl-same-weights, +0.001073 z 2.51)"},
+  "depth_kld_p99": {"provisional": true, "max_rel_delta": 0.10,
+   "why": "the tail carries the rare large errors that can tip a generation into a loop; candidate p99 may exceed main's by at most 10%"},
+  "depth_top1": {"provisional": true, "max_drop_pp": 0.25,
+   "why": "paired same-top-1 change, one-sided 95% lower bound, at most 0.25 points below main"},
+  "depth_growth": {"provisional": true, "max_ratio_over_ref": 1.10,
+   "why": "KLD(deepest bucket)/KLD(32K) of the candidate at most 10% above main's: KV error that grows with context (KIVI 2402.02750, KVQuant 2401.18079) shows here first"},
+  "loops": {"provisional": true, "max_loop_rate_hi95": 0.02, "max_seq_rep_4_hi95": 0.02, "max_distinct_4_drop": 0.02,
+   "why": "candidate KV minus the profile's reference KV (fp16 on the sparse models, int8 on the dense 27B), same weights, prompts, sampling and seeds; bootstrap 95% upper bounds over prompts"},
+  "ruler": {"provisional": true, "max_mean_drop_lo95": 0.02, "max_worst_position_drop": 0.05,
+   "why": "retrieval score candidate minus reference arm per depth; the worst needle position may drop at most 5 points (Lost in the Middle, 2307.03172)"},
+  "kv_resident_identity": {"provisional": false, "rule": "--kv-resident R rows byte-identical to the whole cache in VRAM"},
+  "width_invariance": {"provisional": true, "max_extra_argmax_frac": 0.001,
+   "why": "argmax changes between T=1 and T=3/8 may exceed main's by at most 0.1% of rows; --lossless demands zero"}
+ }
+}

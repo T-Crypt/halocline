@@ -14,8 +14,14 @@ base byte-identical to stock llama.cpp's.
 
     depth_kld.py prepare --parquet TRAIN-00000.parquet --bytes 16000000 --out corpus.txt   # needs pyarrow
     depth_kld.py plan --model BF16-00001-of-00002.gguf --text corpus.txt --llama-bin DIR --out-dir DIR \\
-        --depths 65536,140288,188416,261631 [--window 512] [--chunks 8] [--run]
+        --depths 65536,140288,188416,261631 [--window 512] [--chunks 8] [--geometry gguf] [--min-depth N] [--run]
     depth_kld.py check BASE.kld [BASE.kld ...]
+
+`--geometry gguf` reads the context, vocabulary, attention layout and BF16 size from the model's own GGUF shards
+instead of the Qwen3.8-27B constants below; each model's depth buckets are in tools/longctx/profiles.json.
+`--min-depth N` refuses a depth whose window would start before N: 2,052 on the sparse models (Qwen4-35B-A3B,
+Flash-Next), where QSA attends every cell below 2,051 (qsa.hpp, qsa_selection_width) and a shallower window never
+exercises the sparse selection.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ import shlex
 import struct
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 MAGIC_STOCK, MAGIC_DEPTH = b"_logits_", b"_logitsF"
@@ -37,6 +44,70 @@ N_VOCAB = 248320
 GIB = 1 << 30
 LAYER_GIB = BF16_BYTES / GIB / 64   # one of 64 layers' BF16 weights, the embedding and head spread over them (an upper bound)
 CARD_GIB, COMPUTE_GIB = 23.0, 2.5   # usable on a 24 GiB card; llama.cpp's compute buffers at -ub 4096 with -fa on
+
+
+@dataclass(frozen=True)
+class Geometry:
+    """What a plan needs from the model: its name in file names, native context, f16 K/V bytes per token in llama.cpp,
+    BF16 weight bytes, vocabulary and layer count."""
+    name: str
+    context: int
+    kv_bytes_per_token: int
+    bf16_bytes: int
+    n_vocab: int
+    n_layers: int
+
+    @property
+    def layer_gib(self) -> float:
+        return self.bf16_bytes / GIB / self.n_layers
+
+
+QWEN38_27B = Geometry("qwen38-27b", MODEL_CONTEXT, KV_BYTES_PER_TOKEN, BF16_BYTES, N_VOCAB, 64)
+
+
+def shard_paths(first: Path) -> list[Path]:
+    """Every shard of a split GGUF named like NAME-00001-of-00003.gguf, or the file alone."""
+    import re
+    m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", first.name)
+    if not m:
+        return [first]
+    n = int(m.group(3))
+    return [first.with_name(f"{m.group(1)}-{i:05d}-of-{n:05d}.gguf") for i in range(1, n + 1)]
+
+
+def geometry_from_gguf(path) -> Geometry:
+    """The plan geometry from a GGUF header (tools/gguf_reader.py): context_length, block_count, head_count_kv,
+    key_length / value_length and full_attention_interval of the architecture, the tokenizer's token count, and the
+    size of every shard. The K/V estimate counts the full-attention layers only (GDN layers hold a fixed state); it
+    sizes -ngl and is an estimate: lower -ngl on OOM."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from gguf_reader import GGUFFile
+    path = Path(path)
+    md = GGUFFile(path).metadata
+    arch = md["general.architecture"]
+
+    def key(k, default=None):
+        v = md.get(f"{arch}.{k}", default)
+        if isinstance(v, list):   # per-layer arrays (head_count_kv on hybrid models): the largest entry
+            v = max(v)
+        return v
+
+    n_layers = int(key("block_count"))
+    interval = int(key("full_attention_interval", 1) or 1)
+    head_kv = int(key("attention.head_count_kv"))
+    k_len = int(key("attention.key_length", 0) or 0)
+    v_len = int(key("attention.value_length", 0) or 0)
+    if not (k_len and v_len):
+        head_dim = int(key("embedding_length")) // int(key("attention.head_count"))
+        k_len, v_len = k_len or head_dim, v_len or head_dim
+    kv = (n_layers // interval) * head_kv * (k_len + v_len) * 2
+    shards = shard_paths(path)
+    missing = [str(p) for p in shards if not p.is_file()]
+    if missing:
+        raise ValueError(f"missing shards: {', '.join(missing)}")
+    name = str(md.get("general.basename") or md.get("general.name") or path.stem).lower().replace(" ", "-")
+    return Geometry(name, int(key("context_length")), kv, sum(p.stat().st_size for p in shards),
+                    len(md["tokenizer.ggml.tokens"]), n_layers)
 
 
 def row_bytes(n_vocab: int) -> int:
@@ -86,31 +157,34 @@ def check(paths) -> int:
 class Step:
     """One depth's llama-perplexity run: its context, output file and estimates."""
 
-    def __init__(self, depth: int, window: int, chunks: int, out_dir: Path):
-        self.depth, self.window, self.chunks = depth, window, chunks
+    def __init__(self, depth: int, window: int, chunks: int, out_dir: Path, geo: Geometry = QWEN38_27B,
+                 min_depth: int = 1):
+        self.depth, self.window, self.chunks, self.geo = depth, window, chunks, geo
         self.n_ctx = depth + window + 1
         if depth < 1 or window < 1 or chunks < 1:
             raise ValueError("depth, window and chunks must be positive")
-        if self.n_ctx > MODEL_CONTEXT:
-            raise ValueError(f"depth {depth} + window {window} + 1 = {self.n_ctx} is past the model's {MODEL_CONTEXT} "
-                             f"context; the deepest window is depth {MODEL_CONTEXT - window - 1}")
-        self.out = out_dir / f"qwen38-27b-bf16-depth{depth}-w{window}-c{chunks}.kld"
+        if depth < min_depth:
+            raise ValueError(f"depth {depth} starts its window before {min_depth} (--min-depth)")
+        if self.n_ctx > geo.context:
+            raise ValueError(f"depth {depth} + window {window} + 1 = {self.n_ctx} is past the model's {geo.context} "
+                             f"context; the deepest window is depth {geo.context - window - 1}")
+        self.out = out_dir / f"{geo.name}-bf16-depth{depth}-w{window}-c{chunks}.kld"
 
     def bytes(self) -> int:
-        return base_bytes(self.n_ctx, self.chunks, self.depth, N_VOCAB, True)
+        return base_bytes(self.n_ctx, self.chunks, self.depth, self.geo.n_vocab, True)
 
     def kv_gib(self) -> float:
-        return self.n_ctx * KV_BYTES_PER_TOKEN / GIB
+        return self.n_ctx * self.geo.kv_bytes_per_token / GIB
 
     def tokens(self) -> int:
         return self.n_ctx * self.chunks
 
     def auto_ngl(self) -> int:
         """Layers that fit on the card beside this depth's f16 K/V and the compute buffers (an estimate: lower it on OOM)."""
-        return max(0, int((CARD_GIB - COMPUTE_GIB - self.kv_gib()) / LAYER_GIB))
+        return max(0, int((CARD_GIB - COMPUTE_GIB - self.kv_gib()) / self.geo.layer_gib))
 
     def host_gib(self, ngl: int) -> float:
-        return BF16_BYTES / GIB - ngl * LAYER_GIB
+        return self.geo.bf16_bytes / GIB - ngl * self.geo.layer_gib
 
     def argv(self, llama_bin: Path, model: Path, text: Path, batch: int, ngl: int, threads: int) -> list[str]:
         return [str(llama_bin / "llama-perplexity"), "-m", str(model), "-f", str(text), "-c", str(self.n_ctx),
@@ -121,14 +195,15 @@ class Step:
 def plan(a) -> int:
     out_dir = Path(a.out_dir)
     try:
-        steps = [Step(int(d), a.window, a.chunks, out_dir) for d in a.depths.split(",")]
-    except ValueError as e:
+        geo = geometry_from_gguf(a.model) if getattr(a, "geometry", "27b") == "gguf" else QWEN38_27B
+        steps = [Step(int(d), a.window, a.chunks, out_dir, geo, getattr(a, "min_depth", 1)) for d in a.depths.split(",")]
+    except (ValueError, KeyError, OSError) as e:
         print(f"plan: {e}", file=sys.stderr)
         return 2
     need = max(s.tokens() for s in steps)
     print(f"# {len(steps)} depth bases, {a.window} scored rows per chunk, {a.chunks} chunks each; the corpus must tokenize to "
           f"at least {need:,} tokens (about {need * 4.2 / 1e6:.0f} MB of English text)")
-    print(f"# BF16 weights {BF16_BYTES / GIB:.1f} GiB: each run's f16 K/V and -ngl layers go on the card, the rest stays "
+    print(f"# {geo.name}: BF16 weights {geo.bf16_bytes / GIB:.1f} GiB: each run's f16 K/V and -ngl layers go on the card, the rest stays "
           f"mmap'd in host RAM (llama.cpp streams it to the card per batch)")
     total = 0
     for s in steps:
@@ -190,6 +265,10 @@ def main(argv=None) -> int:
     p.add_argument("--batch", type=int, default=4096)
     p.add_argument("--ngl", type=int, default=-1, help="layers on the card; -1 (default) sizes it per depth")
     p.add_argument("--threads", type=int, default=16)
+    p.add_argument("--geometry", choices=("27b", "gguf"), default="27b",
+                   help="27b: the Qwen3.8-27B constants (default); gguf: read them from --model's header and shards")
+    p.add_argument("--min-depth", type=int, default=1,
+                   help="refuse a depth below this (2052 on the A3B: every scored position past QSA's dense range)")
     p.add_argument("--run", action="store_true")
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("check", help="validate base files: header and size")

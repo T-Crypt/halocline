@@ -1,0 +1,28 @@
+{
+ "about": "Per-model settings for longctx_gate.py --profile. Qwen4-Flash and Qwen4-27B have no public weights (docs/roadmap.md): their profiles run on main's stand-ins, Qwen3.8-Flash-Next and Qwen3.8-27B, and move to the real packs when those ship. Depths are where each base's scored window starts (LLAMA_KL_FIRST); the deepest leaves room for a 512-row window plus the engine's 8-token margin inside 262,144 (prompt + max_new + 8 <= --max-context).",
+ "profiles": {
+  "qwen4-35b-a3b": {
+   "engine_path": "qwen4exp (sparse)", "context": 262144, "qsa_min": 2052, "moe_layers": 40,
+   "depths": [32768, 131072, 261616], "served_kv": "int8", "reference_kv": "fp16",
+   "kv_resident_formats": ["fp16", "int8", "q4_0"],
+   "gates": ["depth_kld", "loops", "ruler", "kv_resident", "width_invariance", "routes"],
+   "baselines": ["evals/2026-12-07/a3b-q8kxl-same-weights", "evals/2026-12-06/a3b-q8kxl-kld"]
+  },
+  "qwen4-flash": {
+   "stand_in": "Qwen3.8-Flash-Next", "engine_path": "qwen4exp (sparse)", "context": 262144, "qsa_min": 2052,
+   "moe_layers": 48, "depths": [32768, 131072, 261616], "served_kv": "int8", "reference_kv": "fp16",
+   "kv_resident_formats": ["fp16", "int8", "q4_0"],
+   "gates": ["depth_kld", "loops", "ruler", "kv_resident", "width_invariance", "routes"],
+   "baselines": ["evals/2026-11-17/halocline-kv-kld", "evals/2026-11-17/halocline-sparse-regress"]
+  },
+  "qwen4-27b": {
+   "stand_in": "Qwen3.8-27B", "engine_path": "qwen35 (dense)", "context": 262144, "qsa_min": 0, "moe_layers": 0,
+   "depths": [32768, 65536, 140288, 174080, 261616], "served_kv": "q4_0", "served_flags": ["--long-context"],
+   "reference_kv": "int8", "reference_flags_past_140288": ["--kv-resident", "131072"],
+   "kv_resident_formats": ["fp16", "int8"],
+   "gates": ["depth_kld", "loops", "ruler", "kv_resident", "width_invariance"],
+   "baselines": ["evals/2026-11-17/halocline-d8-depth", "evals/2026-11-18/halocline-long-context",
+                 "evals/2026-11-17/halocline-dense-quality"]
+  }
+ }
+}
