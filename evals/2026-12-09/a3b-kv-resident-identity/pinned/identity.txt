@@ -1,0 +1,5 @@
+reference /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity/pinned/full-a.json: 12 probes
+/home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity/pinned/full-b.json: 12/12 probes byte-identical
+/home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity/pinned/r20480.json: 12/12 probes byte-identical
+/home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity/pinned/r65536.json: 12/12 probes byte-identical
+/home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity/pinned/r131072.json: 12/12 probes byte-identical

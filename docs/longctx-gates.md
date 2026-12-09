@@ -38,6 +38,15 @@ says before it blocks a merge.
 
 ### KV streaming is a residency cache, not eviction
 
+**2026-12-09: identity needs pinned placement.** On the A3B, `--kv-resident` 20,480, 65,536 and 131,072 gave
+byte-identical logprobs to the whole cache in VRAM only with one fixed `--expert-cache N` and `--adapt-swaps 0` in every
+arm (12/12 probes each). With `--expert-cache auto` they differed in every probe (0/12): the VRAM streaming leaves
+changes the slot count (5,697 fully resident; 5,647, 5,504 and 5,296 streamed), and CPU and GPU experts round
+differently (`evals/2026-12-09/a3b-kv-resident-identity`). So `resident` on a sparse profile now refuses a run without
+a fixed `--expert-cache N`; give it the fit of the arm with the least free VRAM, the fully resident one. The identity
+claim below holds with that pin. The dense path is not yet measured.
+
+
 StreamingLLM (Xiao et al., arXiv:2309.17453) shows that window attention collapses "even just evicting the KV of the
 first token," and that keeping 4 initial tokens restores it. `--kv-resident` evicts no tokens in that sense. A streamed
 QSA layer keeps every cell in a pinned host copy, and `kv_stream_resolve` makes each selected block resident after the
@@ -67,7 +76,7 @@ into its own directory, with the KV flags from the model's section:
 G="python3 tools/longctx/longctx_gate.py"; P="--profile qwen4-35b-a3b --model PACK"
 $G kld        $P --bases BASES/*.kld --out main/kld              [served KV flags]
 $G invariance $P --bases BASES/*.kld --out main/inv --widths 1,3,8
-$G resident   $P --bases BASES/*.kld --out main/res --resident 20480 --kv int8
+$G resident   $P --bases BASES/*.kld --out main/res --resident 20480 --kv int8 --expert-cache N   # N: the fully resident arm's fit
 $G loops      $P --bases BASES/*.kld --out main/loops-ref  [reference KV flags] --seeds 0-3 --max-new 2048
 $G loops      $P --bases BASES/*.kld --out main/loops-cand [candidate KV flags] --seeds 0-3 --max-new 2048
 $G ruler      $P --tokenizer ANY-QUANT.gguf --out main/ruler-ref  [reference KV flags]

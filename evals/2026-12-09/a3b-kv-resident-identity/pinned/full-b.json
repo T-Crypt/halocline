@@ -1,0 +1,1196 @@
+{
+ "label": "full-b",
+ "url": "http://127.0.0.1:8211",
+ "model": "kvres",
+ "depth_copies": 15,
+ "probes": [
+  {
+   "q": "In one sentence, what is this document about?",
+   "usage": {
+    "prompt_tokens": 249752,
+    "completion_tokens": 1,
+    "total_tokens": 249753,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 24.070961952209473,
+   "tok": "This",
+   "logp": -0.000407,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.000407
+    },
+    {
+     "tok": " This",
+     "logp": -8.178023
+    },
+    {
+     "tok": ">This",
+     "logp": -10.652303
+    },
+    {
+     "tok": "The",
+     "logp": -10.724593
+    },
+    {
+     "tok": "(This",
+     "logp": -10.959302
+    },
+    {
+     "tok": "##",
+     "logp": -11.338401
+    },
+    {
+     "tok": "this",
+     "logp": -11.419785
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -11.451782
+    },
+    {
+     "tok": "Based",
+     "logp": -12.501214
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00\u4e2a",
+     "logp": -13.00789
+    },
+    {
+     "tok": "\u601d\u8003",
+     "logp": -13.144222
+    },
+    {
+     "tok": "It",
+     "logp": -13.385167
+    },
+    {
+     "tok": "(this",
+     "logp": -13.390966
+    },
+    {
+     "tok": "I",
+     "logp": -13.507768
+    },
+    {
+     "tok": "[]",
+     "logp": -13.680164
+    },
+    {
+     "tok": "Here",
+     "logp": -14.063651
+    },
+    {
+     "tok": "These",
+     "logp": -14.139633
+    },
+    {
+     "tok": "_this",
+     "logp": -14.223833
+    },
+    {
+     "tok": "\u8fd9\u662f",
+     "logp": -14.245015
+    },
+    {
+     "tok": "</think>",
+     "logp": -14.250912
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, who or what does the document describe first?",
+   "usage": {
+    "prompt_tokens": 249755,
+    "completion_tokens": 1,
+    "total_tokens": 249756,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.615493059158325,
+   "tok": "This",
+   "logp": -0.123762,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.123762
+    },
+    {
+     "tok": "The",
+     "logp": -2.190853
+    },
+    {
+     "tok": "I",
+     "logp": -5.831627
+    },
+    {
+     "tok": "Here",
+     "logp": -7.702929
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.942484
+    },
+    {
+     "tok": "Based",
+     "logp": -8.428191
+    },
+    {
+     "tok": " This",
+     "logp": -8.800974
+    },
+    {
+     "tok": "A",
+     "logp": -9.949854
+    },
+    {
+     "tok": "1",
+     "logp": -10.051489
+    },
+    {
+     "tok": "*",
+     "logp": -10.34925
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00\u4e2a",
+     "logp": -10.677837
+    },
+    {
+     "tok": "##",
+     "logp": -11.2094
+    },
+    {
+     "tok": "\u8fd9\u6bb5",
+     "logp": -11.228087
+    },
+    {
+     "tok": "(This",
+     "logp": -11.365042
+    },
+    {
+     "tok": "/The",
+     "logp": -11.41021
+    },
+    {
+     "tok": "There",
+     "logp": -11.418669
+    },
+    {
+     "tok": "document",
+     "logp": -11.529341
+    },
+    {
+     "tok": "Document",
+     "logp": -11.533256
+    },
+    {
+     "tok": ">This",
+     "logp": -11.549089
+    },
+    {
+     "tok": "THE",
+     "logp": -11.598673
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what happens at the end of the document?",
+   "usage": {
+    "prompt_tokens": 249755,
+    "completion_tokens": 1,
+    "total_tokens": 249756,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.637129783630371,
+   "tok": "This",
+   "logp": -0.218232,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.218232
+    },
+    {
+     "tok": "Based",
+     "logp": -1.967761
+    },
+    {
+     "tok": "The",
+     "logp": -3.082388
+    },
+    {
+     "tok": "##",
+     "logp": -5.406136
+    },
+    {
+     "tok": "---",
+     "logp": -6.26735
+    },
+    {
+     "tok": "#",
+     "logp": -6.637103
+    },
+    {
+     "tok": "*",
+     "logp": -7.376652
+    },
+    {
+     "tok": "I",
+     "logp": -7.909878
+    },
+    {
+     "tok": "Here",
+     "logp": -8.419534
+    },
+    {
+     "tok": "1",
+     "logp": -8.525608
+    },
+    {
+     "tok": "(This",
+     "logp": -8.767209
+    },
+    {
+     "tok": " Based",
+     "logp": -8.847855
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -8.871796
+    },
+    {
+     "tok": " This",
+     "logp": -8.998023
+    },
+    {
+     "tok": "It",
+     "logp": -9.001521
+    },
+    {
+     "tok": "###",
+     "logp": -9.669182
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -9.801758
+    },
+    {
+     "tok": "Let",
+     "logp": -10.286293
+    },
+    {
+     "tok": "Per",
+     "logp": -10.441885
+    },
+    {
+     "tok": ">This",
+     "logp": -10.460473
+    }
+   ]
+  },
+  {
+   "q": "What is the single most important number in the document? Answer in one short sentence.",
+   "usage": {
+    "prompt_tokens": 249759,
+    "completion_tokens": 1,
+    "total_tokens": 249760,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.63663911819458,
+   "tok": "This",
+   "logp": -0.007606,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.007606
+    },
+    {
+     "tok": "(This",
+     "logp": -5.57702
+    },
+    {
+     "tok": "Based",
+     "logp": -6.132382
+    },
+    {
+     "tok": "The",
+     "logp": -7.875747
+    },
+    {
+     "tok": " This",
+     "logp": -8.101468
+    },
+    {
+     "tok": "##",
+     "logp": -8.672624
+    },
+    {
+     "tok": "(this",
+     "logp": -9.075595
+    },
+    {
+     "tok": "Here",
+     "logp": -9.309424
+    },
+    {
+     "tok": "I",
+     "logp": -9.544826
+    },
+    {
+     "tok": "It",
+     "logp": -9.602687
+    },
+    {
+     "tok": "2",
+     "logp": -9.914418
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -10.405171
+    },
+    {
+     "tok": "---",
+     "logp": -10.452915
+    },
+    {
+     "tok": "**",
+     "logp": -10.54609
+    },
+    {
+     "tok": ">This",
+     "logp": -10.608397
+    },
+    {
+     "tok": "(",
+     "logp": -11.021682
+    },
+    {
+     "tok": "*(",
+     "logp": -11.128421
+    },
+    {
+     "tok": "What",
+     "logp": -11.349862
+    },
+    {
+     "tok": "(The",
+     "logp": -11.539565
+    },
+    {
+     "tok": "#",
+     "logp": -11.574996
+    }
+   ]
+  },
+  {
+   "q": "List, in one short sentence, the first thing mentioned after the introduction.",
+   "usage": {
+    "prompt_tokens": 249757,
+    "completion_tokens": 1,
+    "total_tokens": 249758,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.6292102336883545,
+   "tok": "This",
+   "logp": -0.037165,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.037165
+    },
+    {
+     "tok": "Based",
+     "logp": -3.768759
+    },
+    {
+     "tok": "The",
+     "logp": -4.932734
+    },
+    {
+     "tok": "##",
+     "logp": -5.608662
+    },
+    {
+     "tok": "I",
+     "logp": -7.462086
+    },
+    {
+     "tok": "**",
+     "logp": -7.798544
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.886207
+    },
+    {
+     "tok": " This",
+     "logp": -8.381358
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00\u4e2a",
+     "logp": -9.001788
+    },
+    {
+     "tok": "\u8fd9\u6bb5",
+     "logp": -9.661381
+    },
+    {
+     "tok": "Here",
+     "logp": -9.872436
+    },
+    {
+     "tok": "this",
+     "logp": -9.932093
+    },
+    {
+     "tok": "\u8fd9\u4e2a",
+     "logp": -10.006158
+    },
+    {
+     "tok": ">This",
+     "logp": -10.295918
+    },
+    {
+     "tok": "What",
+     "logp": -10.548976
+    },
+    {
+     "tok": "To",
+     "logp": -10.663769
+    },
+    {
+     "tok": "###",
+     "logp": -10.701449
+    },
+    {
+     "tok": "Now",
+     "logp": -10.706533
+    },
+    {
+     "tok": "\u8fd9",
+     "logp": -10.737652
+    },
+    {
+     "tok": "(this",
+     "logp": -10.871053
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, how would a careful reader summarise the middle of the document?",
+   "usage": {
+    "prompt_tokens": 249759,
+    "completion_tokens": 1,
+    "total_tokens": 249760,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.641105890274048,
+   "tok": "Based",
+   "logp": -0.095724,
+   "top": [
+    {
+     "tok": "Based",
+     "logp": -0.095724
+    },
+    {
+     "tok": "The",
+     "logp": -2.94895
+    },
+    {
+     "tok": "This",
+     "logp": -4.205657
+    },
+    {
+     "tok": "I",
+     "logp": -4.659028
+    },
+    {
+     "tok": "</think>",
+     "logp": -5.162079
+    },
+    {
+     "tok": "Here",
+     "logp": -6.181688
+    },
+    {
+     "tok": "*",
+     "logp": -6.297605
+    },
+    {
+     "tok": " Based",
+     "logp": -6.672036
+    },
+    {
+     "tok": "---",
+     "logp": -7.640251
+    },
+    {
+     "tok": "document",
+     "logp": -7.731554
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -8.702065
+    },
+    {
+     "tok": "###",
+     "logp": -8.846623
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -8.8853
+    },
+    {
+     "tok": "```",
+     "logp": -9.03293
+    },
+    {
+     "tok": "To",
+     "logp": -9.324623
+    },
+    {
+     "tok": "Thinking",
+     "logp": -9.365225
+    },
+    {
+     "tok": "Document",
+     "logp": -9.381396
+    },
+    {
+     "tok": "\ufffd",
+     "logp": -9.414384
+    },
+    {
+     "tok": "*/",
+     "logp": -9.641809
+    },
+    {
+     "tok": "##",
+     "logp": -9.683346
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what kind of text is this (report, story, manual, paper)?",
+   "usage": {
+    "prompt_tokens": 249761,
+    "completion_tokens": 1,
+    "total_tokens": 249762,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.6359517574310303,
+   "tok": "This",
+   "logp": -0.269605,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.269605
+    },
+    {
+     "tok": "Based",
+     "logp": -2.076585
+    },
+    {
+     "tok": "##",
+     "logp": -2.355728
+    },
+    {
+     "tok": "*",
+     "logp": -5.425575
+    },
+    {
+     "tok": "Here",
+     "logp": -5.621957
+    },
+    {
+     "tok": "The",
+     "logp": -6.34951
+    },
+    {
+     "tok": "**",
+     "logp": -6.696611
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.011639
+    },
+    {
+     "tok": ">This",
+     "logp": -7.053261
+    },
+    {
+     "tok": "I",
+     "logp": -7.374145
+    },
+    {
+     "tok": " This",
+     "logp": -7.663685
+    },
+    {
+     "tok": " Based",
+     "logp": -8.366283
+    },
+    {
+     "tok": "###",
+     "logp": -8.590003
+    },
+    {
+     "tok": "It",
+     "logp": -8.62909
+    },
+    {
+     "tok": "#",
+     "logp": -8.96618
+    },
+    {
+     "tok": ">",
+     "logp": -9.241157
+    },
+    {
+     "tok": "These",
+     "logp": -9.252603
+    },
+    {
+     "tok": "Yes",
+     "logp": -9.37001
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00\u4e2a",
+     "logp": -9.817517
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -9.833566
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what would someone search for to find this document?",
+   "usage": {
+    "prompt_tokens": 249756,
+    "completion_tokens": 1,
+    "total_tokens": 249757,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.7929184436798096,
+   "tok": "This",
+   "logp": -0.311242,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.311242
+    },
+    {
+     "tok": "Based",
+     "logp": -1.471704
+    },
+    {
+     "tok": "Here",
+     "logp": -4.664758
+    },
+    {
+     "tok": " This",
+     "logp": -4.95432
+    },
+    {
+     "tok": " Based",
+     "logp": -5.478854
+    },
+    {
+     "tok": "1",
+     "logp": -5.920296
+    },
+    {
+     "tok": "---",
+     "logp": -6.166157
+    },
+    {
+     "tok": "The",
+     "logp": -6.325484
+    },
+    {
+     "tok": "##",
+     "logp": -6.395422
+    },
+    {
+     "tok": "**",
+     "logp": -6.489267
+    },
+    {
+     "tok": "I",
+     "logp": -7.107621
+    },
+    {
+     "tok": "#",
+     "logp": -7.32228
+    },
+    {
+     "tok": "It",
+     "logp": -7.528596
+    },
+    {
+     "tok": "Now",
+     "logp": -7.562062
+    },
+    {
+     "tok": "*",
+     "logp": -7.56846
+    },
+    {
+     "tok": "These",
+     "logp": -7.662732
+    },
+    {
+     "tok": "Both",
+     "logp": -7.956712
+    },
+    {
+     "tok": ">This",
+     "logp": -8.345308
+    },
+    {
+     "tok": " ",
+     "logp": -8.556045
+    },
+    {
+     "tok": "-",
+     "logp": -8.640134
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what is the document's subject's main activity?",
+   "usage": {
+    "prompt_tokens": 249756,
+    "completion_tokens": 1,
+    "total_tokens": 249757,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 4.071181774139404,
+   "tok": "Based",
+   "logp": -0.546554,
+   "top": [
+    {
+     "tok": "Based",
+     "logp": -0.546554
+    },
+    {
+     "tok": "The",
+     "logp": -1.626087
+    },
+    {
+     "tok": "This",
+     "logp": -1.784433
+    },
+    {
+     "tok": "##",
+     "logp": -4.027999
+    },
+    {
+     "tok": "*",
+     "logp": -4.191526
+    },
+    {
+     "tok": "Here",
+     "logp": -4.715936
+    },
+    {
+     "tok": "I",
+     "logp": -5.19165
+    },
+    {
+     "tok": " Based",
+     "logp": -6.885211
+    },
+    {
+     "tok": "Thinking",
+     "logp": -7.23745
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.403444
+    },
+    {
+     "tok": "---",
+     "logp": -7.439517
+    },
+    {
+     "tok": "It",
+     "logp": -7.639322
+    },
+    {
+     "tok": "1",
+     "logp": -7.775938
+    },
+    {
+     "tok": "These",
+     "logp": -7.958763
+    },
+    {
+     "tok": "#",
+     "logp": -8.009789
+    },
+    {
+     "tok": "</think>",
+     "logp": -8.08721
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -8.159849
+    },
+    {
+     "tok": "Let",
+     "logp": -8.290679
+    },
+    {
+     "tok": "\u8fd9\u6bb5",
+     "logp": -8.426702
+    },
+    {
+     "tok": "A",
+     "logp": -8.564355
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what is the last named place in the document?",
+   "usage": {
+    "prompt_tokens": 249756,
+    "completion_tokens": 1,
+    "total_tokens": 249757,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.6302297115325928,
+   "tok": "This",
+   "logp": -0.340249,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.340249
+    },
+    {
+     "tok": "Based",
+     "logp": -1.472674
+    },
+    {
+     "tok": "The",
+     "logp": -3.335546
+    },
+    {
+     "tok": "*",
+     "logp": -5.28284
+    },
+    {
+     "tok": "##",
+     "logp": -5.370387
+    },
+    {
+     "tok": "1",
+     "logp": -5.558036
+    },
+    {
+     "tok": "I",
+     "logp": -6.236294
+    },
+    {
+     "tok": "**",
+     "logp": -6.245344
+    },
+    {
+     "tok": ">This",
+     "logp": -7.30293
+    },
+    {
+     "tok": "Here",
+     "logp": -7.529359
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.543604
+    },
+    {
+     "tok": " Based",
+     "logp": -8.097636
+    },
+    {
+     "tok": "It",
+     "logp": -8.213992
+    },
+    {
+     "tok": "(This",
+     "logp": -8.230554
+    },
+    {
+     "tok": "###",
+     "logp": -8.477626
+    },
+    {
+     "tok": " This",
+     "logp": -8.571157
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -8.62475
+    },
+    {
+     "tok": ">",
+     "logp": -8.708898
+    },
+    {
+     "tok": "#",
+     "logp": -8.87119
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00\u4e2a",
+     "logp": -9.041334
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what date or period does the document refer to?",
+   "usage": {
+    "prompt_tokens": 249756,
+    "completion_tokens": 1,
+    "total_tokens": 249757,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.8312907218933105,
+   "tok": "This",
+   "logp": -0.155634,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.155634
+    },
+    {
+     "tok": "Based",
+     "logp": -2.368021
+    },
+    {
+     "tok": "The",
+     "logp": -4.132022
+    },
+    {
+     "tok": "1",
+     "logp": -4.550083
+    },
+    {
+     "tok": "Here",
+     "logp": -4.819179
+    },
+    {
+     "tok": "In",
+     "logp": -6.00163
+    },
+    {
+     "tok": "##",
+     "logp": -6.364583
+    },
+    {
+     "tok": "**",
+     "logp": -6.425107
+    },
+    {
+     "tok": "It",
+     "logp": -6.486318
+    },
+    {
+     "tok": "I",
+     "logp": -7.061371
+    },
+    {
+     "tok": "*",
+     "logp": -7.385488
+    },
+    {
+     "tok": "These",
+     "logp": -7.71392
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -7.805204
+    },
+    {
+     "tok": " This",
+     "logp": -7.871933
+    },
+    {
+     "tok": "(This",
+     "logp": -8.05059
+    },
+    {
+     "tok": ">This",
+     "logp": -8.121228
+    },
+    {
+     "tok": "Both",
+     "logp": -8.328079
+    },
+    {
+     "tok": " Based",
+     "logp": -8.49987
+    },
+    {
+     "tok": "Hello",
+     "logp": -8.644466
+    },
+    {
+     "tok": "Hi",
+     "logp": -8.654728
+    }
+   ]
+  },
+  {
+   "q": "In one sentence, what is the document's tone?",
+   "usage": {
+    "prompt_tokens": 249753,
+    "completion_tokens": 1,
+    "total_tokens": 249754,
+    "prompt_tokens_details": {
+     "cached_tokens": 220672
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0
+    }
+   },
+   "wall_s": 3.6389317512512207,
+   "tok": "This",
+   "logp": -0.135039,
+   "top": [
+    {
+     "tok": "This",
+     "logp": -0.135039
+    },
+    {
+     "tok": "Based",
+     "logp": -2.390034
+    },
+    {
+     "tok": "##",
+     "logp": -4.081318
+    },
+    {
+     "tok": " This",
+     "logp": -5.416962
+    },
+    {
+     "tok": "#",
+     "logp": -5.903713
+    },
+    {
+     "tok": "The",
+     "logp": -6.0191
+    },
+    {
+     "tok": ">",
+     "logp": -6.317806
+    },
+    {
+     "tok": ">This",
+     "logp": -6.838385
+    },
+    {
+     "tok": " Based",
+     "logp": -6.863262
+    },
+    {
+     "tok": "It",
+     "logp": -7.54921
+    },
+    {
+     "tok": "---",
+     "logp": -7.741196
+    },
+    {
+     "tok": "*",
+     "logp": -7.983144
+    },
+    {
+     "tok": "What",
+     "logp": -8.222028
+    },
+    {
+     "tok": "**",
+     "logp": -8.613991
+    },
+    {
+     "tok": "###",
+     "logp": -8.68413
+    },
+    {
+     "tok": "\u8fd9\u662f\u4e00",
+     "logp": -8.694592
+    },
+    {
+     "tok": "These",
+     "logp": -8.813448
+    },
+    {
+     "tok": " based",
+     "logp": -8.941261
+    },
+    {
+     "tok": "Here",
+     "logp": -8.990283
+    },
+    {
+     "tok": "\u57fa\u4e8e",
+     "logp": -9.344206
+    }
+   ]
+  }
+ ]
+}

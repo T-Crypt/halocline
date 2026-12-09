@@ -167,9 +167,20 @@ def cmd_resident(a, extra) -> int:
     """--kv-resident R against the whole cache in VRAM. Streaming keeps every cell in a host copy and makes each
     selected block resident before attention (kv_stream.hpp), so no token is ever dropped: the rows must be
     byte-identical. StreamingLLM (arXiv:2309.17453) is why this is checked: dropping the first tokens' K/V collapses a
-    model, and a residency bug that served a stale or missing block would look like exactly that."""
+    model, and a residency bug that served a stale or missing block would look like exactly that.
+
+    On a sparse model both arms must compute the same experts on the GPU: under `--expert-cache auto` the VRAM that
+    streaming frees goes to expert slots, and CPU and GPU experts round differently, so an unpinned pair differs for
+    that reason alone (evals/2026-12-09/a3b-kv-resident-identity: 0/12 probes identical unpinned, 12/12 pinned). The
+    gate therefore takes one fixed `--expert-cache N` for both arms, sized to the arm with the least free VRAM (the
+    whole cache in VRAM); ppl_gate.py already turns the adaptive swaps off."""
     out = Path(a.out)
     check_bases(a.prof, a.bases, a.qsa_min)
+    if a.prof.get("moe_layers", 0):
+        at = extra.index("--expert-cache") if "--expert-cache" in extra[:-1] else -1
+        if at < 0 or not extra[at + 1].isdigit():
+            raise SystemExit("resident on a sparse model needs one fixed --expert-cache N for both arms, the fit of "
+                             "the arm with the whole cache in VRAM: auto gives the streamed arm more GPU experts")
     fmts, kv = a.prof.get("kv_resident_formats"), kv_of(extra)
     if fmts is not None and (kv or "fp16") not in fmts:
         raise SystemExit(f"--kv {kv} does not stream on {a.prof['name']}: --kv-resident takes {', '.join(fmts)}")

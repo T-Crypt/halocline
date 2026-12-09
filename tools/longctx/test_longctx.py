@@ -230,6 +230,19 @@ class FlowTest(unittest.TestCase):
         for name, p_ in prof.items():
             self.assertLessEqual(max(p_["depths"]) + 513 + G.MARGIN, p_["context"], name)
 
+    def test_resident_on_a_sparse_model_needs_a_fixed_cache(self):
+        common = ("resident", "--profile", "qwen4-35b-a3b", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                  "--bases", *self.bases, "--kv", "int8")
+        for bad in ((), ("--expert-cache", "auto")):
+            with self.assertRaises(SystemExit):
+                self.run_gate(*common, "--out", str(self.t / "unpinned"), *bad)
+        rc, _ = self.run_gate(*common, "--out", str(self.t / "pinned"), "--expert-cache", "4600")
+        self.assertEqual(rc, 0)
+        # the dense 27B has no experts to place
+        rc, _ = self.run_gate("resident", "--profile", "qwen4-27b", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                              "--bases", *self.bases, "--kv", "int8", "--out", str(self.t / "dense"))
+        self.assertEqual(rc, 0)
+
     def test_resident_identity(self):
         rc, _ = self.run_gate("resident", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out", str(self.t / "res"),
                               "--bases", *self.bases)
