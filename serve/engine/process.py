@@ -51,7 +51,7 @@ from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
 from serve.engine.slots import AdmissionQueue
-from serve.prompt import PromptText
+from serve.prompt import ExceedsContext, PromptText
 from serve.util.console import tagged
 from serve.engine.progress import narrate_start, server_line, start_errors, start_failure_hint, start_last_line
 
@@ -170,11 +170,13 @@ REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar
                 "the prompt cannot end in an image")
 
 
-def request_err(err: str, shown: str | None = None) -> ValueError:
-    """The exception for a request's ERR text, raised with `shown` when given: ValueError when the request caused it,
-    else EngineError."""
+def request_err(err: str, ours: ExceedsContext | None = None) -> ValueError:
+    """The exception for a request's ERR text: `ours` when the server has the API's own error for a coded line, which
+    carries the engine's counts into the 400; else ValueError when the request caused it, or EngineError."""
+    if ours is not None:
+        return ours
     message = split_err(err)[2]
-    return (ValueError if message.startswith(REQUEST_ERRS) else EngineError)(message if shown is None else shown)
+    return (ValueError if message.startswith(REQUEST_ERRS) else EngineError)(message)
 
 
 class ProcessEngine:

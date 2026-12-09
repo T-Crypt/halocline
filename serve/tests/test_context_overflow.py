@@ -65,6 +65,19 @@ class ContextOverflow(unittest.TestCase):
                         self.assertIn(f"prompt ({prompt} tokens)", message)
                         self.assertIn(detail, message)
 
+    def test_the_400_carries_the_numbers_to_retry_at(self):
+        """The message says what happened; the counts are what a client acts on. `output_max` is the same figure the
+        token counters publish, so the retry figure costs no parsing of prose."""
+        for path, key in APIS:
+            with self.subTest(path=path):
+                status, _, body = self.post(path, key, 1024, CTX)                   # a prompt that fits, no answer room
+                self.assertEqual(status, 400, body)
+                self.assertEqual({k: body["error"].get(k) for k in ("n_prompt_tokens", "n_ctx", "output_max")},
+                                  {"n_prompt_tokens": 1024, "n_ctx": CTX, "output_max": CTX - CTX_SLACK - 1024})
+                status, _, body = self.post(path, key, CTX - CTX_SLACK, None)       # the prompt alone fills the window
+                self.assertEqual(status, 400, body)
+                self.assertEqual(body["error"]["output_max"], 0)
+
     def test_one_token_of_room_answers_and_none_is_rejected(self):
         for path, key in APIS:
             for fit in (False, True):

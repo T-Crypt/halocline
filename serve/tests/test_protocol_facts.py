@@ -15,7 +15,7 @@ from unittest import mock
 from serve.engine import process
 from serve.engine.errors import EngineError, split_err
 from serve.engine.process import ProcessEngine, request_err
-from serve.prompt import PromptText
+from serve.prompt import ExceedsContext, PromptText
 from serve.util.text import ByteTokenizer
 
 OVERFLOW = "context_overflow prompt=5000 max_new=20 context=4096: prompt (5000 tokens) + max_new (20) exceeds the context (4096)"
@@ -39,21 +39,25 @@ class CodedErr(unittest.TestCase):
         self.assertEqual(str(e), "prompt (5000 tokens) + max_new (20) exceeds slot 1's context (4096)")
         self.assertNotIsInstance(request_err(OVERFLOW), EngineError)
 
-    def test_a_text_prompt_gets_the_apis_words_from_the_fields(self):
+    def test_a_text_prompt_gets_the_apis_words_and_the_engine_counts(self):
         p = PromptText(ByteTokenizer(), "hi")
-        self.assertIn("request exceeds the context window: prompt (5000 tokens) + max tokens (20)", p.explain(OVERFLOW))
+        err = p.explain(OVERFLOW)
+        self.assertIsInstance(err, ExceedsContext)
+        self.assertIn("request exceeds the context window: prompt (5000 tokens) + max tokens (20)", str(err))
         self.assertEqual(p.n, 5000)
+        # the prompt is itself past the window, so no answer cap fits: output_max 0
+        self.assertEqual(err.fields(), {"n_prompt_tokens": 5000, "n_ctx": 4096, "output_max": 0})
         p = PromptText(ByteTokenizer(), "hi")
-        self.assertIn("leaves no room to answer in the context (4096)", p.explain(NO_ROOM))
+        self.assertIn("leaves no room to answer in the context (4096)", str(p.explain(NO_ROOM)))
         self.assertEqual(p.n, 4090)
 
     def test_the_fields_not_the_words_decide(self):
-        """The same sentence without the code is shown as the engine worded it."""
+        """The same sentence without the code is shown as the engine worded it: no error of ours, so no counts."""
         p = PromptText(ByteTokenizer(), "hi")
         plain = "prompt (5000 tokens) + max_new (20) exceeds the context (4096)"
-        self.assertEqual(p.explain(plain), plain)
+        self.assertIsNone(p.explain(plain))
         self.assertIsNone(p.n)
-        self.assertIn("max tokens (7)", p.explain("context_overflow prompt=1 max_new=7 context=9: reworded entirely"))
+        self.assertIn("max tokens (7)", str(p.explain("context_overflow prompt=1 max_new=7 context=9: reworded")))
 
 
 FAKE = r'''

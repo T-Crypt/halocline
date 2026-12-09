@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/qfn_image.cpp - a request's image positions and the quality gate's chunk.
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "qfn_request.hpp"
+#include "halo/protocol.hpp"
 #include "halo/vision/mrope_positions.hpp"
 
 namespace halo::models::qwen4exp::serve {
@@ -44,10 +45,14 @@ Flow QfnRequest::prepare_image() {
                 imgs.push_back({hdr[1], hdr[2], hdr[3], off});
             }
             if (f) std::fclose(f);
-            // the table holds one entry per cell: a longer prompt is refused before any is written
-            if (ve.empty() && (n > cells || n > runtime_.o.max_context))
-                ve = "prompt (" + std::to_string((long long) n) + " tokens) exceeds the context (" +
-                     std::to_string((long long) runtime_.o.max_context) + ")";
+            // the table holds one entry per cell: a longer prompt is refused before any is written. The context case
+            // is the coded line, so the server's 400 can carry the engine's own counts; the table case says which
+            // limit it hit, since a smaller table than the context is a different thing to fix
+            if (ve.empty() && n > runtime_.o.max_context)
+                ve = halo::protocol::context_no_room_words((long long) n, (long long) runtime_.o.max_context);
+            else if (ve.empty() && n > cells)
+                ve = "prompt (" + std::to_string((long long) n) + " tokens) needs more of this model's position "
+                     "table than it has (" + std::to_string((long long) cells) + " cells)";
             // each run of a picture's pad or a video group's takes the next record, in order
             std::vector<int64_t> pads = {runtime_.o.image_pad_id}, runs;
             if (runtime_.o.video_pad_id >= 0) pads.push_back(runtime_.o.video_pad_id);

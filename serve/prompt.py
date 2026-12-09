@@ -12,20 +12,42 @@ from serve.engine.errors import split_err
 CTX_SLACK = 8               # the engine rejects prompt + max_new + 8 > context
 
 
-def room_error(n: int, ctx: int) -> ValueError:
-    return ValueError("request exceeds the context window: "
-                      f"prompt ({n} tokens) leaves no room to answer in the context "
-                      f"({ctx}); requests are never truncated")
+def room_left(n_prompt_tokens: int, n_ctx: int) -> int:
+    """The largest answer cap the context still leaves a prompt of `n_prompt_tokens` (0: the prompt itself has to go)."""
+    return max(0, n_ctx - CTX_SLACK - n_prompt_tokens)
 
 
-def overflow_error(n: int, max_new: int, ctx: int) -> ValueError:
-    room = ctx - CTX_SLACK - n
-    return ValueError("request exceeds the context window: "
-                      f"prompt ({n} tokens) + max tokens ({max_new}) exceeds the context "
-                      f"({ctx}); requests are never truncated. Send a smaller "
-                      f"max_tokens (at most {max(0, room)} here), or start the server with "
-                      "--fit-max-tokens (or set \"fit-max-tokens\": true in the \"server\" section of "
-                      "the --config file) to shorten it to the room left")
+class ExceedsContext(ValueError):
+    """A request the context cannot hold with the answer it asked for.
+
+    Its counts ride in the 400 body, as llama.cpp's server's `exceed_context_size` carries its own two:
+    `n_prompt_tokens` what the prompt costs, `n_ctx` the window, and `output_max` the largest `max_tokens` that fits -
+    the figure `/v1/chat/completions/count_tokens` already publishes under that name, so a client that counted first
+    reads the same field back. Whoever counted the prompt fills them in: the server on the ids path, the engine on a
+    line it counted itself."""
+
+    def __init__(self, message: str, n_prompt_tokens: int, n_ctx: int):
+        super().__init__(message)
+        self.n_prompt_tokens, self.n_ctx = n_prompt_tokens, n_ctx
+
+    def fields(self) -> dict:
+        return {"n_prompt_tokens": self.n_prompt_tokens, "n_ctx": self.n_ctx,
+                "output_max": room_left(self.n_prompt_tokens, self.n_ctx)}
+
+
+def room_error(n: int, ctx: int) -> ExceedsContext:
+    return ExceedsContext("request exceeds the context window: "
+                          f"prompt ({n} tokens) leaves no room to answer in the context "
+                          f"({ctx}); requests are never truncated", n, ctx)
+
+
+def overflow_error(n: int, max_new: int, ctx: int) -> ExceedsContext:
+    return ExceedsContext("request exceeds the context window: "
+                          f"prompt ({n} tokens) + max tokens ({max_new}) exceeds the context "
+                          f"({ctx}); requests are never truncated. Send a smaller "
+                          f"max_tokens (at most {room_left(n, ctx)} here), or start the server with "
+                          "--fit-max-tokens (or set \"fit-max-tokens\": true in the \"server\" section of "
+                          "the --config file) to shorten it to the room left", n, ctx)
 
 
 class PromptText:
@@ -83,17 +105,19 @@ class PromptText:
         ids = self.ids()
         return ids, self.settle(len(ids), max_new, ctx)
 
-    def explain(self, err: str) -> str:
-        """The engine's ERR text in the server's words, as the id path would have raised it: a coded context error
-        (the engine's own fields) becomes the API's message, any other error is shown as the engine worded it."""
+    def explain(self, err: str) -> ExceedsContext | None:
+        """The `ExceedsContext` to raise for the engine's ERR text, or None to raise the engine's own words as they are.
+
+        A coded context error carries the engine's counts, which are this prompt's real count and so are recorded here
+        too. Anything else is the engine's business, and `request_err` picks the class."""
         code, f, message = split_err(err)
         if code == "context_overflow" and "slot" not in f and {"prompt", "max_new", "context"} <= f.keys():
             self.n = f["prompt"]
-            return str(overflow_error(f["prompt"], f["max_new"], f["context"]))
+            return overflow_error(f["prompt"], f["max_new"], f["context"])
         if code == "context_no_room" and {"prompt", "context"} <= f.keys():
             self.n = f["prompt"]
-            return str(room_error(f["prompt"], f["context"]))
-        return message
+            return room_error(f["prompt"], f["context"])
+        return None
 
 
 def tokens_known(prompt) -> bool:

@@ -26,7 +26,7 @@ from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
 from serve.api.responses import ResponsesError
-from serve.prompt import CTX_SLACK, primed
+from serve.prompt import CTX_SLACK, ExceedsContext, primed
 from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
 from serve.router import Router
@@ -537,10 +537,11 @@ def make_handler(target: Service | Router):
                 else:
                     self._json(e.status, {"error": {"type": "invalid_request_error", "message": str(e)}})
             except ValueError as e:
+                counts = e.fields() if isinstance(e, ExceedsContext) else {}      # an overflow names what to retry at
                 if path == "/v1/responses":
-                    self._json(400, responses_error_body(str(e)))
+                    self._json(400, responses_error_body(str(e), extra=counts))
                 else:
-                    self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
+                    self._json(400, {"error": {"type": "invalid_request_error", "message": str(e), **counts}})
             except ModelBusy as e:
                 self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
             except (GpuBusy, EngineStarting) as e:
@@ -754,7 +755,9 @@ def make_handler(target: Service | Router):
             except EngineError:
                 raise
             except ValueError as e:                          # too long for the context: found when the engine counted
-                err = ResponsesError(str(e), "input", "context_length_exceeded" if "context" in str(e) else None)
+                ours = isinstance(e, ExceedsContext)     # ours names the counts a client can retry at; else the engine's
+                err = ResponsesError(str(e), "input", "context_length_exceeded" if ours else None,
+                                     extra=e.fields() if ours else None)
                 return self._json(err.status, err.body())
             if not req.get("stream"):
                 try:
@@ -765,7 +768,9 @@ def make_handler(target: Service | Router):
                 except EngineError as e:                     # the engine failed
                     return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
                 except ValueError as e:                      # the engine refused the request
-                    err = ResponsesError(str(e), "input", "context_length_exceeded" if "context" in str(e) else None)
+                    ours = isinstance(e, ExceedsContext)
+                    err = ResponsesError(str(e), "input", "context_length_exceeded" if ours else None,
+                                         extra=e.fields() if ours else None)
                     return self._json(err.status, err.body())
                 return self._json(200, result)
             self._sse()
@@ -849,8 +854,9 @@ def make_handler(target: Service | Router):
             except ResponsesError:
                 raise
             except ValueError as e:                          # too long for the context, or an image without vision
-                raise ResponsesError(str(e), "input", "context_length_exceeded" if "context" in str(e) else None) \
-                    from None
+                ours = isinstance(e, ExceedsContext)
+                raise ResponsesError(str(e), "input", "context_length_exceeded" if ours else None,
+                                     extra=e.fields() if ours else None) from None
             _debug_req("responses", req, messages, tools, max_new, thinking, len(ids))
             include = req.get("include") if isinstance(req.get("include"), list) else []
             asm = responses_api.Assembler(req, self.svc.model, len(ids), names,
