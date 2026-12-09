@@ -1,10 +1,18 @@
 # What a media token count holds room for
 
 Qwen3.8-Flash-Next UD-IQ3_XXS (`QFN-UD-IQ3_XXS-draft64.halo`) with its Qwen3-VL projector, RTX 4090 at 450 W, 62 GiB
-host, Linux 7.3.8. The server is the served user unit on 127.0.0.1:9931 with `"vision": "dynamic"`, and the engine and
-sidecar it answers with are the digests in `run-record.txt` (`bin/halocline` `1ebe7eaeb6b309f0...`, `bin/halocline-vision`
-`1ac0d028a561aff2...`), loaded and answering since 19:19:43 with `NRestarts=0`. `steps.sh` produced every `.txt` here;
-it starts nothing, installs nothing and reconfigures nothing, so a rerun is safe against a serving engine.
+host, Linux 7.3.8. The server ran from this branch's own tree on 127.0.0.1:9931 with the model entry set to
+`"vision": "dynamic"`, and the engine and sidecar that answered are the digests in `run-record.txt`. `steps.sh` produced
+every `.txt` here; it starts nothing, installs nothing and reconfigures nothing, so a rerun is safe against a serving
+engine.
+
+Which encoder answers is the model entry's, not a path: `dynamic` encodes inside the engine and any other mode runs the
+sidecar, and both state the same two ceilings on their start line from one place
+(`include/halo/vision/video.hpp:media_words`), which is what a counted prompt prices from. The sidecar's path is
+derived beside the engine binary (`serve/engine/modelfile.py:vision_config`), so a tree holding `bin/halocline` and
+`bin/halocline-vision` together needs no path setting. Which mode to use is host configuration and is not in the repo:
+this host's `halo_config.json` sets `"vision": "dynamic"` on the model entry, and `serve --config <file>` carries it or
+`--vision dynamic` names it.
 
 Two things had to be true at once: a count that reads no source and encodes nothing still cannot fall short of the
 prompt its completion will hold, and the ceilings behind that price belong to the encoder, not to the server. The
@@ -12,16 +20,24 @@ figures below are the two halves: the count's price, and what the encoder really
 
 ## Which build answered
 
-The three live probes ran against this host's served unit, so they did not run against this branch's build. The
-`serve/` code that answered is this PR's three `serve/` commits, read from a working tree whose head was
-`feat/vision-weights-on-demand` at `ac047a5`. That branch also carries the `--vision-weights` work of #56 (`b04599b`,
-`64a0f3b`, `e664a14`, `c14697a`), none of which this PR touches, and `ac047a5` is not on this branch. `bin/halocline`
-`1ebe7eaeb6b309f0...` and the sidecar it starts, `bin/halocline-vision` `1ac0d028a561aff2...`, are that working tree's
-build, so those digests and not a commit are what the three probes were measured against. What they lean on from that
-build is the start line's two ceilings and the 400's counts, and both of those this branch prints itself.
+The probes answered from a build of this branch, not from this host's served engine. `cmake -G "Unix Makefiles"`
+configured `/var/tmp/halo-review` with `CMAKE_BUILD_TYPE=Release`, `CMAKE_CUDA_ARCHITECTURES=89`,
+`CMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc` and `HALO_MODELS='qwen4exp;qwen35'` at `d53ae42`, and
+`bin/halocline` `54560bbeee3de4127c679497...` and `bin/halocline-vision` `86294073ff6f763f42cfee60...` came from that
+build. `run-record.txt` carries both digests, the scratch server's own start timestamp, and the ceilings that sidecar
+states on its start line. Three commits have moved the tree since that configure and none of them is C++ or `serve/`
+(`git diff --name-only d53ae42..HEAD` names them: two files in this directory and one test file), so what the probes
+exercised is this branch's head.
 
-The two cpu legs and `tests-against-main.txt` ran on this branch's own tree instead: `ctest -L cpu` against a build
-made from it in a scratch clone, and the test comparison against `ada2bcb`'s `serve/` with this branch's `serve/tests`.
+Serving it took one window with this host's engine down. `halocline.service` stopped; a server from that tree started
+as the transient user unit `halo-scratch-server` under berth's `halocline` lease, with `TMPDIR`, `XDG_CACHE_HOME` and
+`CUDA_CACHE_PATH` pointed inside that tree; the probes ran against it; then the unit was started again and proved ready
+on `/health` and with a one-token completion before anything else ran. The config was this host's `halo_config.json`
+with `vision-weights` dropped, because that key belongs to #56's engine and the server passes an unknown key to the
+engine as typed.
+
+`tests-against-main.txt` runs this branch's `serve/tests` against `ada2bcb`'s `serve/` in a detached worktree, and the
+cpu legs below are `ctest -L cpu` on the build described here.
 
 ## The price a count holds, `count-ceilings.txt`
 

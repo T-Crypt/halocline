@@ -11,10 +11,12 @@
 # `tools/verify.sh build` as it ran against this tree, and the same leg with the serving engine stopped; both
 # are described in README.md.
 #
-# The server is the served user unit, so nothing here installs, restarts or reconfigures anything.
+# The server answering is the user unit named by SCRATCH_UNIT, defaulting to halocline.service (this host's served
+# unit). Nothing here installs, restarts or reconfigures anything: it asks a running server to price a request.
 set -uo pipefail
 cd "$(dirname "$0")"
 REPO=${REPO:-/home/sam/projects/halocline}
+UNIT=${SCRATCH_UNIT:-halocline.service}
 PY=$REPO/.venv/bin/python
 
 {
@@ -26,7 +28,7 @@ PY=$REPO/.venv/bin/python
     echo "sidecar: $(sha256sum "$REPO/bin/halocline-vision")"
     echo "model: $(curl -s http://127.0.0.1:9931/v1/models | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')"
     echo "unit: $(XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-        systemctl --user show halocline.service -p ExecMainStartTimestamp -p NRestarts | tr '\n' ' ')"
+        systemctl --user show "$UNIT" -p Id -p ExecMainStartTimestamp -p NRestarts | tr '\n' ' ')"
     echo "toolchain: $("$PY" -c 'import PIL,sys; print("pillow", PIL.__version__, "python", sys.version.split()[0])')"
     # the ceilings the installed sidecar states, from its own start lines (no GPU needed to ask it)
     echo "sidecar start lines:"
