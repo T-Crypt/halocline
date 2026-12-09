@@ -204,6 +204,32 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertAlmostEqual(json.loads(out)["any_flip_rate"], 1 / 3)
 
+    def test_profiles(self):
+        # the dense 27B: no QSA floor, no routes, no streaming for 4-bit KV
+        p = self.t / "shallow.kld"
+        write_base(p, 600, 300)
+        rc, _ = self.run_gate("kld", "--profile", "qwen4-27b", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                              "--out", str(self.t / "dense"), "--bases", str(p))
+        self.assertEqual(rc, 0)
+        with self.assertRaises(SystemExit):
+            self.run_gate("resident", "--profile", "qwen4-27b", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                          "--out", str(self.t / "r"), "--bases", str(p), "--kv", "q4_0")
+        with self.assertRaises(SystemExit):
+            self.run_gate("routes", "a", "b", "--profile", "qwen4-27b")
+        # past the context with the engine's 8-token margin
+        deep = self.t / "deep.kld"
+        write_base(deep, 262144, 261631, n_chunk=1)
+        with self.assertRaises(SystemExit):
+            self.run_gate("kld", "--profile", "qwen4-flash", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                          "--out", str(self.t / "x"), "--bases", str(deep))
+        # a gate that does not apply is reported, not judged
+        pair = self.t / "routes-like.json"
+        pair.write_text(json.dumps({"kind": "invariance_pair", "ref": {}, "cand": {}}))
+        prof = json.loads((HERE / "profiles.json").read_text())["profiles"]
+        self.assertNotIn("routes", prof["qwen4-27b"]["gates"])
+        for name, p_ in prof.items():
+            self.assertLessEqual(max(p_["depths"]) + 513 + G.MARGIN, p_["context"], name)
+
     def test_resident_identity(self):
         rc, _ = self.run_gate("resident", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out", str(self.t / "res"),
                               "--bases", *self.bases)

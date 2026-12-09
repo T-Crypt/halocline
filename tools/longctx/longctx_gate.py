@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""The long-context quality gate (docs/longctx-gates.md): depth KLD with every scored position past QSA's dense range,
+"""The long-context quality gate for the Qwen4 family (docs/longctx-gates.md): depth KLD at each model's buckets (on the
+sparse models every scored position past QSA's dense range),
 degeneration on long generations, verify-width invariance, KV-streaming identity, RULER-style retrieval at depth and
 the MoE route-flip split. Each run command writes DIR/summary.json; `compare` pairs a reference run (main) with a
 candidate run; `gate` applies tools/longctx/thresholds.json to the comparisons and exits non-zero on a failure.
 
-  # depth KLD per bucket (bases from tools/depth_kld, LLAMA_KL_FIRST = 32768, 131072, 261631)
-  longctx_gate.py kld --model PACK.halo --bases B32K.kld B128K.kld B262K.kld --out DIR [--t 3] [--chunks N] [ENGINE FLAGS]
+  # --profile qwen4-35b-a3b | qwen4-flash | qwen4-27b (profiles.json) sets depths, the QSA floor and which gates apply
+  # depth KLD per bucket (bases from tools/depth_kld at the profile's depths)
+  longctx_gate.py kld --profile qwen4-35b-a3b --model PACK.halo --bases B32K.kld B128K.kld B262K.kld --out DIR [--t 3] [--chunks N] [ENGINE FLAGS]
   # the same positions through verify windows of 1, 3 and 8 tokens, and with the KV streamed
   longctx_gate.py invariance --model PACK.halo --bases ... --out DIR [--widths 1,3,8]
   longctx_gate.py resident --model PACK.halo --bases ... --out DIR [--resident 20480]
   # long generations from each base's prefix, seeded, one arm per KV format
   longctx_gate.py loops --model PACK.halo --bases ... --out DIR --kv fp16 [--seeds 0-3] [--max-new 2048]
   # retrieval at depth
-  longctx_gate.py ruler --model PACK.halo --tokenizer MODEL.gguf --depths 32768,131072,261120 --out DIR --kv int8
+  longctx_gate.py ruler --profile qwen4-27b --model PACK.halo --tokenizer MODEL.gguf --out DIR --long-context
   # MoE route flips between two --dump-routing traces, optionally splitting the KLD delta of two rows.tsv
-  longctx_gate.py routes A.routing B.routing --moe-layers 40 [--rows A/rows.tsv B/rows.tsv]
+  longctx_gate.py routes A.routing B.routing --profile qwen4-flash [--rows A/rows.tsv B/rows.tsv]   (sparse models only)
   # pair and judge
   longctx_gate.py compare REF_DIR CAND_DIR --out PAIR.json
-  longctx_gate.py gate PAIR.json [PAIR.json ...] [--thresholds thresholds.json] [--lossless]
+  longctx_gate.py gate PAIR.json [PAIR.json ...] --profile NAME [--thresholds thresholds.json] [--lossless]
 
 Engine flags this tool does not know go to the engine unchanged (as with tools/ppl_gate.py), e.g. --kv int8.
 """
@@ -39,6 +41,36 @@ import metrics as M  # noqa: E402
 ENGINE_BIN = ROOT / "build" / "bin" / "halocline"
 QSA_MIN = 2052   # qsa_selection_width(n_kv) = min(n_kv, 2048 + 4 - 1): at n_kv <= 2051 the selection is every cell
 THRESHOLDS = HERE / "thresholds.json"
+PROFILES = HERE / "profiles.json"
+MARGIN = 8       # the engine admits prompt + max_new + 8 <= --max-context
+
+
+def load_profile(name):
+    """The model's entry of profiles.json, or an open profile (sparse defaults, every gate) when no name is given."""
+    profiles = json.loads(PROFILES.read_text())["profiles"]
+    if name is None:
+        return {"name": None, "context": 262144, "qsa_min": QSA_MIN, "moe_layers": 0, "depths": [32768, 131072, 261616],
+                "kv_resident_formats": None, "gates": None}
+    if name not in profiles:
+        raise SystemExit(f"--profile {name}: one of {', '.join(profiles)}")
+    return {"name": name, **profiles[name]}
+
+
+def kv_of(extra: list[str]) -> str | None:
+    return extra[extra.index("--kv") + 1] if "--kv" in extra and extra.index("--kv") + 1 < len(extra) else None
+
+
+def check_bases(prof: dict, bases, qsa_min: int) -> None:
+    """Every base scores past the model's dense-attention range and fits its context with the engine's margin."""
+    for b in bases:
+        h = read_base_header(b)
+        if h["first"] < qsa_min:
+            raise SystemExit(f"{b}: scored window starts at {h['first']}, below {qsa_min} (dense attention); "
+                             f"write the base with LLAMA_KL_FIRST >= {qsa_min}")
+        if h["n_ctx"] + MARGIN > prof["context"]:
+            raise SystemExit(f"{b}: n_ctx {h['n_ctx']} + {MARGIN} is past the model's {prof['context']} context; "
+                             f"the deepest window of {h['n_ctx'] - 1 - h['first']} rows starts at "
+                             f"{prof['context'] - MARGIN - (h['n_ctx'] - h['first'])}")
 
 
 # ------------------------------------------------------------------ helpers
@@ -102,14 +134,12 @@ def kld_summary(rows_by_bucket: dict, qsa_min: int) -> dict:
 # ------------------------------------------------------------------ run commands
 def cmd_kld(a, extra) -> int:
     out = Path(a.out)
+    check_bases(a.prof, a.bases, a.qsa_min)
     rows = {}
     for b in a.bases:
         first = read_base_header(b)["first"]
-        if first < a.qsa_min:
-            raise SystemExit(f"{b}: scored window starts at {first}, below {a.qsa_min} (dense attention); "
-                             f"write the base with LLAMA_KL_FIRST >= {a.qsa_min}")
         rows[first] = ppl_run(a, b, out / f"depth{first}", a.t, extra)
-    write_summary(out, {"kind": "kld", "model": a.model, "t": a.t, "engine_flags": extra,
+    write_summary(out, {"kind": "kld", "profile": a.prof["name"], "model": a.model, "t": a.t, "engine_flags": extra,
                         "rows_files": {str(d): str(r) for d, r in rows.items()}, "buckets": kld_summary(rows, a.qsa_min)})
     return 0
 
@@ -119,6 +149,7 @@ def cmd_invariance(a, extra) -> int:
     today's is not (past 5 rows the GEMV switches to MMQ, docs/roadmap.md S1c), so the gate compares the candidate's
     variation with main's instead of demanding zero."""
     out = Path(a.out)
+    check_bases(a.prof, a.bases, a.qsa_min)
     widths = [int(x) for x in a.widths.split(",")]
     runs = {t: {read_base_header(b)["first"]: ppl_run(a, b, out / f"t{t}" / f"depth{read_base_header(b)['first']}", t, extra)
                 for b in a.bases} for t in widths}
@@ -138,6 +169,10 @@ def cmd_resident(a, extra) -> int:
     byte-identical. StreamingLLM (arXiv:2309.17453) is why this is checked: dropping the first tokens' K/V collapses a
     model, and a residency bug that served a stale or missing block would look like exactly that."""
     out = Path(a.out)
+    check_bases(a.prof, a.bases, a.qsa_min)
+    fmts, kv = a.prof.get("kv_resident_formats"), kv_of(extra)
+    if fmts is not None and (kv or "fp16") not in fmts:
+        raise SystemExit(f"--kv {kv} does not stream on {a.prof['name']}: --kv-resident takes {', '.join(fmts)}")
     res, files = {}, {}
     for b in a.bases:
         d = read_base_header(b)["first"]
@@ -154,7 +189,8 @@ def cmd_loops(a, extra) -> int:
     from engine import Engine
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    n_ctx = min(a.context_limit, max(read_base_header(b)["first"] + 1 for b in a.bases) + a.max_new)
+    limit = a.context_limit or a.prof["context"]
+    n_ctx = min(limit, max(read_base_header(b)["first"] + 1 for b in a.bases) + a.max_new + MARGIN)
     args = ["--model", str(Path(a.model).resolve()), "--max-context", str(n_ctx), *extra]
     eng = Engine(engine_bin(a), args, out / "engine.log")
     seeds = seeds_of(a.seeds)
@@ -165,7 +201,7 @@ def cmd_loops(a, extra) -> int:
             for b in a.bases:
                 h = read_base_header(b)
                 for c in range(min(a.chunks, h["n_chunk"])):
-                    prompt = base_prefix(b, c)[: a.context_limit - a.max_new]   # the 262K bucket leaves room to generate
+                    prompt = base_prefix(b, c)[: limit - a.max_new - MARGIN]   # the deepest bucket leaves room to generate
                     for s in seeds:
                         r = eng.gen(prompt, a.max_new, seed=s, **keys)
                         m = M.degeneration(r["tokens"], max_period=a.max_period, min_reps=a.min_reps)
@@ -204,11 +240,13 @@ def cmd_ruler(a, extra) -> int:
     tok = Tokenizer.from_gguf(a.tokenizer)
     hay = Path(a.haystack).read_text(encoding="utf-8") if a.haystack else NOISE
     bld = Builder(tok, hay, think_off=not a.think)
-    depths = [int(x) for x in a.depths.split(",")]
+    depths = [int(x) for x in a.depths.split(",")] if a.depths else \
+        [min(d, a.prof["context"] - a.max_new - MARGIN) for d in a.prof["depths"]]
     positions = [float(x) for x in a.positions.split(",")]
     tasks = a.tasks.split(",") if a.tasks else list(TASKS)
-    args = ["--model", str(Path(a.model).resolve()), "--max-context", str((max(depths) + a.max_new + 1023) // 1024 * 1024),
-            *extra]
+    if max(depths) + a.max_new + MARGIN > a.prof["context"]:
+        raise SystemExit(f"depth {max(depths)} + {a.max_new} new + {MARGIN} is past the {a.prof['context']} context")
+    args = ["--model", str(Path(a.model).resolve()), "--max-context", str(max(depths) + a.max_new + MARGIN), *extra]
     eng = Engine(engine_bin(a), args, out / "engine.log")
     rows = []
     try:
@@ -263,8 +301,12 @@ def read_routing(path) -> list:
 
 
 def cmd_routes(a, _extra) -> int:
-    pa = M.route_positions(read_routing(a.trace_a), a.moe_layers)
-    pb = M.route_positions(read_routing(a.trace_b), a.moe_layers)
+    n_l = a.moe_layers or a.prof.get("moe_layers", 0)
+    if not n_l:
+        raise SystemExit(f"{a.prof['name'] or 'this model'} has no MoE layers: route flips do not apply "
+                         f"(pass --moe-layers for a model without a profile)")
+    pa = M.route_positions(read_routing(a.trace_a), n_l)
+    pb = M.route_positions(read_routing(a.trace_b), n_l)
     res = M.route_flips(pa, pb)
     if a.rows:
         ra, rb = M.load_rows(a.rows[0]), M.load_rows(a.rows[1])
@@ -388,12 +430,21 @@ def cmd_compare(a, _extra) -> int:
     return 0
 
 
+GATE_OF_KIND = {"kld_pair": "depth_kld", "loops_pair": "loops", "ruler_pair": "ruler", "resident_pair": "kv_resident",
+                "invariance_pair": "width_invariance"}
+
+
 def cmd_gate(a, _extra) -> int:
     th = json.loads(Path(a.thresholds).read_text())["gates"]
+    applies = a.prof.get("gates")
     fails = 0
     print(f"{'gate':22} {'bucket':26} {'value':>12} {'limit':>12}  verdict")
     for path in a.pairs:
-        for gate, bucket, value, limit, ok, prov in judge(json.loads(Path(path).read_text()), th, a.lossless):
+        pair = json.loads(Path(path).read_text())
+        if applies is not None and GATE_OF_KIND.get(pair["kind"]) not in applies:
+            print(f"{GATE_OF_KIND.get(pair['kind'], pair['kind']):22} {'(all)':26} {'':>12} {'':>12}  n/a on {a.prof['name']}")
+            continue
+        for gate, bucket, value, limit, ok, prov in judge(pair, th, a.lossless):
             fails += not ok
             verdict = ("PASS" if ok else "FAIL") + (" (provisional limit)" if prov else "")
             print(f"{gate:22} {bucket:26} {value:12.6g} {limit:12.6g}  {verdict}")
@@ -407,6 +458,7 @@ def main(argv=None) -> int:
 
     def engine_cmd(name, help_):
         p = sub.add_parser(name, help=help_)
+        p.add_argument("--profile", help="qwen4-35b-a3b, qwen4-flash or qwen4-27b (tools/longctx/profiles.json)")
         p.add_argument("--model", required=True)
         p.add_argument("--out", required=True)
         p.add_argument("--engine-bin")
@@ -418,7 +470,7 @@ def main(argv=None) -> int:
         p.add_argument("--bases", nargs="+", required=True)
         p.add_argument("--t", type=int, default=3)
         p.add_argument("--chunks", type=int, default=0, help="the first N chunks of each base (0: all)")
-        p.add_argument("--qsa-min", type=int, default=QSA_MIN)
+        p.add_argument("--qsa-min", type=int, default=None, help="default: the profile's (2052 sparse, 0 dense)")
         if name == "invariance":
             p.add_argument("--widths", default="1,3,8")
         if name == "resident":
@@ -428,7 +480,8 @@ def main(argv=None) -> int:
     p.add_argument("--chunks", type=int, default=8)
     p.add_argument("--seeds", default="0-3")
     p.add_argument("--max-new", type=int, default=2048)
-    p.add_argument("--context-limit", type=int, default=262144, help="the model's context: prompts are cut to fit max-new")
+    p.add_argument("--qsa-min", type=int, default=None)
+    p.add_argument("--context-limit", type=int, default=0, help="default: the profile's context; prompts are cut to fit")
     p.add_argument("--temperature", type=float, default=0.0, help="0: greedy, the most loop-prone decoding (1904.09751)")
     p.add_argument("--top-p", type=float, default=None)
     p.add_argument("--top-k", type=int, default=None)
@@ -437,7 +490,7 @@ def main(argv=None) -> int:
     p.add_argument("--min-reps", type=int, default=4)
     p = engine_cmd("ruler", "RULER-style retrieval at depth")
     p.add_argument("--tokenizer", required=True, help="a GGUF of the same model (header only: the tokenizer)")
-    p.add_argument("--depths", default="32768,131072,261120")
+    p.add_argument("--depths", default="", help="default: the profile's depths, the deepest cut to fit --max-new")
     p.add_argument("--positions", default="0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0")
     p.add_argument("--tasks", default="")
     p.add_argument("--samples", type=int, default=4, help="cases per task, depth and position")
@@ -448,7 +501,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("routes", help="MoE route flips between two --dump-routing traces")
     p.add_argument("trace_a")
     p.add_argument("trace_b")
-    p.add_argument("--moe-layers", type=int, required=True)
+    p.add_argument("--moe-layers", type=int, default=0, help="default: the profile's")
+    p.add_argument("--profile")
     p.add_argument("--rows", nargs=2)
     p.add_argument("--skip", type=int, default=0, help="traced positions before the first scored row")
     p.add_argument("--out")
@@ -460,7 +514,12 @@ def main(argv=None) -> int:
     p.add_argument("pairs", nargs="+")
     p.add_argument("--thresholds", default=str(THRESHOLDS))
     p.add_argument("--lossless", action="store_true", help="the change claims unchanged output: demand identical rows")
+    p.add_argument("--profile", help="skip the gates that do not apply to this model")
     a, extra = ap.parse_known_args(argv)
+    if a.cmd != "compare":
+        a.prof = load_profile(getattr(a, "profile", None))
+        if getattr(a, "qsa_min", 0) is None:
+            a.qsa_min = a.prof["qsa_min"]
     if extra and a.cmd in ("routes", "compare", "gate"):
         ap.error(f"unknown arguments: {' '.join(extra)}")
     return {"kld": cmd_kld, "invariance": cmd_invariance, "resident": cmd_resident, "loops": cmd_loops,

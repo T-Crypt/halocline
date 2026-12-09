@@ -42,8 +42,10 @@ def read_base(path: str):
 
 
 def context_for(n_ctx: int) -> int:
-    """--max-context for a base of n_ctx tokens: 4096 for the stock gate, else n_ctx rounded up to 1,024."""
-    return max(4096, (n_ctx + 1023) // 1024 * 1024)
+    """--max-context for a base of n_ctx tokens: the engine admits prompt + max_new + 8 <= context, and a chunk's prompt
+    plus its teacher-forced rows are n_ctx tokens (evals/2026-11-17/halocline-d8-depth ran depth + 1,033 for 1,024 rows).
+    4096 for the stock 512-token gate."""
+    return max(4096, n_ctx + 8)
 
 
 def summary(rows_path: str, extra: dict | None = None) -> str:

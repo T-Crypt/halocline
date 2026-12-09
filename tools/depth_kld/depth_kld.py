@@ -18,9 +18,10 @@ base byte-identical to stock llama.cpp's.
     depth_kld.py check BASE.kld [BASE.kld ...]
 
 `--geometry gguf` reads the context, vocabulary, attention layout and BF16 size from the model's own GGUF shards
-instead of the Qwen3.8-27B constants below (Qwen4-35B-A3B: tools/longctx, whose depth buckets are 32,768, 131,072 and
-261,631). `--min-depth N` refuses a depth whose window would start before N: 2,052 on the A3B, where QSA attends
-every cell below 2,051 (qsa.hpp, qsa_selection_width) and a shallower window never exercises the sparse selection.
+instead of the Qwen3.8-27B constants below; each model's depth buckets are in tools/longctx/profiles.json.
+`--min-depth N` refuses a depth whose window would start before N: 2,052 on the sparse models (Qwen4-35B-A3B,
+Flash-Next), where QSA attends every cell below 2,051 (qsa.hpp, qsa_selection_width) and a shallower window never
+exercises the sparse selection.
 """
 from __future__ import annotations
 
