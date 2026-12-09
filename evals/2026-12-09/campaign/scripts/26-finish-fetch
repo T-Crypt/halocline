@@ -1,0 +1,10 @@
+#!/bin/bash
+# the BF16 fetch was paused (SIGSTOP) while stages 20-25 read the pack from the same SSD; resume it and wait for both
+set -u
+systemctl --user kill --signal=SIGCONT bf16-fetch-1209 || true
+for i in $(seq 1 480); do
+  journalctl --user -u bf16-fetch-1209 -o cat | grep -q FETCH-A3B-DONE && { du -sh /data/models/halocline/bf16-src/*; exit 0; }
+  systemctl --user is-active -q bf16-fetch-1209 || { echo "fetch unit ended without FETCH-A3B-DONE"; journalctl --user -u bf16-fetch-1209 -o cat | tail -20; exit 1; }
+  sleep 60
+done
+exit 1

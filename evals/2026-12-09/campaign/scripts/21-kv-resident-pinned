@@ -1,0 +1,5 @@
+#!/bin/bash
+# step 3 again with the expert placement pinned (--expert-cache 4600 --adapt-swaps 0 in every arm)
+set -u
+cd /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity
+berth run --as halocline-gates --priority foreground --wait 60m -- ./steps-pinned.sh

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Smoke of tools/longctx on the card (it has never run there): A3B, one chunk of the 65,536 base, short loops and one
+# RULER case. Finds harness faults before the long runs.
+set -u
+G=/home/tcrypt/wt/halocline-gates
+O=/var/tmp/halocline/gates-1209/smoke
+PACK=/data/models/halocline/packs/Qwen4-35B-A3B-UD-Q8_K_XL-v3.1-vision.halo
+B=/data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth65536-w512-c4.kld
+TOK=/data/models/halocline/gguf-src/qwen4-a3b-85a51187/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf
+DV=$G/tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n32768.bin
+GATE="$G/.venv/bin/python $G/tools/longctx/longctx_gate.py"
+P="--profile qwen4-35b-a3b --model $PACK --engine-bin /home/tcrypt/halocline/releases/gates-3ee64fa0/bin/halocline"
+rm -rf $O; mkdir -p $O
+berth run --as halocline-gates --priority foreground --wait 60m -- bash -c "
+set -ex
+$GATE kld $P --bases $B --chunks 1 --out $O/kld --kv int8 --ple-io ram
+$GATE loops $P --bases $B --chunks 1 --seeds 0 --max-new 64 --out $O/loops --kv fp16 --ple-io ram
+$GATE ruler $P --tokenizer $TOK --depths 8192 --samples 1 --tasks niah_single --positions 0.5 --out $O/ruler --kv fp16 --ple-io ram
+"

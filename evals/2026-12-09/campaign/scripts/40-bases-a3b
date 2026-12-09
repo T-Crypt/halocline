@@ -1,0 +1,28 @@
+#!/bin/bash
+# BF16 depth bases for Qwen4-35B-A3B at the profile depths: experts on the CPU as on 2026-12-05 (depth-a3b/run.sh)
+set -u
+LB=/home/tcrypt/wt/llama.cpp-b13001-klfirst/build/bin
+M=/data/models/halocline/bf16-src/qwen4-a3b-85a51187/BF16/Qwen4-35B-A3B-BF16-00001-of-00003.gguf
+OUT=/data/models/halocline/kld-bases/depth-a3b
+TEXT=/data/models/halocline/kld-bases/depth/wikitext103-train-40MB.txt
+TOOL=/home/tcrypt/wt/halocline-gates/tools/depth_kld/depth_kld.py
+for i in $(seq 1 600); do journalctl --user -u bf16-fetch-1209 -o cat | grep -q FETCH-A3B-DONE && break; sleep 60; done
+journalctl --user -u bf16-fetch-1209 -o cat | grep -q FETCH-A3B-DONE || { echo "A3B fetch not done"; exit 1; }
+for depth in 32768 131072 261616; do
+  f=$OUT/qwen4-35b-a3b-bf16-depth$depth-w512-c8.kld
+  [ -f $f ] && { echo "skip $depth"; continue; }
+  ok=0
+  for ub in 8192 6144 4096; do
+    echo "== $(date '+%F %T') depth $depth ub $ub"
+    LLAMA_KL_FIRST=$depth berth run --as halocline-kld --priority foreground --wait 60m -- $LB/llama-perplexity \
+      -m $M -f $TEXT -c $((depth + 513)) --chunks 8 -b $ub -ub $ub -fa on -ngl 99 \
+      -ot 'exps=CPU' -ot 'per_layer_token_embd=CPU' -t 16 --kl-divergence-base $f > $OUT/depth$depth-c8.log 2>&1
+    rc=$?; echo "== $(date '+%F %T') depth $depth ub $ub rc=$rc"
+    [ $rc -eq 0 ] && { ok=1; break; }
+    rm -f $f
+    grep -q "out of memory" $OUT/depth$depth-c8.log || break
+  done
+  [ $ok -eq 1 ] || exit 1
+  python3 $TOOL check $f || exit 1
+done
+sha256sum $OUT/*-c8.kld

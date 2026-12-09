@@ -1,0 +1,7 @@
+engine /home/tcrypt/halocline/releases/gates-3ee64fa0/bin/halocline
+args --model /data/models/halocline/packs/Qwen4-35B-A3B-UD-Q8_K_XL-v3.1-vision.halo --spec 5 --adapt-swaps 0 --max-context 66057 --kv int8 --ple-io ram --draft-vocab /home/tcrypt/wt/halocline-gates/tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n32768.bin --expert-cache 3600 --prefill-cpu-share 0 --ppl-base /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth65536-w512-c4.kld --ppl-out /var/tmp/halocline/gates-1209/runs/a3b-placement/3600-d65536/rows.tsv
+chunks 2  rows 1024
+PPL 8.0458 +/- 0.6520   base PPL 8.0750   ln(PPL/base) -0.00362
+KLD mean 0.01851  median 0.00576  p99 0.2166  max 0.8578
+same top-1 94.43%   mean |dlogp| of the base top-1 0.06218
+T 3  load s 94  run s 22.5  prompt ms/chunk 5790  decode ms/chunk 5438  decode routed experts 327680: VRAM hits 35.1%, PCIe 0.0%, CPU 64.9%

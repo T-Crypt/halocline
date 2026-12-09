@@ -1,0 +1,19 @@
+#!/bin/bash
+# BF16 depth bases for Qwen3.8-27B (qwen4-27b profile stand-in): 5 depths, 512-row window, 8 chunks
+set -u
+LB=/home/tcrypt/wt/llama.cpp-b13001-klfirst/build/bin
+SRC=/data/models/halocline/bf16-src/qwen38-27b-4af51b35/BF16/Qwen3.8-27B-BF16-00001-of-00002.gguf
+OUT=/data/models/halocline/kld-bases/depth-27b
+TEXT=/data/models/halocline/kld-bases/depth/wikitext103-train-40MB.txt
+TOOL=/home/tcrypt/wt/halocline-gates/tools/depth_kld/depth_kld.py
+for i in $(seq 1 360); do journalctl --user -u bf16-fetch-1209 -o cat | grep -q FETCH-27B-DONE && break; sleep 60; done
+journalctl --user -u bf16-fetch-1209 -o cat | grep -q FETCH-27B-DONE || { echo "27B fetch not done"; exit 1; }
+mkdir -p $OUT
+python3 $TOOL plan --model $SRC --geometry gguf --min-depth 0 --depths 32768,65536,140288,174080,261616 --window 512 \
+    --chunks 8 --text $TEXT --llama-bin $LB --out-dir $OUT
+berth run --as halocline-kld --priority foreground --wait 60m -- python3 $TOOL plan --model $SRC --geometry gguf \
+    --min-depth 0 --depths 32768,65536,140288,174080,261616 --window 512 --chunks 8 --text $TEXT --llama-bin $LB \
+    --out-dir $OUT --run
+rc=$?
+python3 $TOOL check $OUT/*.kld; sha256sum $OUT/*.kld
+exit $rc

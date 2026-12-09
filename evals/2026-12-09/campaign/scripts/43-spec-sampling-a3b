@@ -1,0 +1,5 @@
+#!/bin/bash
+# step 4: rejection sampling eval against A3B run 2's kld rows
+set -u
+export CAND=/home/tcrypt/halocline/releases/rs-0351629a
+berth run --as halocline-gates --priority foreground --wait 60m -- /home/tcrypt/wt/halocline-rs/evals/2026-12-09/a3b-spec-sampling/steps.sh

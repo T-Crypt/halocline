@@ -1,0 +1,9 @@
+#!/bin/bash
+# the main build (3ee64fa0) must have finished
+set -u
+for i in $(seq 1 240); do
+  journalctl --user -u gates-build-1209 -o cat | grep -q BUILD-DONE && { ls -la /home/tcrypt/wt/halocline-gates/bin/; exit 0; }
+  systemctl --user is-failed -q gates-build-1209 && { echo "build failed"; tail -30 /home/tcrypt/wt/halocline-gates/build.log; exit 1; }
+  sleep 60
+done
+exit 1

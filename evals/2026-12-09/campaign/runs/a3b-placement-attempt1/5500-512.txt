@@ -1,0 +1,1 @@
+the engine exited before READY; see /var/tmp/halocline/gates-1209/runs/a3b-placement/5500-512/engine.log

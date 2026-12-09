@@ -1,0 +1,3 @@
+{"concurrency": 1, "round": 0, "idx": 0, "wall_s": 3.8459982872009277, "ttft_s": 0.4171319007873535, "chunks": 505, "client_tok_s": 147.00937289153754}
+{"concurrency": 1, "round": 1, "idx": 1, "wall_s": 3.3711016178131104, "ttft_s": 0.3125956058502197, "chunks": 500, "client_tok_s": 163.1713937691436}
+{"concurrency": 1, "round": 2, "idx": 2, "wall_s": 3.229553461074829, "ttft_s": 0.2987246513366699, "chunks": 504, "client_tok_s": 171.64677716684096}

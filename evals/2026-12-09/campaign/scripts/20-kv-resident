@@ -1,0 +1,5 @@
+#!/bin/bash
+# step 3: --kv-resident identity on A3B Q8_K_XL, int8, 249,752-token document
+set -u
+cd /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-kv-resident-identity
+berth run --as halocline-gates --priority foreground --wait 60m -- ./steps.sh

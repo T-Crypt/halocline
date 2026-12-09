@@ -1,0 +1,30 @@
+#!/bin/bash
+# Flash-Next UD-IQ4_XS GGUF (the served pack's own source files) onto the NVMe, for the same-weights depth bases.
+# The pack's meta records each source file's size and sha256 of its first and last 64 MiB; check them after the fetch.
+set -eu
+export PATH=$HOME/.hf-cli/venv/bin:$HOME/.local/bin:/usr/bin:/bin
+D=/mnt/models/halocline/gguf-src/qfn-ud-iq4xs
+hf download unsloth/Qwen3.8-Flash-Next-GGUF --revision f5d175de2cf7f720d45d6064019a81fcf056e986 --include "UD-IQ4_XS/*" --local-dir $D
+python3 - <<'P'
+import hashlib, json, os, sys
+sys.path.insert(0, "/home/tcrypt/halocline/releases/gates-3ee64fa0/lib/halocline/tools")
+import model_file as M
+meta = json.loads(M.ModelFile("/mnt/models/halocline/packs/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo").read("meta"))
+bad = 0
+for s in meta["sources"]:
+    if not s["path"].startswith("Qwen3.8-Flash-Next-UD-IQ4_XS"):
+        continue
+    p = "/mnt/models/halocline/gguf-src/qfn-ud-iq4xs/UD-IQ4_XS/" + s["path"]
+    n = os.path.getsize(p)
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        h.update(f.read(64 << 20))
+        f.seek(max(0, n - (64 << 20)))
+        h.update(f.read(64 << 20))
+    h.update(__import__("struct").pack("<Q", n))
+    got = h.hexdigest()
+    ok = n == s["size"] and got == s["fingerprint_sha256_first_last_64mib_and_size"]
+    print(("ok  " if ok else "DIFF"), s["path"], n, got)
+    bad += not ok
+sys.exit(1 if bad else 0)
+P

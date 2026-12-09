@@ -1,0 +1,4 @@
+#!/bin/bash
+# step 1: A3B calibration run 1
+set -u
+berth run --as halocline-gates --priority foreground --wait 60m -- /home/tcrypt/wt/halocline-gates/evals/2026-12-09/longctx-calibration/gate_run.sh a3b 1

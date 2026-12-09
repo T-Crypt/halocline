@@ -1,0 +1,3 @@
+bc06753188dd4f5fa168747df625ec584bca044a3fc989a11476a55b5ebe1746  /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth140288-w512-c8.kld
+dbe5934c124251fe5c929b1c68ea2a16d08357f9899ba674a8f846277dbc1a9a  /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth32768-w512-c8.kld
+265f7e153a6117587330b9240967485be785c0a4399303c347f0feb39df86041  /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth65536-w512-c8.kld

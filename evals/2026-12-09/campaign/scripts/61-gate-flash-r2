@@ -1,0 +1,5 @@
+#!/bin/bash
+# step 1: Flash-Next calibration run 2
+set -u
+export FLASH_TOK=/mnt/models/halocline/gguf-src/qfn-ud-iq4xs/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf
+berth run --as halocline-gates --priority foreground --wait 60m -- /home/tcrypt/wt/halocline-gates/evals/2026-12-09/longctx-calibration/gate_run.sh flash 2

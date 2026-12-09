@@ -1,0 +1,23 @@
+diff --git a/src/models/qwen4exp/decode/verify/expert_resources.cpp b/src/models/qwen4exp/decode/verify/expert_resources.cpp
+index d3028546..2aa8a45e 100644
+--- a/src/models/qwen4exp/decode/verify/expert_resources.cpp
++++ b/src/models/qwen4exp/decode/verify/expert_resources.cpp
+@@ -18,6 +18,7 @@
+ #include "halo/log.hpp"
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <string>
+ #include <utility>
+@@ -118,6 +119,10 @@ bool Verifier::dm_init(std::string& err) {
+     // memory at once.
+     bool stage = warm_src_ != nullptr && staging_ != nullptr && warm_src_->pcie_layer(0) && lay.fmt[0].bytes % 16 == 0;
+     for (int64_t l = 1; stage && l < g.n_layers; ++l) stage = lay.fmt[(size_t) l].bytes == lay.fmt[0].bytes;
++    if (const char* off = std::getenv("HALO_SCRATCH_STAGE_OFF"); off != nullptr && off[0] == '1') {   // scratch A/B only
++        stage = false;
++        halo::log::warn("halo verify", "scratch: the staged share is off (HALO_SCRATCH_STAGE_OFF=1)");
++    }
+     const double pool_gbps = stage_pool_gbps_ > 0.0 ? stage_pool_gbps_ : 45.0;
+     const double link_gbps = stage_link_gbps_ > 0.0 ? stage_link_gbps_ : 18.0;
+     if (stage_rates_set_ && stage_link_gbps_ < halo::models::qwen4exp::kStageMinLinkGbps) {

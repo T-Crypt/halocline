@@ -1,0 +1,3 @@
+FAIL /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth140288-w512-c8.kld: depth base, n_ctx 140801, scored from 140288 (512 rows per chunk), 8 chunks, n_vocab 248320, 767356984 bytes (expected 2038775864)
+ok   /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth32768-w512-c8.kld: depth base, n_ctx 33281, scored from 32768 (512 rows per chunk), 8 chunks, n_vocab 248320, 2035335224 bytes
+ok   /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth65536-w512-c8.kld: depth base, n_ctx 66049, scored from 65536 (512 rows per chunk), 8 chunks, n_vocab 248320, 2036383800 bytes

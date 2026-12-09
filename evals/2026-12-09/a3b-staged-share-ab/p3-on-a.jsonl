@@ -1,0 +1,12 @@
+{"concurrency": 1, "round": 0, "idx": 0, "wall_s": 3.8165392875671387, "ttft_s": 0.40189361572265625, "chunks": 505, "client_tok_s": 147.62251811805854}
+{"concurrency": 1, "round": 1, "idx": 1, "wall_s": 3.4789743423461914, "ttft_s": 0.3276998996734619, "chunks": 503, "client_tok_s": 159.32289250637658}
+{"concurrency": 1, "round": 2, "idx": 2, "wall_s": 3.335587978363037, "ttft_s": 0.31513381004333496, "chunks": 504, "client_tok_s": 166.53570358414078}
+{"concurrency": 3, "round": 0, "idx": 3, "wall_s": 7.831453561782837, "ttft_s": 0.7322864532470703, "chunks": 506, "client_tok_s": 71.13933172424967}
+{"concurrency": 3, "round": 0, "idx": 4, "wall_s": 8.090297937393188, "ttft_s": 1.0955641269683838, "chunks": 503, "client_tok_s": 71.77142392781424}
+{"concurrency": 3, "round": 0, "idx": 5, "wall_s": 8.444892644882202, "ttft_s": 0.3548469543457031, "chunks": 505, "client_tok_s": 62.30179955077543}
+{"concurrency": 3, "round": 1, "idx": 7, "wall_s": 6.993875741958618, "ttft_s": 0.34859633445739746, "chunks": 506, "client_tok_s": 75.99924823258232}
+{"concurrency": 3, "round": 1, "idx": 6, "wall_s": 7.4487669467926025, "ttft_s": 1.1221623420715332, "chunks": 505, "client_tok_s": 79.66798578003204}
+{"concurrency": 3, "round": 1, "idx": 8, "wall_s": 7.872798204421997, "ttft_s": 0.7407913208007812, "chunks": 505, "client_tok_s": 70.67141921687093}
+{"concurrency": 3, "round": 2, "idx": 9, "wall_s": 7.394663095474243, "ttft_s": 0.37511587142944336, "chunks": 506, "client_tok_s": 71.94561038825879}
+{"concurrency": 3, "round": 2, "idx": 10, "wall_s": 7.680579900741577, "ttft_s": 0.826697587966919, "chunks": 505, "client_tok_s": 73.53822204019879}
+{"concurrency": 3, "round": 2, "idx": 11, "wall_s": 7.887297630310059, "ttft_s": 1.233388900756836, "chunks": 507, "client_tok_s": 76.04904550703267}

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Same-weights depth bases for Flash-Next: llama.cpp on the served pack's own UD-IQ4_XS GGUF (its BF16 is 354 GB and
+# fits on no disk here). Experts on the CPU, as for the A3B bases; the GGUF is on the NVMe because 94 GB does not
+# fit in RAM and each batch reads every expert.
+set -u
+LB=/home/tcrypt/wt/llama.cpp-b13001-klfirst/build/bin
+M=/mnt/models/halocline/gguf-src/qfn-ud-iq4xs/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf
+OUT=/data/models/halocline/kld-bases/depth-flash
+TEXT=/data/models/halocline/kld-bases/depth/wikitext103-train-40MB.txt
+TOOL=/home/tcrypt/wt/halocline-gates/tools/depth_kld/depth_kld.py
+mkdir -p $OUT
+for depth in 32768 131072 261616; do
+  f=$OUT/qfn-ud-iq4xs-depth$depth-w512-c8.kld
+  [ -f $f ] && { echo "skip $depth"; continue; }
+  ok=0
+  for ub in 8192 6144 4096; do
+    echo "== $(date '+%F %T') depth $depth ub $ub"
+    LLAMA_KL_FIRST=$depth berth run --as halocline-kld --priority foreground --wait 60m -- $LB/llama-perplexity \
+      -m $M -f $TEXT -c $((depth + 513)) --chunks 8 -b $ub -ub $ub -fa on -ngl 99 \
+      -ot 'exps=CPU' -ot 'per_layer_token_embd=CPU' -t 16 --kl-divergence-base $f > $OUT/depth$depth-c8.log 2>&1
+    rc=$?; echo "== $(date '+%F %T') depth $depth ub $ub rc=$rc"
+    [ $rc -eq 0 ] && { ok=1; break; }
+    rm -f $f
+    grep -q "out of memory" $OUT/depth$depth-c8.log || break
+  done
+  [ $ok -eq 1 ] || exit 1
+  python3 $TOOL check $f || exit 1
+done
+sha256sum $OUT/*.kld

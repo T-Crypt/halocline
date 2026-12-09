@@ -1,0 +1,6 @@
+#!/bin/bash
+# step 2: the batch staged share on and off, ABBA, A3B Q8_K_XL at 262144
+set -u
+for i in $(seq 1 120); do journalctl --user -u scratch-build-1209 -o cat | grep -q BUILD-DONE && break; systemctl --user is-failed -q scratch-build-1209 && exit 1; sleep 30; done
+cd /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-staged-share-ab
+berth run --as halocline-gates --priority foreground --wait 60m -- ./steps.sh

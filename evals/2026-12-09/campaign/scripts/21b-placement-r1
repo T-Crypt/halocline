@@ -1,0 +1,5 @@
+#!/bin/bash
+# R1 (operator 08:38): expert placement and the A3B's logits, right after the pinned identity run, before the bases
+set -u
+cd /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-placement-rounding
+berth run --as halocline-gates --priority foreground --wait 60m -- ./steps.sh

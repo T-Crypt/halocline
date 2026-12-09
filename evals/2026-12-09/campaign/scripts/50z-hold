@@ -1,0 +1,5 @@
+#!/bin/bash
+# boundary: save what is finished, then hold while /var/tmp/halocline/gates-1209/PAUSE exists (no GPU lease)
+/var/tmp/halocline/gates-1209/save.sh || echo "save failed rc=$?"
+while [ -e /var/tmp/halocline/gates-1209/PAUSE ]; do sleep 60; done
+exit 0

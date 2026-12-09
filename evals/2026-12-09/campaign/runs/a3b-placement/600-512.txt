@@ -1,0 +1,5 @@
+chunks 40  rows 10200
+PPL 6.5273 +/- 0.1708   base PPL 6.4899   ln(PPL/base) 0.00575
+KLD mean 0.02172  median 0.00614  p99 0.2541  max 2.9319
+same top-1 94.26%   mean |dlogp| of the base top-1 0.06904
+T 3  load s 80  run s 158.4  prompt ms/chunk 786  decode ms/chunk 3175  decode routed experts 3264000: VRAM hits 5.8%, PCIe 0.0%, CPU 94.2%

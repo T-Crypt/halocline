@@ -1,0 +1,3 @@
+03c26c2be0534bbc6ae401f9e70755b421efb04a13cc4e0ae1dfa9a88a7d28b7  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth140288-w512-c4.kld
+8021e5f9141e73d79c85e0525defac056426d05c866e432c33cca43e7514a0f3  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth188416-w512-c4.kld
+987c2cb2efc74450e66a4a19f6babde6cf7872d233b919738412c2a93e319f41  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth65536-w512-c4.kld
