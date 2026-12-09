@@ -1077,9 +1077,12 @@ class Service:
         A count sees the marker the template leaves in the text, while the prompt the engine runs holds the media's
         rows: `_expand_images` replaces an image's one pad with the rows `fit_size` scales the picture into, and a
         video's marker becomes each group's time, its start and end, and that group's pads. Each item is therefore
-        priced at the most its encoder can charge for it, so a counted `output_max` is room a completion can only
-        leave more of, never less. Those ceilings are the encoder's own (`Vision.media_caps`), because it can be
-        started with a larger picture ceiling than the default; a text request never asks, and never needs to."""
+        priced at the ceiling its encoder states, the only figure the server has and keeps no copy of. It is what the
+        encode aims at, not a bound it cannot pass: `fit_size` clamps a short side up after scaling, so a picture of
+        extreme aspect ends with more rows than it was given (issue #60). The counted `output_max` is the room that
+        ceiling leaves, which is what a refusal is decided on rather than a promise about every picture. The ceilings
+        are the encoder's own (`Vision.media_caps`), because it can be started with a larger picture ceiling than the
+        default; a text request never asks, and never needs to."""
         items = media_of(messages)
         if not items:
             return 0                                    # a text request prices without ever asking the encoder

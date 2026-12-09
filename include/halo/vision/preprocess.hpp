@@ -22,7 +22,9 @@ struct Geometry {
     int patch = 16;          ///< pixels per patch side
     int merge = 2;           ///< patches per merged token side
     int min_tokens = 8;      ///< merged tokens
-    int max_tokens = 4096;
+    int max_tokens = 4096;   ///< the volume in merged tokens `fit_size` scales a picture into. Not a cap on the rows:
+                             ///< its short-side clamp holds a side at `patch * merge` after scaling, so an extreme
+                             ///< aspect ratio ends above it (issue #60; `fit_video` refuses past 200:1, this does not)
 };
 
 struct Size {

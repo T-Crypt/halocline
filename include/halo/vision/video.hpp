@@ -38,9 +38,11 @@ struct VideoOptions {
 };
 
 /// The ceilings one encode can charge, in the words an encoder reports them on its `INFO` start line:
-/// `media_max_tokens=<N> media_max_frames=<M>` - the most merged tokens one picture produces (`Geometry::max_tokens`,
-/// the volume `fit_size` scales into) and the most frames one video samples. Only the encoder knows them, and its
-/// `--max-tokens` raises the first, so the server prices a counted prompt from these words and keeps no copy.
+/// `media_max_tokens=<N> media_max_frames=<M>`, the merged tokens one picture is sized to (`Geometry::max_tokens`, the
+/// volume `fit_size` scales into) and the most frames one video samples. Only the encoder knows them, and a sidecar
+/// started with `--max-tokens` raises the first above the default, so the server prices a counted prompt from these
+/// words and keeps no copy. The first is a volume rather than a cap on the rows: see `Geometry::max_tokens` and
+/// issue #60.
 inline std::string media_words(const Geometry& geo, const VideoOptions& vo) {
     return "media_max_tokens=" + std::to_string(geo.max_tokens) +
            " media_max_frames=" + std::to_string(vo.max_frames);
