@@ -98,6 +98,10 @@ context past 2,051, thinking on and off.
 
 A2 and A3 need an experiment-only path that never ships.
 
+A11 ran on 2026-12-09 (`evals/2026-12-09/a3b-bf16-same-weights`): BF16 against its own base costs 0.0162 in another
+batch shape and 0.0136 with `--no-op-offload`, against 0.0180 and 0.0173 on Q8. The floor belongs to the model. It is
+about 0.002 to 0.004 lower without quantization, so the Q8 row's budget above the BF16 floor is 0.005 to 0.008.
+
 ## Failure modes
 
 - **The gate and the served path differ** (T = 3 against `--spec 8`). The gate then certifies a path nobody serves.
