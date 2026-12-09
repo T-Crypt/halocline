@@ -183,6 +183,20 @@ class FlowTest(unittest.TestCase):
         self.run_gate("compare", str(self.t / "fp16"), str(self.t / "fp16"), "--out", str(self.t / "lp0.json"))
         self.assertEqual(self.run_gate("gate", str(self.t / "lp0.json"))[0], 0)
 
+    def test_loops_no_seed_sends_none(self):
+        # the mock draws from the request's seed, 0 when it names none: unseeded repeats of a chunk come out alike,
+        # seeded ones do not
+        for name, more in (("seeded", ()), ("unseeded", ("--no-seed",))):
+            rc, _ = self.run_gate("loops", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out",
+                                  str(self.t / name), "--bases", self.bases[0], "--chunks", "1", "--seeds", "0-1",
+                                  "--max-new", "50", "--temperature", "0.7", *more)
+            self.assertEqual(rc, 0)
+        gens = {n: [json.loads(x)["tokens_out"] for x in (self.t / n / "generations.jsonl").read_text().splitlines()]
+                for n in ("seeded", "unseeded")}
+        self.assertNotEqual(gens["seeded"][0], gens["seeded"][1])
+        self.assertEqual(gens["unseeded"][0], gens["unseeded"][1])
+        self.assertTrue(json.loads((self.t / "unseeded" / "summary.json").read_text())["no_seed"])
+
     def test_invariance(self):
         rc, _ = self.run_gate("invariance", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out",
                               str(self.t / "inv"), "--bases", *self.bases, "--widths", "1,3,8")
