@@ -51,7 +51,10 @@ held = answer["usage"]["input_tokens"]
 
 print(f"the picture: {W}x{H}, {len(raw)} bytes of PNG, sent as a {len(url)} character data: URL")
 print(f"counted text only      {plain} tokens")
-print(f"counted with the image {one} tokens  (+{one - plain}: the picture ceiling the encoder states, less its marker)")
+print(f"counted with the image {one} tokens  (+{one - plain}: the ceiling the encoder states, less the one pad the "
+      f"reserve credits, plus the three tokens the template renders)")
 print(f"the completion held    {held} tokens  (usage.input_tokens, the encoder's rows spliced into the prompt)")
 print(f"the count is an upper bound: {one} >= {held}, room to spare {one - held}")
-print(f"what the count held before the change: {plain} tokens (the marker alone), which is {held - plain} short")
+old = plain + 3       # read off the old code: it counted the rendered prompt alone, and the template renders 3
+print(f"what the count held before the change: {old} tokens (the {plain} of the text plus the template's 3 markers "
+      f"for the picture, no media term), {held - old} short of what the completion held")

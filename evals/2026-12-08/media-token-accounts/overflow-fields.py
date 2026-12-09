@@ -42,5 +42,7 @@ def count(parts):
 
 IMAGES = [{"type": "image", "source": {"type": "url", "url": f"https://images.invalid/{n}.png"}} for n in (1, 2)]
 plain, twice = count([]), count(IMAGES)
-print(f"live media ceiling measured from the count: {(twice - plain) // 2 + 1} tokens per image "
-      f"(text {plain}, two images {twice}); the encoder states media_max_tokens in the deploy log")
+per_image = (twice - plain) // 2
+print(f"the count's price per image: {per_image} tokens (text {plain}, two images {twice}); that is the ceiling the "
+      f"encoder states on its start line (its INFO line in run-record.txt), less the one pad the reserve credits, "
+      f"plus the three tokens the template renders around the picture")

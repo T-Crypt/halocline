@@ -37,8 +37,9 @@ the same as one it has: `https://images.invalid/1.png`.
 | one video | 12,085 | +12,032 |
 | two images and two videos | 32,260 | = 4,098 x 2 + 12,032 x 2 |
 
-Linear and additive in what the encoder states: `media_max_tokens=4096` plus the two tokens of a picture's own marker,
-and one video's reserve from `media_max_frames=768` and the server's own `video-max-tokens`. The sidecar states both
+Linear and additive in what the encoder states: `media_max_tokens=4096` less the one pad `media_reserve` credits back
+(4095), plus the three tokens the template renders around the picture (4098); and one video's reserve from
+`media_max_frames=768` and the server's own `video-max-tokens`. The sidecar states both
 figures on its own start line, in `run-record.txt`, and the server keeps no copy of either - which is the point of the
 change: an encoder started with `--max-tokens` 8192 moves the counted price of every picture with it, and the server
 has nothing left to fall out of step.
@@ -57,17 +58,21 @@ size, not the content.
 
 The count is an upper bound and leaves 1,546 tokens of room, which is what a client sizing `max_tokens` from
 `output_max` needs. What the change replaces is the first row: the old count priced a picture at the marker its
-template leaves in the text and nothing else, so the same request answered 53 and then ran a 2,605-token prompt - the
-count was 2,552 short of the prompt its own room figure was meant to size. That row is read off the old code rather
-than measured against the pre-change binary, which this host no longer holds: at `b8fd0d5` both routes counted
-`len(self.svc.encode_prompt(messages, tools, kw))` with no media term (`_count_chat_tokens` at 877, `_count_tokens` at
-908), and their own docstring said why the price was that low - "media is neither read nor encoded, so an image or a
+template leaves in the text and nothing else, so the same request answered 56 (the text's 53 plus the three tokens the
+template renders for the picture) and then ran a 2,605-token prompt: the count was 2,549 short of the prompt its own
+room figure was meant to size. That row is read off the old code rather
+than measured against the pre-change binary, which this host no longer holds: at `ada2bcb`, this PR's base, both routes
+counted `len(self.svc.encode_prompt(messages, tools, kw))` with no media term (`_count_chat_tokens` at 877,
+`_count_tokens` at 908), and their own docstring said why the price was that low - "media is neither read nor encoded, so an image or a
 video counts as the marker its template puts in the prompt, and a count costs no fetch and no encoder run". The change
 keeps that cost property and moves the price.
 
-The over-price is bounded and known: at most `media_max_tokens` per picture, which here is 1,546 tokens on top of what
-a 1632x1600 picture actually costs. The count is never the number to bill a user by; it is the number to refuse a
-request by, and for that direction only an upper bound is safe.
+The over-price is bounded by what the encoder states: the count holds `media_max_tokens` less the pad it credits, where
+this picture cost 2,550 rows, so the room here is 1,546 tokens. The stated ceiling is what an encode aims at rather
+than a bound it cannot pass: `fit_size` clamps a short side up after scaling, so a picture past an extreme aspect ratio
+ends with more rows than it was given, and issue #60 tracks that clamp (`fit_video` refuses past 200:1 and `fit_size`
+does not yet). Within that, the count is never the number to bill a user by; it is the number to refuse a request by,
+and for that direction only an upper bound is safe.
 
 ## The 400's counts, `overflow-fields.txt`
 
