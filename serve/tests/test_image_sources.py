@@ -70,9 +70,12 @@ class RecordingVision(Vision):
 
 class EngineRecordingVision(RecordingVision):
     """The same fake, answering for a missing ceiling as `EngineVision` does: an engine that has never been attached
-    has said no READY and so has stated nothing yet, which is a not-ready state rather than a server fault."""
+    has said no READY and so has stated nothing yet, which is a not-ready state rather than a server fault. The
+    borrow resolves when called, so this file still imports against a tree that has no such method."""
     engine = None
-    media_caps_error = EngineVision.media_caps_error
+
+    def media_caps_error(self):
+        return EngineVision.media_caps_error(self)
 
 
 class ImageServer(unittest.TestCase):
