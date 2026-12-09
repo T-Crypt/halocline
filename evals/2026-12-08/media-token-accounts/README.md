@@ -100,7 +100,10 @@ allocation and not the limit. The same leg with the engine stopped passes (`cpu-
 ```
 
 The engine came back ready on the second health poll after that leg, with `NRestarts=0`. CI's copy of the leg runs with
-no GPU visible and passes on `main`, which is what says this is the host and not the change.
+no GPU visible and passes on `main`, which is what says this is the host and not the change. CI's run of this branch
+(`.github/workflows/ci.yml`, leg "build (sm_89) and CPU suite") reports 102 of 102 rather than 103: `ffmpeg_abi_test` is
+registered only when `find_path` finds `libavformat/avformat.h` (`CMakeLists.txt:586-590`), which this host has and the
+runner does not. Every other registered name is common to the two, so the legs differ only by that one registration.
 
 ## The new tests against `main`, `tests-against-main.txt`
 
