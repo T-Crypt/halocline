@@ -23,6 +23,7 @@ class Fake(BaseHTTPRequestHandler):
     """A model whose every row is the same softmax over 12 tokens, shifted by the prompt; `mode` picks the sampler:
     'fair' samples the distribution with the request's seed, 'greedy' always takes the top token."""
     mode = "fair"
+    seeds_seen = []   # the `seed` of every request, None when it carried none
 
     def log_message(self, *a):
         pass
@@ -34,7 +35,10 @@ class Fake(BaseHTTPRequestHandler):
         z = sum(w)
         lp = [math.log(x / z) for x in w]
         order = sorted(range(len(TOKENS)), key=lambda i: -lp[i])
-        rng = random.Random(body["seed"] * 7919 + shift)
+        Fake.seeds_seen.append(body.get("seed"))
+        # unseeded: a fresh stream per request, still the same streams on every test run (no flaky verdicts)
+        key = body["seed"] if "seed" in body else 10**6 + len(Fake.seeds_seen)
+        rng = random.Random(key * 7919 + shift)
         content = []
         for _ in range(body["max_tokens"]):
             k = order[0] if self.mode == "greedy" else rng.choices(range(len(TOKENS)), weights=w)[0]
@@ -69,11 +73,11 @@ class SamplingDistTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_tool(self, seeds, out, mode="fair"):
+    def run_tool(self, seeds, out, mode="fair", *extra):
         Fake.mode = mode
         with redirect_stdout(io.StringIO()):
             rc = S.main(["run", "--url", self.url, "--model", "m", "--prompts", str(self.t / "prompts.jsonl"),
-                         "--seeds", seeds, "--max-tokens", "16", "--out", str(self.t / out)])
+                         "--seeds", seeds, "--max-tokens", "16", "--out", str(self.t / out), *extra])
         self.assertEqual(rc, 0)
         return self.t / out
 
@@ -99,6 +103,17 @@ class SamplingDistTest(unittest.TestCase):
         self.assertEqual(rows["first_tv"]["cand_vs_a"], 0.0)
         top1 = rows["top1"]["a"]
         self.assertTrue(0.2 < top1 < 0.6, top1)               # the fake's top token holds about a third of the mass
+
+    def test_unseeded_runs_send_no_seed_and_still_judge_the_sampler(self):
+        Fake.seeds_seen = []
+        a = self.run_tool("0-15", "a.jsonl", "fair", "--no-seed")
+        self.assertEqual(Fake.seeds_seen, [None] * (12 * 16))
+        self.assertTrue(S.load_run(a)[0]["no_seed"])
+        b = self.run_tool("16-31", "b.jsonl", "fair", "--no-seed")
+        fair = self.run_tool("0-15", "fair.jsonl", "fair", "--no-seed")
+        greedy = self.run_tool("0-15", "greedy.jsonl", "greedy", "--no-seed")
+        self.assertTrue(S.compare(a, b, fair)["top1"]["pass"])
+        self.assertFalse(S.compare(a, b, greedy)["top1"]["pass"])
 
     def test_a_greedy_sampler_fails(self):
         a, b = self.run_tool("0-15", "a.jsonl"), self.run_tool("16-31", "b.jsonl")
