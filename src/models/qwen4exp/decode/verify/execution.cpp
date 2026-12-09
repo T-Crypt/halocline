@@ -131,12 +131,17 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     // the sampled rows' kept lists; the wide path keeps none
     top_valid_ = head_sampling_ && sampled && le_ >= g.n_layers &&
                  sampler_list_len(sampling_.top_k, (int) n_vocab_) <= kSamplerNarrowMax;
-    if (probe)
+    // drawn drafts (set_drawn_drafts): the sampler keeps row t's draft with probability p(d), else draws from p
+    // without it; the narrow lists only (sampler.hpp), and never beside the probe, whose relaxed rule replaces it
+    const bool drawn = drawn_next_ && top_valid_ && sampling_.draw_drafts && T > 1 && !probe;
+    drawn_next_ = false;
+    if (probe || drawn)
         for (int t = 0; t + 1 < T; ++t) h_q_[t] = tokens[t + 1];
     if (early_sample) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
         if (sampled) { sp.top_ids = m_top_; sp.n_top = kTopIds; }
+        if (drawn) { sp.drafts = m_q_; sp.q_ids = m_q_; sp.q_p = m_q1_; sp.q_n = 1; sp.n_drawn = T - 1; }
         if (sampler_list_len(sp.top_k, (int) n_vocab_) > kSamplerNarrowMax && sampled && !exact_head_rows(T, err))
             return false;
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,
@@ -154,6 +159,7 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     fl_.biased = biased;
     fl_.early_sample = early_sample;
     fl_.probe = probe;
+    fl_.drawn = drawn;
     if (ar_on()) {
         if (do_ple) {
             const Clock::time_point tp = Clock::now();
@@ -322,7 +328,8 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
     DecodeGaps& gm = decode_gaps();
     const int T = fl_.T;
     const int64_t pos0 = fl_.pos0;
-    const bool sampled = fl_.sampled, biased = fl_.biased, early_sample = fl_.early_sample, probe = fl_.probe;
+    const bool sampled = fl_.sampled, biased = fl_.biased, early_sample = fl_.early_sample, probe = fl_.probe,
+               drawn = fl_.drawn;
     progress_at("verify window: waiting for the GPU to finish the window (flags A/B/M raised)", (int64_t) T);
     // a window the GPU never finishes (a spin kernel that never sees its flag) holds the host here; the stall watchdog
     // then releases every verifier's GPU waits (release_live_verifiers) before it ends the engine, so no spin kernel
@@ -364,6 +371,7 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
         if (sampled) { sp.top_ids = m_top_; sp.n_top = kTopIds; }
+        if (drawn) { sp.drafts = m_q_; sp.q_ids = m_q_; sp.q_p = m_q1_; sp.q_n = 1; sp.n_drawn = T - 1; }
         if (sampler_list_len(sp.top_k, (int) n_vocab_) > kSamplerNarrowMax && sampled && !exact_head_rows(T, err))
             return false;
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,

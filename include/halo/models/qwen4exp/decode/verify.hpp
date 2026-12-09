@@ -201,6 +201,13 @@ public:
     void set_head_sampling(bool on) { head_sampling_ = on; }
     /// Skip exact head scoring below this row for the next window.
     void set_head_from(int t) { head_from_ = t; }
+    /// On for the next window: its tokens 1 .. T-1 are drafts, each the drafter's single proposal for the token after
+    /// the row before it (argmax drafts: a point mass).  A sampled window whose request lets its drafts be drawn
+    /// (SamplerParams::draw_drafts, a request without its own seed) then keeps row t's draft with probability p(d) and
+    /// otherwise draws from p without d (speculative sampling, sampler.hpp): each token keeps the row's distribution p
+    /// exactly, and a draft is kept where it is likely rather than only where the row's own draw lands on it.  Off: the
+    /// row's own draw, which keeps a draft only when they agree.  Cleared by run(); never with the draft probe.
+    void set_drawn_drafts(bool on) { drawn_next_ = on; }
     /// On: a sampled window also leaves draft_prob(t), the probability row t's final distribution gives the window's
     /// token t + 1 (t < T - 1), for relaxed acceptance.  The picks are unchanged.  Off by default; set per request.
     void set_draft_probe(bool on) { draft_probe_ = on; }
@@ -369,7 +376,8 @@ private:
     struct WindowFlight {
         int T = 0;
         int64_t pos0 = 0;
-        bool do_ple = false, ple_early = false, sampled = false, biased = false, early_sample = false, probe = false;
+        bool do_ple = false, ple_early = false, sampled = false, biased = false, early_sample = false, probe = false,
+             drawn = false;
         std::vector<uint32_t> ple_rows;
         int64_t k = 0;                      ///< the next ring to serve
         bool waiting = false;               ///< the wait for ring k has started
@@ -441,6 +449,7 @@ private:
     int32_t* h_head_from_ = nullptr; int32_t* m_head_from_ = nullptr;
     bool head_sampling_ = true;          ///< set_head_sampling
     bool draft_probe_ = false;           ///< set_draft_probe
+    bool drawn_next_ = false;            ///< set_drawn_drafts, for the next window only
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
     float* row_bias_device_ = nullptr;   ///< resample_row's bias
@@ -514,6 +523,7 @@ private:
     int32_t* h_out_ = nullptr;   int32_t* m_out_ = nullptr;     // T argmax ids
     int32_t* h_q_ = nullptr;     int32_t* m_q_ = nullptr;       // the probe's tokens: the window's drafts
     float* h_qp_ = nullptr;      float* m_qp_ = nullptr;        // the probe's probabilities
+    float* h_q1_ = nullptr;      float* m_q1_ = nullptr;        // T ones: the drawn drafts' proposal, a point mass
     int32_t* h_top_ = nullptr;   int32_t* m_top_ = nullptr;     // T * kTopIds: the sampled rows' kept lists
     bool top_valid_ = false;                                    // the last window wrote them
     float* h_x_ = nullptr;       float* m_x_ = nullptr;         // doorbell payload: T * n_embd
