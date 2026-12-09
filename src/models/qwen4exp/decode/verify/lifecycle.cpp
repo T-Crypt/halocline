@@ -104,7 +104,7 @@ Verifier::~Verifier() {
     if (ev_join_) cudaEventDestroy(ev_join_);
     if (arena_) cudaFree(arena_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_seq_, h_flag_, h_ymiss_, h_pend_,
-                     h_flagA_, h_plan_, h_flagB_, h_q_, h_qp_, h_top_, h_head_from_};
+                     h_flagA_, h_plan_, h_flagB_, h_q_, h_qp_, h_q1_, h_top_, h_head_from_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
 }
@@ -190,6 +190,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
               mapped(T * 4 + 16, (void**) &h_out_, (void**) &m_out_) &&
               mapped(T * 4 + 16, (void**) &h_q_, (void**) &m_q_) &&
               mapped(T * 4 + 16, (void**) &h_qp_, (void**) &m_qp_) &&
+              mapped(T * 4 + 16, (void**) &h_q1_, (void**) &m_q1_) &&
               mapped(T * kTopIds * 4 + 16, (void**) &h_top_, (void**) &m_top_) &&
               mapped(T * N * 4, (void**) &h_x_, (void**) &m_x_) &&
               mapped(T * K * 4, (void**) &h_ids_, (void**) &m_ids_) &&
@@ -201,6 +202,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
               mapped(64, (void**) &h_head_from_, (void**) &m_head_from_) &&
               mapped(T * K * N * 4, (void**) &h_ymiss_, (void**) &m_ymiss_);
     if (!ok) { err = "verify: mapped staging allocation failed"; return false; }
+    for (int t = 0; t < T; ++t) h_q1_[t] = 1.0f;   // the drawn drafts' proposal: each draft is the drafter's only one
     // the GPU plan: counts(4) | start(cap+1) | dst(cap) | tok(cap) | pad | ptr(cap u64) | ptr2(cap u64) | start2(cap+1)
     {
         const int64_t cap = (int64_t) (T * K);

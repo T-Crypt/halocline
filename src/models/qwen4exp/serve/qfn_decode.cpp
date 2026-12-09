@@ -183,6 +183,9 @@ inline bool QfnRequest::run_window(int T, int e0) {
         // kept lists, which the drafter notes as candidates)
         if (first_window && e0 > 0 && ppl == nullptr && !runtime_.logit_hash && req_temperature <= 0.0f)
             cv->set_head_from(e0);
+        // a window of drafts after the last kept token (no prompt rows folded in) keeps them by speculative sampling
+        // when the request samples and lets its drafts be drawn; the quality gate and relaxed acceptance keep their rules
+        cv->set_drawn_drafts(e0 == 0 && ppl == nullptr && !relax_on);
         return cv->run(T, window.data(), p, runtime_.win_pool_fn, runtime_.win_pool_user, outv.data(), runtime_.err);
 }
 
