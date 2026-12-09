@@ -1,0 +1,32 @@
+
+== gauss keys (N=4096, synthetic) ==
+scheme                                 K relMSE logit relRMS    attn KL
+int8 b64 raw (current)                 3.53e-05     5.94e-03   1.34e-04
+int8 b32 raw                           2.87e-05     5.35e-03   1.18e-04
+fp8 b32 raw                            5.74e-04     2.39e-02   2.47e-03
+int8 b64 H256 (reuse kv_q4 rot)        3.52e-05     5.92e-03   1.51e-04
+int8 b32 H256                          2.86e-05     5.34e-03   1.22e-04
+int8 b32 splitH64+ctr                  2.87e-05     5.36e-03   1.32e-04
+fp8 b32 splitH64+ctr (blueprint)       5.77e-04     2.40e-02   2.45e-03
+fp8 b32 H256                           5.77e-04     2.40e-02   2.36e-03
+V scheme                               V relMSE   out relMSE
+int8 b64 raw                           3.52e-05     3.48e-05
+int8 b32 H64                           2.86e-05     2.84e-05
+fp8 b32 H64 (blueprint)                5.76e-04     5.78e-04
+int8 b64 H256                          3.53e-05     3.59e-05
+
+== structured keys (N=4096, synthetic) ==
+scheme                                 K relMSE logit relRMS    attn KL
+int8 b64 raw (current)                 2.73e-04     1.48e-02   2.68e-03
+int8 b32 raw                           1.37e-04     1.16e-02   1.80e-03
+fp8 b32 raw                            7.93e-05     7.80e-03   1.58e-04
+int8 b64 H256 (reuse kv_q4 rot)        1.80e-05     3.73e-03   1.43e-04
+int8 b32 H256                          1.57e-05     3.50e-03   1.65e-04
+int8 b32 splitH64+ctr                  7.83e-06     2.49e-03   2.30e-04
+fp8 b32 splitH64+ctr (blueprint)       4.64e-04     1.92e-02   1.08e-02
+fp8 b32 H256                           6.26e-04     2.20e-02   1.12e-02
+V scheme                               V relMSE   out relMSE
+int8 b64 raw                           8.74e-05     7.10e-05
+int8 b32 H64                           2.68e-05     2.68e-05
+fp8 b32 H64 (blueprint)                5.86e-04     5.87e-04
+int8 b64 H256                          3.43e-05     3.18e-05

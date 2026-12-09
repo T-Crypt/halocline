@@ -12,3 +12,4 @@ research recipe and the reference machine. They record how the engine was built 
 | [`ADA_PORT_NOTES.md`](ADA_PORT_NOTES.md) | what each Blackwell kernel became on Ada |
 | [`HC_READ_ADA_PLAN.md`](HC_READ_ADA_PLAN.md) | the HC read kernel plan for Ada |
 | [`ADA_MID_CHAIN_PLAN.md`](ADA_MID_CHAIN_PLAN.md) | the mid-chain kernel plan for Ada |
+| [`research/qwen4-a3b-plans-2026-12/`](research/qwen4-a3b-plans-2026-12/README.md) | the 2026-12-09 A3B roadmap: pilots with go/no-go thresholds, rejected ideas, corrected facts |
