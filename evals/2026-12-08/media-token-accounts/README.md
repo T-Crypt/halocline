@@ -10,6 +10,19 @@ Two things had to be true at once: a count that reads no source and encodes noth
 prompt its completion will hold, and the ceilings behind that price belong to the encoder, not to the server. The
 figures below are the two halves: the count's price, and what the encoder really charged for the same picture.
 
+## Which build answered
+
+The three live probes ran against this host's served unit, so they did not run against this branch's build. The
+`serve/` code that answered is this PR's three `serve/` commits, read from a working tree whose head was
+`feat/vision-weights-on-demand` at `ac047a5`. That branch also carries the `--vision-weights` work of #56 (`b04599b`,
+`64a0f3b`, `e664a14`, `c14697a`), none of which this PR touches, and `ac047a5` is not on this branch. `bin/halocline`
+`1ebe7eaeb6b309f0...` and the sidecar it starts, `bin/halocline-vision` `1ac0d028a561aff2...`, are that working tree's
+build, so those digests and not a commit are what the three probes were measured against. What they lean on from that
+build is the start line's two ceilings and the 400's counts, and both of those this branch prints itself.
+
+The two cpu legs and `tests-against-main.txt` ran on this branch's own tree instead: `ctest -L cpu` against a build
+made from it in a scratch clone, and the test comparison against `ada2bcb`'s `serve/` with this branch's `serve/tests`.
+
 ## The price a count holds, `count-ceilings.txt`
 
 The URLs in this probe are unreachable on purpose. A count reads nothing, so an image it will never fetch is priced
@@ -88,3 +101,27 @@ allocation and not the limit. The same leg with the engine stopped passes (`cpu-
 
 The engine came back ready on the second health poll after that leg, with `NRestarts=0`. CI's copy of the leg runs with
 no GPU visible and passes on `main`, which is what says this is the host and not the change.
+
+## The new tests against `main`, `tests-against-main.txt`
+
+Every case this change adds is run twice: against `ada2bcb`'s `serve/` with these test files, then against this
+branch's head. Against `main` all seven fail; here all seven pass.
+
+```
+Ran 7 tests in 2.131s
+FAILED (failures=7, errors=2)      # ada2bcb's serve/
+Ran 7 tests in 2.137s
+OK                                 # this branch's head
+```
+
+The failures are the symptoms named in the change, not import noise. A 400 answers with `n_prompt_tokens`, `n_ctx` and
+`output_max` all `None`. Raising the picture ceiling the encoder states by 1000 moves a counted image by exactly 1000
+here; on `main` the count stays at 251, the marker alone, because it never reads what the encoder states. A counted
+video's price follows its stated frame ceiling by one group's cost per pair of frames; on `main` the same video counts
+at 251 where at least 8192 was asked. A stated frame bound of 100 refuses a 101-frame request; `main` bounds at the
+typed 768 and raises nothing. An encoder that states neither ceiling answers 500 naming `media_max_tokens`; `main`
+answers 200 with a count. The two errors are `test_protocol_facts`, which does not import on `main` at all, since
+`serve.prompt` has no `ExceedsContext` there.
+
+The ceilings these cases state are unlike `main`'s typed 4096 tokens and 768 frames on purpose. A test that stated the
+defaults would pass against the copy it is meant to catch.

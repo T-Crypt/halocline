@@ -1,0 +1,31 @@
+RED: this branch's tests against ada2bcb's serve/ source. Branch: 0af05c1. Engine not involved; these are pure-python route tests with the test encoder.
+
+test_the_400_carries_the_numbers_to_retry_at (serve.tests.test_context_overflow.ContextOverflow.test_the_400_carries_the_numbers_to_retry_at)
+test_the_frame_bound_is_what_the_encoder_states (serve.tests.test_video.Refusals.test_the_frame_bound_is_what_the_encoder_states)
+test_a_count_prices_a_video_at_least_what_its_prompt_costs (serve.tests.test_video.Prompt.test_a_count_prices_a_video_at_least_what_its_prompt_costs) ... ERROR
+test_count_tokens_prices_a_video_it_never_reads (serve.tests.test_image_sources.EveryFrontend.test_count_tokens_prices_a_video_it_never_reads) ... FAIL
+test_a_counted_prompt_prices_media_at_what_the_encoder_states (serve.tests.test_image_sources.EveryFrontend.test_a_counted_prompt_prices_media_at_what_the_encoder_states)
+test_a_count_says_so_when_the_encoder_states_no_ceilings (serve.tests.test_image_sources.EveryFrontend.test_a_count_says_so_when_the_encoder_states_no_ceilings)
+test_protocol_facts (unittest.loader._FailedTest.test_protocol_facts) ... ERROR
+ImportError: Failed to import test module: test_protocol_facts
+ImportError: cannot import name 'ExceedsContext' from 'serve.prompt' (/var/tmp/halo-red/serve/prompt.py)
+AssertionError: {'n_prompt_tokens': None, 'n_ctx': None, 'output_max': None} != {'n_prompt_tokens': 1024, 'n_ctx': 131072, 'output_max': 130040}
+AssertionError: {'n_prompt_tokens': None, 'n_ctx': None, 'output_max': None} != {'n_prompt_tokens': 1024, 'n_ctx': 131072, 'output_max': 130040}
+AssertionError: {'n_prompt_tokens': None, 'n_ctx': None, 'output_max': None} != {'n_prompt_tokens': 1024, 'n_ctx': 131072, 'output_max': 130040}
+AssertionError: ValueError not raised
+AssertionError: 251 not greater than or equal to 8192
+AssertionError: 251 != 1251 : the picture ceiling the encoder stated is what a counted image holds room for
+AssertionError: 200 != 500 : {"input_tokens": 251, "context_max": 4096, "output_max": 3837}
+Ran 7 tests in 2.131s
+FAILED (failures=7, errors=2)
+
+GREEN: the same 7 cases at this branch's head 0af05c1, same venv (pillow 13.2.1, python timeout: failed to run command ‘-V’: No such file or directory)
+test_the_400_carries_the_numbers_to_retry_at (serve.tests.test_context_overflow.ContextOverflow.test_the_400_carries_the_numbers_to_retry_at)
+test_the_frame_bound_is_what_the_encoder_states (serve.tests.test_video.Refusals.test_the_frame_bound_is_what_the_encoder_states)
+test_a_count_prices_a_video_at_least_what_its_prompt_costs (serve.tests.test_video.Prompt.test_a_count_prices_a_video_at_least_what_its_prompt_costs) ... ok
+test_count_tokens_prices_a_video_it_never_reads (serve.tests.test_image_sources.EveryFrontend.test_count_tokens_prices_a_video_it_never_reads) ... ok
+test_a_counted_prompt_prices_media_at_what_the_encoder_states (serve.tests.test_image_sources.EveryFrontend.test_a_counted_prompt_prices_media_at_what_the_encoder_states)
+test_a_count_says_so_when_the_encoder_states_no_ceilings (serve.tests.test_image_sources.EveryFrontend.test_a_count_says_so_when_the_encoder_states_no_ceilings)
+test_a_text_prompt_gets_the_apis_words_and_the_engine_counts (serve.tests.test_protocol_facts.CodedErr.test_a_text_prompt_gets_the_apis_words_and_the_engine_counts) ... ok
+Ran 7 tests in 2.137s
+OK
