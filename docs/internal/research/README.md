@@ -34,6 +34,11 @@ kept as provenance, not as links a reader can follow.
 ranked roadmap, the pilot and threshold that gate each item, the ideas the session rejected, and the facts it corrected.
 Its `appendix/` keeps four external blueprints word for word as unverified drafts, not plans.
 
+[`qwen4-family-2026-12/`](qwen4-family-2026-12/README.md) widens that session to the whole family: Qwen4-35B-A3B,
+Qwen3.8-Flash-Next as the stand-in for Qwen4-Flash, and Qwen3.8-27B as the stand-in for Qwen4-27B. It records what is
+public on the two unreleased models, the day-0 changes, the ranked work and the review of the last external round,
+which its `appendix/` keeps verbatim as an unverified draft.
+
 ## Sources
 
 Every arXiv id below was checked on arxiv.org on 2026-11-17, and the titles are quoted as arXiv prints them. Model
