@@ -24,13 +24,19 @@ class ExceedsContext(ValueError):
     `n_prompt_tokens` what the prompt costs, `n_ctx` the window, and `output_max` the largest `max_tokens` that fits -
     the figure `/v1/chat/completions/count_tokens` already publishes under that name, so a client that counted first
     reads the same field back. Whoever counted the prompt fills them in: the server on the ids path, the engine on a
-    line it counted itself."""
+    line it counted itself. The counts are only published when that overflow was counted against this request's own
+    window: an engine line about a smaller window than the request's (a slot's context) is the same refusal with no
+    retry figure of ours to give, so it keeps its class, its 400 and its own words, and states no counts."""
 
-    def __init__(self, message: str, n_prompt_tokens: int, n_ctx: int):
+    def __init__(self, message: str, n_prompt_tokens: int | None = None, n_ctx: int | None = None):
         super().__init__(message)
         self.n_prompt_tokens, self.n_ctx = n_prompt_tokens, n_ctx
 
     def fields(self) -> dict:
+        """The three counts a client can retry at, or nothing at all when the overflow was not counted against this
+        request's window (see the class docstring)."""
+        if self.n_prompt_tokens is None or self.n_ctx is None:
+            return {}
         return {"n_prompt_tokens": self.n_prompt_tokens, "n_ctx": self.n_ctx,
                 "output_max": room_left(self.n_prompt_tokens, self.n_ctx)}
 
@@ -111,8 +117,12 @@ class PromptText:
         A coded context error carries the engine's counts, which are this prompt's real count and so are recorded here
         too. Anything else is the engine's business, and `request_err` picks the class."""
         code, f, message = split_err(err)
-        if code == "context_overflow" and "slot" not in f and {"prompt", "max_new", "context"} <= f.keys():
+        if code == "context_overflow" and {"prompt", "max_new", "context"} <= f.keys():
             self.n = f["prompt"]
+            if "slot" in f:
+                # The engine's numbers name which slot was full, not how large to ask: a slot's context is not this
+                # request's window, so the words stay the engine's and no counts of ours go out.
+                return ExceedsContext(message)
             return overflow_error(f["prompt"], f["max_new"], f["context"])
         if code == "context_no_room" and {"prompt", "context"} <= f.keys():
             self.n = f["prompt"]
