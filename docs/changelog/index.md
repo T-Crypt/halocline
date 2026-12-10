@@ -8,6 +8,7 @@ Releases, newest first. Versions are 0.x: a minor release adds a model or anothe
 
 | Release | Date | Summary |
 | --- | --- | --- |
+| [0.5.1](0.5.1.md) | DATE-TBD | UD-Q8_K_XL as the A3B default, Chat Completions token counts, media and overflow counts, the thinking close reported and placed at a line end, `--vision-weights on-demand`, the PCIe probe on a woken link; the A3B floor measured. |
 | [0.5.0](0.5.0.md) | 2026-12-05 | Halocline's first release: `halocline` as an installed program, Qwen4-35B-A3B on UD-Q6_K_XL, the thinking-loop line guard, the last sm_90+ code and the in-engine router removed, WSL2 for Windows. |
 | [0.4.1](0.4.1.md) | 2026-11-16 | Qwen3.8-27B on two cards (prompt line, layer split), YaRN past 262,144 and K/V streaming; Flash-Next's RAM plan leaves room again on 64 GB boxes; `--parallel` prompts tokenized in the engine; DeepSeek tiers on up to four cards. |
 | [0.4.0](0.4.0.md) | 2026-11-14 | Qwen3.8-27B, the first dense model: QUASAR's NVFP4 checkpoint with an FP8 head, the DFlash 2 drafter in windows of up to 16 with exact speculative sampling, batched slots; one checkpoint transfer for every model. |

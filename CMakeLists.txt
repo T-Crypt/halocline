@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures" FORCE)
 endif()
-project(halocline VERSION 0.5.0 LANGUAGES C CXX CUDA)
+project(halocline VERSION 0.5.1 LANGUAGES C CXX CUDA)
 add_compile_definitions(HALO_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
