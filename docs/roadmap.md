@@ -49,6 +49,16 @@ These hold for every change until the maintainer replaces them.
    So `--long-context` (rotated q4_0 K and V, 262,144 tokens) is the documented default and the first example config;
    K8V4 at 175,616 is the lever for a run that wants the lower KLD. Order 7 still holds for speed work: it stays lossless
    on top of whichever cache a profile uses.
+9. **Weights are Unsloth's or the quant-lab recipe's, as GGUF (maintainer, 2026-12-10; amends D1).** "Unsloth control
+   or our quant-lab recipe." A served pack's weights are either Unsloth's GGUFs (the control series) or GGUFs that the
+   quant-lab recipe built with `llama-quantize --tensor-type-file` (every tensor pinned to a GGUF type the kernels
+   already read), from the model's own BF16. Both go through the same lossless converter, and every recipe pack ships a
+   [preservation card](preservation-card.md). Still closed: an ad-hoc requantize (`--requant-dense-q6k`,
+   `--compat-bf16` on a recipe pack, absmax requants, NVFP4 or FP8 conversions), EXL3 or trellis weights, and any
+   weight type the kernels do not run today. Custom packs come only from the maintainer's Hugging Face collection under
+   the Phrourios org ([`data/packs/sources.json`](../data/packs/sources.json)). Releases are fixed-bpw ladders (EXL3
+   style, 3.0 / 3.5 / 4.0 / 4.5 body bpw to start); a best-pack-per-VRAM-tier view is a secondary listing drawn from
+   the same cards.
 
 Status:
 
@@ -83,6 +93,13 @@ away Unsloth's imatrix allocation. The NVFP4 converter stays in the tree as a to
 
 This closes BUILD_SPEC §11.1 in the direction the spec already chose: repack, do not requantize. The work it implied was
 the qwen35 branch of the GGUF converter, which landed on 2026-11-17 (`tools/convert/gguf_qwen35.py`).
+
+**Amended 2026-12-10 (standing order 9).** "Unsloth only" becomes "Unsloth (the control) or a GGUF built by the
+quant-lab recipe, never an ad-hoc requantize". What D1 protected is unchanged: the pack's bytes are the published
+GGUF's bytes, copied, and the converter does no rounding. What changes is who may write that GGUF. A recipe GGUF earns
+its place on a [preservation card](preservation-card.md): exact per-tensor types, bpw recomputed from the pack, KLD
+against the parent's BF16 base in the base's batch shape, and the paired difference against the Unsloth pack at the
+nearest size. The text above stays as the 2026-11-17 decision.
 
 ### Measured state (2026-11-17)
 
