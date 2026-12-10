@@ -1,0 +1,60 @@
+{
+ "kind": "kld",
+ "profile": "qwen4-35b-a3b",
+ "model": "/data/models/halocline/packs/Qwen4-35B-A3B-UD-Q8_K_XL-v3.1-vision.halo",
+ "t": 3,
+ "engine_flags": [
+  "--kv",
+  "int8",
+  "--ple-io",
+  "ram",
+  "--draft-vocab",
+  "/home/tcrypt/wt/halocline-gates/tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n32768.bin"
+ ],
+ "rows_files": {
+  "131072": "/var/tmp/halocline/gates-1209/runs/a3b/run2/kld/depth131072/rows.tsv",
+  "261616": "/var/tmp/halocline/gates-1209/runs/a3b/run2/kld/depth261616/rows.tsv",
+  "32768": "/var/tmp/halocline/gates-1209/runs/a3b/run2/kld/depth32768/rows.tsv"
+ },
+ "buckets": {
+  "32768": {
+   "rows": 4096,
+   "chunks": 8,
+   "min_pos": 32768,
+   "max_pos": 33279,
+   "kld_mean": 0.010493105268867238,
+   "kld_se": 0.00041515723450560643,
+   "kld_median": 0.003423436,
+   "kld_p99": 0.1169007,
+   "kld_max": 0.5394173,
+   "top1": 0.960693359375,
+   "nll_minus_base": 0.003372759765625
+  },
+  "131072": {
+   "rows": 4096,
+   "chunks": 8,
+   "min_pos": 131072,
+   "max_pos": 131583,
+   "kld_mean": 0.01135384510527843,
+   "kld_se": 0.00048045867774267065,
+   "kld_median": 0.003231467,
+   "kld_p99": 0.1371943,
+   "kld_max": 0.7253301,
+   "top1": 0.95654296875,
+   "nll_minus_base": -0.004983530273437504
+  },
+  "261616": {
+   "rows": 4096,
+   "chunks": 8,
+   "min_pos": 261616,
+   "max_pos": 262127,
+   "kld_mean": 0.013048780814885676,
+   "kld_se": 0.0005781098897132758,
+   "kld_median": 0.004170234,
+   "kld_p99": 0.1405992,
+   "kld_max": 0.854319,
+   "top1": 0.95703125,
+   "nll_minus_base": -0.0005911381835937495
+  }
+ }
+}

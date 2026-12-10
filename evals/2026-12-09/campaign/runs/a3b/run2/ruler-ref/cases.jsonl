@@ -1,0 +1,180 @@
+{"depth": 32768, "task": "niah_single", "position": 0.0, "index": 0, "prompt_tokens": 32768, "expected": ["6821717"], "output": ": **6821717**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.0, "index": 1, "prompt_tokens": 32768, "expected": ["2113959"], "output": " **2113959**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.0, "index": 2, "prompt_tokens": 32768, "expected": ["1721723"], "output": " **1721723**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.0, "index": 3, "prompt_tokens": 32768, "expected": ["3343616"], "output": ": **3343616**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.1, "index": 0, "prompt_tokens": 32768, "expected": ["4981963"], "output": " **4981963**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.1, "index": 1, "prompt_tokens": 32768, "expected": ["9672328"], "output": ": **9672328**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.1, "index": 2, "prompt_tokens": 32768, "expected": ["9159020"], "output": ": **9159020**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.1, "index": 3, "prompt_tokens": 32768, "expected": ["4690191"], "output": ": **4690191**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.2, "index": 0, "prompt_tokens": 32768, "expected": ["3754908"], "output": " **3754908**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.2, "index": 1, "prompt_tokens": 32768, "expected": ["9165197"], "output": ": **9165197**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.2, "index": 2, "prompt_tokens": 32768, "expected": ["1456801"], "output": ": **1456801**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.2, "index": 3, "prompt_tokens": 32768, "expected": ["2042799"], "output": " **2042799**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.3, "index": 0, "prompt_tokens": 32768, "expected": ["3231901"], "output": " **3231901**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.3, "index": 1, "prompt_tokens": 32768, "expected": ["4589880"], "output": ": 4589880.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.3, "index": 2, "prompt_tokens": 32768, "expected": ["9151774"], "output": ": **9151774**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.3, "index": 3, "prompt_tokens": 32768, "expected": ["9127281"], "output": ": **9127281**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.4, "index": 0, "prompt_tokens": 32768, "expected": ["1407712"], "output": ": **1407712**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.4, "index": 1, "prompt_tokens": 32768, "expected": ["4234987"], "output": " **4234987**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.4, "index": 2, "prompt_tokens": 32768, "expected": ["2973366"], "output": ": **2973366**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.4, "index": 3, "prompt_tokens": 32768, "expected": ["2133703"], "output": ": **2133703**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.5, "index": 0, "prompt_tokens": 32768, "expected": ["8214455"], "output": ": **8214455**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.5, "index": 1, "prompt_tokens": 32768, "expected": ["3013028"], "output": ": **3013028**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.5, "index": 2, "prompt_tokens": 32768, "expected": ["6663628"], "output": ": **6663628**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.5, "index": 3, "prompt_tokens": 32768, "expected": ["8792483"], "output": " **8792483**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.6, "index": 0, "prompt_tokens": 32768, "expected": ["7380706"], "output": " **7380706**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.6, "index": 1, "prompt_tokens": 32768, "expected": ["4988144"], "output": " **4988144**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.6, "index": 2, "prompt_tokens": 32768, "expected": ["8216908"], "output": " **8216908**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.6, "index": 3, "prompt_tokens": 32768, "expected": ["9371498"], "output": " **9371498**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.7, "index": 0, "prompt_tokens": 32768, "expected": ["3527840"], "output": " **3527840**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.7, "index": 1, "prompt_tokens": 32768, "expected": ["8532104"], "output": ": **8532104**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.7, "index": 2, "prompt_tokens": 32768, "expected": ["2037329"], "output": " **2037329**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.7, "index": 3, "prompt_tokens": 32768, "expected": ["5996527"], "output": " **5996527**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.8, "index": 0, "prompt_tokens": 32768, "expected": ["4920648"], "output": ": **4920648**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.8, "index": 1, "prompt_tokens": 32768, "expected": ["8511192"], "output": " **8511192**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.8, "index": 2, "prompt_tokens": 32768, "expected": ["6809883"], "output": ": **6809883**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.8, "index": 3, "prompt_tokens": 32768, "expected": ["8413869"], "output": ": 8413869.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.9, "index": 0, "prompt_tokens": 32768, "expected": ["4491443"], "output": " **4491443**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.9, "index": 1, "prompt_tokens": 32768, "expected": ["8557107"], "output": ": **8557107**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.9, "index": 2, "prompt_tokens": 32768, "expected": ["3700865"], "output": " **3700865**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 0.9, "index": 3, "prompt_tokens": 32768, "expected": ["4996871"], "output": " **4996871**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 1.0, "index": 0, "prompt_tokens": 32768, "expected": ["2603097"], "output": " **2603097**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 1.0, "index": 1, "prompt_tokens": 32768, "expected": ["7212443"], "output": " **7212443**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 1.0, "index": 2, "prompt_tokens": 32768, "expected": ["4223261"], "output": " **4223261**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_single", "position": 1.0, "index": 3, "prompt_tokens": 32768, "expected": ["8777641"], "output": " **8777641**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multikey", "position": 0.5, "index": 0, "prompt_tokens": 32768, "expected": ["1725482"], "output": ": **1725482**.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multikey", "position": 0.5, "index": 1, "prompt_tokens": 32768, "expected": ["7154233"], "output": ": 7154233.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multikey", "position": 0.5, "index": 2, "prompt_tokens": 32768, "expected": ["8505601"], "output": ": 8505601.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multikey", "position": 0.5, "index": 3, "prompt_tokens": 32768, "expected": ["5385405"], "output": ": 5385405.<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multivalue", "position": 0.5, "index": 0, "prompt_tokens": 32768, "expected": ["2634269", "5152975", "1967710", "6290018"], "output": ":\n\n1. **6290018**\n2. **1967710**\n3. **2634269**\n4. **5152975**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multivalue", "position": 0.5, "index": 1, "prompt_tokens": 32768, "expected": ["4238325", "8253061", "8858928", "5784988"], "output": ":\n\n1. **4238325**\n2. **8253061**\n3. **5784988**\n4. **8858928**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multivalue", "position": 0.5, "index": 2, "prompt_tokens": 32768, "expected": ["9271507", "8223496", "7658847", "9477634"], "output": ":\n\n1. **9477634**\n2. **7658847**\n3. **9271507**\n4. **8223496**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multivalue", "position": 0.5, "index": 3, "prompt_tokens": 32768, "expected": ["9531000", "5053531", "5398029", "9222537"], "output": ":\n\n1. **5398029**\n2. **9531000**\n3. **5053531**\n4. **9222537**<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multiquery", "position": 0.5, "index": 0, "prompt_tokens": 32768, "expected": ["7753879", "7831786", "3483740", "6563941"], "output": ":\n\n- delta-xenon-574: 7753879\n- fjord-violet-665: 7831786\n- lumen-umber-789: 3483740\n- violet-garnet-138: 6563941<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multiquery", "position": 0.5, "index": 1, "prompt_tokens": 32768, "expected": ["9212232", "2541855", "3814933", "2585084"], "output": ":\n\n- **pepper-willow-577**: 9212232\n- **tundra-quartz-811**: 2541855\n- **maple-pepper-620**: 3814933\n- **cedar-nectar-759**: 2585084<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multiquery", "position": 0.5, "index": 2, "prompt_tokens": 32768, "expected": ["3845620", "7482763", "7992475", "9879915"], "output": ":\n\n- **sable-basil-445**: 3845620\n- **basil-garnet-919**: 7482763\n- **basil-willow-482**: 7992475\n- **sable-amber-469**: 9879915<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "niah_multiquery", "position": 0.5, "index": 3, "prompt_tokens": 32768, "expected": ["2435200", "4893979", "2321841", "5610160"], "output": ":\n\n- zephyr-harbor-810: 2435200\n- kestrel-raven-302: 4893979\n- amber-fjord-333: 2321841\n- amber-harbor-217: 5610160<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "vt", "position": 0.5, "index": 0, "prompt_tokens": 32768, "expected": ["FL734", "YG519", "EN184", "AL660", "CP140"], "output": "\n\n- **VAR FL734** = 5618061\n- **VAR YG519** = VAR FL734\n- **VAR EN184** = VAR YG519\n- **VAR AL660** = VAR EN184\n- **VAR CP140** = VAR AL660<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "vt", "position": 0.5, "index": 1, "prompt_tokens": 32768, "expected": ["DH417", "XX947", "AM351", "CW151", "BL250"], "output": "\n\n1. **DH417** = 8118473 (direct assignment)\n2. **XX947** = DH417 = 8118473\n3. **AM351** = XX947 = 8118473\n4. **CW151** = AM351 = 8118473\n5. **BL", "score": 0.8}
+{"depth": 32768, "task": "vt", "position": 0.5, "index": 2, "prompt_tokens": 32768, "expected": ["BZ638", "US150", "AV735", "RV499", "WZ850"], "output": "\n\n- **VAR BZ638** = 1707941\n- **VAR US150** = VAR BZ638\n- **VAR AV735** = VAR US150\n- **VAR RV499** = VAR AV735\n- **VAR WZ850** = VAR RV499<|im_end|>", "score": 1.0}
+{"depth": 32768, "task": "vt", "position": 0.5, "index": 3, "prompt_tokens": 32768, "expected": ["XU240", "MK985", "ZC992", "WK207", "ZP264"], "output": "\n\n- **XU240** = 3981422\n- **MK985** = VAR XU240\n- **ZC992** = VAR MK985\n- **WK207** = VAR ZC992\n- **ZP264** = VAR WK207<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.0, "index": 0, "prompt_tokens": 131072, "expected": ["4026841"], "output": ": **4026841**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.0, "index": 1, "prompt_tokens": 131072, "expected": ["6891896"], "output": " **6891896**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.0, "index": 2, "prompt_tokens": 131072, "expected": ["1815190"], "output": " **1815190**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.0, "index": 3, "prompt_tokens": 131072, "expected": ["3972058"], "output": " **3972058**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.1, "index": 0, "prompt_tokens": 131072, "expected": ["1786089"], "output": " **1786089**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.1, "index": 1, "prompt_tokens": 131072, "expected": ["6670390"], "output": " **6670390**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.1, "index": 2, "prompt_tokens": 131072, "expected": ["4807796"], "output": " **4807796**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.1, "index": 3, "prompt_tokens": 131072, "expected": ["7774407"], "output": " **7774407**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.2, "index": 0, "prompt_tokens": 131072, "expected": ["7324451"], "output": " **7324451**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.2, "index": 1, "prompt_tokens": 131072, "expected": ["6350499"], "output": " **6350499**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.2, "index": 2, "prompt_tokens": 131072, "expected": ["1851684"], "output": " **1851684**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.2, "index": 3, "prompt_tokens": 131072, "expected": ["1513983"], "output": " **1513983**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.3, "index": 0, "prompt_tokens": 131072, "expected": ["8841884"], "output": " **8841884**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.3, "index": 1, "prompt_tokens": 131072, "expected": ["6854466"], "output": " **6854466**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.3, "index": 2, "prompt_tokens": 131072, "expected": ["6435536"], "output": " **6435536**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.3, "index": 3, "prompt_tokens": 131072, "expected": ["7432681"], "output": " **7432681**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.4, "index": 0, "prompt_tokens": 131072, "expected": ["9166465"], "output": " **9166465**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.4, "index": 1, "prompt_tokens": 131072, "expected": ["9632228"], "output": " **9632228**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.4, "index": 2, "prompt_tokens": 131072, "expected": ["3779179"], "output": " **3779179**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.4, "index": 3, "prompt_tokens": 131072, "expected": ["5236583"], "output": ": **5236583**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.5, "index": 0, "prompt_tokens": 131072, "expected": ["5178636"], "output": " **5178636**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.5, "index": 1, "prompt_tokens": 131072, "expected": ["6372565"], "output": " **6372565**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.5, "index": 2, "prompt_tokens": 131072, "expected": ["5796316"], "output": " **5796316**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.5, "index": 3, "prompt_tokens": 131072, "expected": ["9092201"], "output": " **9092201**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.6, "index": 0, "prompt_tokens": 131072, "expected": ["2132608"], "output": " **2132608**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.6, "index": 1, "prompt_tokens": 131072, "expected": ["3491145"], "output": " **3491145**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.6, "index": 2, "prompt_tokens": 131072, "expected": ["6037349"], "output": " **6037349**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.6, "index": 3, "prompt_tokens": 131072, "expected": ["9200443"], "output": " **9200443**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.7, "index": 0, "prompt_tokens": 131072, "expected": ["1207741"], "output": " **1207741**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.7, "index": 1, "prompt_tokens": 131072, "expected": ["3012982"], "output": ": **3012982**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.7, "index": 2, "prompt_tokens": 131072, "expected": ["1491933"], "output": " **1491933**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.7, "index": 3, "prompt_tokens": 131072, "expected": ["2813683"], "output": " **2813683**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.8, "index": 0, "prompt_tokens": 131072, "expected": ["9466258"], "output": " **9466258**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.8, "index": 1, "prompt_tokens": 131072, "expected": ["4379008"], "output": " **4379008**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.8, "index": 2, "prompt_tokens": 131072, "expected": ["5395606"], "output": " **5395606**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.8, "index": 3, "prompt_tokens": 131072, "expected": ["2403014"], "output": " **2403014**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.9, "index": 0, "prompt_tokens": 131072, "expected": ["3104465"], "output": ": **3104465**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.9, "index": 1, "prompt_tokens": 131072, "expected": ["9150942"], "output": " **9150942**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.9, "index": 2, "prompt_tokens": 131072, "expected": ["4958823"], "output": " **4958823**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 0.9, "index": 3, "prompt_tokens": 131072, "expected": ["8032009"], "output": " **8032009**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 1.0, "index": 0, "prompt_tokens": 131072, "expected": ["2188192"], "output": " **2188192**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 1.0, "index": 1, "prompt_tokens": 131072, "expected": ["9910709"], "output": " **9910709**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 1.0, "index": 2, "prompt_tokens": 131072, "expected": ["1082500"], "output": " **1082500**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_single", "position": 1.0, "index": 3, "prompt_tokens": 131072, "expected": ["8494495"], "output": " **8494495**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multikey", "position": 0.5, "index": 0, "prompt_tokens": 131072, "expected": ["9009221"], "output": ": 9009221.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multikey", "position": 0.5, "index": 1, "prompt_tokens": 131072, "expected": ["6205080"], "output": ": **6205080**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multikey", "position": 0.5, "index": 2, "prompt_tokens": 131072, "expected": ["5163737"], "output": ": **5163737**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multikey", "position": 0.5, "index": 3, "prompt_tokens": 131072, "expected": ["9405320"], "output": ": **9405320**.<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multivalue", "position": 0.5, "index": 0, "prompt_tokens": 131072, "expected": ["4584065", "2548936", "1672188", "6437931"], "output": ":\n\n1. **2548936**\n2. **6437931**\n3. **4584065**\n4. **1672188**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multivalue", "position": 0.5, "index": 1, "prompt_tokens": 131072, "expected": ["3204062", "5833511", "6060762", "1078797"], "output": ":\n\n1. **3204062**\n2. **5833511**\n3. **1078797**\n4. **6060762**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multivalue", "position": 0.5, "index": 2, "prompt_tokens": 131072, "expected": ["5895077", "2862474", "5114543", "1408251"], "output": ":\n\n1. **5114543**\n2. **5895077**\n3. **2862474**\n4. **1408251**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multivalue", "position": 0.5, "index": 3, "prompt_tokens": 131072, "expected": ["1184099", "9388894", "2547856", "3395316"], "output": ":\n\n1. **3395316**\n2. **9388894**\n3. **1184099**\n4. **2547856**<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multiquery", "position": 0.5, "index": 0, "prompt_tokens": 131072, "expected": ["8250392", "6881848", "8577007", "7119379"], "output": ":\n\n- **onyx-zephyr-786**: 8250392\n- **sable-tundra-912**: 6881848\n- **sable-umber-337**: 8577007\n- **sable-kestrel-803**: 7119379<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multiquery", "position": 0.5, "index": 1, "prompt_tokens": 131072, "expected": ["6917789", "6100160", "3670418", "2447957"], "output": ":\n\n- **onyx-fjord-348**: 6917789\n- **maple-zephyr-397**: 6100160\n- **nectar-fjord-573**: 3670418\n- **kestrel-zephyr-445**: 2447957<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multiquery", "position": 0.5, "index": 2, "prompt_tokens": 131072, "expected": ["6442616", "5612193", "4256880", "1325280"], "output": ":\n\n- **raven-yarrow-869**: 6442616\n- **willow-juniper-992**: 5612193\n- **violet-tundra-165**: 4256880\n- **juniper-xenon-507**: 1325280<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "niah_multiquery", "position": 0.5, "index": 3, "prompt_tokens": 131072, "expected": ["5299613", "3982104", "4127348", "3461035"], "output": ":\n\n- **quartz-xenon-975**: 5299613\n- **willow-fjord-416**: 3982104\n- **ember-quartz-355**: 4127348\n- **amber-juniper-600**: 3461035<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "vt", "position": 0.5, "index": 0, "prompt_tokens": 131072, "expected": ["FR105", "JB738", "JV642", "UT480", "ET902"], "output": "\n\n- **VAR FR105** = 3979890\n- **VAR JB738** = VAR FR105\n- **VAR JV642** = VAR JB738\n- **VAR UT480** = VAR JV642\n- **VAR ET902** = VAR UT480<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "vt", "position": 0.5, "index": 1, "prompt_tokens": 131072, "expected": ["NP350", "WR942", "SC338", "SJ404", "HJ782"], "output": "\n\n- **VAR NP350** = 2453712 (direct assignment)\n- **VAR WR942** = VAR NP350\n- **VAR SC338** = VAR WR942\n- **VAR SJ404** = VAR SC338\n- **VAR HJ782** = VAR SJ404<|im_end|>", "score": 1.0}
+{"depth": 131072, "task": "vt", "position": 0.5, "index": 2, "prompt_tokens": 131072, "expected": ["NE139", "HP243", "BK230", "RE281", "NG459"], "output": "\n\n1. **VAR NE139** = 2274901 (directly assigned)\n2. **VAR HP243** = VAR NE139 \u2192 2274901\n3. **VAR BK230** = VAR HP243 \u2192 2274901\n4. **VAR RE281** = VAR BK230 \u2192 2274", "score": 0.8}
+{"depth": 131072, "task": "vt", "position": 0.5, "index": 3, "prompt_tokens": 131072, "expected": ["US674", "FC676", "BH826", "GN387", "YG411"], "output": "\n\n- **VAR US674** = 1547674\n- **VAR FC676** = VAR US674\n- **VAR BH826** = VAR FC676\n- **VAR GN387** = VAR BH826\n- **VAR YG411** = VAR GN387<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.0, "index": 0, "prompt_tokens": 261616, "expected": ["2160529"], "output": " **2160529**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.0, "index": 1, "prompt_tokens": 261616, "expected": ["8823532"], "output": " **8823532**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.0, "index": 2, "prompt_tokens": 261616, "expected": ["7896966"], "output": " **7896966**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.0, "index": 3, "prompt_tokens": 261616, "expected": ["9387716"], "output": " **9387716**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.1, "index": 0, "prompt_tokens": 261616, "expected": ["8309440"], "output": " **8309440**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.1, "index": 1, "prompt_tokens": 261616, "expected": ["2675446"], "output": " **2675446**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.1, "index": 2, "prompt_tokens": 261616, "expected": ["5805049"], "output": " **5805049**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.1, "index": 3, "prompt_tokens": 261616, "expected": ["5970866"], "output": " **5970866**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.2, "index": 0, "prompt_tokens": 261616, "expected": ["8362798"], "output": " **8362798**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.2, "index": 1, "prompt_tokens": 261616, "expected": ["4075796"], "output": " **4075796**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.2, "index": 2, "prompt_tokens": 261616, "expected": ["1499383"], "output": " **1499383**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.2, "index": 3, "prompt_tokens": 261616, "expected": ["1589581"], "output": " **1589581**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.3, "index": 0, "prompt_tokens": 261616, "expected": ["5699916"], "output": " **5699916**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.3, "index": 1, "prompt_tokens": 261616, "expected": ["1625088"], "output": " **1625088**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.3, "index": 2, "prompt_tokens": 261616, "expected": ["9561709"], "output": " **9561709**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.3, "index": 3, "prompt_tokens": 261616, "expected": ["7537231"], "output": " **7537231**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.4, "index": 0, "prompt_tokens": 261616, "expected": ["2211497"], "output": " **2211497**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.4, "index": 1, "prompt_tokens": 261616, "expected": ["2620258"], "output": " **2620258**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.4, "index": 2, "prompt_tokens": 261616, "expected": ["1611720"], "output": " **1611720**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.4, "index": 3, "prompt_tokens": 261616, "expected": ["4688002"], "output": " **4688002**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.5, "index": 0, "prompt_tokens": 261616, "expected": ["6976537"], "output": " **6976537**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.5, "index": 1, "prompt_tokens": 261616, "expected": ["6556380"], "output": " **6556380**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.5, "index": 2, "prompt_tokens": 261616, "expected": ["2241297"], "output": " **2241297**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.5, "index": 3, "prompt_tokens": 261616, "expected": ["9004203"], "output": " **9004203**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.6, "index": 0, "prompt_tokens": 261616, "expected": ["6582461"], "output": " **6582461**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.6, "index": 1, "prompt_tokens": 261616, "expected": ["5357090"], "output": " **5357090**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.6, "index": 2, "prompt_tokens": 261616, "expected": ["6891577"], "output": " **6891577**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.6, "index": 3, "prompt_tokens": 261616, "expected": ["6278485"], "output": " **6278485**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.7, "index": 0, "prompt_tokens": 261616, "expected": ["6027613"], "output": " **6027613**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.7, "index": 1, "prompt_tokens": 261616, "expected": ["2985013"], "output": " **2985013**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.7, "index": 2, "prompt_tokens": 261616, "expected": ["5751110"], "output": " **5751110**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.7, "index": 3, "prompt_tokens": 261616, "expected": ["3471909"], "output": " **3471909**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.8, "index": 0, "prompt_tokens": 261616, "expected": ["8543304"], "output": " **8543304**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.8, "index": 1, "prompt_tokens": 261616, "expected": ["7483516"], "output": " **7483516**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.8, "index": 2, "prompt_tokens": 261616, "expected": ["7822163"], "output": " **7822163**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.8, "index": 3, "prompt_tokens": 261616, "expected": ["6362539"], "output": " **6362539**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.9, "index": 0, "prompt_tokens": 261616, "expected": ["7229060"], "output": " **7229060**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.9, "index": 1, "prompt_tokens": 261616, "expected": ["8946236"], "output": " **8946236**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.9, "index": 2, "prompt_tokens": 261616, "expected": ["5543680"], "output": " **5543680**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 0.9, "index": 3, "prompt_tokens": 261616, "expected": ["8922286"], "output": " **8922286**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 1.0, "index": 0, "prompt_tokens": 261616, "expected": ["4818736"], "output": " **4818736**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 1.0, "index": 1, "prompt_tokens": 261616, "expected": ["2453429"], "output": " **2453429**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 1.0, "index": 2, "prompt_tokens": 261616, "expected": ["3413401"], "output": " **3413401**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_single", "position": 1.0, "index": 3, "prompt_tokens": 261616, "expected": ["9675683"], "output": " **9675683**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multikey", "position": 0.5, "index": 0, "prompt_tokens": 261616, "expected": ["2522249"], "output": ": 2522249.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multikey", "position": 0.5, "index": 1, "prompt_tokens": 261616, "expected": ["6084473"], "output": " **6084473**.\n\nFor reference, the other magic numbers hidden in the text were:\n- willow-cedar-761: 6538915\n- harbor-zephyr-474: 9045672\n- onyx-nectar-901: 8276485<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multikey", "position": 0.5, "index": 2, "prompt_tokens": 261616, "expected": ["2452299"], "output": " **2452299**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multikey", "position": 0.5, "index": 3, "prompt_tokens": 261616, "expected": ["4540691"], "output": " **4540691**.<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multivalue", "position": 0.5, "index": 0, "prompt_tokens": 261616, "expected": ["1086697", "8098354", "9910534", "2429761"], "output": ":\n\n1. **8098354**\n2. **1086697**\n3. **9910534**\n4. **2429761**<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multivalue", "position": 0.5, "index": 1, "prompt_tokens": 261616, "expected": ["7259044", "3659426", "8459157", "3484191"], "output": ":\n\n1. **7259044**\n2. **3659426**\n3. **3484191**\n4. **8459157**<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multivalue", "position": 0.5, "index": 2, "prompt_tokens": 261616, "expected": ["6178897", "3032326", "9321175", "6959944"], "output": ":\n\n1. **9321175**\n2. **6178897**\n3. **6959944**\n4. **3032326**<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multivalue", "position": 0.5, "index": 3, "prompt_tokens": 261616, "expected": ["4571038", "9911550", "7891548", "1316821"], "output": ":\n\n1. **7891548**\n2. **1316821**\n3. **9911550**\n4. **4571038**<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multiquery", "position": 0.5, "index": 0, "prompt_tokens": 261616, "expected": ["8534233", "5941905", "1479252", "7317769"], "output": ":\n\n- **basil-amber-582**: 8534233\n- **fjord-delta-592**: 5941905\n- **ember-amber-435**: 1479252\n- **cedar-basil-404**: 7317769<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multiquery", "position": 0.5, "index": 1, "prompt_tokens": 261616, "expected": ["6269750", "3511904", "1158209", "4653403"], "output": ":\n\n- **garnet-quartz-369**: 6269750\n- **delta-onyx-109**: 3511904\n- **raven-fjord-512**: 1158209\n- **indigo-tundra-956**: 4653403<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multiquery", "position": 0.5, "index": 2, "prompt_tokens": 261616, "expected": ["6881750", "4670715", "3617859", "6505413"], "output": ":\n\n- **raven-onyx-636**: 6881750\n- **zephyr-lumen-280**: 4670715\n- **ember-umber-708**: 3617859\n- **raven-nectar-149**: 6505413<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "niah_multiquery", "position": 0.5, "index": 3, "prompt_tokens": 261616, "expected": ["5588445", "5152247", "8612951", "1606258"], "output": ":\n\n- **violet-sable-188**: 5588445\n- **tundra-violet-266**: 5152247\n- **willow-delta-988**: 8612951\n- **zephyr-tundra-389**: 1606258<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "vt", "position": 0.5, "index": 0, "prompt_tokens": 261616, "expected": ["HZ352", "MC387", "RW707", "EE319", "UL118"], "output": "\n\n- **VAR HZ352** = 6665531\n- **VAR MC387** = VAR HZ352\n- **VAR RW707** = VAR MC387\n- **VAR EE319** = VAR RW707\n- **VAR UL118** = VAR EE319<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "vt", "position": 0.5, "index": 1, "prompt_tokens": 261616, "expected": ["DQ447", "EZ536", "YZ328", "BJ916", "YA517"], "output": "\n\n- **DQ447** = 8261534\n- **EZ536** = DQ447\n- **YZ328** = EZ536\n- **BJ916** = YZ328\n- **YA517** = BJ916<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "vt", "position": 0.5, "index": 2, "prompt_tokens": 261616, "expected": ["LG570", "TN661", "GS723", "HD668", "JR650"], "output": "\n\n- **VAR LG570** = 5641035 (direct assignment)\n- **VAR TN661** = VAR LG570\n- **VAR GS723** = VAR TN661\n- **VAR HD668** = VAR GS723\n- **VAR JR650** = VAR HD668<|im_end|>", "score": 1.0}
+{"depth": 261616, "task": "vt", "position": 0.5, "index": 3, "prompt_tokens": 261616, "expected": ["DE538", "HA319", "CX698", "SC427", "TH939"], "output": "\n\n- **VAR DE538** = 4343861\n- **VAR HA319** = VAR DE538\n- **VAR CX698** = VAR HA319\n- **VAR SC427** = VAR CX698\n- **VAR TH939** = VAR SC427<|im_end|>", "score": 1.0}

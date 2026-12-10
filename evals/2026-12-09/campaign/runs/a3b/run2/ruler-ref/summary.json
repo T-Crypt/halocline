@@ -1,0 +1,92 @@
+{
+ "kind": "ruler",
+ "engine_flags": [
+  "--kv",
+  "fp16",
+  "--ple-io",
+  "ram",
+  "--draft-vocab",
+  "/home/tcrypt/wt/halocline-gates/tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n32768.bin"
+ ],
+ "tokenizer": "/data/models/halocline/gguf-src/qwen4-a3b-85a51187/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+ "seed": 1,
+ "haystack": "noise",
+ "buckets": {
+  "32768": {
+   "cases": 60,
+   "mean": 0.99,
+   "by_task": {
+    "niah_multikey": 1.0,
+    "niah_multiquery": 1.0,
+    "niah_multivalue": 1.0,
+    "niah_single": 1.0,
+    "vt": 0.95
+   },
+   "niah_single_by_position": {
+    "0.0": 1.0,
+    "0.1": 1.0,
+    "0.2": 1.0,
+    "0.3": 1.0,
+    "0.4": 1.0,
+    "0.5": 1.0,
+    "0.6": 1.0,
+    "0.7": 1.0,
+    "0.8": 1.0,
+    "0.9": 1.0,
+    "1.0": 1.0
+   },
+   "worst_position": 1.0
+  },
+  "131072": {
+   "cases": 60,
+   "mean": 0.99,
+   "by_task": {
+    "niah_multikey": 1.0,
+    "niah_multiquery": 1.0,
+    "niah_multivalue": 1.0,
+    "niah_single": 1.0,
+    "vt": 0.95
+   },
+   "niah_single_by_position": {
+    "0.0": 1.0,
+    "0.1": 1.0,
+    "0.2": 1.0,
+    "0.3": 1.0,
+    "0.4": 1.0,
+    "0.5": 1.0,
+    "0.6": 1.0,
+    "0.7": 1.0,
+    "0.8": 1.0,
+    "0.9": 1.0,
+    "1.0": 1.0
+   },
+   "worst_position": 1.0
+  },
+  "261616": {
+   "cases": 60,
+   "mean": 1.0,
+   "by_task": {
+    "niah_multikey": 1.0,
+    "niah_multiquery": 1.0,
+    "niah_multivalue": 1.0,
+    "niah_single": 1.0,
+    "vt": 1.0
+   },
+   "niah_single_by_position": {
+    "0.0": 1.0,
+    "0.1": 1.0,
+    "0.2": 1.0,
+    "0.3": 1.0,
+    "0.4": 1.0,
+    "0.5": 1.0,
+    "0.6": 1.0,
+    "0.7": 1.0,
+    "0.8": 1.0,
+    "0.9": 1.0,
+    "1.0": 1.0
+   },
+   "worst_position": 1.0
+  }
+ },
+ "cases": "/var/tmp/halocline/gates-1209/runs/a3b/run2/ruler-ref/cases.jsonl"
+}

@@ -1,0 +1,51 @@
+{
+ "kind": "loops",
+ "engine_flags": [
+  "--kv",
+  "fp16",
+  "--ple-io",
+  "ram",
+  "--draft-vocab",
+  "/home/tcrypt/wt/halocline-gates/tools/draft_vocab/data/qwen4-35b-a3b-wikitext103-src-n32768.bin"
+ ],
+ "sampling": {
+  "temperature": 0.0,
+  "top_p": null,
+  "top_k": null,
+  "min_p": null
+ },
+ "seeds": [
+  4,
+  5,
+  6,
+  7
+ ],
+ "max_new": 2048,
+ "buckets": {
+  "32768": {
+   "generations": 32,
+   "loop_rate": 0.46875,
+   "seq_rep_4": 0.6218673594132029,
+   "longest_repeat_frac": 0.3465576171875,
+   "distinct_4": 0.2925122249388753,
+   "mean_onset": 627.1333333333333
+  },
+  "131072": {
+   "generations": 32,
+   "loop_rate": 0.5,
+   "seq_rep_4": 0.6057457212713937,
+   "longest_repeat_frac": 0.3414459228515625,
+   "distinct_4": 0.30866442542787287,
+   "mean_onset": 651.625
+  },
+  "261616": {
+   "generations": 32,
+   "loop_rate": 0.5,
+   "seq_rep_4": 0.6328545232273839,
+   "longest_repeat_frac": 0.3600311279296875,
+   "distinct_4": 0.23283924205378972,
+   "mean_onset": 656.0625
+  }
+ },
+ "generations": "/var/tmp/halocline/gates-1209/runs/a3b/run2/loops-ref/generations.jsonl"
+}
