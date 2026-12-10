@@ -165,6 +165,21 @@ replaced while the server runs (a release swap renames the new file over the old
 new file at the old offset: the loading mappings keep the old inode for everything else, and the projector parse
 refuses most such files, but the outcome depends on what the new file holds.
 
+A count prices the media in a prompt without reading or encoding it, on both count routes
+`/v1/chat/completions/count_tokens` and `/v1/messages/count_tokens` (2026-12-10). A counted picture holds room for the
+ceiling that encoder states on its start line, less the one pad the reserve credits, plus the three tokens the template
+renders for it: 4098 at this build's stated 4096. A counted video holds room for `video-max-tokens` over all its groups
+plus what each group brings around them, at half the encoder's frames ceiling of groups: 12032 at the defaults of 8192
+tokens and 768 frames, and that figure moves with `--video-max-tokens`. The two add, so two images and two videos count
+32260 ([`media-token-accounts`](../evals/2026-12-08/media-token-accounts/)). Before this a counted picture held the
+marker's 56 tokens, so a client that sized `max_tokens` from a count came out 2549 tokens short of the picture it was
+measuring. An overflow refusal now names its own numbers: `n_prompt_tokens`, `n_ctx` and `output_max` on all three
+frontends.
+Requests are still never truncated. The picture ceiling is the encoder's own and the server keeps no copy of it. The
+server starts the sidecar without `--max-tokens`, so a served model prices a picture at its build default, and only a
+sidecar started by hand moves that figure. A count cannot wait for a load: a media count or a video request to a server
+whose model is not loaded yet answers 503 asking for the load, as any request does during a load.
+
 ## Video
 
 With image input on, a user message names a video as it names an image, from the same
