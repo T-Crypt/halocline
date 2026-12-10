@@ -25,13 +25,14 @@ configured `/var/tmp/halo-review` with `CMAKE_BUILD_TYPE=Release`, `CMAKE_CUDA_A
 `CMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc` and `HALO_MODELS='qwen4exp;qwen35'` at `4882652`, and
 `bin/halocline` `54560bbeee3de4127c679497...` and `bin/halocline-vision` `86294073ff6f763f42cfee60...` came from that
 build. `run-record.txt` carries both digests, the scratch server's own start timestamp, and the ceilings that sidecar
-states on its start line. Six commits have moved the tree since that configure, and none of them touches `src` or
-`include`, so those two digests are still the head's bytes. Two of the six touch `serve/`: `eb9c449` one test file, and
-`55c1ac7` the readiness split this directory describes below with its two test files. Every probe here ran against a
-server that had reached `READY`, which `run-record.txt` shows, so that split answers a question these probes never asked
-and what they measured is this head's arithmetic on this head's bytes. `git diff --name-only 4882652..HEAD` names the
-fifteen files, four in `serve/` and eleven here. The rebase left this tree's earlier id `d53ae42` reachable only in
-the PR's commit history, so this page cites the branch's own id wherever it means that tree.
+states on its start line. What has moved on the branch since that configure is eval text, docs and tests, with one
+exception: every name in `git diff --name-only 4882652..HEAD` sits under this directory, under `docs/` or under
+`serve/tests/`, except `serve/engine/vision.py` at `55c1ac7`, which is the readiness split this directory describes
+below. No name sits under `src` or `include`, so no engine or sidecar byte moved and those two digests are the bytes
+every later record here answers from. Every probe here ran against a server that had reached `READY`, which
+`run-record.txt` shows, so that split answers a question these probes never asked and what they measured is the
+arithmetic of the bytes above. The rebase left this tree's earlier id `d53ae42` reachable only in the PR's commit
+history, so this page cites the branch's own id wherever it means that tree.
 
 Serving it took one window with this host's engine down. `halocline.service` stopped; a server from that tree started
 as the transient user unit `halo-scratch-server` under berth's `halocline` lease, with `TMPDIR`, `XDG_CACHE_HOME` and
