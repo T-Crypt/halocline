@@ -22,12 +22,16 @@ figures below are the two halves: the count's price, and what the encoder really
 
 The probes answered from a build of this branch, not from this host's served engine. `cmake -G "Unix Makefiles"`
 configured `/var/tmp/halo-review` with `CMAKE_BUILD_TYPE=Release`, `CMAKE_CUDA_ARCHITECTURES=89`,
-`CMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc` and `HALO_MODELS='qwen4exp;qwen35'` at `d53ae42`, and
+`CMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc` and `HALO_MODELS='qwen4exp;qwen35'` at `4882652`, and
 `bin/halocline` `54560bbeee3de4127c679497...` and `bin/halocline-vision` `86294073ff6f763f42cfee60...` came from that
 build. `run-record.txt` carries both digests, the scratch server's own start timestamp, and the ceilings that sidecar
-states on its start line. Three commits have moved the tree since that configure and none of them is C++ or `serve/`
-(`git diff --name-only d53ae42..HEAD` names them: two files in this directory and one test file), so what the probes
-exercised is this branch's head.
+states on its start line. Six commits have moved the tree since that configure, and none of them touches `src` or
+`include`, so those two digests are still the head's bytes. Two of the six touch `serve/`: `eb9c449` one test file, and
+`55c1ac7` the readiness split this directory describes below with its two test files. Every probe here ran against a
+server that had reached `READY`, which `run-record.txt` shows, so that split answers a question these probes never asked
+and what they measured is this head's arithmetic on this head's bytes. `git diff --name-only 4882652..HEAD` names the
+fifteen files, four in `serve/` and eleven here. The rebase left this tree's earlier id `d53ae42` reachable only in
+the PR's commit history, so this page cites the branch's own id wherever it means that tree.
 
 Serving it took one window with this host's engine down. `halocline.service` stopped; a server from that tree started
 as the transient user unit `halo-scratch-server` under berth's `halocline` lease, with `TMPDIR`, `XDG_CACHE_HOME` and
@@ -134,8 +138,8 @@ Both legs come from an in-tree `build/` for a reason worth knowing before reprod
 the tree adds a second failure that has nothing to do with the change: `platform_system_test` asserts that
 `install_root()` (`src/platform/file.cpp:221`, which walks two components up from the running executable and returns the
 first candidate holding `serve/server.py`) is a prefix of its own path, and a test binary run from a build dir that is
-not under the tree has no such root. Configured at `8830353` with only files in this directory dirty, `build rc=0`, and
-`platform_system_test` passes in that layout while it fails outside it.
+not under the tree has no such root. Configured at `0fea5a6` (that tree's pre-rebase id is `8830353`) with only files in
+this directory dirty, `build rc=0`, and `platform_system_test` passes in that layout while it fails outside it.
 
 ## The new tests against `main`, `tests-against-main.txt`
 

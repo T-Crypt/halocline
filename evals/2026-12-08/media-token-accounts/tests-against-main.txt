@@ -1,5 +1,6 @@
 Every case this change adds, run twice: first against `ada2bcb`'s `serve/` with this branch's test files, then against
-this branch's head `e745475`. The base tree is `git worktree add --detach <dir> ada2bcb` with this branch's
+the branch's head when this ran, `eb9c449` (that tree's pre-rebase id is `e745475`). The base tree is
+`git worktree add --detach <dir> ada2bcb` with this branch's
 `serve/tests/*.py` copied over, so the tests are the branch's and the code under test is the base's. Both halves use
 the repo's venv (pillow 12.3.0, python 3.14.9) and the same `TMPDIR`.
 
@@ -70,7 +71,7 @@ Five of the seventeen pass there, and each is still worth having:
 The two halves report different totals for one reason and no other: `test_protocol_facts` does not import on the base,
 so it counts as one loader error there and runs its eight cases here (17 there, 24 here).
 
-GREEN: the same selection at `e745475`, this branch's head.
+GREEN: the same selection at `eb9c449`, the branch's head when this ran.
 
     Ran 24 tests in 5.334s
     OK

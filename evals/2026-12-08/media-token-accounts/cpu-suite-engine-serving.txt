@@ -1,3 +1,9 @@
+Tree: the staged worktree `/var/tmp/halo-review` configured at `0fea5a6` (that tree's pre-rebase id is `8830353`) with
+only files in this directory dirty, recorded by `ca4d85f`. No commit after `4398902` touches `src` or `include`, so
+these are the head's engine bytes. This host's engine was serving during this leg. `file_expert_source_test` is the one
+failure: it is refused the pinned memory it asks for while the card is held, and it passes with the engine stopped,
+which is the leg above.
+
 Test project /var/tmp/halo-review/build
         Start 137: platform_system_test
         Start   2: qwen35_linear_types_test

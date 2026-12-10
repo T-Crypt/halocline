@@ -1,3 +1,7 @@
+Tree: the staged worktree `/var/tmp/halo-review` configured at `0fea5a6` (that tree's pre-rebase id is `8830353`) with
+only files in this directory dirty, recorded by `ca4d85f`. No commit after `4398902` touches `src` or `include`, so
+these are the head's engine bytes. The engine was stopped for this leg.
+
 Test project /var/tmp/halo-review/build
         Start  17: file_expert_source_test
         Start 227: pool_native_test
