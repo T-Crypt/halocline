@@ -1,0 +1,4 @@
+#!/bin/bash
+# Q8 vs BF16 with shape and placement matched (after R1, operator 12-09)
+set -u
+berth run --as halocline-kld --priority foreground --wait 60m -- /home/tcrypt/wt/halocline-gates/evals/2026-12-09/a3b-q8-paired-floor/steps.sh

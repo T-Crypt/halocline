@@ -12,7 +12,7 @@ B=/data/models/halocline/kld-bases
 exec 9>$S/save.lock
 flock -w 600 9 || { echo "save: another save holds the lock"; exit 1; }
 cd $W || exit 1
-for e in a3b-placement-rounding a3b-staged-share-ab longctx-calibration; do
+for e in a3b-placement-rounding a3b-staged-share-ab longctx-calibration a3b-q8-paired-floor; do
   rsync -a --exclude __pycache__ $G/evals/2026-12-09/$e/ $D/$e/
 done
 [ -d /home/tcrypt/wt/halocline-rs/evals/2026-12-09/a3b-spec-sampling ] &&
