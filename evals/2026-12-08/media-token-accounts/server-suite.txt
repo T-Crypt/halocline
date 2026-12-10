@@ -64,6 +64,9 @@ the last run, which is the start a measurement window earlier the same day made.
 The branch's copy of both sides of that is `cpu-suite-engine-serving.txt` and `cpu-suite-engine-down.txt`, and CI's leg
 with no GPU visible is the authoritative record. That cpu leg was not re-run this round: it needs an already built tree,
 and no build ran in this worktree. No `.cu` changed in this round, so gate 4 owes no per-function SASS record. The build
-gate rests on CI's job for this head plus one local check: `git log --name-only ada2bcb..origin/main` lists the 98 files
-upstream moved between the reviewed base and the base this branch was rebased onto, and `comm -12` against this PR's 37
-files (the range `git diff --name-only origin/main...HEAD`) is empty. Nothing upstream moved a file this PR's C++ changes.
+gate rests on CI's job for this head plus one local check: `git log --name-only --format= ada2bcb..origin/main | sort -u`
+lists the 90 names upstream moved between the reviewed base and the base this branch was rebased onto, and `comm -12`
+against this PR's files (the range `git diff --name-only origin/main...HEAD`) names exactly one of them:
+`docs/running.md`, moved upstream by `3ee64fa`, which is already an ancestor of this branch, so this tree carries that
+change already. No `src` or `include` name is on both lists, and `git merge-tree --write-tree HEAD origin/main` returns a
+tree with no conflict. Nothing upstream moved a file this PR's C++ changes.
