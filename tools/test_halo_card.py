@@ -15,7 +15,7 @@ from tools.model_file import ModelFile, ModelWriter
 N_EMBD, N_FF, N_EXPERT = 256, 512, 4
 BASE = "ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641"
 SOURCES = {"control": {"org": "unsloth", "repos": ["unsloth/Qwen4-35B-A3B-GGUF"]},
-           "recipe": {"org": "Phrourios", "collection": None, "repos": ["Phrourios/test-pack"]}}
+           "recipe": {"org": "ttindall", "collection": None, "repos": ["ttindall/test-pack"]}}
 
 
 def tensor(type_name, shape):
@@ -115,7 +115,7 @@ class Check(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def card(self, pack, kind="quant-lab", repo="Phrourios/test-pack", target=None):
+    def card(self, pack, kind="quant-lab", repo="ttindall/test-pack", target=None):
         out = self.dir / "card.json"
         args = ["init", pack.path, "--kind", kind, "--repo", repo, "--revision", "0" * 40, "--base", BASE,
                 "--out", str(out)]
@@ -146,9 +146,18 @@ class Check(unittest.TestCase):
     def test_source_outside_the_allowlist_fails(self):
         pack = write_pack(self.dir / "p.halo")
         bad = hc.check(pack, self.card(pack, repo="someone/else"), SOURCES, self.bases)
-        self.assertTrue(any("Phrourios org" in b for b in bad))
-        bad = hc.check(pack, self.card(pack, repo="Phrourios/unlisted"), SOURCES, self.bases)
+        self.assertTrue(any("ttindall org" in b for b in bad))
+        bad = hc.check(pack, self.card(pack, repo="ttindall/unlisted"), SOURCES, self.bases)
         self.assertTrue(any("not in" in b for b in bad))
+
+    def test_experimental_org_fails_on_main(self):
+        # Phrourios holds the maintainer's experimental models: they serve only on experimental branches, so a card
+        # naming one does not verify against main's allowlist (2026-12-10)
+        pack = write_pack(self.dir / "p.halo")
+        real = hc.load_json(hc.SOURCES)
+        self.assertEqual(real["recipe"]["org"], "ttindall")
+        bad = hc.check(pack, self.card(pack, repo="Phrourios/anything"), real, self.bases)
+        self.assertTrue(any("ttindall org" in b for b in bad))
 
     def test_requantized_pack_fails_d1(self):
         pack = write_pack(self.dir / "p.halo", meta_extra={"dense_requant": {"to": "Q6_K"}})
