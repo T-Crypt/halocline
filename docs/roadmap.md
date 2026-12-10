@@ -95,9 +95,9 @@ This closes BUILD_SPEC §11.1 in the direction the spec already chose: repack, d
 the qwen35 branch of the GGUF converter, which landed on 2026-11-17 (`tools/convert/gguf_qwen35.py`).
 
 **Amended 2026-12-10 (standing order 9).** "Unsloth only" becomes "Unsloth (the control) or a GGUF built by the
-quant-lab recipe, never an ad-hoc requantize". What D1 protected is unchanged: the pack's bytes are the published
-GGUF's bytes, copied, and the converter does no rounding. What changes is who may write that GGUF. A recipe GGUF earns
-its place on a [preservation card](preservation-card.md): exact per-tensor types, bpw recomputed from the pack, KLD
+quant-lab recipe, never an ad-hoc requantize". D1's guarantee holds: the converter copies the published GGUF's
+bytes and rounds nothing. The amendment widens who may write that GGUF. A recipe GGUF ships with a
+[preservation card](preservation-card.md): exact per-tensor types, bpw recomputed from the pack, KLD
 against the parent's BF16 base in the base's batch shape, and the paired difference against the Unsloth pack at the
 nearest size. The text above stays as the 2026-11-17 decision.
 
