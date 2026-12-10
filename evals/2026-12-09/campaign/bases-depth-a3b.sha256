@@ -1,3 +1,6 @@
+305435bd4a078ddb2b059d4a461cc769b8a14a0f9c944b299d471a07e87df0db  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth131072-w512-c8.kld
 03c26c2be0534bbc6ae401f9e70755b421efb04a13cc4e0ae1dfa9a88a7d28b7  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth140288-w512-c4.kld
 8021e5f9141e73d79c85e0525defac056426d05c866e432c33cca43e7514a0f3  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth188416-w512-c4.kld
+9e907dde95e5413f14189a5c9a9e14c3e6ec4c4be73cc0eb8bfa1a95e5789e81  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth261616-w512-c8.kld
+719d0bc4329229915902b0715c335d040cc88b6ad9e23d47156ae61090a1c5a9  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth32768-w512-c8.kld
 987c2cb2efc74450e66a4a19f6babde6cf7872d233b919738412c2a93e319f41  /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth65536-w512-c4.kld

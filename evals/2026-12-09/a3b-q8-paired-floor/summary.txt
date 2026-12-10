@@ -1,0 +1,18 @@
+llama-QB.txt
+0.01.393.344 I kl_divergence: computing over 20 chunks, n_ctx=512, batch_size=2048, n_seq=4
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.018340 ±   0.000632
+Median  KLD:   0.006027
+Same top p: 94.706 ± 0.314 %
+llama-QN.txt
+0.01.521.033 I kl_divergence: computing over 20 chunks, n_ctx=512, batch_size=8192, n_seq=16
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.019480 ±   0.000818
+Median  KLD:   0.006036
+Same top p: 94.745 ± 0.312 %
+llama-QZ.txt
+11.19.358.107 I kl_divergence: computing over 40 chunks, n_ctx=512, batch_size=8192, n_seq=16
+chunk             PPL               ln(PPL(Q)/PPL(base))          KL Divergence              Δp RMS            Same top p
+Mean    KLD:   0.023017 ±   0.000710
+Median  KLD:   0.006332
+Same top p: 93.745 ± 0.240 %

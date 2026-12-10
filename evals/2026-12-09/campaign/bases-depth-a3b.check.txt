@@ -1,3 +1,6 @@
+ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth131072-w512-c8.kld: depth base, n_ctx 131585, scored from 131072 (512 rows per chunk), 8 chunks, n_vocab 248320, 2038480952 bytes
 ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth140288-w512-c4.kld: depth base, n_ctx 140801, scored from 140288 (512 rows per chunk), 4 chunks, n_vocab 248320, 1019387944 bytes
 ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth188416-w512-c4.kld: depth base, n_ctx 188929, scored from 188416 (512 rows per chunk), 4 chunks, n_vocab 248320, 1020157992 bytes
+ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth261616-w512-c8.kld: depth base, n_ctx 262129, scored from 261616 (512 rows per chunk), 8 chunks, n_vocab 248320, 2042658360 bytes
+ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth32768-w512-c8.kld: depth base, n_ctx 33281, scored from 32768 (512 rows per chunk), 8 chunks, n_vocab 248320, 2035335224 bytes
 ok   /data/models/halocline/kld-bases/depth-a3b/qwen4-35b-a3b-bf16-depth65536-w512-c4.kld: depth base, n_ctx 66049, scored from 65536 (512 rows per chunk), 4 chunks, n_vocab 248320, 1018191912 bytes
