@@ -1,0 +1,6 @@
+metric             A   cand - A     reference B - A, 95%  verdict   (24 prompts)
+top1          0.9055    +0.0009 [-0.0052, +0.0052]  pass
+top10         0.9994    -0.0000 [-0.0008, +0.0008]  pass
+logprob      -0.2543    +0.0040 [-0.0116, +0.0116]  pass
+first_tv                 0.0807 [0.0508, 0.1419]  pass
+PASS

@@ -1,0 +1,5 @@
+gate                   bucket                            value        limit  verdict
+depth_kld_identity     32768                                 1            1  PASS
+depth_kld_identity     131072                                1            1  PASS
+depth_kld_identity     261616                                1            1  PASS
+PASS 
