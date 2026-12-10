@@ -11,6 +11,11 @@
 # `tools/verify.sh build` as it ran against this tree, and the same leg with the serving engine stopped; both
 # are described in README.md.
 #
+# media-readiness.txt is not produced here either. Its two halves run `serve/tests/test_vision_media_readiness.py`, one
+# against a `--detach` worktree at the branch head before the fix and one against this tree, so neither starts an
+# engine. The commands, the interpreter and the load average are recorded inside the file, because producing it adds and
+# removes a worktree, which is more than this script promises to do.
+#
 # The server answering is the user unit named by SCRATCH_UNIT, defaulting to halocline.service (this host's served
 # unit). Nothing here installs, restarts or reconfigures anything: it asks a running server to price a request.
 set -uo pipefail

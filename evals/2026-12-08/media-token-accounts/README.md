@@ -166,3 +166,37 @@ starting a real `Vision` over a fake sidecar.
 
 The ceilings these cases state are unlike `main`'s typed 4096 tokens and 768 frames on purpose. A test that stated the
 defaults would pass against the copy it is meant to catch.
+
+## The readiness answer against a real engine object, `media-readiness.txt`
+
+The 503 above was reached through a route whose injected vision had `engine = None`, which is one of the states an
+in-engine encoder is in and the only one that split was reaching. A server built the way `serve/server.py` builds every
+one passes `--max-context` to the engine, and `ProcessEngine.__init__` copies that figure into `max_context` before a
+model loads, so the split that asked `max_context <= 0` called such a server "up and silent" and answered a media count
+with a 500. The case the second review round asked for builds that object for real, with `lazy=True`, so nothing starts
+and the two facts under test are the ones the code writes: `max_context` 262144 from the arguments, `ended` still `True`
+because no READY has been said. The split asks `ended` now. It is not the figure `Service._prepare_text` and
+`Service._fit` ask, and they are right to ask theirs: they settle an answer cap against `max_context`, and the request
+they plan is the one that starts the engine. A count starts nothing and cannot wait, so the only thing it can ask is
+whether the encoder has stated its figures, which is readiness, not configuration.
+
+```
+Ran 4 tests in 0.001s
+FAILED (failures=2)                # ca4d85f, the branch's own answer before the fix
+Ran 4 tests in 0.001s
+OK                                 # the tree this file ships in
+```
+
+Two of the four pass on both halves and are there to pin what must not move: an engine up and silent about its ceilings
+keeps the 500 naming `media_max_tokens`, and an engine that does not exist yet keeps answering the load-the-model way.
+A fifth answer the split can give, `starting` while `restart()` boots a new engine generation, was unreachable while the
+arguments carried a context figure; it is one of the two that failed before the fix.
+
+One more route reads the ceilings besides the counters, and reads them before the refusals a video request would
+otherwise meet: `_check_videos` asks the encoder for the frame bound at `serve/service.py:940`, ahead of the refusal
+that names an encoder reading no video at line 960, so a video request to a server that has not loaded yet moved from the
+500 to the 503. `test_video` pins that with the same
+lazy engine, and its failure against `ca4d85f` is in the file. The three files that hold these cases, `test_video`,
+`test_vision_media_readiness` and `test_image_sources`, run 171 tests OK (2 skipped). The round's gates are
+`server-suite.txt`: `Ran 1098 tests in 452.800s, OK (skipped=6)` against `55c1ac7`, the tool, converter, migration,
+long-context and depth-KLD legs beside it, what the counts sit against, and what the run does not name.
