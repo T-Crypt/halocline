@@ -15,7 +15,7 @@
     "self_check": {
       "what": "the BF16 GGUF scored against this base in the writer's build and batch shape",
       "mean_kld": 0.0,
-      "max_kld": 5.8e-05,
+      "max_kld": 0.000058,
       "same_top1": 99.975,
       "chunks": 16,
       "eval": "evals/2026-12-09/a3b-bf16-same-weights"
@@ -24,7 +24,7 @@
       "what": "the BF16 GGUF scored against this base with only the arithmetic changed (another batch shape; the CPU's experts on the CPU)",
       "mean_kld_min": 0.013585,
       "mean_kld_max": 0.016183,
-      "same_top1_min": 95.49,
+      "same_top1_min": 95.490,
       "chunks": 20,
       "eval": "evals/2026-12-09/a3b-bf16-same-weights"
     }
@@ -47,17 +47,17 @@
       "max_kld": 6.2e-05,
       "same_top1": 99.975,
       "chunks": 16,
-      "eval": "quant-lab: logs/g4-S1-security.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S1-security.log"
     },
     "floor": {
-      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024)",
+      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024); the range is mean \u00b1 1 SE of one arm",
       "mean_kld_min": 0.028454,
       "mean_kld_max": 0.032228,
       "mean_kld": 0.030341,
       "kld_se": 0.001887,
       "same_top1_min": 92.941,
       "chunks": 20,
-      "eval": "quant-lab: logs/g4-S2-security.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S2-security.log"
     }
   },
   "78c510a03216515be5c40bea0f0274e38dc3fbd0fdd355761473f1a0493b242a": {
@@ -78,17 +78,17 @@
       "max_kld": 5.5e-05,
       "same_top1": 100.0,
       "chunks": 16,
-      "eval": "quant-lab: logs/g4-S1-code.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S1-code.log"
     },
     "floor": {
-      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024)",
+      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024); the range is mean \u00b1 1 SE of one arm",
       "mean_kld_min": 0.011583,
       "mean_kld_max": 0.012961,
       "mean_kld": 0.012272,
       "kld_se": 0.000689,
       "same_top1_min": 96.098,
       "chunks": 20,
-      "eval": "quant-lab: logs/g4-S2-code.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S2-code.log"
     }
   },
   "1b302ec55829c479303444ed5410cdc4614a098f1d9668e6be6015176302e5b1": {
@@ -109,17 +109,17 @@
       "max_kld": 5.7e-05,
       "same_top1": 100.0,
       "chunks": 16,
-      "eval": "quant-lab: logs/g4-S1-agentic.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S1-agentic.log"
     },
     "floor": {
-      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024)",
+      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024); the range is mean \u00b1 1 SE of one arm",
       "mean_kld_min": 0.034919,
       "mean_kld_max": 0.045489,
       "mean_kld": 0.040204,
       "kld_se": 0.005285,
       "same_top1_min": 96.451,
       "chunks": 20,
-      "eval": "quant-lab: logs/g4-S2-agentic.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S2-agentic.log"
     }
   },
   "8e5cb41284449b53b08d5977c03529af808fcbac06db48604543cf520e076379": {
@@ -140,17 +140,17 @@
       "max_kld": 5.2e-05,
       "same_top1": 100.0,
       "chunks": 16,
-      "eval": "quant-lab: logs/g4-S1-systems.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S1-systems.log"
     },
     "floor": {
-      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024)",
+      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024); the range is mean \u00b1 1 SE of one arm",
       "mean_kld_min": 0.019413,
       "mean_kld_max": 0.021377,
       "mean_kld": 0.020395,
       "kld_se": 0.000982,
       "same_top1_min": 96.0,
       "chunks": 20,
-      "eval": "quant-lab: logs/g4-S2-systems.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S2-systems.log"
     }
   },
   "5f03a8e0ab36d740221f8ae2586bd06b74f58a0838afef0c15eb157a3e72f7e9": {
@@ -171,17 +171,17 @@
       "max_kld": 5.5e-05,
       "same_top1": 100.0,
       "chunks": 16,
-      "eval": "quant-lab: logs/g4-S1-general.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S1-general.log"
     },
     "floor": {
-      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024)",
+      "what": "the Q8_0 proxy scored against this base with only the arithmetic changed (-b 1024 -ub 1024); the range is mean \u00b1 1 SE of one arm",
       "mean_kld_min": 0.028356,
       "mean_kld_max": 0.034486,
       "mean_kld": 0.031421,
       "kld_se": 0.003065,
       "same_top1_min": 93.176,
       "chunks": 20,
-      "eval": "quant-lab: logs/g4-S2-general.log (aphotic)"
+      "eval": "evals/2026-12-10/qwen4-35b-a3b-domain-bases/g4-S2-general.log"
     }
   }
 }

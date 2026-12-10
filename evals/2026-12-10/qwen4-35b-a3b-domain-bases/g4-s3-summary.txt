@@ -1,0 +1,5 @@
+[run] S3 security chunks=16 b=2048
+S3  security mean=0.036716 max=3.121530 same_top=89.877%
+[run] S3 code chunks=16 b=2048
+S3  code     mean=0.015233 max=1.381099 same_top=95.686%
+S3_DONE
