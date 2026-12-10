@@ -13,9 +13,10 @@ from pathlib import Path
 from unittest import mock
 
 from serve.api.responses import input_messages
+from serve.engine.errors import EngineStarting
 from serve.engine.mock import MockEngine
 from serve.engine.process import ProcessEngine
-from serve.engine.vision import VideoRows, video_rows
+from serve.engine.vision import EngineVision, VideoRows, video_rows
 from serve.frontend import ChatTemplate, anthropic_to_messages, media_of, openai_to_messages
 from serve.service import Service
 from serve.util.text import ByteTokenizer
@@ -193,6 +194,22 @@ class Refusals(unittest.TestCase):
             vision.info["media_max_frames"] = 100
             self.refused(svc, user(dict(VIDEO, max_frames=101)), "from 4 to 100")
             svc.prepare(user(dict(VIDEO, max_frames=100)), None, {})     # now it fits what the encoder says
+
+    def test_a_video_before_the_model_has_loaded_is_not_ready(self):
+        """The bound `_check_videos` refuses with is the same ceiling a count prices from, and it is read before the
+        refusals a video request would otherwise meet. Against the real engine object a `--lazy` server holds, arguments
+        naming `--max-context` and no READY yet, that is not-ready rather than the server fault the ceiling alone reads
+        as: the dispatch answers the two classes 503 and 500."""
+        vision = EngineVision({})
+        self.addCleanup(vision.close)
+        engine = ProcessEngine("halocline-under-test", ["--model", "t.gguf", "--max-context", "262144"], lazy=True)
+        vision.attach(engine)
+        _, svc = service(vision)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Exception) as got:
+            svc.prepare(user(VIDEO), None, {})        # the two answers are unrelated trees: assert which one it was
+        self.assertIsInstance(got.exception, EngineStarting,
+                              f"a video request before the model loads answers {type(got.exception).__name__}, "
+                              "not not-ready")
 
 
 FAKE = r'''

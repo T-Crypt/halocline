@@ -488,12 +488,16 @@ class EngineVision(Vision):
 
     def media_caps_error(self) -> RuntimeError:
         """The two answers an in-engine encoder gives when `media_caps` finds no ceilings. Its INFO line comes before
-        its first READY, so an engine that has said no READY (`max_context`, which READY sets, is not there yet) has
-        not had the chance to state them: that is not-ready, answered as the two `Service` sites that also plan before
-        READY answer it, and the message says what to do about it. An engine that is up and states no ceilings keeps
-        the base class's answer, which is the server's fault."""
+        its first READY, so an engine that has not said READY has not had the chance to state them: that is not-ready,
+        and the message says what the client should do about it. Readiness is `ended`, which stays `True` until the
+        first READY. A count starts no engine and cannot wait for one, so all it can ask is whether the encoder has
+        stated its figures, and an arguments-named `--max-context` cannot answer that: `ProcessEngine.__init__` copies
+        it out of the arguments before any model loads, so it says the server was configured, not that it is up. That
+        figure is the right thing for `Service._prepare_text` and `Service._fit` to settle an answer cap against,
+        because the request they plan is the one that starts the engine; a count never reaches it. An engine that is up
+        and states no ceilings keeps the base class's answer, which is the server's fault."""
         engine = self.engine
-        if engine is None or getattr(engine, "max_context", 0) <= 0:
+        if engine is None or engine.ended:
             if getattr(engine, "starting", False):
                 return EngineStarting("the engine is starting (a minute or two); try again shortly")
             return EngineStarting("the media ceilings come with the model's start lines: load the model first, "
