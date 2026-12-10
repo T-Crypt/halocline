@@ -165,6 +165,8 @@ The dense stack refuses NVFP4 in ggml blocks (type 40) and names the re-conversi
   compares every tensor's SHA-256, `meta.gguf_kv`, the tokenizer sections (rebuilt from the same GGUF) and the vision
   sections ([gguf_qwen35.py](../tools/convert/gguf_qwen35.py)); `docs/building.md` has both commands. Converting the
   same GGUF twice gives byte-identical packs (`tools/convert/test_pack_integrity.py`).
+- **Preservation card (2026-12-10).** A pack published with a card binds to it by these directory hashes; the card
+  is a separate JSON file, not a section ([preservation card](preservation-card.md)).
 - **No whole-file checksum.** `file_bytes` catches a truncated file only, and a file longer than its table is accepted.
   The 40 reserved bytes of the header and the 16 of each entry carry nothing.
 

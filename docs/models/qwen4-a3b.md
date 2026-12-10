@@ -15,6 +15,7 @@ user guide. The port's development notes are in [`docs/qwen4-a3b.md`](../qwen4-a
 | Drafting | MTP layer, `--spec 8` |
 | Vision | Qwen3-VL projector (`qwen3vl_merger`, 27 layers, 1152 hidden, projection 2048), `--vision dynamic` |
 | Weights | Unsloth Dynamic v3.1: `UD-Q8_K_XL` (the default), `UD-Q6_K_XL` or `UD-IQ4_XS` |
+| Custom packs (2026-12-10) | quant-lab recipe GGUFs from the maintainer's Phrourios collection, each with a [preservation card](../preservation-card.md); none published yet |
 
 ## Quality against BF16
 

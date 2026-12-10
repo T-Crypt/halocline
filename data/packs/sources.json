@@ -1,0 +1,12 @@
+{
+  "_comment": "Where a pack's weights may come from (roadmap D1, amended 2026-12-10; docs/preservation-card.md). control: Unsloth's GGUFs, the baseline series. recipe: GGUFs built by the quant-lab recipe and published in the maintainer's Hugging Face collection under the Phrourios org. A card whose source.repo is not listed here does not verify. Adding a repo is a maintainer change to this file.",
+  "control": {
+    "org": "unsloth",
+    "repos": ["unsloth/Qwen4-35B-A3B-GGUF"]
+  },
+  "recipe": {
+    "org": "Phrourios",
+    "collection": null,
+    "repos": []
+  }
+}

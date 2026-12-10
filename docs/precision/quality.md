@@ -42,6 +42,13 @@ dense base's hash is on [the 27B precision page](qwen38-27b.md).
 
 A quantized base is not a reference: a Q8_0 GGUF adds its own rounding, which is why the bases here are BF16.
 
+**Packs with a card (2026-12-10).** A custom pack's quality is scored twice against the parent's base, as the
+[preservation card](../preservation-card.md#measuring-quality) records it: by `llama-perplexity` at the base writer's
+build and batch shape, so the scorer adds no arithmetic change of its own, and by this gate, whose per-position rows are
+paired with the Unsloth control's. On Qwen4-35B-A3B the unpaired score cannot rank two near-lossless packs: the BF16
+weights alone move 0.0136 to 0.0162 when only the arithmetic changes
+([`a3b-bf16-same-weights`](../../evals/2026-12-09/a3b-bf16-same-weights/)).
+
 Numerics changes: report PPL, mean KLD and top-1 next to the previous build. Bitwise-neutral changes: show greedy
 identity.
 

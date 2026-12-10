@@ -1,0 +1,32 @@
+{
+  "_comment": "KLD bases a preservation card may cite (docs/preservation-card.md). Keyed by the base file's full SHA-256. writer is the llama-perplexity run that wrote the base; a card's reference arm must use the same build and batch shape. self_check and floor are measured once per base and copied into every card that cites it.",
+  "ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641": {
+    "name": "qwen4-35b-a3b-bf16-base.kld",
+    "parent": "Qwen/Qwen4-35B-A3B",
+    "weights": "unsloth/Qwen4-35B-A3B-GGUF BF16 @ 85a51187",
+    "corpus": "wikitext-2, 100 chunks of 512 tokens, 255 scored positions per chunk",
+    "writer": {
+      "tool": "llama-perplexity",
+      "build": "fb8774a79",
+      "batch": "-b 8192 -ub 8192",
+      "n_seq": 16,
+      "args": "-ngl 99 -fa on -ot per_layer_token_embd=CPU --n-cpu-moe 10 -c 512 -t 16"
+    },
+    "self_check": {
+      "what": "the BF16 GGUF scored against this base in the writer's build and batch shape",
+      "mean_kld": 0.0,
+      "max_kld": 0.000058,
+      "same_top1": 99.975,
+      "chunks": 16,
+      "eval": "evals/2026-12-09/a3b-bf16-same-weights"
+    },
+    "floor": {
+      "what": "the BF16 GGUF scored against this base with only the arithmetic changed (another batch shape; the CPU's experts on the CPU)",
+      "mean_kld_min": 0.013585,
+      "mean_kld_max": 0.016183,
+      "same_top1_min": 95.490,
+      "chunks": 20,
+      "eval": "evals/2026-12-09/a3b-bf16-same-weights"
+    }
+  }
+}
