@@ -33,7 +33,7 @@ its type's block geometry (`tools/gguf_reader.py`) and refuses a pack whose stat
 | head | `token_embd`, `output` | EXL3 reports head bits on their own; recipes keep them high |
 | ple | `per_layer_token_embd` and the `ple_*` tensors | the 11.5 GB n-gram table is read from storage, not the card |
 | all_but_drafter | everything above | the size on disk, less the drafter |
-| (drafter) | `mtp.*`, `nextn.*`, `dflash.*` | listed per component, left out of the totals: the sparse drafter is BF16 from the checkpoint whatever the quant |
+| (drafter) | `mtp.*`, `nextn.*`, `dflash.*` tensors in `meta.tensors`; a sparse pack's `mtp/*` sections | left out of the totals: the sparse drafter is BF16 from the checkpoint whatever the quant. Tensors in `meta.tensors` get a `drafter` component row; the `mtp/*` sections sit outside the tensor table, so the tool lists their bytes under `drafter_sections` with no bpw |
 
 A GDN layer names its projections `attn_qkv` and `attn_gate`; a layer that holds `ssm_*` tensors counts them as `ssm`.
 Each component also lists its parameter share per type, so a body figure comes with its mix (for example, experts 61% IQ3_S and 39% IQ4_XS).

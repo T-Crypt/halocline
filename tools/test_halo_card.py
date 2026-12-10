@@ -59,6 +59,7 @@ def write_pack(path, expert_types=("IQ3_XXS", "IQ3_XXS", "IQ4_XS"), attn="Q6_K",
     w = ModelWriter(str(path))
     w.add_bytes("meta", json.dumps(meta).encode())
     w.add_bytes("experts.layout", layout.encode())
+    w.add_bytes("mtp/dense", b"\0" * 4096)
     w.close()
     return ModelFile(str(path))
 
@@ -87,6 +88,11 @@ class Bpw(unittest.TestCase):
         body = sum(c[k]["bytes"] for k in hc.BODY if k in c) * 8 / sum(c[k]["params"] for k in hc.BODY if k in c)
         self.assertAlmostEqual(b["body"]["bpw"], body, places=4)
         self.assertEqual(b["tensors"]["blk.1.ffn_down_exps.weight"], "IQ4_XS")
+
+    def test_drafter_sections_listed_not_counted(self):
+        b = hc.bpw(self.pack)
+        self.assertEqual(b["drafter_sections"], {"mtp/dense": 4096})
+        self.assertNotIn("drafter", b["components"])
 
     def test_layout_widths_are_checked(self):
         kv_wrong = write_pack(self.dir / "q.halo")

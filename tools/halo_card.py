@@ -191,6 +191,8 @@ def bpw(pack: ModelFile) -> dict:
         "ple": line(("ple",)),
         "all_but_drafter": line(BODY + ("embed", "output", "ple", "other")),
         "components": {k: v for k, v in comp.items() if v["params"]},
+        # a sparse pack's drafter lives in its own mtp/* sections, outside meta.tensors: bytes only, no bpw
+        "drafter_sections": {n: pack.sections[n][1] for n in sorted(pack.sections) if n.startswith("mtp/")},
         "tensors": dict(sorted(tensors.items())),
         "_meta": meta,
     }
@@ -312,6 +314,9 @@ def cmd_bpw(a) -> int:
         c = b[name]
         if c["params"]:
             print(f"{name:<15} {c['params']:>15,} params  {c['bpw']:.4f} bpw")
+    if b["drafter_sections"]:
+        print(f"drafter sections (not counted): {sum(b['drafter_sections'].values()):,} bytes in "
+              + ", ".join(b["drafter_sections"]))
     return 0
 
 
