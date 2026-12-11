@@ -8,13 +8,19 @@ updates:
       time: "06:00"
       timezone: America/Denver
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     reviewers: ["T-Crypt"]
     labels: ["dependencies", "github-actions"]
     commit-message:
       prefix: ci
     groups:
-      actions:
+      actions-minor:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      actions-major:
+        patterns: ["*"]
+        update-types: ["major"]
 
   - package-ecosystem: pip
     directory: "/"
@@ -24,6 +30,8 @@ updates:
       time: "06:00"
       timezone: America/Denver
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     reviewers: ["T-Crypt"]
     labels: ["dependencies", "python"]
     commit-message:
@@ -45,11 +53,17 @@ updates:
       time: "06:00"
       timezone: America/Denver
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
     reviewers: ["T-Crypt"]
     labels: ["dependencies", "python"]
     commit-message:
       prefix: deps
     versioning-strategy: increase
     groups:
-      python:
+      site-minor:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      site-major:
+        patterns: ["*"]
+        update-types: ["major"]

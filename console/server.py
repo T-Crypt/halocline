@@ -7,6 +7,9 @@
     GET  /api/requests?model=    stored request rows, newest first
     GET  /api/logs?model=&after= engine log lines (the engine's own, then its output)
     GET  /api/models/NAME        one model's setup, its last metrics and its stored stats
+    GET  /api/about              this console, the engine, this machine and the report links (the Support view)
+    POST /api/report             a problem report: Markdown, the bug form's fields and the files a bundle carries
+    POST /api/report.zip         the same report as a zip (report, engine log tail, events)
     POST /api/models/NAME/load   make it the model on the card (swaps out the console's other engine)
     POST /api/models/NAME/unload drain it and stop it (berth's drain posts here too)
     GET  /v1/models              every model in the fleet, OpenAI-shaped
@@ -23,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from console import support
 from console.collector import Collector
 from console.history import History
 from console.supervisor import EXTERNAL, READY, Supervisor
@@ -70,6 +74,12 @@ class Console:
         return {"range": rng, "series": self.history.series(since, 240, model),
                 "stats": self.history.model_stats(since), "stats_all": self.history.model_stats(0),
                 "events": self.history.events(since, 300)}
+
+    def about(self) -> dict:
+        return support.about(self)
+
+    def report(self, form: dict) -> dict:
+        return support.report(self, form)
 
 
 def _child_of(pid: int, parents: set[int]) -> bool:
@@ -171,6 +181,8 @@ def make_handler(con: Console):
                 return self._json(200, con.state(int(q.get("points", 120))))
             if path == "/api/stream":
                 return self._stream()
+            if path == "/api/about":
+                return self._json(200, con.about())
             if path == "/api/history":
                 return self._json(200, con.history_view(q.get("range", "6h"), q.get("model") or None))
             if path == "/api/requests":
@@ -257,6 +269,30 @@ def make_handler(con: Console):
             path = unquote(urlsplit(self.path).path).rstrip("/")
             if not self._authorized():
                 return
+            if path in ("/api/report", "/api/report.zip"):
+                if not self._control_ok():
+                    return
+                n = int(self.headers.get("Content-Length") or 0)
+                if n < 0:
+                    return self._json(400, {"error": {"message": "bad Content-Length"}})
+                if n > 512 * 1024:
+                    return self._json(413, {"error": {"message": "the report is larger than 512 KB"}})
+                try:
+                    form = json.loads(self.rfile.read(n) if n else b"{}")
+                    rep = con.report(form)
+                except (ValueError, TypeError) as e:
+                    return self._json(400, {"error": {"message": str(e)}})
+                if path.endswith(".zip"):
+                    body = support.bundle(rep["files"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{support.bundle_name()}"')
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    return self.wfile.write(body)
+                return self._json(200, rep)
             if path.startswith("/api/models/") and path.rsplit("/", 1)[-1] in ("load", "unload"):
                 if not self._control_ok():
                     return

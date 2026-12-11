@@ -11,6 +11,7 @@ Checked against `main` at `ada2bcb`.
 |---|---|
 | [`quality-floor.md`](quality-floor.md) | where the remaining KLD on UD-Q8_K_XL lives, the claim ledger, and the routing-flip pilot |
 | [`kv-format.md`](kv-format.md) | the red-team of the Split-Hadamard FP8 QSA blueprint, and the rotated-int8 pilot |
+| [`pr71-review-and-1m-gaps.md`](pr71-review-and-1m-gaps.md) | the code-level read of PR #71, the four engine gaps it leaves ranked with their pilots, and the per-document statistics a 1M gate needs |
 | [`post-day4-review.md`](post-day4-review.md) | the review of the DFlash2/DMTP, ShadowKV, Qwen4-27B and prefill tracks, plus `--kv-resident` at 500K and 1M |
 | [`appendix/`](appendix/README.md) | the four external blueprints, verbatim. **Unverified drafts with known defects. Not plans.** |
 | [`evals/2026-12-09/kv-fp8-vs-int8-synthetic`](../../../../evals/2026-12-09/kv-fp8-vs-int8-synthetic/README.md) | the synthetic FP8 against int8 check (CPU, random tensors) |
