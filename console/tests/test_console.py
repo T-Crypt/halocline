@@ -5,6 +5,7 @@ the history and the external-engine view run the same code paths they run with r
 """
 from __future__ import annotations
 
+import io
 import json
 import socket
 import subprocess
@@ -14,7 +15,9 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
+from typing import ClassVar
 
 from console import fleet as fleet_mod
 from console.server import Console, serve
@@ -30,7 +33,7 @@ def free_port() -> int:
 
 class FakeTelemetry:
     """Host readings without NVML, so the suite runs on any machine."""
-    static = {"gpus": [], "cpu_name": "test", "cores": 1, "threads": 1, "driver": None, "cuda": None}
+    static: ClassVar[dict] = {"gpus": [], "cpu_name": "test", "cores": 1, "threads": 1, "driver": None, "cuda": None}
 
     def snapshot(self):
         return {"now": {"gpus": [{"index": 0, "util": 5, "mem_used": 1 << 30, "mem_total": 24 << 30, "temp": 40,
@@ -93,7 +96,9 @@ class ConsoleCase(unittest.TestCase):
     # ------------------------------------------------------------------ the tests run in name order
     def test_1_page_and_state(self):
         with urllib.request.urlopen(self.base + "/", timeout=5) as r:
-            self.assertIn(b"Halocline", r.read())
+            page = r.read()
+            self.assertIn(b"Halocline", page)
+            self.assertIn(b'data-view="support"', page)
         for asset in ("/web/app.js", "/web/charts.js", "/web/app.css", "/web/mark.svg", "/fonts/geist-latin-wght.woff2",
                       "/manifest.webmanifest", "/sw.js", "/web/icons/icon-512.png", "/web/icons/icon-maskable-512.png",
                       "/web/icons/apple-touch-icon.png"):
@@ -188,6 +193,45 @@ class ConsoleCase(unittest.TestCase):
             p.terminate()
             p.wait(10)
         self.wait(lambda: self.state_of("ModelA") == "unloaded", "ModelA gone")
+
+    def test_8_about_and_a_report(self):
+        about = self.get("/api/about")
+        self.assertTrue(about["console"]["version"])
+        self.assertEqual(about["engine"]["name"], "Halocline")
+        self.assertTrue(about["links"]["issues"].endswith("/issues"))
+        self.assertIn("docs/console.md", about["links"]["docs"])
+        self.assertEqual([m["name"] for m in about["engine"]["models"]], ["ModelA", "ModelB"])
+        # a seeded line carries a key and a home path: neither may reach the report
+        self.con.sup._line("ModelA", "load failed sk-abcdefghijklmnop123456 at /home/someone/x")
+        code, rep = self.post("/api/report", {"what": "It failed\n/home/someone/pack", "expected": "It loads",
+                                               "steps": "1. Load ModelA", "model": "ModelA"})
+        self.assertEqual(code, 200, rep)
+        self.assertIn("It failed", rep["markdown"])
+        self.assertIn("~/pack", rep["markdown"])
+        self.assertIn("[redacted]", rep["markdown"])
+        self.assertNotIn("sk-abcdefghijklmnop123456", rep["markdown"])
+        self.assertNotIn("/home/someone", rep["markdown"])
+        self.assertGreaterEqual(rep["redactions"], 2)
+        self.assertTrue(rep["url"].startswith("https://github.com/T-Crypt/halocline/issues/new?"))
+        self.assertIn("template=bug.yml", rep["url"])
+        self.assertIn("ModelA label", rep["fields"]["environment"])
+        md = next(f for f in rep["files"] if f["name"] == "report.md")
+        self.assertEqual(md["text"], rep["markdown"])
+        # the same form as a bundle: report, about and the events are inside
+        req = urllib.request.Request(self.base + "/api/report.zip",
+                                     data=json.dumps({"what": "It failed", "model": "ModelA"}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read()
+            self.assertEqual(r.headers.get_content_type(), "application/zip")
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            names = z.namelist()
+            self.assertIn("report.md", names)
+            self.assertIn("about.json", names)
+            self.assertIn("events.json", names)
+            self.assertIn("It failed", z.read("report.md").decode())
+        code, bad = self.post("/api/report", {"model": "Nope", "what": "x"})
+        self.assertEqual(code, 400, bad)
 
 
 class FleetFileCase(unittest.TestCase):
