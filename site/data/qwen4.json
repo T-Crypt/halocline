@@ -190,6 +190,45 @@
         }
       },
       "pack": "UD-IQ4_XS"
+    },
+    "floor": {
+      "label": {
+        "control": "nothing: -b 8192 -ub 8192, the base's batch shape",
+        "batch": "-b 2048 -ub 2048: 4 sequences per batch instead of 16",
+        "placement": "--no-op-offload: the CPU's experts run on the CPU",
+        "sw_llamacpp": "llama.cpp Q8 against the BF16 base",
+        "sw_halo": "Halocline Q8, int8 KV, against the same-weights base"
+      },
+      "control": {
+        "kld": 0.0,
+        "top1": 99.975
+      },
+      "batch": {
+        "kld": 0.016183,
+        "top1": 95.529
+      },
+      "placement": {
+        "kld": 0.013585,
+        "top1": 95.49
+      },
+      "sw_llamacpp": {
+        "kld": 0.021203,
+        "top1": 94.016
+      },
+      "sw_halo": {
+        "kld": 0.021165,
+        "top1": 94.208
+      },
+      "kv_cost": 0.001073
+    },
+    "identity": {
+      "default": {
+        "identical": 0.0
+      },
+      "pinned": {
+        "identical": 12.0
+      },
+      "probes": 12
     }
   },
   "_sources": {
@@ -241,6 +280,25 @@
     "facts.experts": "README.md line 29",
     "facts.name": "evals/2026-12-05/a3b-q6kxl-kld-vs-llamacpp/README.md line 1",
     "facts.total": "README.md line 29",
+    "floor.batch.kld": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 21",
+    "floor.batch.top1": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 21",
+    "floor.control.kld": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 20",
+    "floor.control.top1": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 20",
+    "floor.kv_cost": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 35",
+    "floor.label.batch": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 21",
+    "floor.label.control": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 20",
+    "floor.label.placement": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 22",
+    "floor.label.sw_halo": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 23",
+    "floor.label.sw_llamacpp": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 22",
+    "floor.placement.kld": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 22",
+    "floor.placement.top1": "evals/2026-12-09/a3b-bf16-same-weights/README.md line 22",
+    "floor.sw_halo.kld": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 23",
+    "floor.sw_halo.top1": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 23",
+    "floor.sw_llamacpp.kld": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 22",
+    "floor.sw_llamacpp.top1": "evals/2026-12-07/a3b-q8kxl-same-weights/README.md line 22",
+    "identity.default.identical": "evals/2026-12-09/a3b-kv-resident-identity/README.md line 31",
+    "identity.pinned.identical": "evals/2026-12-09/a3b-kv-resident-identity/README.md line 44",
+    "identity.probes": "evals/2026-12-09/a3b-kv-resident-identity/README.md line 19",
     "kv.div.d250k_int8.argmax": "evals/2026-12-04/qwen4-a3b-kv/README.md line 36",
     "kv.div.d250k_int8.depth": "evals/2026-12-04/qwen4-a3b-kv/README.md line 36",
     "kv.div.d250k_int8.format": "evals/2026-12-04/qwen4-a3b-kv/README.md line 36",
@@ -364,6 +422,25 @@
     "facts.experts": "int",
     "facts.name": "text",
     "facts.total": "text",
+    "floor.batch.kld": "kld",
+    "floor.batch.top1": "pct",
+    "floor.control.kld": "kld",
+    "floor.control.top1": "pct",
+    "floor.kv_cost": "kld_delta",
+    "floor.label.batch": "text",
+    "floor.label.control": "text",
+    "floor.label.placement": "text",
+    "floor.label.sw_halo": "text",
+    "floor.label.sw_llamacpp": "text",
+    "floor.placement.kld": "kld",
+    "floor.placement.top1": "pct",
+    "floor.sw_halo.kld": "kld",
+    "floor.sw_halo.top1": "pct",
+    "floor.sw_llamacpp.kld": "kld",
+    "floor.sw_llamacpp.top1": "pct",
+    "identity.default.identical": "int",
+    "identity.pinned.identical": "int",
+    "identity.probes": "int",
     "kv.div.d250k_int8.argmax": "text",
     "kv.div.d250k_int8.depth": "text",
     "kv.div.d250k_int8.format": "text",

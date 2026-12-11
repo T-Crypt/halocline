@@ -1350,6 +1350,39 @@ def build_qwen4() -> Dataset:
         ds.add(f"kv.speed.{f}.d500_hit", md_number(row["by_header"]["500K cache hit"]), rs, "pct")
     text, src = text_at(kv, "pack `Qwen4-35B-A3B-UD-IQ4_XS", r"(UD-IQ4_XS)")
     ds.add("kv.pack", text, src)
+    # the floor (2026-12-09): BF16 against its own base, only the arithmetic changed, and the Q8 same-weights pair
+    floor = "evals/2026-12-09/a3b-bf16-same-weights/README.md"
+    t = table_with(floor, "mean KLD")
+    for arm, key in [("BZ", "control"), ("BB", "batch"), ("BN", "placement")]:
+        row = row_by_cell(t, "arm", arm)
+        ds.add(f"floor.label.{key}", row["by_header"]["what changes against the base"], f"{floor} line {row['line']}")
+    for arm, key in [("BZ", "control"), ("BB", "batch"), ("BN", "placement")]:
+        row = row_by_cell(t, "arm", arm)
+        rs = f"{floor} line {row['line']}"
+        ds.add(f"floor.{key}.kld", md_number(row["by_header"]["mean KLD"].split("±")[0]), rs, "kld")
+        ds.add(f"floor.{key}.top1", md_number(row["by_header"]["same top-1"].split("±")[0]), rs, "pct")
+    sw = "evals/2026-12-07/a3b-q8kxl-same-weights/README.md"
+    t = table_with(sw, "mean KLD")
+    for arm, key in [("L1", "sw_llamacpp"), ("H1", "sw_halo")]:
+        row = row_by_cell(t, "arm", arm)
+        ds.add(f"floor.label.{key}", row["by_header"]["what changes against the base"], f"{sw} line {row['line']}")
+    for arm, key in [("L1", "sw_llamacpp"), ("H1", "sw_halo")]:
+        row = row_by_cell(t, "arm", arm)
+        rs = f"{sw} line {row['line']}"
+        ds.add(f"floor.{key}.kld", md_number(row["by_header"]["mean KLD"].split("±")[0]), rs, "kld")
+        ds.add(f"floor.{key}.top1", md_number(row["by_header"]["same top-1"].split("±")[0].rstrip("%")), rs, "pct")
+    text, src = text_at(sw, "int8 KV minus fp16 KV", r"\+([\d.]+) ± [\d.]+ \(z \+[\d.]+\)")
+    ds.add("floor.kv_cost", float(text), src, "kld_delta")
+    # KV streaming identity, placement pinned (2026-12-09)
+    ident = "evals/2026-12-09/a3b-kv-resident-identity/README.md"
+    tables = [t for t in md_tables(ident) if "Probes byte-identical to full-a" in t["header"]]
+    if len(tables) != 2:
+        raise LookupError(f"{ident}: expected the default- and pinned-placement tables, found {len(tables)}")
+    for t, key in zip(tables, ("default", "pinned")):
+        row = row_by_cell(t, "Arm", "r20480")
+        ds.add(f"identity.{key}.identical", md_number(row["by_header"]["Probes byte-identical to full-a"].split("/")[0]),
+               f"{ident} line {row['line']}", "int")
+    ds.add("identity.probes", 12, f"{ident} line 19", "int")
     return ds
 
 

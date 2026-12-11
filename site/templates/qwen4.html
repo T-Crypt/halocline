@@ -44,6 +44,22 @@
         </table>
       </div>
       <p class="note">On this tier Halocline lands closer to the base than llama.cpp. On {{ v('qwen4.tiers.q8kxl.label') }} the two engines score the same, and llama.cpp scored against its own output in another batch shape lands further from it than this gap. Until that floor has a figure on the {{ v('machine.formats.bf16') }} weights, read the gap as inside it. See the <a href="{{ repo_dir('evals/2026-12-07/a3b-q8kxl-same-weights/') }}">same-weights run</a>.</p>
+
+      <div class="split-head"><h2>The floor</h2><p>How far the same weights land from themselves when only the arithmetic changes. {{ v('qwen4.tiers.q8kxl.label') }} against the {{ v('machine.formats.bf16') }} base in two engines, and {{ v('machine.formats.bf16') }} against its own base with nothing quantized.</p></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Arm</th><th scope="col">Weights</th><th scope="col">Mean KLD</th><th scope="col">Same first choice</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">{{ v('qwen4.floor.label.control') }}</th><td>{{ v('machine.formats.bf16') }}</td><td>{{ m.num('qwen4.floor.control.kld') }}</td><td>{{ m.num('qwen4.floor.control.top1') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.floor.label.batch') }}</th><td>{{ v('machine.formats.bf16') }}</td><td>{{ m.num('qwen4.floor.batch.kld') }}</td><td>{{ m.num('qwen4.floor.batch.top1') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.floor.label.placement') }}</th><td>{{ v('machine.formats.bf16') }}</td><td>{{ m.num('qwen4.floor.placement.kld') }}</td><td>{{ m.num('qwen4.floor.placement.top1') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.floor.label.sw_llamacpp') }}</th><td>{{ v('qwen4.tiers.q8kxl.label') }}</td><td>{{ m.num('qwen4.floor.sw_llamacpp.kld') }}</td><td>{{ m.num('qwen4.floor.sw_llamacpp.top1') }}</td></tr>
+            <tr><th scope="row">{{ v('qwen4.floor.label.sw_halo') }}</th><td>{{ v('qwen4.tiers.q8kxl.label') }}</td><td>{{ m.num('qwen4.floor.sw_halo.kld') }}</td><td>{{ m.num('qwen4.floor.sw_halo.top1') }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The first row is the control: read back in the batch that wrote the base, {{ v('machine.formats.bf16') }} reproduces it exactly. Change only the batch shape or only where the experts run, and the score moves to the next two rows with no weight touched. The {{ v('qwen4.tiers.q8kxl.label') }} rows sit at the same level in both engines, so the floor belongs to the model, not to the engine. The suspected cause is the Mixture-of-Experts router, and no run has tested it yet. See the <a href="{{ repo_dir('evals/2026-12-09/a3b-bf16-same-weights/') }}">{{ v('machine.formats.bf16') }} floor run</a> and the <a href="{{ repo_dir('evals/2026-12-07/a3b-q8kxl-same-weights/') }}">same-weights run</a>.</p>
+      <p class="note">Streaming the KV cache is arithmetic-neutral once the expert placement is pinned: {{ m.num('qwen4.identity.pinned.identical') }} of {{ m.num('qwen4.identity.probes') }} probes return byte-identical logprobs at every streaming window, and {{ m.num('qwen4.identity.default.identical') }} of {{ m.num('qwen4.identity.probes') }} do with the default placement, where streaming changes which experts the GPU computes. The {{ v('qwen4.word.int8') }} cache costs {{ m.num('qwen4.floor.kv_cost') }} mean KLD over {{ v('qwen4.word.fp16') }} on the same positions. See the <a href="{{ repo_dir('evals/2026-12-09/a3b-kv-resident-identity/') }}">identity run</a>.</p>
     </div>
   </section>
 
