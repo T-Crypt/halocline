@@ -42,7 +42,7 @@ The loops bar is 0.02 on the bootstrap upper bound. At 4 prompts per bucket the 
 bar, so a point estimate over it cannot fail a build. `longctx_gate.py gate` reports `INCONCLUSIVE` for loops rows when
 a bucket has fewer than `min_prompts` (16, in `thresholds.json`), and it does not count them as failures. The 12-10
 run's loops rows use 4 prompts per bucket, so they read inconclusive: not resolved, not failures. Raise the count with
-`--seeds` or more prompts; the bar, not the sampler, decides the bar.
+more chunks per bucket; the bar stays 0.02.
 
 ### KV streaming is a residency cache, not eviction
 
