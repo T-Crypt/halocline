@@ -88,13 +88,12 @@ groups and 4 candidates. Negative is closer to the reference.
 The matrix separates the groups:
 
 - `attn_output`, `attn_qkv_gate` and `ssm_out` lose the most at Q3_K (+0.036 to +0.040 weighted).
-  They keep Q8_0 in the base for a reason.
+  The base keeps Q8_0 in those groups, and the matrix shows the largest losses there.
 - `ffn_gate_up_exps` gains the most from extra bits. Its base is Q4_K; Q5_K reads -0.0113 and Q6_K
-  -0.0145. This is where a larger budget should go.
+  -0.0145. The sweep's largest gain sits there; a positive-budget allocator run would test it.
 - `ffn_down_exps` at Q6_K reads -0.0035. The base already mixes Q4_K and Q6_K in that group.
-- `ple_value` at Q3_K (+0.0174) and `ple_key` at Q6_K (+0.0054) show that the PLE groups do not
-  follow the attention pattern. The key prefers low bits, the value prefers high bits, and the
-  differences are small.
+- The two PLE groups stay small: `ple_key` is lowest at Q5_K (+0.0016) and `ple_value` at Q6_K
+  (+0.0042). The differences are small.
 
 The allocator changed one group at the same size:
 
@@ -109,9 +108,9 @@ The allocator changed one group at the same size:
 ![Allocator result](figures/fig3-allocator.svg)
 
 We flag the pick. It rests on one domain just above its floor and on the tail term. It is a size
-swap inside the noise, not a quality gain. The honest use of this run is the matrix, not the single
-knapsack result. A positive budget would spend on `ffn_gate_up_exps`, where the sweep shows a
-larger gain.
+swap inside the noise, not a quality gain. The matrix carries the measurement; the single
+knapsack result carries one same-size pick. The sweep's largest gain is on `ffn_gate_up_exps`; a
+positive-budget run would test it.
 
 ### 3.1 The uncalibrated pairs
 
