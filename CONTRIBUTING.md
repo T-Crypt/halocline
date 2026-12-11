@@ -135,3 +135,27 @@ on the reference machine before the merge.
 
 Match the file you are editing. Names are spelled out in headers and tests, terse in kernels where the math is obvious.
 Comments explain why a value is what it is, not what the next line does.
+
+## Triage and labels (2026-12-10)
+
+The triage workflow labels every pull request from its changed paths and every new issue from the `Area` field in the
+issue form.
+
+| Label | Path or meaning |
+|---|---|
+| `area/engine` | The C++/CUDA engine, kernels, build and CPU tests: `src/` (except `src/models/` and `src/dense/`), `include/`, `cmake/`, `tests/`, `CMakeLists.txt` |
+| `area/models` | Model code: `src/models/`, `src/dense/` |
+| `area/serve` | The Python server and APIs: `serve/` |
+| `area/console` | The console: `console/` |
+| `area/site` | The research site: `site/` |
+| `area/tools` | Tools and gates: `tools/` |
+| `area/evals` | Runs and records: `evals/`, `gates/`, `data/` |
+| `documentation` | Docs and root Markdown files |
+| `ci` | Workflows and repository automation |
+| `dependencies` | Dependency updates |
+| `needs-info` | The issue waits on the reporter |
+| `stale` | Set by the stale workflow after 21 days with no reply |
+| `scope/out-of-scope` | Another architecture, model family or platform; see the scope table above |
+
+A maintainer can correct an area label. The stale workflow touches only issues labeled `needs-info`; it never touches
+pull requests.
