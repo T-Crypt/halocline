@@ -223,6 +223,20 @@ def source_tensors(model: S.SourceModel, own_sections=()):
     return kv, tensors
 
 
+# The PLE table reader (src/models/qwen4exp/kernels/ngram.cpp, PleFormat) takes these GGUF types for
+# per_layer_token_embd.weight. The GGUF path copies the table as stored, so a type outside this set is
+# written into the whole pack and only dies at serve time -- this check fails fast at convert time
+# instead, naming the type (issue #57, option 3).
+PLE_READER_TYPES = ("IQ4_NL", "Q5_0", "Q8_0", "Q5_1", "BF16")
+
+
+def check_ple_type(tensors) -> None:
+    for name, _src, _off, _size, t in tensors:
+        if name == "per_layer_token_embd.weight" and t.type_name not in PLE_READER_TYPES:
+            die(f"per_layer_token_embd.weight is {t.type_name}, not {', '.join(PLE_READER_TYPES)}; "
+                f"the PLE table reader does not take it; convert the table to one of those types")
+
+
 # ------------------------------------------------------------------ the conversion
 class DryWriter:
     """ModelWriter's interface without writing: sections get the offsets and sizes a real build would give them."""
@@ -375,6 +389,7 @@ def convert(a) -> None:
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset())
         kv_patch = arch.unfuse(model, bool(a.mtp_source), bool(getattr(a, "drop_nextn", False)))
         kv, tensors = source_tensors(model, arch.own_sections)
+        check_ple_type(tensors)
         kv.update(kv_patch)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
         if not arch.side_sections:

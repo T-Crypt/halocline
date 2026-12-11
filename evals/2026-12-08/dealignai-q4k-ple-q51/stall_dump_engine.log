@@ -1,0 +1,23 @@
+# Stall dump from the first engine log (2026-08-12 probe) - raw extract of the
+# engine.log region around the watchdog abort. See the README First-request stall section.
+halo serve: 8624 MiB of VRAM free with everything loaded
+halo generate: experts live in VRAM 11.8 GiB (65%), RAM 6.4 GiB (35%), file (SSD) 0.0 GiB (0%); 18.2 GiB in all
+halo serve: RAM 63.02 GiB free, guard 2.00 GiB
+halo verify: captured the 1-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 2-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo serve: elastic KV: about 500000 cells fit in the 1 session (500000 at full context) before the expert cache reaches the 346 slots a prompt chunk needs
+halo serve: error: no progress for 60 s during a request (request -1) - stopping the engine so the server starts it again
+halo serve: error: stall report (engine 0.5.0): stage "request -1" for 60 s; 0 layers served since the last finished step (0 = stopped, more = slow)
+  expert pool: epoch 0, batch epoch 0: 0 of 0 jobs claimed, 0 done; 15 of 15 workers parked, 15 sleeping; mode 0
+  expert pool active workers: 15
+  expert pool threads: w0=sleeping w1=sleeping w2=sleeping w3=sleeping w4=sleeping w5=sleeping w6=sleeping w7=sleeping w8=sleeping w9=sleeping w10=sleeping w11=sleeping w12=sleeping w13=sleeping w14=sleeping; host idle for 581171 ms
+  verify window (last window, not the current stage) (layers 0-39, device 0): 0 tokens at position 0, host at layer step 1; the GPU rang 0; flags: served 0, plan (A) 0, copies (B) 0, hand-off 0
+  threads waiting on the disk (state D): 0 of 27
+  memory: 37518 MiB resident, 0 MiB in swap, 58217 MiB RAM available; 124489 major page faults so far
+  2 s later:
+  expert pool: epoch 0, batch epoch 0: 0 of 0 jobs claimed, 0 done; 15 of 15 workers parked, 15 sleeping; mode 0
+  expert pool active workers: 15
+  expert pool threads: w0=sleeping w1=sleeping w2=sleeping w3=sleeping w4=sleeping w5=sleeping w6=sleeping w7=sleeping w8=sleeping w9=sleeping w10=sleeping w11=sleeping w12=sleeping w13=sleeping w14=sleeping; host idle for 583183 ms
+  verify window (last window, not the current stage) (layers 0-39, device 0): 0 tokens at position 0, host at layer step 1; the GPU rang 0; flags: served 0, plan (A) 0, copies (B) 0, hand-off 0
+  threads waiting on the disk (state D): 0 of 27
+  memory: 37518 MiB resident, 0 MiB in swap, 58215 MiB RAM available; 124489 major page faults so far

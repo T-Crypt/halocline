@@ -109,6 +109,26 @@ inline void dequantize_q5_0(const uint8_t* block, float* out) {
         out[j + 16] = (float)(x1 - 16) * d;
     }
 }
+
+// ---- Q5_1: 32 elements from a 24-byte block { fp16 d; fp16 m; uint8 qh[4]; uint8 qs[16] }.
+// Transcribed from dequantize_row_q5_1 (ggml-quants.c in this tree): the 5th-bit unpacking is the
+// Q5_0 one - element j takes bit j of qh, element j+16 takes bit j+16 - but the 5-bit values are
+// 0..31 scaled by d with the min m ADDED: y = x*d + m (Q5_0 uses (x-16)*d and has no m). qh is
+// loaded little-endian, like the reference's memcpy.
+inline void dequantize_q5_1(const uint8_t* block, float* out) {
+    const float d = fp16_to_fp32(read_u16(block));       // d
+    const float m = fp16_to_fp32(read_u16(block + 2));  // m
+    const uint8_t* qh = block + 4;  // 4
+    const uint8_t* qs = block + 8;  // 16
+    const uint32_t h =
+        (uint32_t)qh[0] | ((uint32_t)qh[1] << 8) | ((uint32_t)qh[2] << 16) | ((uint32_t)qh[3] << 24);
+    for (int j = 0; j < 16; ++j) {
+        const int x0 = (int)(qs[j] & 0x0F) | (int)(((h >> j) & 1u) << 4);
+        const int x1 = (int)(qs[j] >> 4) | (int)(((h >> (j + 16)) & 1u) << 4);
+        out[j] = x0 * d + m;
+        out[j + 16] = x1 * d + m;
+    }
+}
 // ---- IQ4_NL: 32 elements from an 18-byte block. Non-linear 4-bit codebook, NOT a linear grid, so
 // the table must be exact. Copied verbatim from ggml-common.h `kvalues_iq4nl` at 3cf03257:
 //     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113

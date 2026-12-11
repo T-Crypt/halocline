@@ -1,0 +1,53 @@
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] qwen4-35b-a3b-dealignai-q4_k_m  prefill=auto ctx=500000 kv=k8v4 ple-io=ram spec=0 temp=1.0 top_p=0.95 top_k=20 vision=gpu0
+[server] ready    http://127.0.0.1:8094/v1  openai+anthropic  stats http://127.0.0.1:8094/
+[server] warning: PLE table lock incomplete (mlock failed (raise ulimit -l)): touching its pages instead
+[server] loading weights into cuda0               [=============>          ]   0.9/1.7 GiB
+[server] loading the n-gram table into system ram [========================]  14.3/14.3 GiB  962 MB/s
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] loading weights into cuda0               [========================]   1.7/1.7 GiB  36 MB/s
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] auto     ram-experts=19.8GB pool-affinity=auto pool=15
+[server] warning: the device-planned MoE tail is off: an expert format the kernels do not cover
+[server] loaded   19.9GiB 52.9s  cuda0=13.5GiB ram=6.4GiB
+[server] kv       0.4/4.6GiB cuda0 elastic
+[server] weights  loaded, ctx=500000 images=on
+[server] video    on, FFmpeg 6 (libavformat 60.16.100) from /lib/x86_64-linux-gnu/libavformat.so.60
+[server] s1 read  pp=37 8s
+[server] s1 read  pp=37 18s
+[server] s1 read  pp=37 28s
+[server] s1 read  pp=37 35s
+[server] s1 read  pp=37 45s
+[server] s1 read  pp=37 55s
+[server] s1 read  pp=37 63s
+[server] s1 read  pp=37 73s
+[server] s1 read  pp=37 83s
+[server] s1 read  pp=37 94s
+[server] s1 read  pp=37 101s
+[server] s1 read  pp=37 111s
+[server] s1 read  pp=37 122s
+[server] s1 read  pp=37 129s
+[server] warning: the engine stopped unexpectedly (exit code -6): the engine was killed by SIGABRT, last error in its log: halo serve: error: stall report (engine 0.5.0): stage "request -1" for 60 s; 0 layers served since the last finished step (0 = stopped, more = slow) (the next request restarts it, log /home/texis/.cache/halo/21ddf2b539205607/engine.log)
+[server] s1 done  pp=37/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -6), restarting it
+[server] warning: PLE table lock incomplete (mlock failed (raise ulimit -l)): touching its pages instead
+[server] loading weights into cuda0               [=============>          ]   0.9/1.7 GiB
+[server] loading the n-gram table into system ram [=======>                ]   4.2/14.3 GiB  309 MB/s
+[server] loading the n-gram table into system ram [=================>      ]  10.5/14.3 GiB  318 MB/s
+[server] loading weights into cuda0               [========================]   1.7/1.7 GiB  36 MB/s
+[server] loading the n-gram table into system ram [========================]  14.3/14.3 GiB  302 MB/s
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] warning: only 0 MiB free once the slots are written (reserve 700 MiB); shrinking the expert cache
+[server] auto     ram-experts=19.8GB pool-affinity=auto pool=15
+[server] loading weights into cuda0               [========================]  13.1/13.1 GiB  3179 MB/s
+[server] loading weights into system ram          [==============>         ]   4.1/6.7 GiB  676 MB/s
+[server] warning: the device-planned MoE tail is off: an expert format the kernels do not cover
+[server] loaded   19.9GiB 81.7s  cuda0=13.1GiB ram=6.7GiB
+[server] kv       0.4/4.6GiB cuda0 elastic
+[server] engine running again
+[server] weights  loaded, ctx=500000 images=on
+[server] s1 done  pp=37/0c 0.9s  tg=2 64.1t/s  ttft=0.9s  end=stop  hit=77.5%  pcie=18.1%
+[server] stopping (Ctrl+C again to force)
+[server] stopped

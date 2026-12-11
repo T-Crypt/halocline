@@ -171,6 +171,12 @@ The first runs on the RTX 4090, greedy, one run each. They are correctness runs,
 The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
 run without the drafter.
 
+## The dealign.ai Q4_K_M pack (2026-12-08)
+
+The dealign.ai Q4_K_M pack stores the PLE engram table as Q5_1, so the PLE
+table reader accepts Q5_1 rows (issue #57, option 1):
+[`dealignai-q4k-ple-q51`](../../evals/2026-12-08/dealignai-q4k-ple-q51/).
+
 ## Not measured yet
 
 - A count of routing flips between two llama.cpp runs, and whether the flipped positions carry the floor's KLD.
