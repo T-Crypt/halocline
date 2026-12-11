@@ -30,6 +30,8 @@
           </tbody>
         </table>
       </div>
+      {{ m.chart(charts.qwen4_bpw) }}
+      <p class="note">Bits per weight are measured from each source GGUF on the Hugging Face hub and re-derived for the packed file on disk; the eval holds both counts and the commands. The floor band is the same arithmetic-only spread, so a point inside it is within the noise that any change of arithmetic pays on this model.</p>
       <p class="note">{{ v('qwen4.tiers.q6kxl.label') }} cuts the mean KLD of {{ v('qwen4.tiers.iq4xs.label') }} by more than half and keeps its tail under two fifths of it. {{ v('qwen4.tiers.q8kxl.label') }} stores every attention, GDN and shared-expert projection in {{ v('machine.formats.bf16') }}, and the engine reads them on their full-precision activations. It takes about a fifth off {{ v('qwen4.tiers.q6kxl.label') }}'s mean KLD and is the tier the engine serves by default.</p>
 
       <div class="split-head"><h2>Halocline against llama.cpp</h2><p>One base, one GGUF ({{ v('qwen4.tiers.q6kxl.label') }}), two engines. Unsloth's own figure for this tier comes from a different evaluation mix, so it is left out of the comparison.</p></div>

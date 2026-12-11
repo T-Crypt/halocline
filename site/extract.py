@@ -1279,6 +1279,15 @@ def build_qwen4() -> Dataset:
     for field, key, fmt in [("kld_mean", "kld_mean", "kld"), ("kld_p99", "kld_p99", "kld"), ("top1", "top1_pct", "pct"),
                             ("ppl", "ppl", "ppl")]:
         ds.add(f"tiers.q8kxl.{field}", q[key], f"{rel}#quality.{key}", fmt)
+    # bpw: the file bpw from the source GGUF sizes, and the body bpw from tools/halo_card.py (2026-12-10)
+    bpw = "evals/2026-12-10/a3b-pack-bpw/README.md"
+    t = table_with(bpw, "File bpw")
+    for key, tier in [("iq4xs", "UD-IQ4_XS"), ("q6kxl", "UD-Q6_K_XL"), ("q8kxl", "UD-Q8_K_XL")]:
+        row = row_by_cell(t, "Tier", tier)
+        rs = f"{bpw} line {row['line']}"
+        ds.add(f"tiers.{key}.file_bpw", md_number(row["by_header"]["File bpw"]), rs, "num3")
+        if not row["by_header"]["Body bpw"].startswith("not measured"):
+            ds.add(f"tiers.{key}.body_bpw", md_number(row["by_header"]["Body bpw"]), rs, "num3")
     # the engines on one base: llama.cpp and Halocline on the same UD-Q6_K_XL GGUF
     t = table_with(kld, "mean KLD")
     for key, eng, kvf in [("llamacpp", "llama.cpp", "f16"), ("halo_int8", "Halocline", "int8"), ("halo_fp16", "Halocline", "fp16")]:

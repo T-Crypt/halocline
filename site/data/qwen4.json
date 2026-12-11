@@ -27,7 +27,8 @@
         "kld_mean": 0.06587,
         "kld_p99": 0.7574,
         "top1": 89.72,
-        "ppl": 7.6005
+        "ppl": 7.6005,
+        "file_bpw": 4.5461
       },
       "q6kxl": {
         "label": "UD-Q6_K_XL",
@@ -36,7 +37,9 @@
         "kld_mean": 0.0269,
         "kld_p99": 0.2899,
         "top1": 93.33,
-        "ppl": 7.5236
+        "ppl": 7.5236,
+        "file_bpw": 7.4089,
+        "body_bpw": 6.683
       },
       "q8kxl": {
         "label": "UD-Q8_K_XL",
@@ -45,7 +48,9 @@
         "kld_mean": 0.0216374,
         "kld_p99": 0.240015,
         "top1": 93.9843,
-        "ppl": 7.53868
+        "ppl": 7.53868,
+        "file_bpw": 8.8392,
+        "body_bpw": 8.8656
       }
     },
     "engines": {
@@ -347,6 +352,7 @@
     "needle.max_context": "evals/2026-12-05/a3b-q8kxl/needle-500k.json#max_context",
     "needle.prefill": "evals/2026-12-05/a3b-q8kxl/needle-500k.json#prefill_tok_s",
     "needle.prompt_tokens": "evals/2026-12-05/a3b-q8kxl/needle-500k.json#prompt_tokens",
+    "tiers.iq4xs.file_bpw": "evals/2026-12-10/a3b-pack-bpw/README.md line 15",
     "tiers.iq4xs.gib": "computed: the bytes in evals/2026-12-05/a3b-q8kxl/README.md line 16 / 2^30",
     "tiers.iq4xs.kld_mean": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 26",
     "tiers.iq4xs.kld_p99": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 26",
@@ -354,6 +360,8 @@
     "tiers.iq4xs.on_card": "evals/2026-12-05/a3b-q8kxl/README.md line 16",
     "tiers.iq4xs.ppl": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 26",
     "tiers.iq4xs.top1": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 26",
+    "tiers.q6kxl.body_bpw": "evals/2026-12-10/a3b-pack-bpw/README.md line 16",
+    "tiers.q6kxl.file_bpw": "evals/2026-12-10/a3b-pack-bpw/README.md line 16",
     "tiers.q6kxl.gib": "computed: the bytes in evals/2026-12-05/a3b-q8kxl/README.md line 17 / 2^30",
     "tiers.q6kxl.kld_mean": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 27",
     "tiers.q6kxl.kld_p99": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 27",
@@ -361,6 +369,8 @@
     "tiers.q6kxl.on_card": "evals/2026-12-05/a3b-q8kxl/README.md line 17",
     "tiers.q6kxl.ppl": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 27",
     "tiers.q6kxl.top1": "evals/2026-12-04/a3b-gdn-a3b-and-kld/README.txt line 27",
+    "tiers.q8kxl.body_bpw": "evals/2026-12-10/a3b-pack-bpw/README.md line 17",
+    "tiers.q8kxl.file_bpw": "evals/2026-12-10/a3b-pack-bpw/README.md line 17",
     "tiers.q8kxl.gib": "computed: the bytes in evals/2026-12-05/a3b-q8kxl/README.md line 18 / 2^30",
     "tiers.q8kxl.kld_mean": "evals/2026-12-06/a3b-q8kxl-kld/quality-q8kxl.json#quality.kld_mean",
     "tiers.q8kxl.kld_p99": "evals/2026-12-06/a3b-q8kxl-kld/quality-q8kxl.json#quality.kld_p99",
@@ -489,6 +499,7 @@
     "needle.max_context": "tokens",
     "needle.prefill": "tps",
     "needle.prompt_tokens": "tokens",
+    "tiers.iq4xs.file_bpw": "num3",
     "tiers.iq4xs.gib": "gib",
     "tiers.iq4xs.kld_mean": "kld",
     "tiers.iq4xs.kld_p99": "kld",
@@ -496,6 +507,8 @@
     "tiers.iq4xs.on_card": "pct",
     "tiers.iq4xs.ppl": "ppl",
     "tiers.iq4xs.top1": "pct",
+    "tiers.q6kxl.body_bpw": "num3",
+    "tiers.q6kxl.file_bpw": "num3",
     "tiers.q6kxl.gib": "gib",
     "tiers.q6kxl.kld_mean": "kld",
     "tiers.q6kxl.kld_p99": "kld",
@@ -503,6 +516,8 @@
     "tiers.q6kxl.on_card": "pct",
     "tiers.q6kxl.ppl": "ppl",
     "tiers.q6kxl.top1": "pct",
+    "tiers.q8kxl.body_bpw": "num3",
+    "tiers.q8kxl.file_bpw": "num3",
     "tiers.q8kxl.gib": "gib",
     "tiers.q8kxl.kld_mean": "kld",
     "tiers.q8kxl.kld_p99": "kld",

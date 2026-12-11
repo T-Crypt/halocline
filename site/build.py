@@ -247,6 +247,43 @@ def svg_text(x, y, text, size=11, fill=PALETTE["muted"], anchor="start", extra="
     )
 
 
+def scatter_chart(cid, title, desc, points, x_label, y_label, caption, band=None, x_fmt="num3", y_fmt="kld"):
+    """Points on two measured axes. `band` shades a horizontal range of y; a point's label sits beside it."""
+    w, h = 780, 340
+    ml, mr, mt, mb = 84, 150, 30, 64
+    pw, ph = w - ml - mr, h - mt - mb
+    xs = [p["x"] for p in points]
+    x0, x1 = min(xs) * 0.92, max(xs) * 1.04
+    y0 = 0.0
+    y1 = max([p["y"] for p in points] + ([band[1]] if band else [])) * 1.12
+    def px(x): return ml + (x - x0) / (x1 - x0) * pw
+    def py(y): return mt + ph - (y - y0) / (y1 - y0) * ph
+    parts = chart_svg_open(cid, title, desc, w, h)
+    if band:
+        parts.append(f'<rect x="{ml}" y="{py(band[1]):.1f}" width="{pw}" height="{py(band[0]) - py(band[1]):.1f}" '
+                     f'fill="{PALETTE["grid"]}" fill-opacity="0.18"/>')
+        parts.append(svg_text(ml + pw - 6, py(band[1]) + 12, "the floor", 9, PALETTE["faint"], "end"))
+    for i in range(5):
+        y = y0 + (y1 - y0) * i / 4
+        parts.append(f'<line x1="{ml}" y1="{py(y):.1f}" x2="{ml+pw}" y2="{py(y):.1f}" stroke="{PALETTE["grid"]}" stroke-opacity="0.15"/>')
+        parts.append(svg_text(ml - 8, py(y) + 4, extract.format_value(y, y_fmt), 10, PALETTE["faint"], "end"))
+    for i in range(5):
+        x = x0 + (x1 - x0) * i / 4
+        parts.append(svg_text(px(x), mt + ph + 18, extract.format_value(x, x_fmt), 10, PALETTE["faint"], "middle"))
+    parts.append(svg_text(ml + pw / 2, h - 24, x_label, 10, PALETTE["faint"], "middle"))
+    parts.append(svg_text(16, mt + ph / 2, y_label, 10, PALETTE["faint"], "middle", f'transform="rotate(-90 16 {mt+ph/2:.1f})"'))
+    for p in points:
+        cx, cy = px(p["x"]), py(p["y"])
+        parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="{p.get("color", PALETTE["accent"])}" fill-opacity="0.9"/>')
+        parts.append(svg_text(cx + 10, cy + 4, p["label"], 11, PALETTE["ink"], "start"))
+        parts.append(f'<g class="hover" data-label="{esc(p["label"] + ": " + extract.format_value(p["x"], x_fmt) + " bpw, " + extract.format_value(p["y"], y_fmt))}"><circle cx="{cx:.1f}" cy="{cy:.1f}" r="14" fill="transparent"/></g>')
+    parts.append("</g></svg>")
+    legend = [{"name": p["label"], "color": p.get("color", PALETTE["accent"])} for p in points]
+    headers = ["Tier", "File bpw", "Mean KLD"]
+    rows = [[p["label"], extract.format_value(p["x"], x_fmt), extract.format_value(p["y"], y_fmt)] for p in points]
+    return Chart(cid, title, desc, "".join(parts), legend, headers, rows, caption)
+
+
 class Chart:
     def __init__(self, cid, title, desc, svg, legend, headers, rows, caption):
         self.id = cid
@@ -722,6 +759,21 @@ def build_charts(v) -> dict[str, Chart]:
             "group": "llama.cpp",
         },
     ]
+    bpw_points = [
+        {"label": str(v(f"qwen4.tiers.{k}.label")), "x": v(f"qwen4.tiers.{k}.file_bpw").raw,
+         "y": v(f"qwen4.tiers.{k}.kld_mean").raw, "color": PALETTE["accent"]}
+        for k in ("iq4xs", "q6kxl", "q8kxl")
+    ]
+    charts["qwen4_bpw"] = scatter_chart(
+        "qwen4-bpw",
+        "Mean KLD against bits per weight",
+        "Each Unsloth tier's mean KLD to the same full-precision base, against the source GGUF's file bits per weight. The shaded band is the floor: the spread a change in arithmetic alone reaches on the same weights.",
+        bpw_points,
+        "file bits per weight (source GGUF bytes x 8 / parameters)",
+        "mean KLD",
+        "The file bpw counts every tensor in the download, the head and the PLE table included; the body bpw on the tiers table above counts the decoder only. Both are in the bpw eval.",
+        band=(v("qwen4.floor.placement.kld").raw, v("qwen4.floor.batch.kld").raw),
+    )
     charts["dense_kld"] = bar_chart(
         "dense-kld",
         "Dense mean KLD against the full-precision base",
@@ -766,6 +818,8 @@ def build_charts(v) -> dict[str, Chart]:
         "dense_kld": ["evals/2026-11-17/halocline-dense-quality/"],
         "boundary_sparse": ["evals/2026-11-17/halocline-kv-kld/"],
         "boundary_dense": ["evals/2026-11-17/halocline-dense-quality/"],
+        "qwen4_bpw": ["evals/2026-12-10/a3b-pack-bpw/", "evals/2026-12-04/a3b-gdn-a3b-and-kld/",
+                      "evals/2026-12-06/a3b-q8kxl-kld/", "evals/2026-12-09/a3b-bf16-same-weights/"],
     }
     for cid, paths in srcs.items():
         charts[cid].sources = [{"href": repo_dir(p), "label": "eval"} for p in paths]
