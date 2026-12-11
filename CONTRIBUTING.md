@@ -126,6 +126,9 @@ on the reference machine before the merge.
 - Docs are append-only: when a fact changes, add the new state with its date. Do not delete the old line. "We tried
   that, here is what broke" is the most expensive knowledge in the repo.
 - No number without a source. If a value comes from outside this repo, link it. If it was measured here, link the eval.
+- A run made outside this repo is evidence for its author's claim, not ours (2026-12-10). The research site and the
+  docs publish figures from runs in this repository or reproduced on the maintainer's hardware; a contributor's run is
+  linked as their report until one of those exists.
 - Never write a secret, token or key into a file, a commit message or a log.
 
 ## Code style

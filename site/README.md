@@ -100,5 +100,9 @@ reading settings, the copy buttons, the heading links, the header progress and t
 pinned action commits in the handoff and grants `pages: write` and `id-token: write` only to the deploy job. The
 repository's Pages source has to be set to GitHub Actions once; nothing publishes until the maintainer signs off.
 
+2026-12-10: the site carries figures from runs in this repository, or runs reproduced on the maintainer's hardware.
+A contributor's run (a pull request's eval) is linked as their report until it is reproduced here. The A3B at
+1,048,576 context is one such figure: it goes on the site after our own run, not before.
+
 The site URL is `https://t-crypt.github.io/halocline/`. Links inside the site are relative; `og:image`,
 `twitter:image` and `canonical` are absolute because social previews need them.
