@@ -178,10 +178,23 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(s["buckets"]["2100"]["loop_rate"], 1.0)
         self.run_gate("compare", str(self.t / "fp16"), str(self.t / "q4"), "--out", str(self.t / "lp.json"))
         rc, out = self.run_gate("gate", str(self.t / "lp.json"))
-        self.assertEqual(rc, 1)
-        self.assertIn("loop_rate", out)
+        # two prompts per bucket: below the 16 the bar needs, so the verdict is inconclusive, not a failure
+        self.assertEqual(rc, 0)
+        self.assertIn("INCONCLUSIVE", out)
         self.run_gate("compare", str(self.t / "fp16"), str(self.t / "fp16"), "--out", str(self.t / "lp0.json"))
         self.assertEqual(self.run_gate("gate", str(self.t / "lp0.json"))[0], 0)
+
+    def test_loops_judge_needs_sixteen_prompts(self):
+        th = json.loads((HERE / "thresholds.json").read_text())["gates"]
+        def pair(prompts):
+            return {"kind": "loops_pair", "buckets": {"2100": {
+                "prompts": prompts, "loop": {"hi95": 0.9}, "seq_rep_4": {"hi95": 0.9},
+                "distinct_4_cand": 0.1, "distinct_4_ref": 0.5}}}
+        thin = G.judge(pair(4), th, False)
+        self.assertTrue(all(r[6] for r in thin))
+        full = G.judge(pair(20), th, False)
+        self.assertFalse(any(r[6] for r in full))
+        self.assertTrue(any(r[0] == "loops" and not r[4] for r in full))
 
     def test_invariance(self):
         rc, _ = self.run_gate("invariance", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out",
