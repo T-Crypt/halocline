@@ -4,7 +4,7 @@ Halocline serves one model family on one Ada card. Use the issue forms for a rep
 
 ## Before you open an issue
 
-- Read the page for your model under `docs/models/` and `docs/running.md`.
+- Read the page for your model under [`docs/models/`](docs/models/) and [`docs/running.md`](docs/running.md).
 - Search the open and closed issues.
 - Try the same command on the latest `main`.
 
@@ -17,7 +17,7 @@ Halocline serves one model family on one Ada card. Use the issue forms for a rep
 
 ## Security
 
-Do not open a public issue. Use the private advisory link in the issue menu or `SECURITY.md`.
+Do not open a public issue. Use the private advisory link in the issue menu or [`SECURITY.md`](SECURITY.md).
 
 ## Triage
 
