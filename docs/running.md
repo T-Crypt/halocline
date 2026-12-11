@@ -94,11 +94,11 @@ _Noted 2026-12-11, from a contributor's 2026-12-09/10 WSL2 run._
 
 The server always supplies a default conversation directory: `with_conversation_dir` (`serve/engine/modelfile.py:36-42`) appends
 `--conversation-cache-dir <model cache>/conversations` whenever `--conversation-cache-disk-mib` is above zero and no directory is named, so the disk tier is never
-silently off. What the default does not promise is that the folder outlives the host. On a container or WSL2 machine whose home or cache is ephemeral, a restart or rebuild
-takes `~/.cache/halo` with it and the parked conversations are gone.
+silently off. The default does not promise the folder outlives the host. On a container or WSL2 machine whose home or cache is ephemeral, a restart or rebuild
+deletes `~/.cache/halo`, and the parked conversations go with it.
 
-This is not an error on the client side. A prompt that starts with a stored conversation simply does not read back; it re-prefills cold, so the first request after the
-restart pays full prefill latency instead of the fast restore. Naming `--conversation-cache-dir` explicitly to a persistent path is the fix. The restart that showed this is a
+Nothing fails on the client. A prompt that starts with a stored conversation does not read back; it re-prefills cold, so the first request after the
+restart pays full prefill latency instead of the fast restore. Name `--conversation-cache-dir` to a persistent path to keep the folder. The restart that showed this is a
 contributor's run; per CONTRIBUTING.md its figures are linked as their report ([PR #71](https://github.com/T-Crypt/halocline/pull/71),
 `evals/2026-12-10/a3b-full-1m-deployment-validation/`) until reproduced on the maintainer's hardware.
 
