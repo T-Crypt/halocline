@@ -1424,6 +1424,18 @@ def build() -> int:
             ),
             "windows.html",
         ),
+        (
+            "quantlab.html",
+            page(
+                f"quant-lab: {v('quantlab.model')} sensitivity, one group at a time",
+                "A measured sweep of the projection groups at four precisions, and a same-size allocator.",
+                SITE_URL + "quantlab.html",
+                "",
+                "page-model",
+                "quantlab",
+            ),
+            "quantlab.html",
+        ),
     ]
     (OUT / "models").mkdir(exist_ok=True)
     for rel, page_ctx, template in pages:
