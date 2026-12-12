@@ -1563,6 +1563,51 @@ def build_hosts() -> Dataset:
     return ds
 
 
+def build_quantlab() -> Dataset:
+    """quant-lab: the Qwen4-35B-A3B sensitivity sweep and the same-size allocator."""
+    ds = Dataset("quantlab")
+    root = "evals/2026-12-11/quant-lab-sensitivity"
+    rows_rel = f"{root}/data/sens-q4km-mixB.jsonl"
+    base_rel = f"{root}/data/sens-q4km-mixB-base.json"
+    readme_rel = f"{root}/README.md"
+    alloc_rel = f"{root}/data/logs/alloc-report-q4km-same.md"
+    hashes_rel = f"{root}/data/logs/kldbase-sha256.txt"
+    rows = [json.loads(line) for line in (ROOT / rows_rel).read_text().splitlines()]
+    base = json.loads((ROOT / base_rel).read_text())
+    floors = {"security": 0.00318, "code": 0.001868, "agentic": 0.004662, "systems": 0.00222}
+    weights = {"security": 0.35, "code": 0.30, "agentic": 0.20, "systems": 0.10}
+    pick = next(r for r in rows if r["group"] == "attn_qkv_split" and r["type"] == "Q5_K")
+    total = gated = 0.0
+    for d, v in pick["domains"].items():
+        delta = v["kld_mean"] - base["domains"][d]["kld_mean"]
+        gate = 0.0 if abs(delta) < floors.get(d, 0.0) else delta
+        tail = 0.05 * (v["kld_p99"] - base["domains"][d]["kld_p99"])
+        gated += weights[d] * (gate + tail)
+        total += weights[d]
+    systems_delta = pick["domains"]["systems"]["kld_mean"] - base["domains"]["systems"]["kld_mean"]
+    ds.add("model", "Qwen4-35B-A3B", readme_rel, "text")
+    ds.add("reference", "Q8_0", readme_rel, "text")
+    ds.add("runs", len(rows), "computed: the sweep rows", "int")
+    ds.add("groups", len({r["group"] for r in rows}), "computed: the sweep rows", "int")
+    ds.add("candidates", len({r["type"] for r in rows}), "computed: the sweep rows", "int")
+    ds.add("domains", len(pick["domains"]), "computed: the sweep rows", "int")
+    ds.add("bases", len((ROOT / hashes_rel).read_text().splitlines()), hashes_rel, "int")
+    ds.add("pick.changed", 1, "computed: one group changed in the allocator report", "int")
+    ds.add("pick.group", pick["group"], rows_rel, "text")
+    ds.add("pick.from", "Q8_0", readme_rel, "text")
+    ds.add("pick.to", pick["type"], rows_rel, "text")
+    ds.add("pick.dmb", pick["dbytes"] / 1e6, rows_rel, "num2")
+    ds.add("pick.cost", gated / total, rows_rel, "kld_delta")
+    ds.add("pick.systems_delta", systems_delta, rows_rel, "kld_delta")
+    ds.add("pick.systems_floor", floors["systems"], alloc_rel, "kld")
+    ds.add("pick.systems_ratio", systems_delta / floors["systems"], rows_rel, "num2")
+    ds.add("pairs", "layer 9 expert 131, layer 9 expert 215, layer 10 expert 8, "
+                 "layer 11 expert 193, layer 13 expert 177", alloc_rel, "text")
+    ds.add("links.report", "https://github.com/T-Crypt/halocline/blob/main/evals/2026-12-11/quant-lab-sensitivity/README.md", readme_rel, "text")
+    ds.add("links.dataset", "https://huggingface.co/datasets/ttindall/quant-lab-qwen4-35b-a3b-sensitivity", readme_rel, "text")
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1575,6 +1620,7 @@ BUILDERS = {
     "qwen4": build_qwen4,
     "kernels": build_kernels,
     "hosts": build_hosts,
+    "quantlab": build_quantlab,
 }
 
 

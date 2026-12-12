@@ -1,0 +1,96 @@
+# quantlab recipe for base Qwen/Qwen4-35B-A3B phase 2 (aphotic, 2026-12-10).
+# Retargeted from the Cyber fine-tune: the comparison (Unsloth v3.1 vs EXL3 vs quant-lab
+# GGUF) needs the parent both other lanes use. Calibration text: the profile-B corpus from
+# the 8B run, symlinked at calibration/qwen4-35b-a3b-base-B. The imatrix runs on the Q8_0
+# proxy with the locked batch shape; the BF16 is the quantize input. The KLD reference is
+# Q8_0 (documented deviation: BF16 eval would page from disk).
+model_config: models/qwen4-35b-a3b-base.yaml
+
+paths: {calibration: calibration, imatrices: imatrices, quants: quants, results: results, runs: experiments/runs}
+
+llama:
+  bin_dir: /data/quant-lab/berth-bin
+  ngl: 99
+  threads: 32
+  quant_threads: 30
+  cpp_build: fb8774a7
+  cpp_build_id: b13001
+  extra_args: ["-fa", "on"]
+
+profiles:
+  B:
+    security: 0.35
+    code: 0.30
+    agentic: 0.20
+    systems: 0.10
+    general: 0.05
+# General-heavy mix for the 7a ladder rungs (operator decision 2026-12-10).
+# The allocator sweep and the allocator build stay on profile B.
+  G:
+    security: 0.05
+    code: 0.15
+    agentic: 0.05
+    systems: 0.15
+    general: 0.60
+
+imatrix:
+  ctx: 512
+  chunks: 200
+  parse_special: true
+  process_output: false
+  output_frequency: 50
+  no_ppl: false
+
+eval:
+  ctx: 512
+  chunks: 64
+  # F3 fallback: the Q8_0 proxy does not fit 24 GB at -ub 8192 (OOM on the 8.3 GiB
+  # compute buffer, 2026-12-10 12:0x). Use 2048 for every domain eval, recorded in
+  # STATUS-phase2.md; the 7c wikitext reference arm keeps its own 8192 shape.
+  batch: 2048
+  ubatch: 2048
+  n_cpu_moe: 24
+  threads: 16
+  domains: [security, code, agentic, systems, general]
+
+ladder:
+  - {name: Q6_K,   ftype: Q6_K}
+  - {name: Q4_K_M, ftype: Q4_K_M}
+
+sensitivity:
+  base_ftype: Q4_K_M
+  base_extra:
+    - "--tensor-type"
+    - 'token_embd\.weight=q8_0'
+    - "--tensor-type"
+    - 'output\.weight=q8_0'
+    - "--tensor-type"
+    - 'attn_.*=q8_0'
+    - "--tensor-type"
+    - 'ssm_out\.weight=q8_0'
+    - "--tensor-type"
+    - 'ple_value\.weight=q8_0'
+    - "--tensor-type"
+    - 'ple_key\.weight=q8_0'
+  # F4: 4 candidates, plus Q8_0 for the attn/ssm groups (skipped where Q8_0 is the base).
+  candidates: [Q3_K, IQ4_XS, Q5_K, Q6_K]
+  candidates_by_group:
+    'attn_.*': [Q3_K, IQ4_XS, Q5_K, Q6_K, Q8_0]
+    'ssm_.*':  [Q3_K, IQ4_XS, Q5_K, Q6_K, Q8_0]
+  granularity: role
+  eval_chunks: 24
+  eval_domains: [security, code, agentic, systems]
+  exclude: ['ffn_gate_inp', 'ssm_conv1d', 'indexer']
+  domain_weights: null
+  tail_weight: 0.05
+  # G5 (2026-12-10): per-domain floor, 2x the largest step-5 Mean KLD SE for that domain,
+  # each at least 0.0005. The step-5 SEs (Q4_K_M / Q6_K): security 0.00159 / 0.000881,
+  # code 0.000934 / 0.000518, agentic 0.002331 / 0.00182, systems 0.00111 / 0.000537,
+  # general 0.001403 / 0.000702. The floor gates each domain's mean delta; the p99 tail
+  # (tail_weight 0.05) is added after the gate. A group keeps a nonzero cost if any domain clears.
+  noise_floor:
+    security: 0.00318
+    code: 0.001868
+    agentic: 0.004662
+    systems: 0.00222
+    general: 0.002806
