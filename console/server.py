@@ -336,7 +336,9 @@ def make_handler(con: Console):
                     pass
             # berth mode: berth loads it (a switch under its lease); the request itself goes to the engine, which speaks
             # every API Halocline has (the gateway is OpenAI-only: no /v1/messages, no /v1/responses)
-            host, port, extra = "127.0.0.1", m.port, {}
+            host, port = "127.0.0.1", m.port
+            key = m.engine_key()                        # the client's key was the console's; the engine has its own
+            extra = {"Authorization": f"Bearer {key}"} if key else {}
             if con.sup.state[name] not in (READY, EXTERNAL):
                 threading.Thread(target=con.sup.load, args=(name,), daemon=True).start()
                 end = time.time() + LOAD_WAIT_S

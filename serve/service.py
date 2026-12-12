@@ -183,6 +183,11 @@ class Service:
         self.stopping = threading.Event()               # set at shutdown: nothing starts the engine again
         self.embeddings = threading.local()           # this request's image embeddings file
         self.api_key = ""                              # when set, /v1/* requires it
+        # 0.5.x grace (the key came from the default file, not from the user): a request without a key still passes,
+        # with a warning per client address; a wrong key is refused. The release after makes the key required.
+        self.key_grace = False
+        self.key_source = ""                           # where the key came from (a path or a flag), never the key
+        self.keyless_warned: set[str] = set()
         self.image_sources = ImageSources()             # --image-url-host and --image-dir; remote, as is any default
         self.images_lock = threading.Lock()
         self.images_waiting = 0                         # bytes of read images waiting for their turn to encode

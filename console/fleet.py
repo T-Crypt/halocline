@@ -67,6 +67,26 @@ class Model:
             argv += ["--alias", self.name]
         return argv
 
+    def engine_key(self) -> str | None:
+        """The API key this model's engine requires, found the way `halocline serve` finds it (serve/security.py):
+        None with --no-api-key, else --api-key, --api-key-file, HALOCLINE_API_KEY (the model's env, then the
+        console's), then the default key file once the engine has made it. Read on each call, so a key the engine
+        makes on its first start is picked up. The console sends it on every request it passes to the engine."""
+        from serve.security import KEY_ENV, default_key_file
+        if "--no-api-key" in self.args:
+            return None
+        if self.flag("--api-key"):
+            return self.flag("--api-key").strip()
+        path = self.flag("--api-key-file")
+        env = self.env.get(KEY_ENV) or os.environ.get(KEY_ENV)
+        if not path and env:
+            return env.strip() or None
+        file = Path(os.path.expanduser(path)) if path else default_key_file()
+        try:
+            return file.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            return None
+
     def flag(self, name: str) -> str | None:
         """The value given to an engine flag in args (the last one wins), or None."""
         v = None

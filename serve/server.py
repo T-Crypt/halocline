@@ -36,8 +36,8 @@ from serve.engine.vision import (EngineVision, Vision, check_gpu, child_env, eng
                                  gpu_text, gpus_in_play, model_plan, vision_card, vision_env, vision_item)
 from serve.models import dialect_for  # noqa: E402
 from serve.handler import Server, serve  # noqa: E402
-from serve.security import (LOOPBACK_NAMES, allowed_hosts_of, api_key_of, exposed_without_key,  # noqa: E402
-                            lan_addresses, origins_of)
+from serve.security import (KEY_ENV, LOOPBACK_NAMES, allowed_hosts_of, exposed_without_key,  # noqa: E402
+                            lan_addresses, origins_of, resolve_api_key)
 from serve.router import Router  # noqa: E402
 from serve.service import Service  # noqa: E402
 from serve.util.logbuf import ColorStream, LogBuffer, TeeStream, tail_file  # noqa: E402
@@ -339,10 +339,22 @@ def main() -> int:
         fail(f"--max-payload-mib {a.max_payload_mib} must be at least 1")
     svc.max_payload = a.max_payload_mib << 20
     try:
-        svc.api_key = api_key_of(a.api_key)
-    except ValueError as e:
-        print(f"[server] error: {e}: give a key, or leave --api-key out", file=sys.stderr)
+        svc.api_key, key_source, key_made = resolve_api_key(a.api_key, a.api_key_file, a.no_api_key)
+    except (ValueError, OSError) as e:
+        print(f"[server] error: API key: {e} (give a key, or --no-api-key to run without one)", file=sys.stderr)
         return 2
+    # the key's source, never its value. A key the user did not ask for (the default file) is in grace for 0.5.x:
+    # a request without a key passes with a warning, so an existing client keeps working until it sends the key.
+    svc.key_source = key_source
+    svc.key_grace = bool(svc.api_key) and not (a.api_key or a.api_key_file or KEY_ENV in os.environ)
+    if not svc.api_key:
+        print(tagged("api-key", "off (--no-api-key): any program that reaches the port can use the model"), flush=True)
+    else:
+        print(tagged("api-key", f"{'new key made in' if key_made else 'on, from'} {key_source}; clients send it as "
+                                "Authorization: Bearer <key>"), flush=True)
+    if svc.key_grace:
+        print(tagged("warning", "a request without the key still passes in this release and is refused from the "
+                                "next; send the key, or start with --no-api-key to keep the server open"), flush=True)
     try:
         svc.cors_origins = origins_of(a.cors_origin, "--cors-origin", wildcard=True)
         svc.allowed_hosts = allowed_hosts_of(a.allowed_host)
@@ -353,7 +365,7 @@ def main() -> int:
               else tagged("hosts", ",".join(svc.allowed_hosts)), flush=True)
     if svc.cors_origins:
         print(tagged("cors", ",".join(svc.cors_origins)), flush=True)
-        if "*" in svc.cors_origins and not svc.api_key:
+        if "*" in svc.cors_origins and (not svc.api_key or svc.key_grace):
             print(tagged("warning", "any web page can use the model (--api-key KEY)"), flush=True)
     httpd = serve(router, host=a.host, port=a.port)
     here = "127.0.0.1" if a.host in ("0.0.0.0", "", "::") else a.host
@@ -389,7 +401,7 @@ def main() -> int:
 
     # the one place the addresses and the APIs are printed: the server listens before the model loads
     print(tagged("ready", f"http://{here}:{a.port}/v1  openai+anthropic  stats http://{here}:{a.port}/"
-                 + (" api-key=on" if svc.api_key else "")), flush=True)
+                 + ((" api-key=grace" if svc.key_grace else " api-key=on") if svc.api_key else "")), flush=True)
     if a.mock_engine:
         for s in services:
             s.on_loaded()
@@ -401,7 +413,10 @@ def main() -> int:
         if not ips:
             print(tagged("network", f"port={a.port}"), flush=True)
         if exposed_without_key(a.host, svc.api_key):
-            print(tagged("warning", "no api key, open to the network (--api-key KEY)"), flush=True)
+            print(tagged("warning", "no api key, open to the network (leave out --no-api-key)"), flush=True)
+        elif svc.key_grace:
+            print(tagged("warning", "open to the network until clients send the key: keyless requests pass in this "
+                                    "release (--api-key-file FILE makes the key required now)"), flush=True)
     if not a.mock_engine and not a.lazy:
         svc.start_load()                                # the page and the API are up; requests wait for the load
     if a.open:

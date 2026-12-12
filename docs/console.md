@@ -91,4 +91,7 @@ receives about 2 KB a second.
 The page has a manifest, maskable icons and a service worker that caches only the page itself (never `/api` or `/v1`).
 Served over HTTPS (a reverse proxy or a tailnet's HTTPS), it installs from the browser menu on Android, iOS and desktop.
 
-Loopback by default. `--api-key-env VAR` makes the page and the API ask for a key.
+Loopback by default. `--api-key-env VAR` makes the page and the API ask for a key. The console sends each engine the
+key that engine requires, found the way `halocline serve` finds it ([API key](configuration/index.md#api-key)): its
+`--api-key`, `--api-key-file` or `HALOCLINE_API_KEY` in the model's `args` or `env`, else the default key file. A
+model with `--no-api-key` gets no key.

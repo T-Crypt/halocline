@@ -16,7 +16,7 @@ from serve.frontend import ChatTemplate  # noqa: E402
 from serve.engine.mock import MockEngine  # noqa: E402
 from serve.handler import serve  # noqa: E402
 from serve.security import (allowed_hosts_of, api_key_of, host_allowed, host_name, host_names_for,  # noqa: E402
-                            key_matches, origin_allowed)
+                            key_matches, origin_allowed, resolve_api_key)
 from serve.service import Service  # noqa: E402
 from serve.util.text import ByteTokenizer  # noqa: E402
 
@@ -277,6 +277,34 @@ class OverHttp(unittest.TestCase):
                                                         "Origin": f"http://127.0.0.1:{self.port}"})[0], 200)
 
 
+    # --- 0.5.x grace: a key from the default file lets a request without a key through, with one warning per client
+    def test_grace_lets_a_keyless_request_through_once_warned(self):
+        self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
+        code, _, log = self.req("POST", "/v1/chat/completions", self.chat_body(), {"Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        self.assertIn("sent no API key", log)
+        self.assertIn("/cfg/halo/api.key", log)
+        self.assertIn("--no-api-key", log)
+        self.assertNotIn("s3cret", log)
+        code, _, log = self.req("POST", "/v1/chat/completions", self.chat_body(), {"Content-Type": "application/json"})
+        self.assertEqual(code, 200)
+        self.assertNotIn("sent no API key", log)                       # once per client address
+
+    def test_grace_refuses_a_wrong_key_and_takes_the_right_one(self):
+        self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
+        self.assertEqual(self.req("GET", "/status", headers={"Authorization": "Bearer nope"})[0], 401)
+        self.assertEqual(self.req("GET", "/status", headers={"Authorization": "Bearer s3cret"})[0], 200)
+
+    def test_grace_keeps_the_host_and_origin_checks(self):
+        # a keyless request passes in grace, so the checks that guard a keyless server stay on
+        self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
+        self.assertEqual(self.req("GET", "/status", host="evil.example.com")[0], 403)
+        code = self.req("POST", "/v1/chat/completions", self.chat_body(),
+                        {"Content-Type": "application/json", "Origin": "http://evil.example.com"})[0]
+        self.assertEqual(code, 403)
+        self.assertFalse(self.req("GET", "/health")[1]["api_key"])      # the page needs no key yet
+
+
 class ApiKeyForms(unittest.TestCase):
     """A key no client could send (spaces or a line end around it), and a key outside ASCII."""
 
@@ -326,3 +354,46 @@ class ApiKeyForms(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyResolution(unittest.TestCase):
+    """Where the key comes from: --no-api-key, --api-key, --api-key-file, $HALOCLINE_API_KEY, then the default file."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+        self.env = mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": str(self.dir)})
+        self.env.start()
+        import os
+        os.environ.pop("HALOCLINE_API_KEY", None)
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_the_default_file_is_made_once_owner_only(self):
+        import os, stat
+        key, src, made = resolve_api_key()
+        path = self.dir / "halo" / "api.key"
+        self.assertEqual((src, made), (str(path), True))
+        self.assertTrue(key.startswith("halo-") and len(key) > 40)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(resolve_api_key(), (key, str(path), False))    # the next start reads the same key
+
+    def test_order(self):
+        f = self.dir / "k"
+        f.write_text("from-file\n")
+        env = {"HALOCLINE_API_KEY": "from-env"}
+        self.assertEqual(resolve_api_key("cli", str(f), env=env)[:2], ("cli", "--api-key"))
+        self.assertEqual(resolve_api_key("", str(f), env=env)[:2], ("from-file", str(f)))
+        self.assertEqual(resolve_api_key(env=env)[:2], ("from-env", "$HALOCLINE_API_KEY"))
+        self.assertEqual(resolve_api_key(no_api_key=True, env=env), ("", "off", False))
+        self.assertFalse((self.dir / "halo").exists())                    # none of these touched the default file
+
+    def test_errors(self):
+        empty = self.dir / "empty"
+        empty.write_text("  \n")
+        for kwargs in ({"api_key": "k", "no_api_key": True}, {"api_key_file": str(empty)},
+                       {"env": {"HALOCLINE_API_KEY": " "}}):
+            with self.assertRaises(ValueError, msg=kwargs):
+                resolve_api_key(**kwargs)

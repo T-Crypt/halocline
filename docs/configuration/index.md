@@ -41,7 +41,8 @@ holds the server's own ([the model entry](models.md)):
   ([checks at start](models.md#checks-at-start)).
 - Precedence: command line, then config file, then defaults. `--model` and `--alias` do not go with `--config`; the
   entry names the model.
-  A wrong block or an unknown name stops the start. `api-key` cannot be in a file.
+  A wrong block or an unknown name stops the start. `api-key` cannot be in a file; `api-key-file` and `no-api-key`
+  can.
 - The defaults are the fastest settings that need no knowledge of the machine. The keys that change output or memory (8,192 context,
   fp16 KV) are kept for you to set.
 
@@ -64,9 +65,11 @@ Command line `--name`; the Where column says which config block takes it.
 | --- | --- | --- | --- | --- |
 | `model` | model entry | path | required | The `.halo` file: weights, tokenizer, chat template, drafter, vision projector and default sampling. |
 | `alias` | model entry | string | name in the file | The model name the API reports. |
-| `host` | server | address | `127.0.0.1` | Listen address. `0.0.0.0` serves the network; never without `api-key`. |
+| `host` | server | address | `127.0.0.1` | Listen address. `0.0.0.0` serves the network; never with `no-api-key`. |
 | `port` | server | integer | `8080` | TCP port. |
-| `api-key` | command line | string | none | Require this key on `/v1/*` (`Authorization: Bearer` or `x-api-key`). Command line only. |
+| `api-key` | command line | string | the key file | Require this key (`Authorization: Bearer` or `x-api-key`). Command line only. [API key](#api-key) |
+| `api-key-file` | server | path | `~/.config/halo/api.key` | Require the key in this file. A missing file gets a new key. |
+| `no-api-key` | server | switch | off | Require no key. Any program that reaches the port can use the model. |
 | `allowed-host` | server | string, repeatable | none | Also answer to this `Host` name; `"*"` turns the check off. |
 | `cors-origin` | server | string, repeatable | none | Let web pages from this origin call `/v1/*`. |
 | `fit-max-tokens` | entry | switch | off | Clamp `max_tokens` to the remaining context instead of a 400. |
@@ -86,6 +89,33 @@ Command line `--name`; the Where column says which config block takes it.
 | `thinking-loop-lines` | entry | integer | `128` | End thinking when its last N non-blank lines hold at most 3/16 as many distinct lines; trims such loops from earlier turns' thinking. `0` turns it off. |
 | `answer-room` | entry | `auto` or integer | `auto` | Output tokens kept for closing the thinking and the answer: `auto`, or a fixed number (`0`: none). See [sampling](sampling.md#thinking). |
 | `config` | command line | path | none | The config file. Command line only. |
+
+## API key
+
+The server makes an API key on its first start and keeps it in `~/.config/halo/api.key` (`$XDG_CONFIG_HOME/halo` when
+that is set, `%APPDATA%\halo` on Windows). Only your user can read the file. The start log names the file, never the
+key.
+
+The server takes the first of these that is set:
+
+1. `--no-api-key`: no key.
+2. `--api-key KEY`.
+3. `--api-key-file FILE`. A missing file gets a new key.
+4. `$HALOCLINE_API_KEY`.
+5. The default file.
+
+Clients send the key as `Authorization: Bearer <key>` or `x-api-key: <key>`. `/health` and the page's own files need
+no key, and the page asks for the key when the server requires one.
+
+**This release lets old clients through.** A key from the default file is in grace: a request without a key still gets
+its answer, and the log warns once for each client address. A wrong key gets a 401. The next release refuses a request
+without the key. While the key is in grace, the Host and Origin checks for an open server stay on.
+
+- To keep a server open as before, start it with `--no-api-key`.
+- To require the key now, pass `--api-key-file ~/.config/halo/api.key`.
+- A key given with `--api-key`, `--api-key-file` or `$HALOCLINE_API_KEY` is required from the first request.
+
+The [console](../console.md) reads each engine's key the same way and sends it, so a fleet needs no change.
 
 ## Model and GPUs
 

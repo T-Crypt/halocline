@@ -36,7 +36,7 @@ Out of scope:
 
 ## Threat model
 
-- The server binds `127.0.0.1` by default. If you pass `--host`, set `--api-key`; without a key the server warns that it is open to the network. It has no TLS, so put a TLS proxy in front of it if you expose it. Read [the security section](docs/configuration/index.md) of the configuration docs.
+- The server binds `127.0.0.1` by default and makes an API key on its first start ([API key](docs/configuration/index.md#api-key)). In this release a request without the key still passes, with a warning; pass `--api-key-file` to require the key now. With `--host` and `--no-api-key` the server warns that it is open to the network. It has no TLS, so put a TLS proxy in front of it if you expose it. Read [the security section](docs/configuration/index.md) of the configuration docs.
 - The Host and Origin checks live in `serve/security.py`. Do not pass `--allowed-host *` or `--cors-origin *` on a shared network without a key.
 - A model pack is code-like input. Run packs from sources you trust. The engine is not a sandbox, so a crash or an out-of-bounds read from an untrusted pack is a security report.
 - The engine and server run with your user's permissions and can read the files that user can read. Run an untrusted pack in a dedicated account, container or virtual machine.
