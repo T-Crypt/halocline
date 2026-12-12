@@ -1,6 +1,6 @@
 # quant-lab data release: Qwen4-35B-A3B sensitivity sweep, 2026-12-11
 
-This directory holds the measured data behind the report `../report.md`. We release the rows,
+This directory holds the measured data behind the report `../README.md`. We release the rows,
 the recipe, the logs, the scripts and the hashes. We do not release the model weights, the Q8_0
 proxy, the five domain KLD bases, the imatrix or the raw held-out text.
 

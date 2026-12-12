@@ -72,11 +72,12 @@ A per-domain floor gates the mean delta before the allocator sees it: twice the 
 standard error for that domain, with a 0.0005 minimum. The floors are 0.00318 (security), 0.001868
 (code), 0.004662 (agentic) and 0.00222 (systems). The p99 tail enters after the gate at weight 0.05.
 A delta below its floor counts as zero; one domain above its floor keeps the option alive. The
-allocator is an exact multiple-choice knapsack over the group options. This run used a same-size
-budget (`--delta-mb 0`).
+allocator is an exact multiple-choice knapsack over the group options. This run set the budget to
+the same size (`--delta-mb 0`).
 
 The floor is a noise gate, not a significance test. Twice the standard error of one mean is about
-1.4 sigma for an unpaired difference of two means. A group that clears a floor is noisy, not proven.
+1.4 sigma for an unpaired difference of two means. A group that clears its floor is above the
+noise, not proven better.
 
 ## 3. Results
 
@@ -90,7 +91,7 @@ The matrix separates the groups:
 - `attn_output`, `attn_qkv_gate` and `ssm_out` lose the most at Q3_K (+0.036 to +0.040 weighted).
   The base keeps Q8_0 in those groups, and the matrix shows the largest losses there.
 - `ffn_gate_up_exps` gains the most from extra bits. Its base is Q4_K; Q5_K reads -0.0113 and Q6_K
-  -0.0145. The sweep's largest gain sits there; a positive-budget allocator run would test it.
+  -0.0145. The sweep's largest gain is there; a positive-budget allocator run would test it.
 - `ffn_down_exps` at Q6_K reads -0.0035. The base already mixes Q4_K and Q6_K in that group.
 - The two PLE groups stay small: `ple_key` is lowest at Q5_K (+0.0016) and `ple_value` at Q6_K
   (+0.0042). The differences are small.
@@ -107,8 +108,8 @@ The allocator changed one group at the same size:
 
 ![Allocator result](figures/fig3-allocator.svg)
 
-We flag the pick. It rests on one domain just above its floor and on the tail term. It is a size
-swap inside the noise, not a quality gain. The matrix carries the measurement; the single
+We flag the pick. It rests on one domain just above its floor and on the tail term. The swap stays
+inside the noise; it is not a quality gain. The matrix carries the measurement; the single
 knapsack result carries one same-size pick. The sweep's largest gain is on `ffn_gate_up_exps`; a
 positive-budget run would test it.
 
@@ -130,7 +131,7 @@ result in those groups or layers stays a quantization artifact, not an allocator
   its own full evaluation.
 - **A quantized reference.** The proxy is Q8_0, not BF16. The domain floors belong to Q8_0 on that
   text; they are not distances from BF16.
-- **A noise gate.** The floors come from the step-5 standard errors. The allocator's pick sits at
+- **A noise gate.** The floors come from the step-5 standard errors. The allocator's pick is at
   1.18x its floor on one domain, and the tail term drives its sign.
 - **A fixed base.** The base pack's pinned types (PLE, attention, output) stayed fixed. The sweep
   varies only the eleven groups.
