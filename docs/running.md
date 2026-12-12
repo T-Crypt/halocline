@@ -88,6 +88,20 @@ sets how many checkpoints a conversation keeps. Each file is named for the model
 bytes, and a read checks the headers and every block's hash: a mismatch drops the conversation. The folder keeps to its budget
 (least recently used first). After a restart, a prompt that starts with a stored conversation reads it back.
 
+### When the cache folder is not on persistent storage
+
+_Noted 2026-12-11, from a contributor's 2026-12-09/10 WSL2 run._
+
+The server always supplies a default conversation directory: `with_conversation_dir` (`serve/engine/modelfile.py:36-42`) appends
+`--conversation-cache-dir <model cache>/conversations` whenever `--conversation-cache-disk-mib` is above zero and no directory is named, so the disk tier is never
+silently off. The default does not promise the folder outlives the host. On a container or WSL2 machine whose home or cache is ephemeral, a restart or rebuild
+deletes `~/.cache/halo`, and the parked conversations go with it.
+
+Nothing fails on the client. A prompt that starts with a stored conversation does not read back; it re-prefills cold, so the first request after the
+restart pays full prefill latency instead of the fast restore. Name `--conversation-cache-dir` to a persistent path to keep the folder. The restart that showed this is a
+contributor's run; per CONTRIBUTING.md its figures are linked as their report ([PR #71](https://github.com/T-Crypt/halocline/pull/71),
+`evals/2026-12-10/a3b-full-1m-deployment-validation/`) until reproduced on the maintainer's hardware.
+
 ## Sleep: `--idle-sleep`
 
 After the given seconds without requests, the engine frees its VRAM (the driver moves the GPU state to host memory). The process and its

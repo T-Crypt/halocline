@@ -1,0 +1,25 @@
+[server] s1 read  pp=194150/900065 9178t/s 21s
+[server] s1 read  pp=240025/900065 8984t/s 27s
+[server] s1 read  pp=280166/900065 8784t/s 32s
+[server] s1 read  pp=319590/900065 8629t/s 37s
+[server] s1 read  pp=357580/900065 8416t/s 43s
+[server] s1 read  pp=394854/900065 8231t/s 48s
+[server] s1 read  pp=432128/900065 8060t/s 54s
+[server] s1 read  pp=467251/900065 7911t/s 59s
+[server] s1 read  pp=499507/900065 7776t/s 65s
+[server] s1 read  pp=531046/900065 7636t/s 70s
+[server] s1 read  pp=561152/900065 7486t/s 75s
+[server] s1 read  pp=589824/900065 7361t/s 80s
+[server] s1 read  pp=618496/900065 7237t/s 86s
+[server] s1 read  pp=647168/900065 7114t/s 91s
+[server] s1 read  pp=672972/900065 7006t/s 96s
+[server] s1 read  pp=698777/900065 6899t/s 102s
+[server] s1 read  pp=724582/900065 6793t/s 107s
+[server] s1 read  pp=750387/900065 6690t/s 113s
+[server] s1 read  pp=773324/900065 6598t/s 118s
+[server] s1 read  pp=796262/900065 6508t/s 123s
+[server] s1 read  pp=819200/900065 6421t/s 128s
+[server] s1 read  pp=842137/900065 6333t/s 133s
+[server] s1 read  pp=865075/900065 6245t/s 139s
+[server] s1 read  pp=885950/900065 6167t/s 144s
+[server] s1 done  pp=900065/0c 147.5s 6103t/s  tg=32 75.9t/s acc=88%  ttft=147.9s  end=stop  hit=54.5%  pcie=0.0%
