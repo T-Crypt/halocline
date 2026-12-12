@@ -1,0 +1,7 @@
+S1  security chunks=16 b=2048 mean=-0.000000 se=0.000000 max=0.000062 same_top=99.975%
+S1  code     chunks=16 b=2048 mean=0.000000 se=0.000000 max=0.000055 same_top=100.000%
+S1  agentic  chunks=16 b=2048 mean=-0.000000 se=0.000000 max=0.000057 same_top=100.000%
+S1  systems  chunks=16 b=2048 mean=0.000000 se=0.000000 max=0.000052 same_top=100.000%
+S1  general  chunks=16 b=2048 mean=-0.000000 se=0.000000 max=0.000055 same_top=100.000%
+S2  security chunks=20 b=1024 mean=0.030341 se=0.001887 max=4.408340 same_top=92.941%
+S2  code     chunks=20 b=1024 mean=0.012272 se=0.000689 max=1.275925 same_top=96.098%
