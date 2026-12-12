@@ -133,7 +133,9 @@ Without `--port`, the server listens on 8080.
 ## Serve and use
 
 OpenAI and Anthropic clients use `http://127.0.0.1:8093/v1`. The same address in a browser shows the stats page. The
-server binds to loopback by default. To expose it, read [security](docs/configuration/index.md) and set `--api-key`.
+server binds to loopback by default and makes an API key in `~/.config/halo/api.key` on its first start. In this
+release a client without the key still gets an answer, with a warning; the next release requires it. Read
+[API key](docs/configuration/index.md#api-key) before you expose the server or pass `--no-api-key`.
 
 One server process serves one model file. `--parallel N` serves up to 8 requests at once; the shared context is split
 across the requests unless you pass `--slot-full-context`. See [docs/running.md](docs/running.md) for how sessions keep

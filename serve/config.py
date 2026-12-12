@@ -179,8 +179,9 @@ def load_config_file(path: str, ap: argparse.ArgumentParser) -> ConfigFile:
         raise ValueError('"models" must be a list of at least one {"model": FILE, ...}')
     for section in (server, shared, *entries):
         for key in section:
-            if re.sub(r"[^a-z]", "", str(key).lower()).startswith("apikey"):
-                raise ValueError("api-key can't be set in a config file; pass --api-key on the command line")
+            if re.sub(r"[^a-z]", "", str(key).lower()) == "apikey":
+                raise ValueError("api-key can't be set in a config file; use api-key-file, $HALOCLINE_API_KEY or "
+                                 "--api-key on the command line")
     here = Path(path).resolve().parent
     known = server_options(ap)
     server_argv: list[str] = []
@@ -572,7 +573,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "with strict: true gets it either way); --no-grammar turns it off")
     ap.add_argument("--api-key", default="",
                     help="require this key on /v1/* (Authorization: Bearer ... or x-api-key); command line only, "
-                         "not allowed in a --config file")
+                         "not allowed in a --config file. Without it the server takes --api-key-file, then "
+                         "$HALOCLINE_API_KEY, then the key in ~/.config/halo/api.key (made on the first start)")
+    ap.add_argument("--api-key-file", default="", metavar="FILE",
+                    help="require the key in this file on /v1/*; a missing file gets a new random key")
+    ap.add_argument("--no-api-key", action="store_true",
+                    help="require no key: any program that reaches the port can use the model")
     ap.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
                     help="also answer to this Host name (repeatable; \"*\" turns the check off)")
     ap.add_argument("--cors-origin", action="append", default=[], metavar="ORIGIN",

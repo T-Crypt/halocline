@@ -99,7 +99,7 @@ def make_handler(target: Service | Router):
             if not super().parse_request():
                 return False
             host = self.headers.get("Host")
-            if svc.api_key or host_allowed(host, svc.host_names, "*" in svc.allowed_hosts):
+            if (svc.api_key and not svc.key_grace) or host_allowed(host, svc.host_names, "*" in svc.allowed_hosts):
                 return True
             print(f"[server] error: refused Host {host!r} from {self.client_address[0]} "
                   f"(--api-key KEY, or --allowed-host)",
@@ -169,7 +169,7 @@ def make_handler(target: Service | Router):
             """Without an API key, refuse a /v1 POST from another site's page: its Origin must be allowed (no Origin
             is fine) and, with one, the body must be JSON."""
             origin = self.headers.get("Origin")
-            if svc.api_key or not origin:
+            if (svc.api_key and not svc.key_grace) or not origin:
                 return False
             if not origin_allowed(origin, self.headers.get("Host"), svc.host_names,
                                   [*svc.trusted_origins, *svc.cors_origins]):
@@ -295,6 +295,13 @@ def make_handler(target: Service | Router):
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
             if key_matches(given, svc.api_key):
                 return True
+            if svc.key_grace and not given:
+                peer = self.client_address[0]
+                if peer not in svc.keyless_warned:          # once per client address, not once per request
+                    svc.keyless_warned.add(peer)
+                    print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
+                          f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
+                return True
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
 
@@ -371,7 +378,7 @@ def make_handler(target: Service | Router):
                 shown = router.shown()
                 load = shown.load_progress()
                 self._json(200, {"status": "ok", "max_context": shown.engine.max_context, "model": shown.model,
-                                 "images": shown.vision is not None, "api_key": bool(svc.api_key),
+                                 "images": shown.vision is not None, "api_key": bool(svc.api_key) and not svc.key_grace,
                                  "loaded": shown.loaded(), "loading": shown.loading, "service": "halo",
                                  "percent": load.get("percent") if load else None, "swap": router.swap_status()})
             elif path == "/status":

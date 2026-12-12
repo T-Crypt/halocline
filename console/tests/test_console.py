@@ -6,6 +6,7 @@ the history and the external-engine view run the same code paths they run with r
 from __future__ import annotations
 
 import io
+import os
 import json
 import socket
 import subprocess
@@ -18,6 +19,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 from console import fleet as fleet_mod
 from console.server import Console, serve
@@ -449,3 +451,32 @@ class SpecsCase(unittest.TestCase):
         sp = self.model(["serve", "/p/x.halo"]).specs()
         self.assertEqual((sp["quant"], sp["params"], sp["arch"], sp["kv"], sp["vision"]), (None, None, None, "fp16", False))
         self.assertEqual(set(sp), set(self.model(["serve", "/p/Qwen3.8-27B-UD-Q4_K_XL.halo"]).specs()))
+
+
+class EngineKeyCase(unittest.TestCase):
+    """The key the console sends to an engine, found the way `halocline serve` finds it."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+        self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir)})
+        self.env.start()
+        os.environ.pop("HALOCLINE_API_KEY", None)
+
+    def tearDown(self):
+        self.env.stop()
+
+    def model(self, args, env=None):
+        return fleet_mod.Model(name="m", release="/r", port=1, args=["serve", "a.halo", *args], env=env or {})
+
+    def test_sources(self):
+        f = self.dir / "k"
+        f.write_text("from-file\n")
+        self.assertIsNone(self.model(["--no-api-key"]).engine_key())
+        self.assertEqual(self.model(["--api-key", "cli"]).engine_key(), "cli")
+        self.assertEqual(self.model(["--api-key-file", str(f)]).engine_key(), "from-file")
+        self.assertEqual(self.model([], env={"HALOCLINE_API_KEY": "model-env"}).engine_key(), "model-env")
+        self.assertIsNone(self.model([]).engine_key())                  # the engine has not made its key yet
+        (self.dir / "halo").mkdir()
+        (self.dir / "halo" / "api.key").write_text("made-by-engine\n")
+        self.assertEqual(self.model([]).engine_key(), "made-by-engine")

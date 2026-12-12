@@ -1,9 +1,15 @@
-"""Host and origin checks, the allowed names, and the exposure test for a server without an API key."""
+"""Host and origin checks, the allowed names, the API key a server requires, and the exposure test for a server without
+one."""
 from __future__ import annotations
 
 import hmac
 import ipaddress
+import os
+import secrets
 import socket
+from pathlib import Path
+
+KEY_ENV = "HALOCLINE_API_KEY"                       # a key in the environment, kept off the command line
 
 
 LOOPBACK_NAMES = ("localhost", "127.0.0.1", "::1")
@@ -30,6 +36,63 @@ def api_key_of(value) -> str:
     if key and not key.strip():
         raise ValueError("an API key was given but it is empty")
     return key.strip()
+
+
+def default_key_file() -> Path:
+    """Where the server keeps the key it makes when none is given: %APPDATA%\\halo\\api.key on Windows, else
+    $XDG_CONFIG_HOME/halo/api.key (~/.config/halo/api.key)."""
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        base = Path(os.environ["APPDATA"])
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "halo" / "api.key"
+
+
+def load_or_create_key(path) -> tuple[str, bool]:
+    """The key in the file `path`, and True when this call made it. A missing file gets a new random key that only its
+    owner can read. ValueError when the file holds no key."""
+    p = Path(os.path.expanduser(str(path)))
+    try:
+        text = p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = None
+    if text is not None:
+        if not text.strip():
+            raise ValueError(f"{p} holds no key")
+        return api_key_of(text), False
+    p.parent.mkdir(parents=True, exist_ok=True)
+    key = "halo-" + secrets.token_urlsafe(32)
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:                             # another server made it first: use that one
+        return load_or_create_key(p)[0], False
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    return key, True
+
+
+def resolve_api_key(api_key: str = "", api_key_file: str = "", no_api_key: bool = False,
+                    env=None) -> tuple[str, str, bool]:
+    """The key the server requires, where it came from, and True when it was made now. The first that is set wins:
+    --no-api-key (no key), --api-key, --api-key-file, $HALOCLINE_API_KEY, then the default file (made when missing).
+    ValueError for an empty key, an empty key file, or --no-api-key given together with a key."""
+    env = os.environ if env is None else env
+    if no_api_key:
+        if api_key or api_key_file:
+            raise ValueError("--no-api-key and a key were both given")
+        return "", "off", False
+    if api_key:
+        return api_key_of(api_key), "--api-key", False
+    if api_key_file:
+        key, made = load_or_create_key(api_key_file)
+        return key, str(api_key_file), made
+    if KEY_ENV in env:
+        if not env[KEY_ENV].strip():
+            raise ValueError(f"${KEY_ENV} is empty")
+        return api_key_of(env[KEY_ENV]), f"${KEY_ENV}", False
+    path = default_key_file()
+    key, made = load_or_create_key(path)
+    return key, str(path), made
 
 
 def key_matches(given: str, key: str) -> bool:
