@@ -256,6 +256,22 @@ class FlowTest(unittest.TestCase):
                               "--bases", *self.bases, "--kv", "int8", "--out", str(self.t / "dense"))
         self.assertEqual(rc, 0)
 
+    def test_generation_runs_pin_the_expert_tiers(self):
+        # #104: a greedy run on a sparse model repeats only with the placement fixed
+        sparse = G.load_profile("qwen4-35b-a3b")
+        for bad in ([], ["--expert-cache", "auto"], ["--expert-cache", "3900", "--adapt-swaps", "96"]):
+            with self.assertRaises(SystemExit):
+                G.pinned_experts(sparse, ["--kv", "fp16", *bad])
+        self.assertEqual(G.pinned_experts(sparse, ["--kv", "fp16", "--expert-cache", "3900"]),
+                         ["--kv", "fp16", "--expert-cache", "3900", "--adapt-swaps", "0"])
+        self.assertEqual(G.pinned_experts(sparse, ["--expert-cache", "3900", "--adapt-swaps", "0"]),
+                         ["--expert-cache", "3900", "--adapt-swaps", "0"])
+        self.assertEqual(G.pinned_experts(G.load_profile("qwen4-27b"), ["--kv", "int8"]), ["--kv", "int8"])
+        for cmd, own in (("loops", ("--bases", *self.bases)), ("ruler", ("--tokenizer", "/t.gguf"))):
+            with self.assertRaises(SystemExit):
+                self.run_gate(cmd, "--profile", "qwen4-35b-a3b", "--model", "/m.halo", "--engine-bin", str(self.eng),
+                              "--out", str(self.t / cmd), *own, "--kv", "fp16")
+
     def test_resident_identity(self):
         rc, _ = self.run_gate("resident", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out", str(self.t / "res"),
                               "--bases", *self.bases)
