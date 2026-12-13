@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # window_stats.py sits beside this script
+import greedy_identity  # noqa: E402
 import window_stats as W  # noqa: E402
 
 ENGINE_BIN = Path(__file__).resolve().parents[1] / "build" / "bin" / "halocline"
@@ -126,6 +127,15 @@ def gpu_count() -> int:
     return sum(1 for line in out.splitlines() if line.startswith("GPU "))
 
 
+def placement_flags(model: str) -> list[str]:
+    """`--adapt-swaps 0` for a sparse pack, so the expert tiers stay where they started; nothing for a dense pack,
+    whose engine refuses the flag as unknown. A path that is not a readable pack (a mock engine's) counts as sparse."""
+    try:
+        return greedy_identity.pinned_flags(model)
+    except (OSError, ValueError, KeyError):
+        return list(greedy_identity.SPARSE_PINNED)
+
+
 def set_args(args: list[str], extra: list[str]) -> list[str]:
     """`args` with each flag of `extra` replacing the same flag (and its value) in `args`, or added."""
     out = list(args)
@@ -146,8 +156,8 @@ def set_args(args: list[str], extra: list[str]) -> list[str]:
 
 def run(a) -> int:
     n_ctx, n_vocab, n_chunk, first, chunks = read_base(a.base)
-    args = ["--model", str(Path(a.model).resolve()), "--spec", "5",
-            "--adapt-swaps", "0", "--max-context", str(context_for(n_ctx))]
+    args = ["--model", str(Path(a.model).resolve()), "--spec", "5", *placement_flags(a.model),
+            "--max-context", str(context_for(n_ctx))]
     if gpu_count() > 1:
         args += ["--gpu", "0,1"]
     args = set_args(args, a.engine_args + ["--ppl-base", str(Path(a.base).resolve())])
