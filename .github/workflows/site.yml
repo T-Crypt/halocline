@@ -16,9 +16,11 @@ on:
 permissions:
   contents: read
 
+# Deploys share one queue. A pull request only builds and tests, so it gets its own group, where a new push replaces
+# the older run. In the shared group a third queued run cancelled a pending pull-request run (#100).
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('site-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
