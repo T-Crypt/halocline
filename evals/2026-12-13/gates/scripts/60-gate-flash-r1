@@ -1,0 +1,5 @@
+#!/bin/bash
+# flash calibration, single run (2026-12-14: one run per old model; widths 1,3)
+set -u
+export WIDTHS=1,3
+exec berth run --as halocline-gates --priority foreground --wait 60m -- /var/tmp/halocline/gates-1213/gate_run2.sh flash 1
