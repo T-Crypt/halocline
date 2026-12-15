@@ -176,11 +176,18 @@ class DeepSeek41Test(unittest.TestCase):
         self.assertNotIn("dspark/gguf", m.names())
         self.assertNotIn("dspark", json.loads(m.read("meta")))
 
-    def test_foreign_or_bf16_dspark_is_refused(self):
+    def test_foreign_or_f16_dspark_is_refused(self):
         with self.assertRaises(SystemExit):
             convert.convert(self.args(dspark=str(self.gguf)))
         with self.assertRaises(SystemExit):
-            convert.convert(self.args(dspark=str(self.drafter(fc="BF16"))))
+            convert.convert(self.args(dspark=str(self.drafter(fc="F16"))))
+
+    def test_bf16_fc_dspark_is_accepted(self):
+        d = self.drafter(fc="BF16")
+        convert.convert(self.args(dspark=str(d)))
+        m = ModelFile(str(self.t / "out.basalt"))
+        self.assertIn("dspark/gguf", m.names())
+        self.assertEqual(m.read("dspark/gguf"), d.read_bytes())
 
     def into_args(self, **kw):
         d = dict(into=str(self.t / "out.basalt"), dspark=None, undo_dir=str(self.t / "undo"), roll_back=False)

@@ -57,7 +57,7 @@ std::string gguf_problem(const GgufFile& g) {
                              "blk.0.attn_output_b.weight", "blk.0.ffn_gate_shexp.weight"}) {
         const TensorInfo* t = g.find(name);
         if (!t) return std::string("no tensor ") + name;
-        if (!kernels::native_mmvq_supported((int) t->type)) return std::string(name) + " has a type no decode kernel reads";
+        if (!kernels::native_dense_supported((int) t->type)) return std::string(name) + " has a type no decode kernel reads";
     }
     return {};
 }
