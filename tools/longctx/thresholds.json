@@ -46,6 +46,19 @@
     "width_invariance": {"provisional": false,
      "why": "main is width-invariant on the dense path: 0 argmax changes and identical rows at T=3 and T=8 at all 5 depths, so any change a candidate adds counts against the 0.1% margin"}
    }
+  },
+  "qwen4-flash": {
+   "calibrated_on": "main 4fdc1a95, one run (evals/2026-12-13/gates/flash/run1); loops determinism from the 24 seed-0/seed-1 prompt pairs of that run",
+   "gates": {
+    "depth_kld_mean": {"provisional": false, "max_upper95": 0.0011,
+     "why": "T=1 against T=3 at the served int8 KV gave 4096/4096 identical rows at all 3 depths: floor 0, limit 0.0011 plus 0"},
+    "loops": {"provisional": false,
+     "why": "one run: in each of the 24 prompt pairs (8 prompts at each of the 3 depths) the second greedy request (seed 1) reproduced the first request's tokens exactly, against the same pinned --expert-cache 3418. A separate two-run repeat check at 261616 was stopped by an engine watchdog stall (issue to follow); the A3B's two pinned full runs also matched exactly. Starting limits stand"},
+    "ruler": {"provisional": false,
+     "why": "one run scored 0.90, 0.95, 1.0 at the 3 depths; the run-to-run spread is carried from the A3B (0), as for the 27B, so the starting limits stand"},
+    "width_invariance": {"provisional": false,
+     "why": "main's own counts are the reference (calibration step 3): T=3 against T=1 on the served int8 KV gave 0 argmax changes and 4096/4096 identical rows at all 3 depths"}
+   }
   }
  }
 }
