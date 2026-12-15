@@ -201,6 +201,11 @@ if(BUILD_TESTING)
 endif()
 endif()
 
+# DeepSeek-V4.1-Flash (halo-deep branch only): every target and test is in the model's own file.
+if(HALO_MODEL_DEEPSEEK41)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/src/models/deepseek41/deepseek41.cmake)
+endif()
+
 # The composition root links the built models and sees their ids (HALO_MODEL_<ARCH>) and the registration list.
 add_library(models STATIC src/models/builtin.cpp)
 target_include_directories(models PRIVATE ${CMAKE_BINARY_DIR}/generated)

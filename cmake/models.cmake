@@ -3,9 +3,11 @@
 # `if(HALO_MODEL_<ARCH>)`. A model left out is not compiled, not linked and not registered.
 
 # Every model that ships: the architecture ids, as `general.architecture` names them.
-set(HALO_BUILTIN_MODELS qwen4exp qwen35)
+set(HALO_BUILTIN_MODELS qwen4exp qwen35 deepseek41)
 
-set(HALO_MODELS "${HALO_BUILTIN_MODELS}" CACHE STRING
+# halo-deep branch: DeepSeek-V4.1-Flash is opt-in (-DHALO_MODELS="qwen4exp;qwen35;deepseek41"), so the default build
+# is the main build.
+set(HALO_MODELS "qwen4exp;qwen35" CACHE STRING
     "Semicolon list of the models to build, from: ${HALO_BUILTIN_MODELS}")
 
 list(REMOVE_DUPLICATES HALO_MODELS)

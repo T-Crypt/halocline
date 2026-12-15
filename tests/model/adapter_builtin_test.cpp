@@ -44,10 +44,12 @@ int main() {
     expect("qwen35", false);
 #endif
     check(model::adapter_names().size() == built, "registering twice keeps one adapter per name");
-    // DeepSeek was removed from the tree, not left out of this build: it is an unknown architecture
-    check(model::find_adapter("deepseek41") == nullptr &&
-              model::unavailable_architecture("deepseek41").find("no model adapter is registered") != std::string::npos,
-          "deepseek41 is not a known model");
+#ifdef HALO_MODEL_DEEPSEEK41
+    check(model::find_adapter("deepseek41") != nullptr, "deepseek41 is registered");
+#else
+    // the default build leaves DeepSeek out (halo-deep branch: -DHALO_MODELS=...;deepseek41 adds it)
+    check(model::find_adapter("deepseek41") == nullptr, "deepseek41 is left out of this build");
+#endif
     // the flags as the command line gives them, through the model's own parser and finish_flags
     const auto lossy_of = [](const model::ModelAdapter& a, std::vector<std::string> words) {
         const auto o = a.make_options();
