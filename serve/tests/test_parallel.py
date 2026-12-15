@@ -370,8 +370,9 @@ class ParallelService(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 urllib.request.urlopen(req, timeout=30)
-            self.assertEqual(cm.exception.code, 400)
-            self.assertIn("request exceeds the context window", cm.exception.read().decode())
+            with cm.exception as error:
+                self.assertEqual(error.code, 400)
+                self.assertIn("request exceeds the context window", error.read().decode())
 
     def test_engine_reports_fewer_slots(self):
         self.start(4, fit=2)
@@ -629,7 +630,8 @@ class ParallelService(unittest.TestCase):
             try:
                 self.chat(t)
             except urllib.error.HTTPError as e:
-                errors.append(e.code)
+                with e:
+                    errors.append(e.code)
 
         threads = [threading.Thread(target=go, args=(t,)) for t in ("first question LONGREPLY", "second question")]
         for th in threads:
@@ -675,6 +677,41 @@ class ParallelService(unittest.TestCase):
 
     def slot_drafts(self):
         return {x["id"]: (x["drafts_accepted"], x["drafts_offered"]) for x in self.get("/slots")}
+
+    def check_completed_slots(self, solo):
+        self.start(4, slot_cache=True, slot0_solo=True, solo_any=solo, counts=True)
+        # No live polls: each request can finish between two samples of the slot table.
+        for cap, session in enumerate((0, 1, 2, 3, 1), start=2):
+            self.chat_session(str(session), {"x-session-id": f"s{session}"}, max_tokens=cap)
+        command = "SGEN" if solo else "BGEN"
+        slots = [int(line.split()[1]) for line in self.log.read_text().splitlines() if line.startswith(command)]
+        self.assertEqual(slots, [0, 1, 2, 3, 1])
+        with self.subTest(surface="history"):
+            self.assertEqual([r["slot"] for r in self.svc.history], slots)
+        with self.subTest(surface="drafts"):
+            # The batch admission token is not a draft. The second visit replaces only slot 1's counts.
+            counts = {slot: cap if solo else cap - 1 for cap, slot in enumerate(slots, start=2)}
+            self.assertEqual(self.slot_drafts(), {slot: (n, 2 * n) for slot, n in counts.items()})
+
+    def test_refusal_before_admission_does_not_replace_slot_results(self):
+        self.start(4, slot_cache=True, slot0_solo=True, solo_any=True, counts=True, ready=1024)
+        self.chat("first", max_tokens=3)
+        before = self.slot_drafts()
+        self.assertEqual(before[0], (3, 6))
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.chat("x" * 1100)
+        with cm.exception as error:
+            self.assertEqual(error.code, 400)
+            counted = json.load(error)["error"]["n_prompt_tokens"]
+        self.assertIsNone(self.svc.history[-1]["slot"])
+        self.assertEqual(self.slot_drafts(), before)
+        self.assertEqual(self.svc.history[-1]["prompt_tokens"], counted)
+
+    def test_solo_completion_keeps_the_engine_slot_without_polling(self):
+        self.check_completed_slots(True)
+
+    def test_batch_completion_keeps_the_engine_slot_without_polling(self):
+        self.check_completed_slots(False)
 
     def test_batch_slot_drafts_come_from_its_bdone(self):
         # BDONE <slot> <n> <fin> <ms> <accepted> <offered>: each slot keeps its own counts
@@ -987,8 +1024,9 @@ class ParallelService(unittest.TestCase):
         self.assertEqual(self.get("/v1/models")["data"][0]["meta"]["n_ctx"], 1024)
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.chat("long " * 1100)
-        self.assertEqual(cm.exception.code, 400)
-        self.assertIn("(1024)", cm.exception.read().decode())
+        with cm.exception as error:
+            self.assertEqual(error.code, 400)
+            self.assertIn("(1024)", error.read().decode())
 
 
 class SessionAffinity(PickSlot):

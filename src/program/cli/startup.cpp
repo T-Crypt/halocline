@@ -3,6 +3,7 @@
 #include "help.hpp"
 #include "serve.hpp"
 
+#include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/log.hpp"
 #include "halo/model/adapter.hpp"
@@ -21,7 +22,7 @@ namespace halo::program::cli {
 namespace {
 
 // The architecture named in the file --model gives; empty without one. An exit code when it cannot be used.
-std::optional<int> find_model(int argc, char** argv, const model::ModelAdapter*& adapter) {
+std::optional<int> find_model(int argc, char** argv, core::ModelFile& file, const model::ModelAdapter*& adapter) {
     std::string path;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -29,7 +30,6 @@ std::optional<int> find_model(int argc, char** argv, const model::ModelAdapter*&
         if (a == "--model" && i + 1 < argc) path = argv[i + 1];
     }
     if (path.empty()) return std::nullopt;
-    halo::core::ModelFile file;
     std::string err;
     if (!file.open(path, err) || !file.load_meta(err)) {
         halo::log::error("halo", "--model: %s", err.c_str());
@@ -47,12 +47,11 @@ std::optional<int> find_model(int argc, char** argv, const model::ModelAdapter*&
 }
 
 // What the flags left unset: each id is the pack's own token.
-void pack_tokens(const model::ModelAdapter& adapter, CommonOptions& o) {
-    halo::core::ModelFile file;
+void pack_tokens(const core::ModelFile& file, const model::ModelAdapter& adapter, CommonOptions& o) {
     std::string err;
     std::vector<uint8_t> text;
     halo::core::Json vocab;
-    if (!file.open(o.model, err) || !file.load_meta(err) || !halo::core::read_range(file.range("tokenizer/vocab.json"), text, err) ||
+    if (!file.read("tokenizer/vocab.json", text, err) ||
         !halo::core::parse_json((const char*) text.data(), text.size(), vocab, err)) {
         halo::log::warn("halo", "the pack's vocabulary cannot be read (%s): no end-of-turn or turn token", err.c_str());
         return;
@@ -93,21 +92,36 @@ std::optional<int> start(int argc, char** argv, std::unique_ptr<CommonOptions>& 
     // later (`kLazyKernelsMib`).  CUDA_MODULE_LOADING=EAGER restores the up-front load; batched serving sets it (below).
     const bool module_loading_set = std::getenv("CUDA_MODULE_LOADING") != nullptr;
     if (!module_loading_set) halo::platform::set_env("CUDA_MODULE_LOADING", "LAZY");
-    if (const auto code = find_model(argc, argv, adapter)) return *code;
+    core::ModelFile file;
+    if (const auto code = find_model(argc, argv, file, adapter)) return *code;
     out = adapter != nullptr ? adapter->make_options() : std::make_unique<CommonOptions>();
     CommonOptions& o = *out;
     if (adapter != nullptr) {
         o.arch = adapter->arch();
-        o.model_name = adapter->model_name();
         o.quality_flags = adapter->quality_flags();
         o.quality_window = adapter->quality_window();
     }
     if (const auto code = parse_options(argc, argv, o, adapter)) return *code;
     if (adapter != nullptr) {
-        if (o.gpu_plan) o.plan_spec = adapter->planned_spec(o);
-        pack_tokens(*adapter, o);
+        if (o.gpu_plan) {
+            // One architecture can serve several models. Validation identifies the pack's geometry.
+            std::string err;
+            try {
+                if (file.register_gguf_view(err)) err = adapter->validate(GgufFile(file.path()));
+            } catch (const std::exception& e) {
+                err = e.what();
+            }
+            if (!err.empty()) {
+                halo::log::error("halo", "--model: %s", err.c_str());
+                return 2;
+            }
+            o.model_name = adapter->model_name();
+            o.plan_spec = adapter->planned_spec(o);
+            return std::nullopt;
+        }
+        pack_tokens(file, *adapter, o);
         // nothing would end a reply
-        if (o.eos_ids.empty() && o.generates && !o.gpu_plan && (o.serve || (o.max_new > 0 && o.stop_eos))) {
+        if (o.eos_ids.empty() && o.generates && (o.serve || (o.max_new > 0 && o.stop_eos))) {
             halo::log::error("halo", "this pack names no end-of-text token: give --eos-ids");
             return 2;
         }

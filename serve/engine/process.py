@@ -1075,6 +1075,7 @@ class ProcessEngine:
             return
         holding, born = True, self.gen                  # born: engine generation holding the control lines
         slot, gen0, reserved = None, None, None
+        last_slot = None                     # last slot sent to the engine, even after release
         solo_slot, run0, run_size, ctl_epoch = None, 0, 0, 0
         phase = "none"            # solo -> admit -> slot; "none" once the engine is done with it
         stop_sent = False
@@ -1116,6 +1117,7 @@ class ProcessEngine:
                     self._send(f"{head} {ref()}")
                     run0, run_size, yield_sent = len(out), size(), False
                     if solo_slot is not None:
+                        last_slot = solo_slot
                         self._hold(solo_slot, 0)                # the run overwrites what the slot held
                     phase = "solo"
                     self._ctl_mode, self._ctl_result, self._yielded = "solo", None, None
@@ -1216,6 +1218,7 @@ class ProcessEngine:
                         self.slot_q[slot].get_nowait()
                     head = f"BGENI {slot} {left}{gen_keys()} {embeddings}" if embeddings else f"BGEN {slot} {left}{gen_keys()}"
                     self._send(f"{head} {ref()}")
+                    last_slot = slot
                     self._hold(slot, 0)                     # admission overwrites the slot
                     phase = "admit"
                     self._ctl_mode, self._ctl_result, self._yielded = "batch", None, None
@@ -1356,6 +1359,8 @@ class ProcessEngine:
                     with self.slot_cv:
                         self.slot_busy[slot] = False
                         self.slot_cv.notify_all()
+            if last_slot is not None and self.last is not last0:
+                self.last["slot"] = last_slot
 
     def _hold(self, slot: int, count: int) -> None:
         """`slot` now holds `count` tokens (the epoch moves: what a prompt's held prefix said of it is stale)."""

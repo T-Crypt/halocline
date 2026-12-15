@@ -47,6 +47,8 @@ class CodedErr(unittest.TestCase):
         self.assertEqual(p.n, 5000)
         # the prompt is itself past the window, so no answer cap fits: output_max 0
         self.assertEqual(err.fields(), {"n_prompt_tokens": 5000, "n_ctx": 4096, "output_max": 0})
+        self.assertIn("Shorten the prompt", str(err))
+        self.assertNotIn("--fit-max-tokens", str(err))
         p = PromptText(ByteTokenizer(), "hi")
         self.assertIn("leaves no room to answer in the context (4096)", str(p.explain(NO_ROOM)))
         self.assertEqual(p.n, 4090)

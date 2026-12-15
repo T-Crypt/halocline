@@ -1626,9 +1626,13 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 self.totals[key] += add
-                            if st.get("slot") is not None:
-                                self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
-                                                              "accepted": last.get("drafts_accepted"), "at": time.time()}
+                            # A short request can finish before the slot table samples its owner.
+                            slot = last.get("slot")
+                            if slot is None and (not par or last):
+                                slot = self._slot_of(st)
+                            if slot is not None:
+                                self.slot_last[slot] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
+                                                        "accepted": last.get("drafts_accepted"), "at": time.time()}
                             ft = st.get("first_token")
                             ttft = ft - st["started"] if ft and st.get("started") else None
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
@@ -1639,7 +1643,7 @@ class Service:
                             fresh = getattr(self.engine, "last", None)
                             timings = request_timings(seen, n, last) if fresh is not None and fresh is not before else None
                             self.history.append({
-                                "id": f"r_{self.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "id": f"r_{self.requests_done:04d}", "path": path, "slot": slot,
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
@@ -1657,7 +1661,7 @@ class Service:
                             self.last_request_at = time.time()
                             now = time.time()
                             rate = n / max(1e-6, now - ft) if ft else 0.0
-                            print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
+                            print(done_line(slot, seen, n, finish, cancel.is_set(), timings, ttft, rate,
                                             dl, hit_rate, pcie_share, ssd_share), flush=True)
                             if finish == "length" and parser.state == "reasoning":
                                 print("[server] warning: max tokens reached while thinking, no answer "

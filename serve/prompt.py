@@ -48,12 +48,14 @@ def room_error(n: int, ctx: int) -> ExceedsContext:
 
 
 def overflow_error(n: int, max_new: int, ctx: int) -> ExceedsContext:
+    room = room_left(n, ctx)
+    advice = (f'Send a smaller max_tokens (at most {room} here), or start the server with '
+              '--fit-max-tokens (or set "fit-max-tokens": true in the "engine" section of '
+              'the --config file) to shorten it to the room left.'
+              if room else 'Shorten the prompt to leave room for an answer.')
     return ExceedsContext("request exceeds the context window: "
                           f"prompt ({n} tokens) + max tokens ({max_new}) exceeds the context "
-                          f"({ctx}); requests are never truncated. Send a smaller "
-                          f"max_tokens (at most {room_left(n, ctx)} here), or start the server with "
-                          "--fit-max-tokens (or set \"fit-max-tokens\": true in the \"server\" section of "
-                          "the --config file) to shorten it to the room left", n, ctx)
+                          f"({ctx}); requests are never truncated. {advice}", n, ctx)
 
 
 class PromptText:
@@ -96,6 +98,7 @@ class PromptText:
     def settle(self, n: int, max_new: int, ctx: int) -> int:
         """The answer cap for a prompt of `n` tokens counted by the engine, as the engine itself settles a text prompt:
         cut to the room the context leaves when clipping, else a ValueError when it does not fit."""
+        self.n = n  # The count is known even when the cap is refused.
         room = ctx - CTX_SLACK - n
         if self.clip:
             if room < 1:
@@ -103,7 +106,7 @@ class PromptText:
             max_new = min(max_new, room)
         elif max_new > room:
             raise overflow_error(n, max_new, ctx)
-        self.set_counted(n, max_new)
+        self.max_new = max_new
         return max_new
 
     def resolve(self, max_new: int, ctx: int) -> tuple[list[int], int]:
