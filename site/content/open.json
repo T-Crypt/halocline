@@ -5,61 +5,127 @@
       "title": "Full context with the drafter and vision",
       "status": "open",
       "accept": "A full-context load with the drafter and vision, the depth-KLD table at the deep windows, and decode at those windows above the NInfer floors.",
-      "docs": ["docs/roadmap.md#d8-262k-context-mtp-and-vision-on-one-card-open-the-next-engine-job"]
+      "docs": [
+        "docs/roadmap.md#d8-262k-context-mtp-and-vision-on-one-card-open-the-next-engine-job"
+      ]
     },
     {
       "title": "NInfer quality and a like-for-like speed run",
       "status": "open",
       "accept": "One table with every arm on the same base and the same fixtures; KLD only if NInfer exposes the gate; speed ABBA with the power limit recorded.",
-      "docs": ["docs/roadmap.md#d7-beat-ninfer-and-llamacpp-on-quality"]
+      "docs": [
+        "docs/roadmap.md#d7-beat-ninfer-and-llamacpp-on-quality"
+      ]
     },
     {
       "title": "KLD at long context",
       "status": "dense measured, sparse open",
       "accept": "Scored windows placed at the deep contexts, per cache format, against the same frozen base. The dense path has its table (the depth finding); the sparse path's has not run.",
-      "docs": ["docs/testing.md", "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build", "evals/2026-11-17/halocline-d8-depth/"]
+      "docs": [
+        "docs/testing.md",
+        "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build",
+        "evals/2026-11-17/halocline-d8-depth/"
+      ]
     },
     {
       "title": "Strata KLD",
       "status": "open",
       "accept": "The same gate on Strata with its own pack and reference, so the speed table gains a quality column.",
-      "docs": ["docs/testing.md", "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build"]
+      "docs": [
+        "docs/testing.md",
+        "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build"
+      ]
     },
     {
       "title": "Task-level eval",
       "status": "open",
       "accept": "A Lite run with a recorded resolve rate, no engine failures, and one scaffold for every arm.",
-      "docs": ["docs/roadmap.md#p2-task-level-eval-swe-bench"]
+      "docs": [
+        "docs/roadmap.md#p2-task-level-eval-swe-bench"
+      ]
     },
     {
       "title": "Tool calls beyond one set",
       "status": "open",
       "accept": "A broader labelled set with whether-to-call accuracy against the reference path.",
-      "docs": ["docs/testing.md", "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build"]
+      "docs": [
+        "docs/testing.md",
+        "docs/roadmap.md#p0-close-the-cheap-gaps-in-the-published-build"
+      ]
     },
     {
       "title": "Dense sampling distribution",
       "status": "open",
       "accept": "Seeded runs per prompt, with the first choice and the first ten inside the reference build's own spread.",
-      "docs": ["docs/testing.md"]
+      "docs": [
+        "docs/testing.md"
+      ]
     },
     {
       "title": "A release-gate report file",
       "status": "open",
       "accept": "One file per release with the commit, the profile and manifest hashes, KLD and speeds, so the ledger names a release instead of an eval directory.",
-      "docs": ["docs/testing.md", "docs/roadmap.md"]
+      "docs": [
+        "docs/testing.md",
+        "docs/roadmap.md"
+      ]
     },
     {
       "title": "Concurrency and cancellation",
       "status": "open",
       "accept": "Scripted concurrent clients and aborts mid-stream, with no stuck leases.",
-      "docs": ["docs/testing.md"]
+      "docs": [
+        "docs/testing.md"
+      ]
     },
     {
       "title": "The container image",
       "status": "open",
       "accept": "Build, serve and one smoke inside the image.",
-      "docs": ["docs/testing.md", "docs/roadmap.md#p4-support-and-polish"]
+      "docs": [
+        "docs/testing.md",
+        "docs/roadmap.md#p4-support-and-polish"
+      ]
+    },
+    {
+      "title": "The floor's cause",
+      "status": "open",
+      "accept": "Two same-weights runs that differ in one arithmetic choice, with each token's expert choices counted. If the tokens that change expert explain the KLD spread, the router is the cause; if not, attention and the shared path are next.",
+      "docs": [
+        "docs/models/qwen4-a3b.md"
+      ]
+    },
+    {
+      "title": "Kernel speed work, paused until the floor is written up",
+      "status": "open",
+      "accept": "The write-up of the kernel-pause issue: how much of the floor is the reference's arithmetic, how much the quantized weights, and the GPU expert precision arm. Kernels resume after it.",
+      "docs": [
+        "docs/roadmap.md"
+      ]
+    },
+    {
+      "title": "Loops verdicts need more prompts per bucket",
+      "status": "open",
+      "accept": "A loops verdict of FAIL means not resolved until a bucket holds enough prompts or more, with the bar read from the interval then. The gate prints inconclusive below that.",
+      "docs": [
+        "docs/longctx-gates.md"
+      ]
+    },
+    {
+      "title": "Thresholds calibrated from main against main",
+      "status": "open",
+      "accept": "The long-context limits leave provisional status from main's own spread: the depth KLD at two verify widths, and the reference arm on new seeds. The eval directory that produced each limit is named beside it.",
+      "docs": [
+        "docs/longctx-gates.md"
+      ]
+    },
+    {
+      "title": "Recipe packs and the trellis reference line",
+      "status": "open",
+      "accept": "The first quant-lab recipe GGUF at a published bpw, its preservation card, and the bpw chart with Unsloth as the control and the trellis format as a measured reference line that the engine never serves.",
+      "docs": [
+        "docs/preservation-card.md"
+      ]
     }
   ]
 }

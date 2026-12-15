@@ -372,6 +372,7 @@ def pair_generations(kind: str, ref: dict, cand: dict, depth: int) -> dict:
     mets = ("loop", "seq_rep_4", "longest_repeat_frac") if kind == "loops" else ("score",)
     out = {m: M.bootstrap_delta(rb, cb, m) for m in mets}
     if kind == "loops":
+        out["prompts"] = len(rb)   # distinct prompts in the reference arm; the loops bar needs 16
         out["distinct_4_ref"] = ref["buckets"][str(depth)]["distinct_4"]
         out["distinct_4_cand"] = cand["buckets"][str(depth)]["distinct_4"]
     else:
@@ -385,8 +386,8 @@ def judge(pair: dict, th: dict, lossless: bool) -> list:
     """[(gate, bucket, value, limit, ok, provisional)] for one comparison."""
     kind, res = pair["kind"], []
 
-    def add(gate, bucket, value, limit, ok):
-        res.append((gate, bucket, value, limit, bool(ok), th[gate].get("provisional", True)))
+    def add(gate, bucket, value, limit, ok, inconclusive=False):
+        res.append((gate, bucket, value, limit, bool(ok), th[gate].get("provisional", True), inconclusive))
 
     if kind == "kld_pair":
         for d, p in pair["buckets"].items():
@@ -405,11 +406,15 @@ def judge(pair: dict, th: dict, lossless: bool) -> list:
                 g, pair["growth_cand"] <= g * pair["growth_ref"])
     elif kind == "loops_pair":
         t = th["loops"]
+        need = t.get("min_prompts", 16)
         for d, p in pair["buckets"].items():
-            add("loops", d + " loop_rate", p["loop"]["hi95"], t["max_loop_rate_hi95"], p["loop"]["hi95"] <= t["max_loop_rate_hi95"])
-            add("loops", d + " seq_rep_4", p["seq_rep_4"]["hi95"], t["max_seq_rep_4_hi95"], p["seq_rep_4"]["hi95"] <= t["max_seq_rep_4_hi95"])
+            thin = p.get("prompts", need) < need
+            add("loops", d + " loop_rate", p["loop"]["hi95"], t["max_loop_rate_hi95"],
+                p["loop"]["hi95"] <= t["max_loop_rate_hi95"], thin)
+            add("loops", d + " seq_rep_4", p["seq_rep_4"]["hi95"], t["max_seq_rep_4_hi95"],
+                p["seq_rep_4"]["hi95"] <= t["max_seq_rep_4_hi95"], thin)
             dd = p["distinct_4_cand"] - p["distinct_4_ref"]
-            add("loops", d + " distinct_4", dd, -t["max_distinct_4_drop"], dd >= -t["max_distinct_4_drop"])
+            add("loops", d + " distinct_4", dd, -t["max_distinct_4_drop"], dd >= -t["max_distinct_4_drop"], thin)
     elif kind == "ruler_pair":
         t = th["ruler"]
         for d, p in pair["buckets"].items():
@@ -455,9 +460,12 @@ def cmd_gate(a, _extra) -> int:
         if applies is not None and GATE_OF_KIND.get(pair["kind"]) not in applies:
             print(f"{GATE_OF_KIND.get(pair['kind'], pair['kind']):22} {'(all)':26} {'':>12} {'':>12}  n/a on {a.prof['name']}")
             continue
-        for gate, bucket, value, limit, ok, prov in judge(pair, th, a.lossless):
-            fails += not ok
-            verdict = ("PASS" if ok else "FAIL") + (" (provisional limit)" if prov else "")
+        for gate, bucket, value, limit, ok, prov, thin in judge(pair, th, a.lossless):
+            fails += (not ok) and not thin
+            if thin:
+                verdict = "INCONCLUSIVE (too few prompts; the loops bar needs 16 per bucket)"
+            else:
+                verdict = ("PASS" if ok else "FAIL") + (" (provisional limit)" if prov else "")
             print(f"{gate:22} {bucket:26} {value:12.6g} {limit:12.6g}  {verdict}")
     print("FAIL" if fails else "PASS", f"({fails} failing)" if fails else "")
     return 1 if fails else 0

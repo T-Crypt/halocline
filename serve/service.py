@@ -20,7 +20,7 @@ from serve.models import Dialect, dialect_for
 from serve.prompt import CTX_SLACK, PromptText, overflow_error, room_error
 from serve.util.text import Detokenizer, StopMatcher, control_literals, stop_strings
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused, ImageSources
-from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision
+from serve.engine.vision import (IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision)
 from serve.api.grammar import grammar_spec, unenforced
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, Channels as LogprobChannels, entry as logprob_entry
 from serve.config import GRAMMAR_DEFAULT
@@ -175,6 +175,7 @@ class Service:
         self.literals = self.dialect.literal_tags(control_literals(tokenizer))   # control texts that stay text inside a message
         self.fit_max_tokens = fit_max_tokens          # clamp the output cap instead of a 400
         self.video_max_tokens = video_max_tokens      # one video's merged tokens over all its groups
+        self._video_reserve: tuple[int, int] | None = None   # (frames ceiling it was derived at, the reserve)
         self.grammar = grammar                        # the `grammar` option: every tool or JSON request gets one
         self.grammar_engine = grammar_engine          # the engine understands the request key
         self.sampling_defaults = dict(sampling_defaults or {})   # the model file's sampling defaults
@@ -934,6 +935,9 @@ class Service:
             _refuse_images("this server was started without image input (--vision), so it cannot read videos")
         if not self.dialect.video_pad:
             _refuse_images("this model reads no video")
+        # the bound the count prices a video at (video_reserve): the encoder's own, so one number says both what a
+        # request may ask and what a counted prompt holds room for
+        frames_cap = self.vision.media_caps()[1]
         for item in items:
             if item["role"] == "system":
                 _refuse_images("a system prompt cannot hold a video")
@@ -944,8 +948,10 @@ class Service:
             fps, frames = item.get("fps"), item.get("max_frames")
             if fps is not None and (isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 0 < fps <= 60):
                 _refuse_images(f"a video's fps must be a number above 0 and at most 60, not {fps!r}")
-            if frames is not None and (isinstance(frames, bool) or not isinstance(frames, int) or not 4 <= frames <= 768):
-                _refuse_images(f"a video's max_frames must be a whole number from 4 to 768, not {frames!r}")
+            if frames is not None and (isinstance(frames, bool) or not isinstance(frames, int)
+                                       or not 4 <= frames <= frames_cap):
+                _refuse_images(f"a video's max_frames must be a whole number from 4 to {frames_cap}, "
+                               f"not {frames!r}")
 
     def _video_state_check(self) -> None:
         """Refuse the video when the encoder process reads none (no FFmpeg found); the reason is its own."""
@@ -1064,6 +1070,43 @@ class Service:
         finally:
             with self.images_lock:
                 self.images_waiting -= held
+
+    def media_reserve(self, messages) -> int:
+        """What a counted request's media can add to its prompt, priced without reading or encoding it.
+
+        A count sees the marker the template leaves in the text, while the prompt the engine runs holds the media's
+        rows: `_expand_images` replaces an image's one pad with the rows `fit_size` scales the picture into, and a
+        video's marker becomes each group's time, its start and end, and that group's pads. Each item is therefore
+        priced at the ceiling its encoder states, the only figure the server has and keeps no copy of. It is what the
+        encode aims at, not a bound it cannot pass: `fit_size` clamps a short side up after scaling, so a picture of
+        extreme aspect ends with more rows than it was given (issue #60). The counted `output_max` is the room that
+        ceiling leaves, which is what a refusal is decided on rather than a promise about every picture. The ceilings
+        are the encoder's own (`Vision.media_caps`), because it can be started with a larger picture ceiling than the
+        default; a text request never asks, and never needs to."""
+        items = media_of(messages)
+        if not items:
+            return 0                                    # a text request prices without ever asking the encoder
+        picture, _ = self.vision.media_caps()
+        return sum(self.video_reserve() if item["type"] == "video" else picture - 1 for item in items)
+
+    def video_reserve(self) -> int:
+        """The most one video can add to a counted prompt: its rows, which the max_tokens the server gives the
+        encoder bounds at `video_max_tokens` over all its groups (VideoOptions::max_tokens), plus what each group
+        brings around them, the groups being at most the encoder's own frames ceiling (`Vision.media_caps`), paired,
+        less the marker the template puts in the text for the video. The two figures the template supplies are fixed
+        per model, so this is derived once and kept until the frames ceiling moves: a request that counts several
+        videos, or a server that counts one every turn, costs no tokenization."""
+        if not self.dialect.video_pad:
+            return 0                            # a model that reads no video takes no video request at all
+        frames = self.vision.media_caps()[1]
+        if self._video_reserve is not None and self._video_reserve[0] == frames:
+            return self._video_reserve[1]
+        one = len(self.tok.encode(self.dialect.video_text([999.9], 0), parse_special=True))
+        # 999.9: longer than the 600 s a source may run (VideoOptions::max_seconds), so it prints no fewer tokens
+        marker = len(self.tok.encode(self.dialect.video_marker, parse_special=True))
+        room = self.video_max_tokens + (frames // 2) * one - marker
+        self._video_reserve = (frames, room)
+        return room
 
     def _expand_images(self, ids: list[int], counts: list[int]) -> list[int]:
         """Each image's pad expanded to one per image token; a pad not after <|vision_start|> is message text."""
@@ -1578,9 +1621,13 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 self.totals[key] += add
-                            if st.get("slot") is not None:
-                                self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
-                                                              "accepted": last.get("drafts_accepted"), "at": time.time()}
+                            # A short request can finish before the slot table samples its owner.
+                            slot = last.get("slot")
+                            if slot is None and (not par or last):
+                                slot = self._slot_of(st)
+                            if slot is not None:
+                                self.slot_last[slot] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
+                                                        "accepted": last.get("drafts_accepted"), "at": time.time()}
                             ft = st.get("first_token")
                             ttft = ft - st["started"] if ft and st.get("started") else None
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
@@ -1591,7 +1638,7 @@ class Service:
                             fresh = getattr(self.engine, "last", None)
                             timings = request_timings(seen, n, last) if fresh is not None and fresh is not before else None
                             self.history.append({
-                                "id": f"r_{self.requests_done:04d}", "path": path, "slot": self._slot_of(st),
+                                "id": f"r_{self.requests_done:04d}", "path": path, "slot": slot,
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 "prompt_ms": last.get("prompt_ms"),
@@ -1609,7 +1656,7 @@ class Service:
                             self.last_request_at = time.time()
                             now = time.time()
                             rate = n / max(1e-6, now - ft) if ft else 0.0
-                            print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
+                            print(done_line(slot, seen, n, finish, cancel.is_set(), timings, ttft, rate,
                                             dl, hit_rate, pcie_share, ssd_share), flush=True)
                             if finish == "length" and parser.state == "reasoning":
                                 print("[server] warning: max tokens reached while thinking, no answer "

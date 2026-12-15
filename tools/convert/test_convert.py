@@ -31,11 +31,9 @@ def small_ints(rng, shape):
 
 
 class ConvertTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        t = Path(self.tmp.name)
-        self.t = t
-        rng = np.random.default_rng(0)
+    def _full_model(self, rng, ple_type="BF16", ple_shape=None, ple_bytes=None):
+        """The complete synthetic model. The PLE table defaults to BF16; ple_type/ple_shape/
+        ple_bytes override it (e.g. Q5_1, #58) without touching the rng sequence."""
         g = GGUFWriter()
         g.add("general.architecture", "qwen")
         g.add("general.quantized_by", "Someone")
@@ -43,28 +41,50 @@ class ConvertTest(unittest.TestCase):
         g.add("qwen.rope.freqs", [0.5, 1.5], "array:f32")
         g.add("qwen.nan", float("inf"), "f32")
         g.add("tokenizer.ggml.tokens", TOKENS)
-        self.router = small_ints(rng, (8, N_EXPERT))
-        self.attn = rng.standard_normal((3, 8)).astype(np.float32)
-        self.embd = rng.standard_normal((5, 8)).astype(np.float32)
-        self.conv = rng.standard_normal((2, 4)).astype(np.float32)
-        self.ple = rng.standard_normal((2, 6)).astype(np.float32)
-        self.q2 = rng.standard_normal((2, 64)).astype(np.float32)
-        self.hc_down = small_ints(rng, (64, 2)) / 4         # GGUF order: ne0 (columns) first
-        self.hc_up = small_ints(rng, (32, 64)) / 8
-        self.experts = {}
-        g.add_f32("token_embd.weight", self.embd)
-        g.add_f32("per_layer_token_embd.weight", self.ple)
+        router = small_ints(rng, (8, N_EXPERT))
+        attn = rng.standard_normal((3, 8)).astype(np.float32)
+        embd = rng.standard_normal((5, 8)).astype(np.float32)
+        conv = rng.standard_normal((2, 4)).astype(np.float32)
+        ple = rng.standard_normal((2, 6)).astype(np.float32)
+        ple_bf16 = (ple.view(np.uint32) >> 16).astype("<u2").tobytes()
+        q2 = rng.standard_normal((2, 64)).astype(np.float32)
+        hc_down = small_ints(rng, (64, 2)) / 4         # GGUF order: ne0 (columns) first
+        hc_up = small_ints(rng, (32, 64)) / 8
+        experts = {}
+        g.add_f32("token_embd.weight", embd)
+        if ple_bytes is None:
+            ple_bytes, ple_shape = ple_bf16, list(ple.shape)
+        g.add_raw("per_layer_token_embd.weight", ple_shape, ple_type, ple_bytes)
         for l in range(N_LAYERS):
-            g.add_f32(f"blk.{l}.ffn_gate_inp.weight", self.router)
-            g.add_f32(f"blk.{l}.attn_q.weight", self.attn)
+            g.add_f32(f"blk.{l}.ffn_gate_inp.weight", router)
+            g.add_f32(f"blk.{l}.attn_q.weight", attn)
             for role, shape in (("gate", (3, 2, N_EXPERT)), ("up", (3, 2, N_EXPERT)), ("down", (2, 3, N_EXPERT))):
                 a = rng.standard_normal(shape).astype(np.float32)
-                self.experts[(l, role)] = a
+                experts[(l, role)] = a
                 g.add_f32(f"blk.{l}.ffn_{role}_exps.weight", a)
-        g.add_f32("blk.0.ple_conv1d.weight", self.conv)
-        g.add_f32("blk.1.hc_attn_down.weight", self.hc_down)
-        g.add_f32("output_hc_up.weight", self.hc_up)
-        g.add_q2_0("blk.0.attn_gate.weight", self.q2, [64, 2])
+        g.add_f32("blk.0.ple_conv1d.weight", conv)
+        g.add_f32("blk.1.hc_attn_down.weight", hc_down)
+        g.add_f32("output_hc_up.weight", hc_up)
+        g.add_q2_0("blk.0.attn_gate.weight", q2, [64, 2])
+        return g, dict(router=router, attn=attn, embd=embd, conv=conv, ple=ple,
+                       ple_bf16=ple_bf16, q2=q2, hc_down=hc_down, hc_up=hc_up, experts=experts)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.t = t
+        rng = np.random.default_rng(0)
+        g, parts = self._full_model(rng)
+        self.router = parts["router"]
+        self.attn = parts["attn"]
+        self.embd = parts["embd"]
+        self.conv = parts["conv"]
+        self.ple = parts["ple"]
+        self.ple_bf16 = parts["ple_bf16"]
+        self.q2 = parts["q2"]
+        self.hc_down = parts["hc_down"]
+        self.hc_up = parts["hc_up"]
+        self.experts = parts["experts"]
         self.gguf = g.write(t / "m-00001-of-00001.gguf")
         self.tok = {"tokenizer.json": b"{}", "vocab.json": b'{"a":0}', "merges.txt": b"a b\n",
                     "token_type.json": b"[1]", "chat_template.jinja": b"{{ x }}"}
@@ -169,10 +189,14 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("per_layer_token_embd.weight", tens)
         self.assertEqual(tens["token_embd.weight"]["offset"], 0)
         gg = m.read("gguf")
-        for name, arr in (("token_embd.weight", self.embd), ("per_layer_token_embd.weight", self.ple)):
-            o = tens[name]["offset"]
-            self.assertEqual(gg[o:o + arr.nbytes], arr.astype("<f4").tobytes(), name)
-            self.assertEqual(o % 4096, 0)
+        o = tens["token_embd.weight"]["offset"]
+        self.assertEqual(gg[o:o + self.embd.nbytes], self.embd.astype("<f4").tobytes())
+        self.assertEqual(o % 4096, 0)
+        # the PLE table is stored as BF16 (a type the reader takes), byte for byte
+        o = tens["per_layer_token_embd.weight"]["offset"]
+        self.assertEqual(gg[o:o + len(self.ple_bf16)], self.ple_bf16)
+        self.assertEqual(o % 4096, 0)
+        self.assertEqual(tens["per_layer_token_embd.weight"]["type"], "BF16")
         self.assertEqual(tens["blk.0.attn_gate.weight"]["type"], "Q2_0")
         self.assertEqual(meta["vision"]["mmproj"], "vision/mmproj")
         self.assertEqual(meta["sources"][0]["size"], self.gguf.stat().st_size)
@@ -256,6 +280,52 @@ class ConvertTest(unittest.TestCase):
         self.assertFalse((self.t / "out.halo").exists())
         self.assertFalse((self.t / "out.halo.partial").exists())
 
+    def test_ple_table_type_refused(self):
+        # issue #57 option 3: a PLE table type the reader does not take dies at convert time, naming
+        # the type, before a whole pack is written for nothing
+        g = GGUFWriter()
+        g.add("general.architecture", "qwen")
+        g.add_f32("per_layer_token_embd.weight", self.ple)   # F32: the reader takes IQ4_NL, Q5_0, Q8_0, Q5_1 or BF16
+        path = g.write(self.t / "bad-ple.gguf")
+        with self.assertRaises(SystemExit) as cm:
+            convert.convert(self.args(gguf=[str(path)]))
+        self.assertIn("per_layer_token_embd.weight is F32", str(cm.exception))
+        self.assertFalse((self.t / "out.halo").exists())
+        self.assertFalse((self.t / "out.halo.partial").exists())
+
+    def test_ple_table_q5_1_converts_byte_for_byte(self):
+        # #58: the reader takes Q5_1 (ngram.cpp), so the gate must let it through and the
+        # table must be copied as stored -- byte for byte, like the BF16 table above.
+        # Q5_1 blocks are 32 elements / 24 bytes, so the table is [2, 32] = 64 elements = 48 B.
+        q51 = bytes(range(48))
+        rng = np.random.default_rng(0)
+        g, _ = self._full_model(rng, ple_type="Q5_1", ple_shape=[2, 32], ple_bytes=q51)
+        path = g.write(self.t / "q51-00001-of-00001.gguf")
+        convert.convert(self.args(gguf=[str(path)]))
+        m = self.model()
+        meta = json.loads(m.read("meta"))
+        tens = meta["tensors"]
+        self.assertEqual(tens["per_layer_token_embd.weight"]["type"], "Q5_1")
+        gg = m.read("gguf")
+        o = tens["per_layer_token_embd.weight"]["offset"]
+        self.assertEqual(gg[o:o + len(q51)], q51)
+
+    def test_ple_reader_types_mirror_ngram_cpp(self):
+        # Anti-drift: convert.PLE_READER_TYPES must equal the strcmp(t->type_name(), "...")
+        # branches in ngram.cpp's PleFormat reader. When the reader takes a new type
+        # (e.g. Q5_1, #58) this fails until PLE_READER_TYPES is updated, so a converted
+        # pack never carries a PLE table the reader would reject at serve time.
+        import re
+        ngram = (Path(__file__).resolve().parents[2]
+                 / "src" / "models" / "qwen4exp" / "kernels" / "ngram.cpp")
+        src = ngram.read_text(encoding="utf-8")
+        found = re.findall(r'strcmp\(\s*t->type_name\(\)\s*,\s*"([A-Za-z0-9_]+)"\s*\)', src)
+        self.assertTrue(found, "no strcmp(t->type_name(), ...) branches found in ngram.cpp")
+        self.assertEqual(
+            set(found), set(convert.PLE_READER_TYPES),
+            f"ngram.cpp reader takes {sorted(set(found))} but convert.PLE_READER_TYPES = "
+            f"{sorted(convert.PLE_READER_TYPES)}")
+
     def test_draft_vocab_needs_the_drafter(self):
         (self.t / "dv.bin").write_bytes(np.array([0, 1], dtype="<i4").tobytes())
         with self.assertRaises(SystemExit):
@@ -271,7 +341,7 @@ class ConvertTest(unittest.TestCase):
         g.add("qwen.block_count", len(gu_types), "u32")
         g.add("tokenizer.ggml.tokens", TOKENS)
         g.add_f32("token_embd.weight", self.embd)
-        g.add_f32("per_layer_token_embd.weight", self.ple)
+        g.add_raw("per_layer_token_embd.weight", list(self.ple.shape), "BF16", self.ple_bf16)
         raw = {}
         for l, gt in enumerate(gu_types):
             g.add_f32(f"blk.{l}.ffn_gate_inp.weight", self.router)
@@ -306,7 +376,7 @@ class ConvertTest(unittest.TestCase):
         g.add("qwen.block_count", 2, "u32")
         g.add("tokenizer.ggml.tokens", TOKENS)
         g.add_f32("token_embd.weight", self.embd)
-        g.add_f32("per_layer_token_embd.weight", self.ple)
+        g.add_raw("per_layer_token_embd.weight", list(self.ple.shape), "BF16", self.ple_bf16)
         raw = {}
         for l, (gt, ut) in enumerate((("Q5_K", "Q5_K"), ("Q5_K", "Q6_K"))):
             g.add_f32(f"blk.{l}.ffn_gate_inp.weight", self.router)

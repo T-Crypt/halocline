@@ -36,6 +36,14 @@ says before it blocks a merge.
 | Width invariance | argmax changes between verify windows T = 1 and T = 3, 8 on the same depth positions | main's count + 0.1% of rows at most (provisional); zero with `--lossless` | Main is not width-invariant today: past 5 rows the GEMV switches to MMQ, with other rounding (`docs/roadmap.md`, S1c). The gate keeps a change from making it worse; a width-invariant router is the fix it will measure. |
 | Route flips | per-layer MoE top-k flip rate, first-flip layer, and the share of the KLD delta on flipped positions | report only; sparse models only | Splits a regression into routing flips and smooth arithmetic error, so a failing number points at a cause. The dense 27B has no router. |
 
+### Fewer than 16 prompts per bucket: inconclusive, not a verdict (2026-12-11)
+
+The loops bar is 0.02 on the bootstrap upper bound. At 4 prompts per bucket the bootstrap interval is wider than the
+bar, so a point estimate over it cannot fail a build. `longctx_gate.py gate` reports `INCONCLUSIVE` for loops rows when
+a bucket has fewer than `min_prompts` (16, in `thresholds.json`), and it does not count them as failures. The 12-10
+run's loops rows use 4 prompts per bucket, so they read inconclusive: not resolved, not failures. Raise the count with
+more chunks per bucket; the bar stays 0.02.
+
 ### KV streaming is a residency cache, not eviction
 
 **2026-12-09: identity needs pinned placement.** On the A3B, `--kv-resident` 20,480, 65,536 and 131,072 gave

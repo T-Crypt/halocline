@@ -1,0 +1,71 @@
+{
+  "_generated_by": "site/extract.py",
+  "_note": "Every value names the file it came from. Do not edit by hand; run python3 site/extract.py --write.",
+  "values": {
+    "model": "Qwen4-35B-A3B",
+    "reference": "Q8_0",
+    "runs": 44,
+    "groups": 11,
+    "candidates": 4,
+    "domains": 4,
+    "bases": 5,
+    "pick": {
+      "changed": 1,
+      "group": "attn_qkv_split",
+      "from": "Q8_0",
+      "to": "Q5_K",
+      "dmb": -66.84672,
+      "cost": -0.00046353421052631707,
+      "systems_delta": 0.0026190000000000033,
+      "systems_floor": 0.00222,
+      "systems_ratio": 1.1797297297297311
+    },
+    "pairs": "layer 9 expert 131, layer 9 expert 215, layer 10 expert 8, layer 11 expert 193, layer 13 expert 177",
+    "links": {
+      "report": "https://github.com/T-Crypt/halocline/blob/main/evals/2026-12-11/quant-lab-sensitivity/README.md",
+      "dataset": "https://huggingface.co/datasets/ttindall/quant-lab-qwen4-35b-a3b-sensitivity"
+    }
+  },
+  "_sources": {
+    "bases": "evals/2026-12-11/quant-lab-sensitivity/data/logs/kldbase-sha256.txt",
+    "candidates": "computed: the sweep rows",
+    "domains": "computed: the sweep rows",
+    "groups": "computed: the sweep rows",
+    "links.dataset": "evals/2026-12-11/quant-lab-sensitivity/README.md",
+    "links.report": "evals/2026-12-11/quant-lab-sensitivity/README.md",
+    "model": "evals/2026-12-11/quant-lab-sensitivity/README.md",
+    "pairs": "evals/2026-12-11/quant-lab-sensitivity/data/logs/alloc-report-q4km-same.md",
+    "pick.changed": "computed: one group changed in the allocator report",
+    "pick.cost": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "pick.dmb": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "pick.from": "evals/2026-12-11/quant-lab-sensitivity/README.md",
+    "pick.group": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "pick.systems_delta": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "pick.systems_floor": "evals/2026-12-11/quant-lab-sensitivity/data/logs/alloc-report-q4km-same.md",
+    "pick.systems_ratio": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "pick.to": "evals/2026-12-11/quant-lab-sensitivity/data/sens-q4km-mixB.jsonl",
+    "reference": "evals/2026-12-11/quant-lab-sensitivity/README.md",
+    "runs": "computed: the sweep rows"
+  },
+  "_formats": {
+    "bases": "int",
+    "candidates": "int",
+    "domains": "int",
+    "groups": "int",
+    "links.dataset": "text",
+    "links.report": "text",
+    "model": "text",
+    "pairs": "text",
+    "pick.changed": "int",
+    "pick.cost": "kld_delta",
+    "pick.dmb": "num2",
+    "pick.from": "text",
+    "pick.group": "text",
+    "pick.systems_delta": "kld_delta",
+    "pick.systems_floor": "kld",
+    "pick.systems_ratio": "num2",
+    "pick.to": "text",
+    "reference": "text",
+    "runs": "int"
+  }
+}

@@ -9,7 +9,8 @@
 //
 // The projector is read in place from the model file's `vision/mmproj` section; nothing is copied out.
 //
-// Resident: prints "VIDEO on|off ..." (whether it reads video, video.hpp) and "READY <n_embd>", then per stdin line
+// Resident: prints "VIDEO on|off ..." (whether it reads video, video.hpp), "INFO <media ceilings>" (media_words, in
+// video.hpp) and "READY <n_embd>", then per stdin line
 //   ENC <image path> <output path>   ->  "OK <n_tokens> <nx> <ny> <ms>"  or  "ERR <message>"
 //   ENCV <video> <output> [fps=F] [max_frames=N] [max_tokens=N]
 //                                    ->  "OK <groups> <nx> <ny> <ms> <time,time,...>"  or  "ERR <message>"
@@ -155,6 +156,8 @@ int main(int argc, char** argv) {
     }
     const int n_embd = mp.hp().proj;
     std::printf("%s\n", video_line().c_str());
+    // the ceilings this process encodes with, so the server prices a counted prompt from them and not from a copy
+    std::printf("INFO %s\n", media_words(geo, VideoOptions{}).c_str());
     std::printf("READY %d\n", n_embd);
     std::fflush(stdout);
 

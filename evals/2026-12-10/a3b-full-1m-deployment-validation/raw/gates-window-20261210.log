@@ -1,0 +1,496 @@
+gates window start 2026-12-10T07:55:13.3033132-08:00
+07:55:13 phase 1: graceful stop (the window needs the GPU exclusively)
+07:55:22 phase 2: KLD main arm (int8 - the profile's served KV; feeds the pair gate)
+07:55:24 + /opt/halocline/lib/halocline/.venv/bin/python /src/halocline/tools/ppl_gate.py --model /models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo --base /models/kld/bases/qwen4-35b-a3b-bf16-depth261616-w512-c4.kld --out /models/kld/main-int8/depth261616 --engine-bin /opt/halocline/bin/halocline --t 3 --chunks 0 --progress 0 --spec 5 --kv int8
+07:59:20 + /opt/halocline/lib/halocline/.venv/bin/python /src/halocline/tools/ppl_gate.py --model /models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo --base /models/kld/bases/qwen4-35b-a3b-bf16-depth32768-w512-c4.kld --out /models/kld/main-int8/depth32768 --engine-bin /opt/halocline/bin/halocline --t 3 --chunks 0 --progress 0 --spec 5 --kv int8
+08:00:32 {
+08:00:32  "kind": "kld",
+08:00:32  "profile": "qwen4-35b-a3b",
+08:00:32  "model": "/models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo",
+08:00:32  "t": 3,
+08:00:32  "engine_flags": [
+08:00:32   "--kv",
+08:00:32   "int8"
+08:00:32  ],
+08:00:32  "rows_files": {
+08:00:32   "261616": "/models/kld/main-int8/depth261616/rows.tsv",
+08:00:32   "32768": "/models/kld/main-int8/depth32768/rows.tsv"
+08:00:32  },
+08:00:32  "buckets": {
+08:00:32   "32768": {
+08:00:32    "rows": 2048,
+08:00:32    "chunks": 4,
+08:00:32    "min_pos": 32768,
+08:00:32    "max_pos": 33279,
+08:00:32    "kld_mean": 0.010317291630508105,
+08:00:32    "kld_se": 0.0005907032273914059,
+08:00:32    "kld_median": 0.003877291,
+08:00:32    "kld_p99": 0.1012949,
+08:00:32    "kld_max": 0.8295984,
+08:00:32    "top1": 0.95849609375,
+08:00:32    "nll_minus_base": 0.0006710107421875027
+08:00:32   },
+08:00:32   "261616": {
+08:00:32    "rows": 2048,
+08:00:32    "chunks": 4,
+08:00:32    "min_pos": 261616,
+08:00:32    "max_pos": 262127,
+08:00:32    "kld_mean": 0.010961878106462295,
+08:00:32    "kld_se": 0.0005918012483355033,
+08:00:32    "kld_median": 0.003967229,
+08:00:32    "kld_p99": 0.1196832,
+08:00:32    "kld_max": 0.5140227,
+08:00:32    "top1": 0.95361328125,
+08:00:32    "nll_minus_base": -0.0013195917968749984
+08:00:32   }
+08:00:32  }
+08:00:32 }
+08:00:33 phase 2 exit: 0
+08:00:33 phase 3: loops gate - k8v4 arm (greedy, seeds 0-3, max-new 2048, 2 bases x 4 chunks)
+08:02:13   depth 261616 chunk 0: 4 seeds
+08:03:40   depth 261616 chunk 1: 4 seeds
+08:05:02   depth 261616 chunk 2: 4 seeds
+08:06:33   depth 261616 chunk 3: 4 seeds
+08:07:26   depth 32768 chunk 0: 4 seeds
+08:08:12   depth 32768 chunk 1: 4 seeds
+08:08:53   depth 32768 chunk 2: 4 seeds
+08:09:45   depth 32768 chunk 3: 4 seeds
+08:09:49 {
+08:09:49  "kind": "loops",
+08:09:49  "engine_flags": [
+08:09:49   "--kv",
+08:09:49   "k8v4"
+08:09:49  ],
+08:09:49  "sampling": {
+08:09:49   "temperature": 0.0,
+08:09:49   "top_p": null,
+08:09:49   "top_k": null,
+08:09:49   "min_p": null
+08:09:49  },
+08:09:49  "seeds": [
+08:09:49   0,
+08:09:49   1,
+08:09:49   2,
+08:09:49   3
+08:09:49  ],
+08:09:49  "max_new": 2048,
+08:09:49  "buckets": {
+08:09:49   "32768": {
+08:09:49    "generations": 16,
+08:09:49    "loop_rate": 0.5,
+08:09:49    "seq_rep_4": 0.6786674816625917,
+08:09:49    "longest_repeat_frac": 0.419769287109375,
+08:09:49    "distinct_4": 0.26381418092909537,
+08:09:49    "mean_onset": 429.75
+08:09:49   },
+08:09:49   "261616": {
+08:09:49    "generations": 16,
+08:09:49    "loop_rate": 0.4375,
+08:09:49    "seq_rep_4": 0.6604828850855746,
+08:09:49    "longest_repeat_frac": 0.4300537109375,
+08:09:49    "distinct_4": 0.19841075794621027,
+08:09:49    "mean_onset": 446.57142857142856
+08:09:49   }
+08:09:49  },
+08:09:49  "generations": "/models/kld/loops-k8v4/generations.jsonl"
+08:09:49 }
+08:09:49 phase 3 exit: 0
+08:09:49 phase 4: loops gate - fp16 reference arm (the profile's reference KV)
+08:11:32   depth 261616 chunk 0: 4 seeds
+08:13:00   depth 261616 chunk 1: 4 seeds
+08:14:30   depth 261616 chunk 2: 4 seeds
+08:15:59   depth 261616 chunk 3: 4 seeds
+08:16:48   depth 32768 chunk 0: 4 seeds
+08:17:41   depth 32768 chunk 1: 4 seeds
+08:18:24   depth 32768 chunk 2: 4 seeds
+08:19:12   depth 32768 chunk 3: 4 seeds
+08:19:16 {
+08:19:16  "kind": "loops",
+08:19:16  "engine_flags": [
+08:19:16   "--kv",
+08:19:16   "fp16"
+08:19:16  ],
+08:19:16  "sampling": {
+08:19:16   "temperature": 0.0,
+08:19:16   "top_p": null,
+08:19:16   "top_k": null,
+08:19:16   "min_p": null
+08:19:16  },
+08:19:16  "seeds": [
+08:19:16   0,
+08:19:16   1,
+08:19:16   2,
+08:19:16   3
+08:19:16  ],
+08:19:16  "max_new": 2048,
+08:19:16  "buckets": {
+08:19:16   "32768": {
+08:19:16    "generations": 16,
+08:19:16    "loop_rate": 0.5625,
+08:19:16    "seq_rep_4": 0.6423899755501222,
+08:19:16    "longest_repeat_frac": 0.411224365234375,
+08:19:16    "distinct_4": 0.2775366748166259,
+08:19:16    "mean_onset": 803.0
+08:19:16   },
+08:19:16   "261616": {
+08:19:16    "generations": 16,
+08:19:16    "loop_rate": 0.6875,
+08:19:16    "seq_rep_4": 0.7469743276283618,
+08:19:16    "longest_repeat_frac": 0.4718017578125,
+08:19:16    "distinct_4": 0.17200488997555013,
+08:19:16    "mean_onset": 801.5454545454545
+08:19:16   }
+08:19:16  },
+08:19:16  "generations": "/models/kld/loops-fp16/generations.jsonl"
+08:19:16 }
+08:19:16 phase 4 exit: 0
+08:19:16 phase 5: compare pairs (loops: fp16-ref vs k8v4-cand; kld: int8-main vs k8v4-cand)
+08:19:16 --- compare loops-fp16 vs loops-k8v4 ---
+08:19:17 {
+08:19:17  "kind": "loops_pair",
+08:19:17  "buckets": {
+08:19:17   "32768": {
+08:19:17    "loop": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": -0.0625,
+08:19:17     "lo95": -0.25,
+08:19:17     "hi95": 0.125
+08:19:17    },
+08:19:17    "seq_rep_4": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": 0.036277506112469445,
+08:19:17     "lo95": -0.12961491442542786,
+08:19:17     "hi95": 0.1863080684596577
+08:19:17    },
+08:19:17    "longest_repeat_frac": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": 0.008544921875,
+08:19:17     "lo95": -0.12310791015625,
+08:19:17     "hi95": 0.1568603515625
+08:19:17    },
+08:19:17    "distinct_4_ref": 0.2775366748166259,
+08:19:17    "distinct_4_cand": 0.26381418092909537
+08:19:17   },
+08:19:17   "261616": {
+08:19:17    "loop": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": -0.25,
+08:19:17     "lo95": -0.4375,
+08:19:17     "hi95": -0.0625
+08:19:17    },
+08:19:17    "seq_rep_4": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": -0.08649144254278726,
+08:19:17     "lo95": -0.2938569682151589,
+08:19:17     "hi95": 0.0933679706601467
+08:19:17    },
+08:19:17    "longest_repeat_frac": {
+08:19:17     "prompts": 4,
+08:19:17     "delta": -0.041748046875,
+08:19:17     "lo95": -0.2462158203125,
+08:19:17     "hi95": 0.193389892578125
+08:19:17    },
+08:19:17    "distinct_4_ref": 0.17200488997555013,
+08:19:17    "distinct_4_cand": 0.19841075794621027
+08:19:17   }
+08:19:17  }
+08:19:17 }
+08:19:17 --- compare main-int8 vs cand-k8v4 ---
+08:19:17 {
+08:19:17  "kind": "kld_pair",
+08:19:17  "buckets": {
+08:19:17   "32768": {
+08:19:17    "rows": 2048,
+08:19:17    "identical": 0,
+08:19:17    "argmax_changed": 103,
+08:19:17    "d_kld_mean": 0.003223201166631294,
+08:19:17    "d_kld_se": 0.00047804165792575957,
+08:19:17    "z": 6.742511061937328,
+08:19:17    "d_kld_upper95": 0.004009579693919169,
+08:19:17    "d_kld_p99": 0.019517900000000005,
+08:19:17    "ref_kld_p99": 0.1012949,
+08:19:17    "d_top1_pp": -1.26953125,
+08:19:17    "d_top1_lo95_pp": -2.0553632584021613,
+08:19:17    "max_abs_d_kld": 0.5244766,
+08:19:17    "ref_kld_mean": 0.010317291630508105,
+08:19:17    "cand_kld_mean": 0.013540492797139399
+08:19:17   },
+08:19:17   "261616": {
+08:19:17    "rows": 2048,
+08:19:17    "identical": 2,
+08:19:17    "argmax_changed": 109,
+08:19:17    "d_kld_mean": 0.005612167218774907,
+08:19:17    "d_kld_se": 0.0008167372695488986,
+08:19:17    "z": 6.871447438506911,
+08:19:17    "d_kld_upper95": 0.006955700027182846,
+08:19:17    "d_kld_p99": 0.049048400000000006,
+08:19:17    "ref_kld_p99": 0.1196832,
+08:19:17    "d_top1_pp": 0.09765625,
+08:19:17    "d_top1_lo95_pp": -0.713749222841016,
+08:19:17    "max_abs_d_kld": 0.91886559,
+08:19:17    "ref_kld_mean": 0.010961878106462295,
+08:19:17    "cand_kld_mean": 0.0165740453252372
+08:19:17   }
+08:19:17  },
+08:19:17  "growth_ref": 1.062476326059075,
+08:19:17  "growth_cand": 1.2240356073848861,
+08:19:17  "growth_from_to": [
+08:19:17   32768,
+08:19:17   261616
+08:19:17  ]
+08:19:17 }
+08:19:17 phase 5 exit: 0
+08:19:17 phase 6: gate verdicts vs thresholds.json (provisional limits - first on-card calibration)
+08:19:17 --- gate /models/kld/kld-pair.json ---
+08:19:17 gate                   bucket                            value        limit  verdict
+08:19:17 depth_kld_mean         32768                        0.00400958       0.0011  FAIL (provisional limit)
+08:19:17 depth_kld_p99          32768                         0.0195179    0.0101295  FAIL (provisional limit)
+08:19:17 depth_top1             32768                          -2.05536        -0.25  FAIL (provisional limit)
+08:19:17 depth_kld_mean         261616                        0.0069557       0.0011  FAIL (provisional limit)
+08:19:17 depth_kld_p99          261616                        0.0490484    0.0119683  FAIL (provisional limit)
+08:19:17 depth_top1             261616                        -0.713749        -0.25  FAIL (provisional limit)
+08:19:17 depth_growth           32768->261616                   1.15206          1.1  FAIL (provisional limit)
+08:19:17 FAIL (7 failing)
+08:19:17 gate exit: 1
+08:19:17 --- gate /models/kld/loops-pair.json ---
+08:19:18 gate                   bucket                            value        limit  verdict
+08:19:18 loops                  32768 loop_rate                   0.125         0.02  FAIL (provisional limit)
+08:19:18 loops                  32768 seq_rep_4                0.186308         0.02  FAIL (provisional limit)
+08:19:18 loops                  32768 distinct_4             -0.0137225        -0.02  PASS (provisional limit)
+08:19:18 loops                  261616 loop_rate                -0.0625         0.02  PASS (provisional limit)
+08:19:18 loops                  261616 seq_rep_4               0.093368         0.02  FAIL (provisional limit)
+08:19:18 loops                  261616 distinct_4             0.0264059        -0.02  PASS (provisional limit)
+08:19:18 FAIL (3 failing)
+08:19:18 gate exit: 1
+08:19:18 phase 7: serve again
+08:19:35 health: loading (8%)
+08:19:43 health: loading (58%)
+08:19:51 health: loading (99%)
+08:19:59 health: loaded=true
+08:19:59 phase 8: summary of all gate outputs
+08:19:59 == /models/kld/loops-k8v4/summary.json
+08:19:59 {
+08:19:59  "kind": "loops",
+08:19:59  "engine_flags": [
+08:19:59   "--kv",
+08:19:59   "k8v4"
+08:19:59  ],
+08:19:59  "sampling": {
+08:19:59   "temperature": 0.0,
+08:19:59   "top_p": null,
+08:19:59   "top_k": null,
+08:19:59   "min_p": null
+08:19:59  },
+08:19:59  "seeds": [
+08:19:59   0,
+08:19:59   1,
+08:19:59   2,
+08:19:59   3
+08:19:59  ],
+08:19:59  "max_new": 2048,
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "generations": 16,
+08:19:59    "loop_rate": 0.5,
+08:19:59    "seq_rep_4": 0.6786674816625917,
+08:19:59    "longest_repeat_frac": 0.419769287109375,
+08:19:59    "distinct_4": 0.26381418092909537,
+08:19:59    "mean_onset": 429.75
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "generations": 16,
+08:19:59    "loop_rate": 0.4375,
+08:19:59    "seq_rep_4": 0.6604828850855746,
+08:19:59    "longest_repeat_frac": 0.4300537109375,
+08:19:59    "distinct_4": 0.19841075794621027,
+08:19:59    "mean_onset": 446.57142857142856
+08:19:59   }
+08:19:59  },
+08:19:59  "generations": "/models/kld/loops-k8v4/generations.jsonl"
+08:19:59 }
+08:19:59 == /models/kld/loops-fp16/summary.json
+08:19:59 {
+08:19:59  "kind": "loops",
+08:19:59  "engine_flags": [
+08:19:59   "--kv",
+08:19:59   "fp16"
+08:19:59  ],
+08:19:59  "sampling": {
+08:19:59   "temperature": 0.0,
+08:19:59   "top_p": null,
+08:19:59   "top_k": null,
+08:19:59   "min_p": null
+08:19:59  },
+08:19:59  "seeds": [
+08:19:59   0,
+08:19:59   1,
+08:19:59   2,
+08:19:59   3
+08:19:59  ],
+08:19:59  "max_new": 2048,
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "generations": 16,
+08:19:59    "loop_rate": 0.5625,
+08:19:59    "seq_rep_4": 0.6423899755501222,
+08:19:59    "longest_repeat_frac": 0.411224365234375,
+08:19:59    "distinct_4": 0.2775366748166259,
+08:19:59    "mean_onset": 803.0
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "generations": 16,
+08:19:59    "loop_rate": 0.6875,
+08:19:59    "seq_rep_4": 0.7469743276283618,
+08:19:59    "longest_repeat_frac": 0.4718017578125,
+08:19:59    "distinct_4": 0.17200488997555013,
+08:19:59    "mean_onset": 801.5454545454545
+08:19:59   }
+08:19:59  },
+08:19:59  "generations": "/models/kld/loops-fp16/generations.jsonl"
+08:19:59 }
+08:19:59 == /models/kld/main-int8/summary.json
+08:19:59 {
+08:19:59  "kind": "kld",
+08:19:59  "profile": "qwen4-35b-a3b",
+08:19:59  "model": "/models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo",
+08:19:59  "t": 3,
+08:19:59  "engine_flags": [
+08:19:59   "--kv",
+08:19:59   "int8"
+08:19:59  ],
+08:19:59  "rows_files": {
+08:19:59   "261616": "/models/kld/main-int8/depth261616/rows.tsv",
+08:19:59   "32768": "/models/kld/main-int8/depth32768/rows.tsv"
+08:19:59  },
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "rows": 2048,
+08:19:59    "chunks": 4,
+08:19:59    "min_pos": 32768,
+08:19:59    "max_pos": 33279,
+08:19:59    "kld_mean": 0.010317291630508105,
+08:19:59    "kld_se": 0.0005907032273914059,
+08:19:59    "kld_median": 0.003877291,
+08:19:59    "kld_p99": 0.1012949,
+08:19:59    "kld_max": 0.8295984,
+08:19:59    "top1": 0.95849609375,
+08:19:59    "nll_minus_base": 0.0006710107421875027
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "rows": 2048,
+08:19:59    "chunks": 4,
+08:19:59    "min_pos": 261616,
+08:19:59    "max_pos": 262127,
+08:19:59    "kld_mean": 0.010961878106462295,
+08:19:59    "kld_se": 0.0005918012483355033,
+08:19:59    "kld_median": 0.003967229,
+08:19:59    "kld_p99": 0.1196832,
+08:19:59    "kld_max": 0.5140227,
+08:19:59    "top1": 0.95361328125,
+08:19:59    "nll_minus_base": -0.0013195917968749984
+08:19:59   }
+08:19:59 == /models/kld/cand-k8v4/summary.json
+08:19:59 {
+08:19:59  "kind": "kld",
+08:19:59  "profile": "qwen4-35b-a3b",
+08:19:59  "model": "/models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo",
+08:19:59  "t": 3,
+08:19:59  "engine_flags": [
+08:19:59   "--kv",
+08:19:59   "k8v4"
+08:19:59  ],
+08:19:59  "rows_files": {
+08:19:59   "261616": "/models/kld/cand-k8v4/depth261616/rows.tsv",
+08:19:59   "32768": "/models/kld/cand-k8v4/depth32768/rows.tsv"
+08:19:59  },
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "rows": 2048,
+08:19:59    "chunks": 4,
+08:19:59    "min_pos": 32768,
+08:19:59    "max_pos": 33279,
+08:19:59    "kld_mean": 0.013540492797139399,
+08:19:59    "kld_se": 0.0005303134632729832,
+08:19:59    "kld_median": 0.005584507,
+08:19:59    "kld_p99": 0.1208128,
+08:19:59    "kld_max": 0.3051218,
+08:19:59    "top1": 0.94580078125,
+08:19:59    "nll_minus_base": 0.0010698564453124986
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "rows": 2048,
+08:19:59    "chunks": 4,
+08:19:59    "min_pos": 261616,
+08:19:59    "max_pos": 262127,
+08:19:59    "kld_mean": 0.0165740453252372,
+08:19:59    "kld_se": 0.0009510132775401961,
+08:19:59    "kld_median": 0.005554042,
+08:19:59    "kld_p99": 0.1687316,
+08:19:59    "kld_max": 0.9833591,
+08:19:59    "top1": 0.95458984375,
+08:19:59    "nll_minus_base": -0.0006588544921874976
+08:19:59   }
+08:19:59 == pairs ==
+08:19:59 -- /models/kld/kld-pair.json
+08:19:59 {
+08:19:59  "kind": "kld_pair",
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "rows": 2048,
+08:19:59    "identical": 0,
+08:19:59    "argmax_changed": 103,
+08:19:59    "d_kld_mean": 0.003223201166631294,
+08:19:59    "d_kld_se": 0.00047804165792575957,
+08:19:59    "z": 6.742511061937328,
+08:19:59    "d_kld_upper95": 0.004009579693919169,
+08:19:59    "d_kld_p99": 0.019517900000000005,
+08:19:59    "ref_kld_p99": 0.1012949,
+08:19:59    "d_top1_pp": -1.26953125,
+08:19:59    "d_top1_lo95_pp": -2.0553632584021613,
+08:19:59    "max_abs_d_kld": 0.5244766,
+08:19:59    "ref_kld_mean": 0.010317291630508105,
+08:19:59    "cand_kld_mean": 0.013540492797139399
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "rows": 2048,
+08:19:59    "identical": 2,
+08:19:59    "argmax_changed": 109,
+08:19:59    "d_kld_mean": 0.005612167218774907,
+08:19:59    "d_kld_se": 0.0008167372695488986,
+08:19:59    "z": 6.871447438506911,
+08:19:59    "d_kld_upper95": 0.006955700027182846,
+08:19:59    "d_kld_p99": 0.049048400000000006,
+08:19:59    "ref_kld_p99": 0.1196832,
+08:19:59    "d_top1_pp": 0.09765625,
+08:19:59 -- /models/kld/loops-pair.json
+08:19:59 {
+08:19:59  "kind": "loops_pair",
+08:19:59  "buckets": {
+08:19:59   "32768": {
+08:19:59    "loop": {
+08:19:59     "prompts": 4,
+08:19:59     "delta": -0.0625,
+08:19:59     "lo95": -0.25,
+08:19:59     "hi95": 0.125
+08:19:59    },
+08:19:59    "seq_rep_4": {
+08:19:59     "prompts": 4,
+08:19:59     "delta": 0.036277506112469445,
+08:19:59     "lo95": -0.12961491442542786,
+08:19:59     "hi95": 0.1863080684596577
+08:19:59    },
+08:19:59    "longest_repeat_frac": {
+08:19:59     "prompts": 4,
+08:19:59     "delta": 0.008544921875,
+08:19:59     "lo95": -0.12310791015625,
+08:19:59     "hi95": 0.1568603515625
+08:19:59    },
+08:19:59    "distinct_4_ref": 0.2775366748166259,
+08:19:59    "distinct_4_cand": 0.26381418092909537
+08:19:59   },
+08:19:59   "261616": {
+08:19:59    "loop": {
+08:19:59     "prompts": 4,
+08:19:59     "delta": -0.25,
+08:19:59     "lo95": -0.4375,
+08:19:59 GATES WINDOW DONE 2026-12-10T08:19:59.9302641-08:00

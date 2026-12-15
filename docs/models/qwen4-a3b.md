@@ -15,7 +15,7 @@ user guide. The port's development notes are in [`docs/qwen4-a3b.md`](../qwen4-a
 | Drafting | MTP layer, `--spec 8` |
 | Vision | Qwen3-VL projector (`qwen3vl_merger`, 27 layers, 1152 hidden, projection 2048), `--vision dynamic` |
 | Weights | Unsloth Dynamic v3.1: `UD-Q8_K_XL` (the default), `UD-Q6_K_XL` or `UD-IQ4_XS` |
-| Custom packs (2026-12-10) | quant-lab recipe GGUFs from the maintainer's Phrourios collection, each with a [preservation card](../preservation-card.md); none published yet |
+| Custom packs (2026-12-10) | quant-lab recipe GGUFs from the maintainer's Phrourios collection, each with a [preservation card](../preservation-card.md); none published yet. 2026-12-10, later: from the `ttindall` Halo Packs collection instead; Phrourios models serve only on experimental branches |
 
 ## Quality against BF16
 
@@ -170,6 +170,12 @@ The first runs on the RTX 4090, greedy, one run each. They are correctness runs,
 
 The MTP run accepted 16 of 22 drafts (72.7%, 2.00 tokens per round) and produced the same 32 greedy tokens as the
 run without the drafter.
+
+## The dealign.ai Q4_K_M pack (2026-12-08)
+
+The dealign.ai Q4_K_M pack stores the PLE engram table as Q5_1, so the PLE
+table reader accepts Q5_1 rows (issue #57, option 1):
+[`dealignai-q4k-ple-q51`](../../evals/2026-12-08/dealignai-q4k-ple-q51/).
 
 ## Not measured yet
 

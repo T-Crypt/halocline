@@ -1,0 +1,25 @@
+From the repository root, run these cases with the PR tests and the production files from
+4de8705fd41afe78f46cfb2faa240445eb1656ea, then with the PR production files. The engine is a test fixture.
+
+python -B -m unittest \
+  serve.tests.test_parallel.ParallelService.test_refusal_before_admission_does_not_replace_slot_results \
+  serve.tests.test_parallel.ParallelService.test_solo_completion_keeps_the_engine_slot_without_polling \
+  serve.tests.test_parallel.ParallelService.test_batch_completion_keeps_the_engine_slot_without_polling \
+  serve.tests.test_protocol_facts.CodedErr.test_a_text_prompt_gets_the_apis_words_and_the_engine_counts \
+  serve.tests.test_server.MaxTokens.test_explicit_budget_over_the_context_is_rejected
+
+Upstream, selected output:
+[server] s1 done  pp=292/0c  tg=0  end=error
+AssertionError: 0 is not None
+AssertionError: Lists differ: [0, 0, 0, 0, 0] != [0, 1, 2, 3, 1]
+AssertionError: {0: (2, 4), 1: (None, None), 2: (None, None), 3: (None, None)} != {0: (2, 4), 1: (6, 12), 2: (4, 8), 3: (5, 10)}
+AssertionError: Lists differ: [0, 0, 0, 0, 0] != [0, 1, 2, 3, 1]
+Ran 5 tests in 2.880s
+FAILED (failures=7)
+
+The other failures are the zero-room advice and the configuration section on both APIs.
+
+Candidate, selected output:
+[server] s? done  pp=1138/0c  tg=0  end=error
+Ran 5 tests in 2.883s
+OK

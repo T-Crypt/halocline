@@ -26,7 +26,7 @@ from serve.engine import image_source  # noqa: E402
 from serve.engine.image_source import (ImageRefused, ImageSources, file_url_path, image_sources_of,  # noqa: E402
                                        is_public_address, load_image, parse_url_host, windows_path_refused)
 from serve.engine.mock import MockEngine  # noqa: E402
-from serve.engine.vision import Vision  # noqa: E402
+from serve.engine.vision import EngineVision, VIDEO_MAX_TOKENS, Vision  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.handler import Server, make_handler, serve  # noqa: E402
 from serve.security import lan_addresses, loopback_peer, remote_reason  # noqa: E402
@@ -42,12 +42,21 @@ POLICY = "refused by server policy"
 posix_only = unittest.skipUnless(os.name == "posix", "POSIX paths and special files")
 
 
+# What this file's fake encoder charges: a real one states both on its start line (`Vision.media_caps`), so the
+# server never keeps a copy; the tests below move these numbers to show the count follows the encoder.
+IMAGE_CAP, FRAMES_CAP = 4096, 768
+
+
 class RecordingVision(Vision):
     """The real read path, with the encoder replaced by a record of the bytes it was given."""
 
     def __init__(self):
         self.dir = Path(tempfile.mkdtemp(prefix="halo-vision-test-"))
         self.got = []
+        self.info = {"media_max_tokens": IMAGE_CAP, "media_max_frames": FRAMES_CAP}    # what its start line states
+
+    def stated(self) -> dict:
+        return self.info
 
     def encode(self, images):
         self.got.extend(images)
@@ -57,6 +66,16 @@ class RecordingVision(Vision):
 
     def alive(self):
         return True
+
+
+class EngineRecordingVision(RecordingVision):
+    """The same fake, answering for a missing ceiling as `EngineVision` does: an engine that has never been attached
+    has said no READY and so has stated nothing yet, which is a not-ready state rather than a server fault. The
+    borrow resolves when called, so this file still imports against a tree that has no such method."""
+    engine = None
+
+    def media_caps_error(self):
+        return EngineVision.media_caps_error(self)
 
 
 class ImageServer(unittest.TestCase):
@@ -505,8 +524,12 @@ class EveryFrontend(ImageServer):
         self.start(peer=(("203.0.113.9", 1),))
         with mock.patch.object(image_source, "_read_allowed_file") as read:
             body = frontends(str(self.image))["anthropic path"][1]
-            self.assertEqual(self.post("/v1/messages/count_tokens", body)[0], 200)
+            status, raw = self.post("/v1/messages/count_tokens", body)
+        self.assertEqual(status, 200, raw)
         read.assert_not_called()
+        self.assertEqual(self.vision.got, [])
+        # the source was never read, yet the count still leaves room for what its encoder will charge
+        self.assertGreaterEqual(json.loads(raw)["input_tokens"], IMAGE_CAP)
 
     def test_chat_count_tokens_reads_nothing(self):
         # /v1/chat/completions/count_tokens follows the same rule: media is named, never read and never encoded,
@@ -517,13 +540,72 @@ class EveryFrontend(ImageServer):
         self.assertEqual(status, 200, raw)
         read.assert_not_called()
         self.assertEqual(self.vision.got, [])
-        # what that rule costs: a counter's image is its template marker, the completion's is the encoder's tokens
+        # what the count pays for never reading: an image is priced at the most its encoder can charge, so the room
+        # it reports is room the completion can only leave more of (RecordingVision encodes this PNG to 2 tokens)
         body = openai_body(DATA)
         counted = json.loads(self.post("/v1/chat/completions/count_tokens", body)[1])["input_tokens"]
         self.assertEqual(self.vision.got, [])
         completed = json.loads(self.post("/v1/chat/completions", body)[1])
         self.assertEqual(self.vision.got, [PNG])
-        self.assertLess(counted, completed["usage"]["prompt_tokens"])
+        self.assertGreaterEqual(counted, completed["usage"]["prompt_tokens"])
+        self.assertEqual(counted, completed["usage"]["prompt_tokens"] + IMAGE_CAP - 2)
+
+    def test_count_tokens_prices_a_video_it_never_reads(self):
+        # a video is counted like an image: the counter names its source and leaves it alone, so its price is the most
+        # its encoder can charge (the rows over all its groups alone reach video_max_tokens)
+        self.start(peer=(("203.0.113.9", 1),))
+        body = {"model": MODEL, "max_tokens": 2, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "video", "source": "clip.mp4"}]}]}
+        status, raw = self.post("/v1/messages/count_tokens", body)
+        self.assertEqual(status, 200, raw)
+        self.assertGreaterEqual(json.loads(raw)["input_tokens"], VIDEO_MAX_TOKENS)
+        self.assertEqual(self.vision.got, [])
+
+    def test_a_counted_prompt_prices_media_at_what_the_encoder_states(self):
+        """A counted prompt holds room for the most its encoder can charge, at both ceilings it states: the picture
+        ceiling moves an image's price exactly, and the frame ceiling moves a video's by one group's cost per pair of
+        frames. The server keeps no copy of either number, so changing what the encoder says moves the count."""
+        self.start(peer=(("203.0.113.9", 1),))
+        chat = openai_body(DATA)                                    # one image, which no count reads
+        video = {"model": MODEL, "max_tokens": 2, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "video", "source": "clip.mp4"}]}]}
+
+        def price(path, body):
+            return json.loads(self.post(path, body)[1])["input_tokens"]
+
+        chat_at, video_at = price("/v1/chat/completions/count_tokens", chat), price("/v1/messages/count_tokens", video)
+        self.vision.info = {"media_max_tokens": IMAGE_CAP + 1000, "media_max_frames": FRAMES_CAP}
+        self.assertEqual(price("/v1/chat/completions/count_tokens", chat), chat_at + 1000,
+                         "the picture ceiling the encoder stated is what a counted image holds room for")
+        steps = []
+        for frames in (FRAMES_CAP - 2, FRAMES_CAP - 4):             # a pair of frames fewer each time
+            self.vision.info = {"media_max_tokens": IMAGE_CAP, "media_max_frames": frames}
+            steps.append(price("/v1/messages/count_tokens", video))
+        self.assertLess(steps[1], video_at, "a counted video's price follows its encoder's frame ceiling")
+        self.assertEqual(video_at - steps[0], steps[0] - steps[1],
+                         "and follows it by one group's cost per pair of frames, not by a guess")
+
+    def test_a_count_says_so_when_the_encoder_states_no_ceilings(self):
+        """An encoder that states neither ceiling gets no count rather than one priced at defaults it may not use:
+        that is a server fault, not the request's."""
+        self.start(peer=(("203.0.113.9", 1),))
+        self.vision.info = {}
+        status, raw = self.post("/v1/chat/completions/count_tokens", openai_body(DATA))
+        self.assertEqual(status, 500, raw)
+        self.assertIn("media_max_tokens", json.loads(raw)["error"]["message"])
+
+    def test_a_count_before_the_model_has_stated_anything_is_not_ready(self):
+        """The engine states its ceilings on its INFO line, which comes before its first READY, so an engine that has
+        not said READY has nothing to price media with yet. That is not-ready and answers 503, as the routes answer an
+        engine that is starting; the 500 above is the encoder that is up and states no ceilings, which is the server's
+        fault. `EngineVision.media_caps_error` is the split, and the message says what to do."""
+        self.vision = EngineRecordingVision()
+        self.vision.info = {}
+        self.svc.vision = self.vision
+        self.start(peer=(("203.0.113.9", 1),))
+        status, raw = self.post("/v1/chat/completions/count_tokens", openai_body(DATA))
+        self.assertEqual(status, 503, raw)
+        self.assertIn("load the model", json.loads(raw)["error"]["message"])
 
     def test_service_default_is_remote(self):
         # a caller that names no access gets the remote policy

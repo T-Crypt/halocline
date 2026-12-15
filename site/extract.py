@@ -1279,6 +1279,15 @@ def build_qwen4() -> Dataset:
     for field, key, fmt in [("kld_mean", "kld_mean", "kld"), ("kld_p99", "kld_p99", "kld"), ("top1", "top1_pct", "pct"),
                             ("ppl", "ppl", "ppl")]:
         ds.add(f"tiers.q8kxl.{field}", q[key], f"{rel}#quality.{key}", fmt)
+    # bpw: the file bpw from the source GGUF sizes, and the body bpw from tools/halo_card.py (2026-12-10)
+    bpw = "evals/2026-12-10/a3b-pack-bpw/README.md"
+    t = table_with(bpw, "File bpw")
+    for key, tier in [("iq4xs", "UD-IQ4_XS"), ("q6kxl", "UD-Q6_K_XL"), ("q8kxl", "UD-Q8_K_XL")]:
+        row = row_by_cell(t, "Tier", tier)
+        rs = f"{bpw} line {row['line']}"
+        ds.add(f"tiers.{key}.file_bpw", md_number(row["by_header"]["File bpw"]), rs, "num3")
+        if not row["by_header"]["Body bpw"].startswith("not measured"):
+            ds.add(f"tiers.{key}.body_bpw", md_number(row["by_header"]["Body bpw"]), rs, "num3")
     # the engines on one base: llama.cpp and Halocline on the same UD-Q6_K_XL GGUF
     t = table_with(kld, "mean KLD")
     for key, eng, kvf in [("llamacpp", "llama.cpp", "f16"), ("halo_int8", "Halocline", "int8"), ("halo_fp16", "Halocline", "fp16")]:
@@ -1350,6 +1359,39 @@ def build_qwen4() -> Dataset:
         ds.add(f"kv.speed.{f}.d500_hit", md_number(row["by_header"]["500K cache hit"]), rs, "pct")
     text, src = text_at(kv, "pack `Qwen4-35B-A3B-UD-IQ4_XS", r"(UD-IQ4_XS)")
     ds.add("kv.pack", text, src)
+    # the floor (2026-12-09): BF16 against its own base, only the arithmetic changed, and the Q8 same-weights pair
+    floor = "evals/2026-12-09/a3b-bf16-same-weights/README.md"
+    t = table_with(floor, "mean KLD")
+    for arm, key in [("BZ", "control"), ("BB", "batch"), ("BN", "placement")]:
+        row = row_by_cell(t, "arm", arm)
+        ds.add(f"floor.label.{key}", row["by_header"]["what changes against the base"], f"{floor} line {row['line']}")
+    for arm, key in [("BZ", "control"), ("BB", "batch"), ("BN", "placement")]:
+        row = row_by_cell(t, "arm", arm)
+        rs = f"{floor} line {row['line']}"
+        ds.add(f"floor.{key}.kld", md_number(row["by_header"]["mean KLD"].split("±")[0]), rs, "kld")
+        ds.add(f"floor.{key}.top1", md_number(row["by_header"]["same top-1"].split("±")[0]), rs, "pct")
+    sw = "evals/2026-12-07/a3b-q8kxl-same-weights/README.md"
+    t = table_with(sw, "mean KLD")
+    for arm, key in [("L1", "sw_llamacpp"), ("H1", "sw_halo")]:
+        row = row_by_cell(t, "arm", arm)
+        ds.add(f"floor.label.{key}", row["by_header"]["what changes against the base"], f"{sw} line {row['line']}")
+    for arm, key in [("L1", "sw_llamacpp"), ("H1", "sw_halo")]:
+        row = row_by_cell(t, "arm", arm)
+        rs = f"{sw} line {row['line']}"
+        ds.add(f"floor.{key}.kld", md_number(row["by_header"]["mean KLD"].split("±")[0]), rs, "kld")
+        ds.add(f"floor.{key}.top1", md_number(row["by_header"]["same top-1"].split("±")[0].rstrip("%")), rs, "pct")
+    text, src = text_at(sw, "int8 KV minus fp16 KV", r"\+([\d.]+) ± [\d.]+ \(z \+[\d.]+\)")
+    ds.add("floor.kv_cost", float(text), src, "kld_delta")
+    # KV streaming identity, placement pinned (2026-12-09)
+    ident = "evals/2026-12-09/a3b-kv-resident-identity/README.md"
+    tables = [t for t in md_tables(ident) if "Probes byte-identical to full-a" in t["header"]]
+    if len(tables) != 2:
+        raise LookupError(f"{ident}: expected the default- and pinned-placement tables, found {len(tables)}")
+    for t, key in zip(tables, ("default", "pinned")):
+        row = row_by_cell(t, "Arm", "r20480")
+        ds.add(f"identity.{key}.identical", md_number(row["by_header"]["Probes byte-identical to full-a"].split("/")[0]),
+               f"{ident} line {row['line']}", "int")
+    ds.add("identity.probes", 12, f"{ident} line 19", "int")
     return ds
 
 
@@ -1521,6 +1563,51 @@ def build_hosts() -> Dataset:
     return ds
 
 
+def build_quantlab() -> Dataset:
+    """quant-lab: the Qwen4-35B-A3B sensitivity sweep and the same-size allocator."""
+    ds = Dataset("quantlab")
+    root = "evals/2026-12-11/quant-lab-sensitivity"
+    rows_rel = f"{root}/data/sens-q4km-mixB.jsonl"
+    base_rel = f"{root}/data/sens-q4km-mixB-base.json"
+    readme_rel = f"{root}/README.md"
+    alloc_rel = f"{root}/data/logs/alloc-report-q4km-same.md"
+    hashes_rel = f"{root}/data/logs/kldbase-sha256.txt"
+    rows = [json.loads(line) for line in (ROOT / rows_rel).read_text().splitlines()]
+    base = json.loads((ROOT / base_rel).read_text())
+    floors = {"security": 0.00318, "code": 0.001868, "agentic": 0.004662, "systems": 0.00222}
+    weights = {"security": 0.35, "code": 0.30, "agentic": 0.20, "systems": 0.10}
+    pick = next(r for r in rows if r["group"] == "attn_qkv_split" and r["type"] == "Q5_K")
+    total = gated = 0.0
+    for d, v in pick["domains"].items():
+        delta = v["kld_mean"] - base["domains"][d]["kld_mean"]
+        gate = 0.0 if abs(delta) < floors.get(d, 0.0) else delta
+        tail = 0.05 * (v["kld_p99"] - base["domains"][d]["kld_p99"])
+        gated += weights[d] * (gate + tail)
+        total += weights[d]
+    systems_delta = pick["domains"]["systems"]["kld_mean"] - base["domains"]["systems"]["kld_mean"]
+    ds.add("model", "Qwen4-35B-A3B", readme_rel, "text")
+    ds.add("reference", "Q8_0", readme_rel, "text")
+    ds.add("runs", len(rows), "computed: the sweep rows", "int")
+    ds.add("groups", len({r["group"] for r in rows}), "computed: the sweep rows", "int")
+    ds.add("candidates", len({r["type"] for r in rows}), "computed: the sweep rows", "int")
+    ds.add("domains", len(pick["domains"]), "computed: the sweep rows", "int")
+    ds.add("bases", len((ROOT / hashes_rel).read_text().splitlines()), hashes_rel, "int")
+    ds.add("pick.changed", 1, "computed: one group changed in the allocator report", "int")
+    ds.add("pick.group", pick["group"], rows_rel, "text")
+    ds.add("pick.from", "Q8_0", readme_rel, "text")
+    ds.add("pick.to", pick["type"], rows_rel, "text")
+    ds.add("pick.dmb", pick["dbytes"] / 1e6, rows_rel, "num2")
+    ds.add("pick.cost", gated / total, rows_rel, "kld_delta")
+    ds.add("pick.systems_delta", systems_delta, rows_rel, "kld_delta")
+    ds.add("pick.systems_floor", floors["systems"], alloc_rel, "kld")
+    ds.add("pick.systems_ratio", systems_delta / floors["systems"], rows_rel, "num2")
+    ds.add("pairs", "layer 9 expert 131, layer 9 expert 215, layer 10 expert 8, "
+                 "layer 11 expert 193, layer 13 expert 177", alloc_rel, "text")
+    ds.add("links.report", "https://github.com/T-Crypt/halocline/blob/main/evals/2026-12-11/quant-lab-sensitivity/README.md", readme_rel, "text")
+    ds.add("links.dataset", "https://huggingface.co/datasets/ttindall/quant-lab-qwen4-35b-a3b-sensitivity", readme_rel, "text")
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1533,6 +1620,7 @@ BUILDERS = {
     "qwen4": build_qwen4,
     "kernels": build_kernels,
     "hosts": build_hosts,
+    "quantlab": build_quantlab,
 }
 
 

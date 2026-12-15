@@ -1,0 +1,81 @@
+Every case this change adds, run twice: first against `ada2bcb`'s `serve/` with this branch's test files, then against
+the branch's head when this ran, `eb9c449` (that tree's pre-rebase id is `e745475`). The base tree is
+`git worktree add --detach <dir> ada2bcb` with this branch's
+`serve/tests/*.py` copied over, so the tests are the branch's and the code under test is the base's. Both halves use
+the repo's venv (pillow 12.3.0, python 3.14.9) and the same `TMPDIR`.
+
+RED: `ada2bcb`'s `serve/`, this branch's tests.
+
+    $ python -m unittest -v serve.tests.test_vision_start_lines serve.tests.test_engine_err_status \
+        serve.tests.test_text_service.TextService.test_a_prompt_over_the_context_is_a_400_before_streaming \
+        serve.tests.test_image_sources.EveryFrontend.test_a_count_before_the_model_has_stated_anything_is_not_ready \
+        serve.tests.test_image_sources.EveryFrontend.test_a_count_says_so_when_the_encoder_states_no_ceilings \
+        serve.tests.test_image_sources.EveryFrontend.test_a_counted_prompt_prices_media_at_what_the_encoder_states \
+        serve.tests.test_image_sources.EveryFrontend.test_count_tokens_prices_a_video_it_never_reads \
+        serve.tests.test_context_overflow.ContextOverflow.test_the_400_carries_the_numbers_to_retry_at \
+        serve.tests.test_video.Refusals.test_the_frame_bound_is_what_the_encoder_states \
+        serve.tests.test_video.Prompt.test_a_count_prices_a_video_at_least_what_its_prompt_costs \
+        serve.tests.test_protocol_facts
+    Ran 17 tests in 5.287s
+    FAILED (failures=9, errors=5)
+
+What each failing case says there, verbatim:
+
+    test_the_ceilings_come_from_the_info_line
+        RuntimeError: the vision encoder did not start: INFO media_max_tokens=8192 media_max_frames=64
+    test_an_encoder_that_states_no_ceilings_is_not_guessed_at
+        AttributeError: 'Vision' object has no attribute 'stated'
+    test_the_engine_words_carry_no_counts_of_ours
+        AssertionError: 'context_length_exceeded' is not None : {"error": {"message": "prompt (5000 tokens) + max_new
+            (20) exceeds the context (4096)", "type": "invalid_request_error"}}
+    test_a_count_before_the_model_has_stated_anything_is_not_ready
+        AssertionError: 200 != 503 : {"input_tokens": 251, "context_max": 4096, "output_max": 3837}
+    test_a_count_says_so_when_the_encoder_states_no_ceilings
+        AssertionError: 200 != 500 : {"input_tokens": 251, "context_max": 4096, "output_max": 3837}
+    test_a_counted_prompt_prices_media_at_what_the_encoder_states
+        AssertionError: 251 != 1251 : the picture ceiling the encoder stated is what a counted image holds room for
+    test_count_tokens_prices_a_video_it_never_reads
+        AssertionError: 251 not greater than or equal to 8192
+    test_the_400_carries_the_numbers_to_retry_at   (once per frontend, three subtests)
+        AssertionError: {'n_prompt_tokens': None, 'n_ctx': None, 'output_max': None} !=
+            {'n_prompt_tokens': 1024, 'n_ctx': 131072, 'output_max': 130040}
+    test_a_prompt_over_the_context_is_a_400_before_streaming
+        KeyError: 'n_ctx'
+    test_the_frame_bound_is_what_the_encoder_states
+        AssertionError: ValueError not raised
+    test_a_count_prices_a_video_at_least_what_its_prompt_costs
+        AttributeError: 'Service' object has no attribute 'media_reserve'
+    test_protocol_facts
+        ImportError: Failed to import test module: test_protocol_facts
+        ImportError: cannot import name 'ExceedsContext' from 'serve.prompt' (/var/tmp/halo-red/serve/prompt.py)
+
+These are the symptoms the change names, not import noise. A 400 answers with all three counts absent, and the engine-
+counted route has no `n_ctx` key at all. A counted picture holds the marker's 251 tokens where the encoder states a
+4096 ceiling, and a counted video the same 251 where at least 8192 was asked. A frame bound the encoder states as 100
+refuses nothing, because the base bounds at the typed 768. An encoder that states no ceilings is answered 200 with a
+count, and an engine that has not stated anything is answered 200 as well. The start-line case fails the way a reader
+that does not know the line fails: it walks onto `INFO media_max_tokens=8192 media_max_frames=64` and calls the start
+broken.
+
+Five of the seventeen pass there, and each is still worth having:
+
+- `test_a_line_the_reader_does_not_know_is_a_failed_start`, because `ada2bcb` already refuses an unknown start line. It
+  stays because this change makes the reader consume the INFO line, which is where a new line could walk past unremarked.
+- `test_request_err_classifies_the_text`, `test_an_engine_failure_is_a_500` and `test_a_request_error_is_a_400`, which
+  re-express what `ada2bcb` already answers, so that the change's own classification is pinned on both sides.
+- `test_a_slot_overflow_keeps_the_code_and_sends_no_retry_figure`, because on `ada2bcb` any message containing
+  "context" set `context_length_exceeded`, which is what that case asserts for the slot line. It is the narrowing this
+  change would otherwise have shipped: the class it raises for that line dropped the code, and the fix restores what
+  `main` had. The case above it is the same route with a line that names no code, where the code is now absent.
+
+The two halves report different totals for one reason and no other: `test_protocol_facts` does not import on the base,
+so it counts as one loader error there and runs its eight cases here (17 there, 24 here).
+
+GREEN: the same selection at `eb9c449`, the branch's head when this ran.
+
+    Ran 24 tests in 5.334s
+    OK
+
+The ceilings these cases state are unlike `ada2bcb`'s typed 4096 tokens and 768 frames on purpose: a picture ceiling
+1000 above the default, a frame bound stated as 100. A test that stated the defaults would pass against the copy it is
+meant to catch.

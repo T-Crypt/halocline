@@ -79,7 +79,7 @@ bool check_rows(ng::PleReader& rd, const std::vector<uint32_t>& rows, uint32_t n
     return true;
 }
 
-// row_bytes: ng::ROW_BYTES (90, IQ4_NL) is the production default; 110 (Q5_0), 170 (Q8_0) and 320 (BF16) are
+// row_bytes: ng::ROW_BYTES (90, IQ4_NL) is the production default; 110 (Q5_0), 120 (Q5_1), 170 (Q8_0) and 320 (BF16) are
 // run too, through the exact same generic row_bytes path -- nothing here is IQ4_NL-specific, so a second row
 // size is the correctness evidence for the generic path.
 int selftest(const std::string& dir, uint32_t rb) {
@@ -383,6 +383,48 @@ int bf16_decode_check() {
     return bad ? 1 : 0;
 }
 
+// A Q5_1 PLE row (5 blocks of {fp16 d; fp16 m; qh[4]; qs[16]}, 24 bytes each) decoded by the shared
+// dequantizer against a plain reference on random rows with random scales: element jj takes the low
+// nibble of qs[jj] (jj<16) or qs[jj-16] (jj>=16), ORs in bit jj of qh as its 5th bit, scales by d and
+// adds m - exact float equality, like the Q8_0 check above.
+int q5_1_decode_check() {
+    std::mt19937 rng(37);
+    int bad = 0;
+    for (int t = 0; t < 2000; ++t) {
+        uint8_t row[k::PLE_ROW_BYTES_Q5_1];
+        for (auto& b : row) b = (uint8_t) rng();
+        for (int b = 0; b < k::PLE_HEAD_DIM / 32; ++b) {   // finite scales only
+            const uint16_t d = (uint16_t) (0x2400 + (rng() % 0x1800));
+            const uint16_t m = (uint16_t) (0x2400 + (rng() % 0x1800));
+            std::memcpy(row + b * 24, &d, 2);
+            std::memcpy(row + b * 24 + 2, &m, 2);
+        }
+        float got[k::PLE_HEAD_DIM];
+        for (int b = 0; b < k::PLE_HEAD_DIM / 32; ++b) halo::dequantize_q5_1(row + b * 24, got + b * 32);
+        for (int i = 0; i < k::PLE_HEAD_DIM; ++i) {
+            const uint8_t* blk = row + (i / 32) * 24;
+            uint16_t h;
+            std::memcpy(&h, blk, 2);
+            const int e = (h >> 10) & 31, mm = h & 1023;
+            const float d = (e == 0 ? std::ldexp((float) mm, -24) : std::ldexp((float) (mm + 1024), e - 25)) *
+                            ((h & 0x8000) ? -1.0f : 1.0f);
+            std::memcpy(&h, blk + 2, 2);
+            const int e2 = (h >> 10) & 31, mm2 = h & 1023;
+            const float mn = (e2 == 0 ? std::ldexp((float) mm2, -24) : std::ldexp((float) (mm2 + 1024), e2 - 25)) *
+                             ((h & 0x8000) ? -1.0f : 1.0f);
+            const uint32_t qh = (uint32_t) blk[4] | ((uint32_t) blk[5] << 8) | ((uint32_t) blk[6] << 16) |
+                                ((uint32_t) blk[7] << 24);
+            const int jj = i % 32;
+            const uint8_t byte = blk[8 + (jj < 16 ? jj : jj - 16)];
+            const int nib = (jj < 16) ? (byte & 0x0F) : (byte >> 4);
+            const float want = (float) (nib | (int)(((qh >> jj) & 1u) << 4)) * d + mn;
+            if (got[i] != want) ++bad;
+        }
+    }
+    std::printf("Q5_1 PLE row decode: %s\n", bad ? "FAILED" : "OK");
+    return bad ? 1 : 0;
+}
+
 // PleTable::warm_rows on a synthetic one-tensor GGUF (Q8_0 rows): rows read ahead come back byte-identical to the
 // mapped table's, are served from the row cache (a read held back by injected delay is not waited for), and in
 // Mmap mode the call does nothing.
@@ -471,17 +513,19 @@ int main(int argc, char** argv) {
         else { std::fprintf(stderr, "usage: ple_reader_test --selftest [--dir D] | --gguf SHARD2 [--rows N] [--tokens F] [--stress SECS]\n"); return 2; }
     }
     if (self) {
-        // ng::ROW_BYTES (90, IQ4_NL, production default), 110 (Q5_0), 170 (Q8_0) and 320 (BF16) rows
-        // through the same generic row_bytes path -- see the comment on selftest().
+        // ng::ROW_BYTES (90, IQ4_NL, production default), 110 (Q5_0), 120 (Q5_1), 170 (Q8_0) and
+        // 320 (BF16) rows through the same generic row_bytes path -- see the comment on selftest().
         const int r90 = selftest(dir, ng::ROW_BYTES);
         const int r110 = selftest(dir, k::PLE_ROW_BYTES_Q5_0);
+        const int r120 = selftest(dir, k::PLE_ROW_BYTES_Q5_1);
         const int r170 = selftest(dir, k::PLE_ROW_BYTES_Q8_0);
         const int r320 = selftest(dir, k::PLE_ROW_BYTES_BF16);
         const int q8 = q8_decode_check();
+        const int q51 = q5_1_decode_check();
         const int bf16 = bf16_decode_check();
         const int warm = warm_rows_check(dir);
-        return r90 != 0 ? r90 : r110 != 0 ? r110 : r170 != 0 ? r170 : r320 != 0 ? r320 : q8 != 0 ? q8
-               : bf16 != 0 ? bf16 : warm;
+        return r90 != 0 ? r90 : r110 != 0 ? r110 : r120 != 0 ? r120 : r170 != 0 ? r170 : r320 != 0 ? r320
+               : q8 != 0 ? q8 : q51 != 0 ? q51 : bf16 != 0 ? bf16 : warm;
     }
     if (!gguf.empty()) return real(gguf, rows, tokens, inflight, direct_first, direct_only, stress_secs);
     std::fprintf(stderr, "nothing to do\n");

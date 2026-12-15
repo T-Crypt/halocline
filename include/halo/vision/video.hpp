@@ -16,9 +16,15 @@
 
 namespace halo::vision {
 
+/// The most frames one video samples when the request names none, and the most a request may ask for: `parse_encv`
+/// refuses `max_frames` above it, and a counted prompt holds room for this many paired frames. The encoder says the
+/// number to the server on its INFO start line (`media_words`), which prices a video from what it is told rather
+/// than from a copy of it.
+inline constexpr int kMaxSampledFrames = 768;
+
 struct VideoOptions {
     double fps = 2.0;                  ///< frames sampled per second of the source
-    int min_frames = 4, max_frames = 768;
+    int min_frames = 4, max_frames = kMaxSampledFrames;
     int max_tokens = 8192;             ///< merged tokens over all groups (a volume of max_tokens * 2048 pixels)
     int min_volume = 4096;             ///< the smallest frames x height x width volume
     int group_tokens = 4096;           ///< the most merged tokens one group may have (the encoder's sized picture)
@@ -30,6 +36,17 @@ struct VideoOptions {
     void* cuda_context = nullptr;      ///< the caller's CUDA context on `gpu` (a CUcontext) for FFmpeg to share
     int64_t gpu_spare = -1;            ///< device bytes NVDEC may take (-1: no limit); a larger stream decodes on the CPU
 };
+
+/// The ceilings one encode can charge, in the words an encoder reports them on its `INFO` start line:
+/// `media_max_tokens=<N> media_max_frames=<M>`, the merged tokens one picture is sized to (`Geometry::max_tokens`, the
+/// volume `fit_size` scales into) and the most frames one video samples. Only the encoder knows them, and a sidecar
+/// started with `--max-tokens` raises the first above the default, so the server prices a counted prompt from these
+/// words and keeps no copy. The first is a volume rather than a cap on the rows: see `Geometry::max_tokens` and
+/// issue #60.
+inline std::string media_words(const Geometry& geo, const VideoOptions& vo) {
+    return "media_max_tokens=" + std::to_string(geo.max_tokens) +
+           " media_max_frames=" + std::to_string(vo.max_frames);
+}
 
 /// The source indices to sample from a video of `total` frames at `src_fps` (no fps: 24).
 std::vector<int64_t> sample_indices(int64_t total, double src_fps, const VideoOptions& o);

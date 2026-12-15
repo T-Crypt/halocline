@@ -103,7 +103,8 @@ class ServerKilled(unittest.TestCase):
 
     def launch(self, mode):
         proc = subprocess.Popen([sys.executable, str(self.script), mode], stdout=subprocess.PIPE, text=True)
-        info = json.loads(proc.stdout.readline())
+        with proc.stdout as output:
+            info = json.loads(output.readline())
         self.pids += [info["server"], info["child"]]
         self.assertTrue(self.alive(info["child"]))
         return proc, info

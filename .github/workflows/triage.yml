@@ -1,0 +1,55 @@
+name: triage
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  label-pr:
+    name: Label pull request by area
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # pull_request_target is safe here: the labeler reads only the list of changed files from the event API.
+      # This job never checks out pull request code and never runs anything from the pull request.
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          repo-token: ${{ github.token }}
+          sync-labels: true
+
+  label-issue:
+    name: Label issue by area
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const body = context.payload.issue.body || "";
+            const match = body.match(/^### Area\s*\n+([^\n]+)/m);
+            if (!match) return;
+            const area = match[1].trim().toLowerCase();
+            const map = {
+              "engine (c++/cuda)": ["area/engine"],
+              "server and api": ["area/serve"],
+              "console": ["area/console"],
+              "site and docs": ["area/site", "documentation"],
+              "build, tools and tests": ["area/tools"],
+            };
+            const labels = map[area];
+            if (!labels) return;
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels,
+            });

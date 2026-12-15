@@ -24,6 +24,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # window_stats.py sits beside this script
+import window_stats as W  # noqa: E402
+
 ENGINE_BIN = Path(__file__).resolve().parents[1] / "build" / "bin" / "halocline"
 
 
@@ -50,12 +53,14 @@ def context_for(n_ctx: int) -> int:
 
 def summary(rows_path: str, extra: dict | None = None) -> str:
     nll, nllb, kld, same, dlp = [], [], [], 0, []
+    chunk_of, same_of = [], []
     chunks = set()
     for line in open(rows_path):
         f = line.split("\t")
         if len(f) < 10:
             continue
         chunks.add(int(f[0]))
+        chunk_of.append(int(f[0])); same_of.append(int(f[6]))
         nll.append(float(f[3])); nllb.append(float(f[4])); kld.append(float(f[5]))
         same += int(f[6]); dlp.append(float(f[9]))
     n = len(nll)
@@ -65,11 +70,21 @@ def summary(rows_path: str, extra: dict | None = None) -> str:
     pct = lambda q: ks[min(n - 1, int(round(q * (n - 1))))]
     mn = sum(nll) / n
     se = math.sqrt(max(0.0, sum(v * v for v in nll) / n - mn * mn) / max(1, n - 1))
+    wm = W.window_means([(c, i) for i, c in enumerate(chunk_of)], kld)
+    xs = [m for _, _, m in wm]
+    lo, hi = W.interval95(xs)
+    km = sum(kld) / n
+    kse = math.sqrt(max(0.0, sum(v * v for v in kld) / n - km * km) / max(1, n - 1))
+    tw = [m for _, _, m in W.window_means([(c, i) for i, c in enumerate(chunk_of)], same_of)]
+    tlo, thi = W.interval95([100.0 * x for x in tw])
     out = [f"chunks {len(chunks)}  rows {n}",
            f"PPL {math.exp(mn):.4f} +/- {math.exp(mn) * se:.4f}   base PPL {math.exp(sum(nllb) / n):.4f}   "
            f"ln(PPL/base) {mn - sum(nllb) / n:.5f}",
-           f"KLD mean {sum(kld) / n:.5f}  median {pct(0.5):.5f}  p99 {pct(0.99):.4f}  max {ks[-1]:.4f}",
-           f"same top-1 {100.0 * same / n:.2f}%   mean |dlogp| of the base top-1 {sum(dlp) / n:.5f}"]
+           f"KLD mean {km:.5f}  median {pct(0.5):.5f}  p99 {pct(0.99):.4f}  max {ks[-1]:.4f}",
+           f"  per window ({len(xs)}): mean {sum(xs) / len(xs):.5f}  SE {W.mean_se(xs):.5f}  "
+           f"95% [{lo:.5f}, {hi:.5f}]   (row-iid SE {kse:.5f}, too narrow: rows inside a window are correlated)",
+           f"same top-1 {100.0 * same / n:.2f}%   per window: {100.0 * sum(tw) / len(tw):.2f}%  "
+           f"95% [{tlo:.2f}, {thi:.2f}]   mean |dlogp| of the base top-1 {sum(dlp) / n:.5f}"]
     if extra:
         out.append("  ".join(f"{k} {v}" for k, v in extra.items()))
     return "\n".join(out)
@@ -87,9 +102,20 @@ def diff(pa: str, pb: str) -> str:
     dn = max(abs(float(a[k][3]) - float(b[k][3])) for k in keys)
     dk = max(abs(float(a[k][5]) - float(b[k][5])) for k in keys)
     first = next((k for k in keys if a[k][3:] != b[k][3:]), None)
-    return (f"rows {len(keys)}: identical {same} ({100.0 * same / len(keys):.2f}%), same top-1 {top}, "
-            f"max |dNLL| {dn:.6f}, max |dKLD| {dk:.6f}, first difference "
-            f"{'none' if first is None else 'chunk %s pos %s' % first}")
+    d = [float(b[k][5]) - float(a[k][5]) for k in keys]
+    wm = W.window_means(keys, d)
+    xs = [m for _, _, m in wm]
+    lo, hi = W.interval95(xs)
+    dm = sum(d) / len(d)
+    dse = math.sqrt(sum((x - dm) ** 2 for x in d) / max(1, len(d) - 1) / len(d))
+    return "\n".join([
+        f"rows {len(keys)}: identical {same} ({100.0 * same / len(keys):.2f}%), same top-1 {top}, "
+        f"max |dNLL| {dn:.6f}, max |dKLD| {dk:.6f}, first difference "
+        f"{'none' if first is None else 'chunk %s pos %s' % first}",
+        f"per window ({len(xs)}): dKLD mean {sum(xs) / len(xs):+.5f}  SE {W.mean_se(xs):.5f}  "
+        f"95% [{lo:+.5f}, {hi:+.5f}]   sign-flip p={W.signflip_p(xs):.3f}   "
+        f"(row-iid: {dm:+.5f} +/- {dse:.5f}, z {dm / dse if dse else 0:.2f}, too narrow)",
+    ])
 
 
 def gpu_count() -> int:

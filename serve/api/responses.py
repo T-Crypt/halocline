@@ -29,18 +29,22 @@ HOSTED_TOOLS = ("web_search", "web_search_preview", "file_search", "computer_use
 
 
 class ResponsesError(ValueError):
-    """A request error in the Responses format: {"error": {"message", "type", "param", "code"}}."""
+    """A request error in the Responses format: {"error": {"message", "type", "param", "code"}}, plus any `extra` the
+    caller holds that a client can act on (a context overflow's token counts)."""
 
-    def __init__(self, message, param=None, code=None, status=400, kind="invalid_request_error"):
+    def __init__(self, message, param=None, code=None, status=400, kind="invalid_request_error", extra=None):
         super().__init__(message)
         self.param, self.code, self.status, self.kind = param, code, status, kind
+        self.extra = extra
 
     def body(self):
-        return error_body(str(self), self.kind, self.param, self.code)
+        return error_body(str(self), self.kind, self.param, self.code, self.extra)
 
 
-def error_body(message, kind="invalid_request_error", param=None, code=None) -> dict:
-    return {"error": {"message": message, "type": kind, "param": param, "code": code}}
+def error_body(message, kind="invalid_request_error", param=None, code=None, extra=None) -> dict:
+    """The Responses form of a request error. `extra` carries any counts the caller holds that a client can act on,
+    as a context overflow's token counts."""
+    return {"error": {"message": message, "type": kind, "param": param, "code": code, **(extra or {})}}
 
 
 def new_id(prefix: str) -> str:

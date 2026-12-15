@@ -153,7 +153,7 @@ bool parse_encv(const std::string& line, std::string& video, std::string& output
         const double x = std::strtod(v.c_str(), &end);
         if (v.empty() || end == nullptr || *end != 0 || !(x > 0)) { err = "ENCV: " + words[i] + " is not a positive number"; return false; }
         if (k == "fps" && x <= 60) o.fps = x;
-        else if (k == "max_frames" && x == std::floor(x) && x >= o.min_frames && x <= 768) o.max_frames = (int) x;
+        else if (k == "max_frames" && x == std::floor(x) && x >= o.min_frames && x <= kMaxSampledFrames) o.max_frames = (int) x;
         else if (k == "max_tokens" && x == std::floor(x) && x >= 16 && x <= 1 << 20) o.max_tokens = (int) x;
         else { err = "ENCV: " + words[i] + " is not a known option in range"; return false; }
     }

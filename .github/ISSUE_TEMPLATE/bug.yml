@@ -8,6 +8,21 @@ body:
       value: |
         Do not report a security vulnerability here. Use the private advisory link in the issue menu.
         Read the model page and [docs/testing.md](https://github.com/T-Crypt/halocline/blob/main/docs/testing.md) first.
+        If the console is running, Support > Report a problem prepares the environment, the logs and recent events.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part does this touch? Triage labels the issue from this answer.
+      options:
+        - Engine (C++/CUDA)
+        - Server and API
+        - Console
+        - Site and docs
+        - Build, tools and tests
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:

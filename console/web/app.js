@@ -8,7 +8,8 @@
 
   const S = { state: null, live: [], view: "overview", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
-              connected: false, es: null };
+              connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
+              reportBusy: false, reportTimer: null, reportAgain: false };
 
   // ------------------------------------------------------------------------------------------------ formatting
   const n0 = (v) => v == null ? "-" : Math.round(v).toLocaleString();
@@ -97,6 +98,7 @@
     HC.hideTip();
     if (S.view === "history") loadHistory(true);
     if (S.view === "logs") { S.logs.model = null; pollLogs(); }
+    if (S.view === "support") { loadAbout(false); renderSupport(); }
     render();
   });
 
@@ -118,6 +120,7 @@
     else if (S.view === "engine") renderEngine(st);
     else if (S.view === "history") { if (Date.now() - S.historyAt > 30000) loadHistory(false); }
     else if (S.view === "hardware") renderHardware(st);
+    else if (S.view === "support") renderSupport(st);
   }
 
   // ------------------------------------------------------------------------------------------------ top bar
@@ -268,7 +271,7 @@
       <div class="mstats"><span>decode<b>${n1(s.decode_mean)}</b></span><span>best<b>${n1(s.decode_best)}</b></span><span>requests<b>${n0(s.requests)}</b></span>
         ${full ? `<span>mean prefill<b>${n0(s.prefill_mean)}</b></span><span>mean load<b>${s.load_mean_s != null ? secs(s.load_mean_s) : "-"}</b></span><span>last used<b>${esc(ago(s.last))}</b></span>
         <span>tokens out<b>${tok(s.output_tokens)}</b></span><span>drafts kept<b>${s.drafts_offered ? pct(s.drafts_accepted / s.drafts_offered) : "-"}</b></span><span>TTFT<b>${secs(s.ttft_mean)}</b></span>` : ""}</div>
-      ${prog}${m.error ? `<div class="merr">${esc(m.error)}</div>` : ""}
+      ${prog}${m.error ? `<div class="merr"><span>${esc(m.error)}</span><button class="link" type="button" data-report="${esc(m.name)}">Report this</button></div>` : ""}
       ${full ? `<details class="mcmdd"><summary>Engine command</summary><div class="mcmd">${esc(m.args)}</div></details>${m.notes ? `<div class="hint">${esc(m.notes)}</div>` : ""}` : ""}
       <div class="mact">${m.state === "external" ? '<span class="hint">started outside the console · watched, not controlled</span>' : ""}<span class="grow"></span>${m.state === "external" ? "" : btn}</div>
     </div>`;
@@ -276,6 +279,8 @@
   document.addEventListener("click", (e) => {
     const g = e.target.closest("button[data-goto]");
     if (g) { document.querySelector(`.views button[data-view="${g.dataset.goto}"]`).click(); return; }
+    const rep = e.target.closest("button[data-report]");
+    if (rep) { openReport(rep.dataset.report); return; }
     const b = e.target.closest("button[data-act]");
     if (!b || b.disabled) return;
     const name = b.dataset.m, verb = b.dataset.act;
@@ -486,6 +491,236 @@
     return host.children[i];
   }
 
+  // ------------------------------------------------------------------------------------------------ support
+  const DRAFT_KEY = "halocline:issue-draft";
+  async function loadAbout(force) {
+    if (S.aboutBusy) return;
+    if (!force && S.aboutAt && Date.now() - S.aboutAt < 30000) return;
+    S.aboutBusy = true;
+    S.aboutAt = Date.now();
+    const r = await fetch("api/about").catch(() => null);
+    S.aboutBusy = false;
+    if (!r || !r.ok) {
+      if (S.view === "support" && !S.about) {
+        $("a-machine").innerHTML = '<div class="empty">The console API did not answer</div>';
+        $("a-fleet").innerHTML = '<div class="empty">The console API did not answer</div>';
+      }
+      return;
+    }
+    S.about = await r.json();
+    renderAbout();
+    fillModels();
+  }
+
+  function renderAbout() {
+    const a = S.about;
+    if (!a) return;
+    const c = a.console, e = a.engine, m = a.machine, src = c.source || {};
+    const liveVersion = S.state?.metrics?.engine?.version;
+    $("a-console").textContent = `console ${c.version}`;
+    $("a-engine").textContent = `engine ${liveVersion || e.version || "no version yet"}`;
+    $("a-source").textContent = src.branch ? `${src.branch}${src.commit ? " @" + src.commit : ""}` : "installed release";
+    $("a-host").textContent = `${c.host} · ${c.mode} mode`;
+    $("foot-version").textContent = "v" + c.version;
+    $("foot-host").textContent = c.host;
+    const links = a.links || {};
+    const list = [
+      [links.docs, "Documentation", "The console, the fleet file and the API"],
+      [links.site, "Research site", "The measured descent"],
+      [links.issues, "Issues", "Search first, then report"],
+      [links.security, "Security", "A private advisory, never a public issue"],
+    ].filter(([href]) => href);
+    const lsig = JSON.stringify(list);
+    if ($("a-links").dataset.sig !== lsig) {
+      $("a-links").dataset.sig = lsig;
+      $("a-links").innerHTML = list.map(([href, t, n]) => `<a class="about-link" href="${esc(href)}" target="_blank" rel="noreferrer"><b>${esc(t)}</b><span>${esc(n)}</span></a>`).join("");
+    }
+    const machine = [
+      ["System", m.os || "-"], ["Kernel", m.kernel || "-"],
+      ["CPU", [m.cpu, m.cores ? `${m.cores} cores / ${m.threads} threads` : null].filter(Boolean).join(" · ") || "-"],
+      ["GPU", m.gpu || "-"], ["Driver", m.driver || "-"], ["CUDA", m.cuda || "-"],
+      ["Python", c.python], ["Data", c.data_dir],
+    ];
+    const msig = machine.map(([k, v]) => k + v).join("|");
+    if ($("a-machine").dataset.sig !== msig) {
+      $("a-machine").dataset.sig = msig;
+      $("a-machine").innerHTML = `<dl class="kv about-kv">${machine.map(([k, v]) => `<dt>${k}</dt><dd title="${esc(v)}">${esc(v)}</dd>`).join("")}</dl>`;
+    }
+    const rows = (e.models || []).map((x) => {
+      const live = modelOf(x.name);
+      if (!live) return x;
+      const version = (S.state?.active === x.name ? liveVersion : null) || x.version;
+      return { ...x, label: live.label, state: live.state, version };
+    });
+    const fsig = rows.map((x) => [x.name, x.label, x.state, x.version, x.release, x.branch].join("|")).join(",");
+    if ($("a-fleet").dataset.sig !== fsig) {
+      $("a-fleet").dataset.sig = fsig;
+      $("a-fleet").innerHTML = rows.length ? `<div class="tscroll"><table><thead><tr><th>Model</th><th>State</th><th>Quant</th><th class="n">Context</th><th>KV</th><th>Engine</th><th>Release</th></tr></thead><tbody>${
+        rows.map((x) => `<tr><td><i class="swatch" style="--c:${color(x.name)}"></i>${esc(x.label || x.name)}<div class="hint">${esc(x.name)} · :${x.port}</div></td>
+        <td><span class="pill"><i class="dot" data-s="${esc(x.state)}"></i>${esc(STATE_TEXT[x.state] || x.state)}</span></td>
+        <td>${esc(x.quant || "?")}</td><td class="n">${x.context ? tok(x.context) : "?"}</td><td>${esc(x.kv || "?")}</td>
+        <td class="num">${esc(x.version || "-")}</td><td title="${esc(x.release || "")}">${esc(x.release || "-")}${x.branch ? `<div class="hint">${esc(x.branch)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">No models in this fleet</div>';
+    }
+  }
+
+  function fillModels() {
+    const models = (S.about?.engine?.models || S.state?.models || []);
+    const sel = $("i-model");
+    const sig = models.map((m) => `${m.name}|${m.label}`).join(",");
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = models.map((m) => `<option value="${esc(m.name)}">${esc(m.label || m.name)}</option>`).join("");
+    }
+    if (!sel.value || !models.some((m) => m.name === sel.value)) {
+      const want = S.draftModel && models.some((m) => m.name === S.draftModel) ? S.draftModel
+        : (S.state?.active || models[0]?.name || "");
+      if (want) sel.value = want;
+    }
+  }
+
+  function renderSupport() {
+    if (!S.about) loadAbout(false);
+    renderAbout();
+    fillModels();
+  }
+
+  function openReport(name) {
+    document.querySelector('.views button[data-view="support"]').click();
+    fillModels();
+    if (name && [...$("i-model").options].some((o) => o.value === name)) $("i-model").value = name;
+    if (!$("i-what").value.trim()) {
+      const m = modelOf(name);
+      if (m && m.error) $("i-what").value = `The model failed: ${m.error}.`;
+    }
+    saveDraft();
+    $("issue-panel").scrollIntoView({ block: "start",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    setTimeout(() => $("i-what").focus({ preventScroll: true }), 200);
+    if (S.report && $("i-what").value.trim()) buildReport();
+  }
+
+  $("l-report").addEventListener("click", () => openReport(S.logs.model || S.state?.active));
+
+  function saveDraft() {
+    const d = { title: $("i-title").value, what: $("i-what").value, expected: $("i-expected").value,
+                steps: $("i-steps").value, model: $("i-model").value, logs: $("i-logs").checked,
+                errors: $("i-errors").checked, events: $("i-events").checked };
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* a full or blocked store is not fatal */ }
+  }
+
+  function restoreDraft() {
+    let d = {};
+    try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}"); } catch { d = {}; }
+    for (const [id, key] of [["i-title", "title"], ["i-what", "what"], ["i-expected", "expected"], ["i-steps", "steps"]]) {
+      if (typeof d[key] === "string") $(id).value = d[key];
+    }
+    for (const [id, key] of [["i-logs", "logs"], ["i-errors", "errors"], ["i-events", "events"]]) {
+      if (typeof d[key] === "boolean") $(id).checked = d[key];
+    }
+    S.draftModel = d.model || null;
+  }
+
+  const reportBody = () => ({ title: $("i-title").value.trim(), model: $("i-model").value,
+                              what: $("i-what").value.trim(), expected: $("i-expected").value.trim(),
+                              steps: $("i-steps").value.trim(), logs: $("i-logs").checked,
+                              errors: $("i-errors").checked, events: $("i-events").checked });
+
+  async function buildReport() {
+    if (S.reportBusy) { S.reportAgain = true; return; }
+    if (!$("i-what").value.trim()) {
+      $("i-status").textContent = "Describe what happened first.";
+      $("i-what").focus();
+      return;
+    }
+    clearTimeout(S.reportTimer); S.reportTimer = null;
+    S.reportBusy = true;
+    $("i-build").disabled = true;
+    $("i-status").textContent = "Building the report...";
+    try {
+      const r = await fetch("api/report", { method: "POST", headers: { "Content-Type": "application/json" },
+                                            body: JSON.stringify(reportBody()) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error?.message || `the report failed (${r.status})`);
+      S.report = j;
+      $("i-preview").textContent = j.markdown;
+      $("i-out").hidden = false;
+      $("i-note").textContent = `${j.files.length} file${j.files.length === 1 ? "" : "s"} · ${j.redactions || 0} redaction${j.redactions === 1 ? "" : "s"}`;
+      $("i-gh").href = j.url;
+      $("i-gh").target = "_blank";
+      $("i-gh").rel = "noreferrer";
+      $("i-gh").setAttribute("aria-disabled", "false");
+      $("i-gh").classList.remove("disabled");
+      $("i-status").textContent = "Ready. Review the preview before you send it.";
+    } catch (err) {
+      $("i-status").textContent = err.message;
+      toast(err.message);
+    } finally {
+      S.reportBusy = false;
+      $("i-build").disabled = false;
+      if (S.reportAgain) { S.reportAgain = false; buildReport(); }
+    }
+  }
+
+  document.addEventListener("input", (e) => {
+    if (!e.target.closest || !e.target.closest("#issue-form")) return;
+    saveDraft();
+    if (!S.report) return;
+    $("i-status").textContent = "Changed · updating the preview";
+    clearTimeout(S.reportTimer);
+    S.reportTimer = setTimeout(buildReport, 900);
+  }, true);
+
+  $("issue-form").addEventListener("submit", (e) => { e.preventDefault(); buildReport(); });
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function download(name, blob) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const fileStamp = () => {
+    const d = new Date(), p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  };
+
+  $("i-copy").addEventListener("click", async () => {
+    if (!S.report) return;
+    const ok = await copyText(S.report.markdown);
+    $("i-status").textContent = ok ? "Report copied." : "Copy failed; select the preview and copy it.";
+  });
+  $("i-md").addEventListener("click", () => {
+    if (!S.report) return;
+    download(`halocline-report-${fileStamp()}.md`, new Blob([S.report.markdown], { type: "text/markdown" }));
+  });
+  $("i-zip").addEventListener("click", async () => {
+    if (!S.report) return;
+    const b = $("i-zip"); b.disabled = true;
+    $("i-status").textContent = "Packing the bundle...";
+    try {
+      const r = await fetch("api/report.zip", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify(reportBody()) });
+      if (!r.ok) throw new Error(`the bundle failed (${r.status})`);
+      download(`halocline-report-${fileStamp()}.zip`, await r.blob());
+      $("i-status").textContent = "Bundle saved.";
+    } catch (err) {
+      $("i-status").textContent = err.message;
+      toast(err.message);
+    } finally {
+      b.disabled = false;
+    }
+  });
+
   // ------------------------------------------------------------------------------------------------ logs
   for (const [id, key, attr] of [["l-src", "lsrc", "s"], ["l-lvl", "llvl", "l"]]) {
     $(id).addEventListener("click", (e) => {
@@ -556,6 +791,8 @@
   // ------------------------------------------------------------------------------------------------ start
   const start = (location.hash || "").slice(1);
   if (start && document.querySelector(`.views button[data-view="${CSS.escape(start)}"]`)) document.querySelector(`.views button[data-view="${CSS.escape(start)}"]`).click();
+  restoreDraft();
   connect();
+  loadAbout(false);
   if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

@@ -1,0 +1,4 @@
+text 53; image 4151; two 8249; three 12347
+per image: 4098 (first adds 4098)  -> the ceiling the encoder states (its INFO line in run-record.txt) less the one pad the reserve credits, plus the three tokens the template renders
+one video adds 12032
+two images and two videos: 32260, and 4098 x 2 + 12032 x 2 = 32260 (additive)

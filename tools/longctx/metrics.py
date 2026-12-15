@@ -16,7 +16,15 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from collections import Counter
+from pathlib import Path
+
+try:
+    import window_stats as W
+except ImportError:  # imported as tools.longctx.metrics from the repo root
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import window_stats as W
 
 # ------------------------------------------------------------------ depth KLD rows (ppl_gate.hpp's --ppl-out)
 ROW_FIELDS = ("chunk", "pos", "target", "nll", "nll_base", "kld", "same_top", "top", "top_base", "dlogp")
@@ -54,10 +62,14 @@ def bucket_stats(rows: dict, qsa_min: int = 0) -> dict:
     n = len(k)
     mean = sum(k) / n
     var = sum((x - mean) ** 2 for x in k) / max(1, n - 1)
-    return {"rows": n, "chunks": len({c for c, _ in rows}), "min_pos": min_pos, "max_pos": max(p for _, p in rows),
-            "kld_mean": mean, "kld_se": math.sqrt(var / n), "kld_median": quantile(k, 0.5), "kld_p99": quantile(k, 0.99),
-            "kld_max": k[-1], "top1": sum(v[3] for v in rows.values()) / n,
-            "nll_minus_base": sum(v[0] - v[1] for v in rows.values()) / n}
+    keys = list(rows)
+    out = {"rows": n, "chunks": len({c for c, _ in rows}), "min_pos": min_pos, "max_pos": max(p for _, p in rows),
+           "kld_mean": mean, "kld_se": math.sqrt(var / n), "kld_median": quantile(k, 0.5), "kld_p99": quantile(k, 0.99),
+           "kld_max": k[-1], "top1": sum(v[3] for v in rows.values()) / n,
+           "nll_minus_base": sum(v[0] - v[1] for v in rows.values()) / n}
+    out.update(W.window_block(keys, [rows[x][2] for x in keys], "kld"))
+    out.update(W.window_block(keys, [rows[x][3] for x in keys], "top1"))
+    return out
 
 
 def paired(ref: dict, cand: dict) -> dict:
@@ -75,12 +87,17 @@ def paired(ref: dict, cand: dict) -> dict:
     t = [cand[k][3] - ref[k][3] for k in keys]   # -1, 0, +1 per position: the paired same-top-1 change
     tm = sum(t) / n
     t_se = math.sqrt(sum((x - tm) ** 2 for x in t) / max(1, n - 1) / n)
-    return {"rows": n, "identical": sum(ref[k][6] == cand[k][6] for k in keys),
-            "argmax_changed": sum(ref[k][4] != cand[k][4] for k in keys),
-            "d_kld_mean": mean, "d_kld_se": se, "z": mean / se if se > 0 else (0.0 if mean == 0 else math.inf),
-            "d_kld_upper95": mean + 1.645 * se, "d_kld_p99": quantile(ck, 0.99) - quantile(rk, 0.99),
-            "ref_kld_p99": quantile(rk, 0.99), "d_top1_pp": 100.0 * tm, "d_top1_lo95_pp": 100.0 * (tm - 1.645 * t_se),
-            "max_abs_d_kld": max(abs(x) for x in d)}
+    wm = W.window_means(keys, d)
+    out = {"rows": n, "identical": sum(ref[k][6] == cand[k][6] for k in keys),
+           "argmax_changed": sum(ref[k][4] != cand[k][4] for k in keys),
+           "d_kld_mean": mean, "d_kld_se": se, "z": mean / se if se > 0 else (0.0 if mean == 0 else math.inf),
+           "d_kld_upper95": mean + 1.645 * se, "d_kld_p99": quantile(ck, 0.99) - quantile(rk, 0.99),
+           "ref_kld_p99": quantile(rk, 0.99), "d_top1_pp": 100.0 * tm, "d_top1_lo95_pp": 100.0 * (tm - 1.645 * t_se),
+           "max_abs_d_kld": max(abs(x) for x in d),
+           "d_kld_window_signflip_p": W.signflip_p([m for _, _, m in wm]),
+           "d_kld_window_rows": [[c, k, m] for c, k, m in wm]}
+    out.update(W.window_block(keys, d, "d_kld"))
+    return out
 
 
 # ------------------------------------------------------------------ degeneration on token ids

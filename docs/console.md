@@ -47,6 +47,8 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 | `GET /api/state`, `/api/stream` | the fleet, the model on the card, its metrics and the host; the stream sends only what changed |
 | `GET /api/history?range=6h&model=` | samples in buckets, per-model stats, load and swap events (15m to 30d) |
 | `GET /api/requests`, `/api/logs`, `/api/models/NAME` | stored request rows, engine logs, one model |
+| `GET /api/about` | this console, the engine, this machine and the report links |
+| `POST /api/report`, `/api/report.zip` | a problem report: Markdown and form fields, or the same as a zip |
 | `POST /api/models/NAME/load`, `/unload` | from the page or a non-browser client; a form on another site is refused |
 | `GET /v1/models`, `POST /v1/...` | every model and alias; a request loads its model first |
 | `GET /health` | the console's own health; never loads a model |
@@ -56,6 +58,27 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 SQLite in `data` (default `~/.local/state/halocline-console`): every request the engines report, a sample every 10 s
 and the load, swap and stop events, kept 30 days (`retention_days`). The cards keep their numbers while a model is
 unloaded.
+
+## About and support
+
+2026-12-10: the page has a Support view. It is the console's about page and its report path. It shows the console
+version and commit, each engine version and release, and the machine: OS, kernel, CPU, GPU, driver and CUDA.
+
+**Report a problem** builds a report that matches `.github/ISSUE_TEMPLATE/bug.yml` field for field: what happened, what
+you expected, the steps, the environment and the logs. The console fills the environment and appends:
+
+- the engine log tail (all levels, or warnings and errors only)
+- the process output the console captured, with its `exit N` line for a crash
+- load, swap, failed start and exit events for the last 24 hours
+- recent core dumps that `coredumpctl` names for halocline, when systemd-coredump is present
+
+The console redacts the report before it shows it: the home directory becomes `~` and it masks key-shaped values.
+Review the preview. Then copy the Markdown, download it, download the bundle (report, engine log, events and
+`about.json`), or open the bug form pre-filled. GitHub answers 414 for a URL that is too long, so the link carries a
+shortened log and the bundle carries the full one.
+
+Nothing is sent by the console. The page builds the GitHub link, and the person decides to post it. A draft of the
+form stays in the browser's local storage, so a reload does not lose it.
 
 ## Cost
 

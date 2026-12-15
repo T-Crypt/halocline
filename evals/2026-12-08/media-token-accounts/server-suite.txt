@@ -1,0 +1,72 @@
+The gates for the second review round, as they ran on the host that serves the pack named in README.md (RTX 4090, power
+limit 450.00 W), with the repo's venv (python 3.14.9) and `TMPDIR=/tmp`. The server suite ran four times across the
+round and the spread is 1.3 s of wall; the run this record stands behind is the one against `55c1ac7`.
+
+    ## server suite, against 55c1ac7
+    $ python -m unittest discover -s serve/tests -t . -q
+    Ran 1098 tests in 452.800s
+
+    OK (skipped=6)
+
+    ## the legs tools/verify.sh runs around it, same tree
+    $ tools/check_stderr_logging.sh
+    stderr logging: ok                                            exit=0
+    $ tools/check_cu_includes.sh
+                                                                  exit=0, silent on success
+    $ python -m unittest tools.test_bench_flags tools.test_config_examples tools.test_bench_fixtures \
+        tools.test_serve_launcher tools.test_tokenizer tools.test_greedy_identity tools.test_package_release \
+        tools.test_halo_card -q
+    Ran 48 tests in 0.107s
+    OK (skipped=16)
+    $ python -m unittest discover -s tools/convert -p 'test_*.py' -q
+    Ran 133 tests in 2.994s
+    OK (skipped=1)
+    $ python -m unittest discover -s tools/migrations -p 'test_*.py' -q
+    Ran 9 tests in 0.040s
+    OK
+    $ python -m unittest discover -s tools/longctx -p 'test_*.py' -q
+    Ran 18 tests in 1.576s
+    OK
+    $ python -m unittest discover -s tools/depth_kld -p 'test_*.py' -q
+    Ran 10 tests in 0.001s
+    OK
+
+The same checks through the script a reviewer runs on a clean checkout, `tools/verify.sh`, on this worktree with no
+`BUILD_DIR` and the repo's venv as `PYTHON`. Its `step` wrapper keeps each step's output in a temporary file, so the
+record below is the script's own one-line verdicts; the raw counts for the python steps are the runs above.
+
+    $ PYTHON=/home/sam/projects/halocline/.venv/bin/python tools/verify.sh
+    PASS  platform boundary
+    PASS  model layering
+    PASS  engine log lines (stderr)
+    PASS  build structure (.cu includes)
+    PASS  server suite
+    PASS  tool tests
+    PASS  converter tests
+    PASS  migration tests
+    PASS  long-context gate tests
+    PASS  depth KLD tests
+    SKIP  label check and cpu suite (no BUILD_DIR given)
+    verify: all passed
+    exit=0
+
+`docs/testing.md` records 1,089 OK and 4 skips for the server suite on `main` as of 2026-11-19, so the branch sits nine
+cases and two skips above that line. Five of the nine are this round's (`test_vision_media_readiness`, four cases, and
+`test_video.Refusals.test_a_video_before_the_model_has_loaded_is_not_ready`); this record does not itemise the other four
+cases or name the two skips, which `-q` does not print.
+
+The server suite is not GPU-free: its live cases start an engine. Nothing was restarted for this round.
+`halocline.service` answers `ActiveState=active NRestarts=0 ExecMainStartTimestamp=Thu 2026-12-10 14:09:58 EST` after
+the last run, which is the start a measurement window earlier the same day made.
+
+`tools/verify.sh build` runs one leg more, the cpu-labelled ctest suite, which on this host fails
+`file_expert_source_test` while the serving engine holds the card because that test asks the driver for pinned memory.
+The branch's copy of both sides of that is `cpu-suite-engine-serving.txt` and `cpu-suite-engine-down.txt`, and CI's leg
+with no GPU visible is the authoritative record. That cpu leg was not re-run this round: it needs an already built tree,
+and no build ran in this worktree. No `.cu` changed in this round, so gate 4 owes no per-function SASS record. The build
+gate rests on CI's job for this head plus one local check: `git log --name-only --format= ada2bcb..origin/main | sort -u`
+lists the 90 names upstream moved between the reviewed base and the base this branch was rebased onto, and `comm -12`
+against this PR's files (the range `git diff --name-only origin/main...HEAD`) names exactly one of them:
+`docs/running.md`, moved upstream by `3ee64fa`, which is already an ancestor of this branch, so this tree carries that
+change already. No `src` or `include` name is on both lists, and `git merge-tree --write-tree HEAD origin/main` returns a
+tree with no conflict. Nothing upstream moved a file this PR's C++ changes.

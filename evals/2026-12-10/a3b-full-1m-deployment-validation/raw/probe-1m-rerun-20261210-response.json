@@ -1,0 +1,41 @@
+{
+  "id": "chatcmpl-c75b6681abc6432f8bd54bd9",
+  "object": "chat.completion",
+  "created": 1796944942,
+  "model": "qwen4-35b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "BLUE-HERON-7741",
+        "reasoning_content": "The user asks for the codeword. It was BLUE-HERON-7741."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 900065,
+    "completion_tokens": 32,
+    "total_tokens": 900097,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 22
+    }
+  },
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 900065,
+    "prompt_ms": 147477.0,
+    "prompt_per_token_ms": 0.164,
+    "prompt_per_second": 6103.1,
+    "predicted_n": 32,
+    "predicted_ms": 421.6,
+    "predicted_per_token_ms": 13.175,
+    "predicted_per_second": 75.9,
+    "draft_n": 25,
+    "draft_n_accepted": 22
+  }
+}

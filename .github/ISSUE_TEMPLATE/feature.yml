@@ -7,6 +7,20 @@ body:
     attributes:
       value: |
         Read [CONTRIBUTING.md](https://github.com/T-Crypt/halocline/blob/main/CONTRIBUTING.md) first. The scope is sm_89 and the Qwen4 family on Linux x64.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part does this touch? Triage labels the issue from this answer.
+      options:
+        - Engine (C++/CUDA)
+        - Server and API
+        - Console
+        - Site and docs
+        - Build, tools and tests
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:

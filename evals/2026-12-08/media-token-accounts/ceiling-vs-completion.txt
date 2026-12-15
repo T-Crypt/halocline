@@ -1,0 +1,6 @@
+the picture: 1632x1600, 11687 bytes of PNG, sent as a 15606 character data: URL
+counted text only      53 tokens
+counted with the image 4151 tokens  (+4098: the ceiling the encoder states, less the one pad the reserve credits, plus the three tokens the template renders)
+the completion held    2605 tokens  (usage.input_tokens, the encoder's rows spliced into the prompt)
+the count is an upper bound: 4151 >= 2605, room to spare 1546
+what the count held before the change: 56 tokens (the 53 of the text plus the template's 3 markers for the picture, no media term), 2549 short of what the completion held

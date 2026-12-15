@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from serve.engine import lifeline
+from serve.engine.errors import EngineError, EngineStarting
 from serve.engine.image_source import VIDEO, ImageSources, load_image
-from serve.engine.process import frame_pipes
+from serve.engine.process import frame_pipes, info_facts
 from serve.util.console import tagged
 
 # Reads of the encoder's pipe have a timeout: a read that never returns would hold the request turn for good.
@@ -30,6 +31,9 @@ IMAGE_REQUEST_BYTES = 1 << 30                   # one request's images, as the e
 IMAGE_WAITING_BYTES = 2 << 30                   # all requests' read images waiting for their turn to encode
 VIDEO_REQUEST_BYTES = 1 << 30                   # one request's videos, as read
 VIDEO_MAX_TOKENS = 8192                         # one video's merged tokens over all its groups (--video-max-tokens)
+# The ceilings a counted prompt holds room for are the encoder's own and it states them on its start line: read them
+# through `Vision.media_caps`, never a copy here (a sidecar started with --max-tokens encodes a larger picture than
+# the default, and the engine states its own figure, so neither number is this file's to know).
 # what Pillow decodes for a client: formats whose header gives the size that decoding will produce, and whose cost is
 # in proportion. Out: EPS (runs Ghostscript), ICO (the size checked is not the size decoded), JPEG 2000 (seconds of
 # work that stall the server).
@@ -104,6 +108,7 @@ class Vision:
         self.stopped = False
         self.ready_s = 0.0                              # last start's time to READY
         self.proc = None
+        self._info: dict = {}                       # what its start lines stated, as `stated` gives them
         if start:
             try:
                 self._start()
@@ -124,16 +129,23 @@ class Vision:
         self.proc = lifeline.popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log or subprocess.DEVNULL,
                                    text=True, encoding="utf-8", bufsize=1, env=env)
         frame_pipes(self.proc, False)
-        try:
-            line = self._readline(VISION_READY_S, "the vision encoder did not start")
-        except RuntimeError:                            # silent: it was ended, and is not left half-started
-            self.stopped = True
-            raise
-        if line.startswith("VIDEO "):                    # whether it reads video, before READY
-            self.video = line[6:].strip()
-            line = self._readline(VISION_READY_S, "the vision encoder did not start")
-        if not line.startswith("READY"):
-            raise RuntimeError("the vision encoder did not start: " + line.strip())
+        facts: dict = {}
+        video = None
+        while True:                                     # its start lines, in the order it prints them
+            try:
+                line = self._readline(VISION_READY_S, "the vision encoder did not start")
+            except RuntimeError:                        # silent: it was ended, and is not left half-started
+                self.stopped = True
+                raise
+            if line.startswith("INFO "):                # the ceilings it encodes with (media_caps)
+                facts.update(info_facts(line))
+            elif line.startswith("VIDEO "):             # whether it reads video
+                video = line[6:].strip()
+            elif line.startswith("READY"):
+                break
+            else:
+                raise RuntimeError("the vision encoder did not start: " + line.strip()) from None
+        self._info, self.video = facts, video
         self.ready_s = time.time() - t0
         self.stopped = False
 
@@ -167,6 +179,33 @@ class Vision:
     def video_state(self):
         """Whether the encoder reads video ("on ..." / "off <reason>"); None before it has said."""
         return self.video
+
+    def stated(self) -> dict:
+        """What this encoder's `INFO` start lines said, one dict across them all (empty while it is down)."""
+        return self._info
+
+    def media_caps(self) -> tuple[int, int]:
+        """The encoder's own ceilings, as (most merged tokens one picture, most frames one video samples).
+
+        A counted prompt holds room for media it has not read, so it needs the figure an encode aims at; the encoder
+        is the only one who knows it, and a sidecar started with `--max-tokens` encodes a larger picture than the
+        default, so a copy of the defaults here would price such a request too cheap. What it states is the volume the
+        encode fits a picture into rather than a hard cap on the rows it ends with, which matters to whoever prices a
+        prompt with it (issue #60). The error for an encoder that states neither figure is `media_caps_error`: a count
+        is never a guess."""
+        facts = self.stated()
+        image, frames = facts.get("media_max_tokens"), facts.get("media_max_frames")
+        if not (isinstance(image, int) and isinstance(frames, int)):
+            raise self.media_caps_error()
+        return image, frames
+
+    def media_caps_error(self) -> RuntimeError:
+        """Why this encoder has no ceilings to price a counted prompt with, as the error to raise. An encoder that is
+        up and states none is a server that cannot price the request, so the count fails as a server fault (a 500).
+        Ceilings an in-engine encoder has not had the chance to state are a different thing: see `EngineVision`."""
+        return EngineError("this vision encoder states no media ceilings: its start lines do not state both "
+                           "media_max_tokens and media_max_frames (its INFO line), so a counted prompt "
+                           "cannot be priced for its media")
 
     def read_video(self, source, allowed: ImageSources | None = None) -> bytes:
         """A video's bytes, read under the request's policy (VIDEO_MAX_BYTES at most). Decoding is the encoder's."""
@@ -442,6 +481,28 @@ class EngineVision(Vision):
     def video_state(self):
         """Whether the engine's encoder reads video, from its start lines; None before the engine has run."""
         return getattr(self.engine, "video", None)
+
+    def stated(self) -> dict:
+        """The engine process is this encoder, and it keeps the INFO facts it stated; none before one exists."""
+        return self.engine.info if self.engine else {}
+
+    def media_caps_error(self) -> RuntimeError:
+        """The two answers an in-engine encoder gives when `media_caps` finds no ceilings. Its INFO line comes before
+        its first READY, so an engine that has not said READY has not had the chance to state them: that is not-ready,
+        and the message says what the client should do about it. Readiness is `ended`, which stays `True` until the
+        first READY. A count starts no engine and cannot wait for one, so all it can ask is whether the encoder has
+        stated its figures, and an arguments-named `--max-context` cannot answer that: `ProcessEngine.__init__` copies
+        it out of the arguments before any model loads, so it says the server was configured, not that it is up. That
+        figure is the right thing for `Service._prepare_text` and `Service._fit` to settle an answer cap against,
+        because the request they plan is the one that starts the engine; a count never reaches it. An engine that is up
+        and states no ceilings keeps the base class's answer, which is the server's fault."""
+        engine = self.engine
+        if engine is None or engine.ended:
+            if getattr(engine, "starting", False):
+                return EngineStarting("the engine is starting (a minute or two); try again shortly")
+            return EngineStarting("the media ceilings come with the model's start lines: load the model first, "
+                                  "then count again")
+        return super().media_caps_error()
 
     def _encv(self, video: Path, out: Path, words: str) -> str:
         """ENCV over the engine's own pipe: the engine borrows its slots once for the video's groups."""

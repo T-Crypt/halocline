@@ -51,7 +51,7 @@ from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
 from serve.engine.slots import AdmissionQueue
-from serve.prompt import PromptText
+from serve.prompt import ExceedsContext, PromptText
 from serve.util.console import tagged
 from serve.engine.progress import narrate_start, server_line, start_errors, start_failure_hint, start_last_line
 
@@ -170,11 +170,13 @@ REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar
                 "the prompt cannot end in an image")
 
 
-def request_err(err: str, shown: str | None = None) -> ValueError:
-    """The exception for a request's ERR text, raised with `shown` when given: ValueError when the request caused it,
-    else EngineError."""
+def request_err(err: str, ours: ExceedsContext | None = None) -> ValueError:
+    """The exception for a request's ERR text: `ours` when the server has the API's own error for a coded line, which
+    carries the engine's counts into the 400; else ValueError when the request caused it, or EngineError."""
+    if ours is not None:
+        return ours
     message = split_err(err)[2]
-    return (ValueError if message.startswith(REQUEST_ERRS) else EngineError)(message if shown is None else shown)
+    return (ValueError if message.startswith(REQUEST_ERRS) else EngineError)(message)
 
 
 class ProcessEngine:
@@ -1073,6 +1075,7 @@ class ProcessEngine:
             return
         holding, born = True, self.gen                  # born: engine generation holding the control lines
         slot, gen0, reserved = None, None, None
+        last_slot = None                     # last slot sent to the engine, even after release
         solo_slot, run0, run_size, ctl_epoch = None, 0, 0, 0
         phase = "none"            # solo -> admit -> slot; "none" once the engine is done with it
         stop_sent = False
@@ -1114,6 +1117,7 @@ class ProcessEngine:
                     self._send(f"{head} {ref()}")
                     run0, run_size, yield_sent = len(out), size(), False
                     if solo_slot is not None:
+                        last_slot = solo_slot
                         self._hold(solo_slot, 0)                # the run overwrites what the slot held
                     phase = "solo"
                     self._ctl_mode, self._ctl_result, self._yielded = "solo", None, None
@@ -1214,6 +1218,7 @@ class ProcessEngine:
                         self.slot_q[slot].get_nowait()
                     head = f"BGENI {slot} {left}{gen_keys()} {embeddings}" if embeddings else f"BGEN {slot} {left}{gen_keys()}"
                     self._send(f"{head} {ref()}")
+                    last_slot = slot
                     self._hold(slot, 0)                     # admission overwrites the slot
                     phase = "admit"
                     self._ctl_mode, self._ctl_result, self._yielded = "batch", None, None
@@ -1354,6 +1359,8 @@ class ProcessEngine:
                     with self.slot_cv:
                         self.slot_busy[slot] = False
                         self.slot_cv.notify_all()
+            if last_slot is not None and self.last is not last0:
+                self.last["slot"] = last_slot
 
     def _hold(self, slot: int, count: int) -> None:
         """`slot` now holds `count` tokens (the epoch moves: what a prompt's held prefix said of it is stale)."""

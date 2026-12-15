@@ -20,6 +20,11 @@ std::vector<Runtime::SlotMeet> Runtime::slot_meets(const std::vector<int32_t>& p
         out[b].held = (int64_t) h->size();
         out[b].match = meet_held(prompt.data(), (int64_t) prompt.size(), h->data(), (int64_t) h->size(),
                                  !media && text_tokenizer_note.empty(), bytes).held;
+        // A rewritten reply can still resume its turn in place. Shared roots and strides do not identify a chat.
+        if (out[b].match || media) continue;
+        for (const auto& c : h == &live ? checks : bs[b].checks)
+            if (c.source == ConvCheckpoint::kTurnEnd && (int64_t) c.ids.size() > out[b].match)
+                out[b].match = std::max(out[b].match, halo::core::conversation_prefix(c, prompt, {}));
     }
     return out;
 }

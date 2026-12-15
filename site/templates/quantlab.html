@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<main id="main" class="model-page">
+  <header class="model-head">
+    <div class="layer-inner">
+      <p class="crumb"><a href="{{ page.prefix }}index.html">The dive</a> · quant-lab</p>
+      <h1>quant-lab: {{ v('quantlab.model') }} sensitivity, one group at a time</h1>
+      <p class="tagline">Eleven projection groups, four candidate types, one run per pair, and a same-size allocator.</p>
+      <p class="lede">The lab measured how the model responds when one projection group at a time drops precision. The bases are held out. The reference is {{ v('quantlab.reference') }}. The numbers measure KLD, not task skill.</p>
+      <ul class="fact-row">
+        <li><span>Runs</span><strong>{{ m.num('quantlab.runs') }}</strong></li>
+        <li><span>Groups</span><strong>{{ m.num('quantlab.groups') }}</strong></li>
+        <li><span>Candidates</span><strong>{{ m.num('quantlab.candidates') }}</strong></li>
+        <li><span>Domains</span><strong>{{ m.num('quantlab.domains') }}</strong></li>
+        <li><span>Domain bases</span><strong>{{ m.num('quantlab.bases') }}</strong></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="layer layer-sunlit">
+    <div class="layer-inner">
+      <div class="split-head"><h2>What was measured</h2><p>One group changed, the rest fixed.</p></div>
+      <p>The sweep replaces one projection group at a time with one of four candidate types. The rest of the pack stays at the base types. Each run evaluates held-out text across the four domains. The base row is a separate evaluation.</p>
+      <p>Each domain base came from the {{ v('quantlab.reference') }} reference against its own held-out text. A self-check scores the reference against itself and reads zero. A second check changes only the arithmetic and sets the floor for that domain.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-twilight">
+    <div class="layer-inner">
+      <div class="split-head"><h2>The one change</h2><p>The allocator at a same-size budget.</p></div>
+      <table class="data-table">
+        <thead><tr><th>Group</th><th>From</th><th>To</th><th>Size</th><th>Predicted cost</th></tr></thead>
+        <tbody><tr><td><code>{{ v('quantlab.pick.group') }}</code></td><td>{{ v('quantlab.pick.from') }}</td><td>{{ v('quantlab.pick.to') }}</td><td>{{ m.num('quantlab.pick.dmb', 'MB') }}</td><td>{{ m.num('quantlab.pick.cost') }}</td></tr></tbody>
+      </table>
+      <p>Only systems clears its floor, at {{ m.num('quantlab.pick.systems_ratio', '×') }}. The mean delta on systems is {{ m.num('quantlab.pick.systems_delta') }} against a floor of {{ m.num('quantlab.pick.systems_floor') }}. The negative cost comes from the tail term, not a mean gain.</p>
+      <p>The pick is a size swap inside the noise, not a quality gain. The full matrix is in the report.</p>
+    </div>
+  </section>
+
+  <section class="layer layer-deep">
+    <div class="layer-inner">
+      <div class="split-head"><h2>Limits and files</h2><p>What the numbers do not say.</p></div>
+      <ul>
+        <li>KLD measures distance from the reference, not task skill.</li>
+        <li>One group at a time; the run does not test interactions.</li>
+        <li>A small held-out set; the final pack needs its own evaluation.</li>
+        <li>The floors are a noise gate, not a significance test.</li>
+        <li>Five uncalibrated expert pairs stay in the record: {{ v('quantlab.pairs') }}.</li>
+      </ul>
+      <p><a href="{{ v('quantlab.links.report') }}">The report</a> · <a href="{{ v('quantlab.links.dataset') }}">The dataset</a></p>
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -1,0 +1,39 @@
+{
+ "kind": "loops",
+ "engine_flags": [
+  "--kv",
+  "k8v4"
+ ],
+ "sampling": {
+  "temperature": 0.0,
+  "top_p": null,
+  "top_k": null,
+  "min_p": null
+ },
+ "seeds": [
+  0,
+  1,
+  2,
+  3
+ ],
+ "max_new": 2048,
+ "buckets": {
+  "32768": {
+   "generations": 16,
+   "loop_rate": 0.5,
+   "seq_rep_4": 0.6786674816625917,
+   "longest_repeat_frac": 0.419769287109375,
+   "distinct_4": 0.26381418092909537,
+   "mean_onset": 429.75
+  },
+  "261616": {
+   "generations": 16,
+   "loop_rate": 0.4375,
+   "seq_rep_4": 0.6604828850855746,
+   "longest_repeat_frac": 0.4300537109375,
+   "distinct_4": 0.19841075794621027,
+   "mean_onset": 446.57142857142856
+  }
+ },
+ "generations": "/models/kld/loops-k8v4/generations.jsonl"
+}

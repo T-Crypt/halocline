@@ -4,6 +4,7 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "qfn_request.hpp"
 #include "halo/vision/ffmpeg_api.hpp"
+#include "halo/vision/video.hpp"
 #include "../../../program/tokenizer/unicode_flags.hpp"
 #include "../../../program/cli/tokens.hpp"
 
@@ -134,7 +135,14 @@ void QfnRuntime::print_info() {
                                    " solo_any_slot=" + std::to_string(slot0_is_solo ? 1 : 0)).c_str() : "",
                     quant_label.c_str(), gpu_ids.c_str());
         // whether the in-engine encoder reads video (FFmpeg found at run time), for the server's start line
-        if (o.vision_in_engine) std::printf("%s\n", halo::vision::video_line().c_str());
+        if (o.vision_in_engine) {
+            std::printf("%s\n", halo::vision::video_line().c_str());
+            // the ceilings that encoder charges for one picture and one video: the server prices a counted prompt
+            // from them before anything is encoded, and they are the options its encode sites build (see media_words),
+            // so the line holds whether or not the weights are in memory yet
+            std::printf("INFO %s\n", halo::vision::media_words(halo::vision::Geometry{},
+                                                               halo::vision::VideoOptions{}).c_str());
+        }
     }
 }
 

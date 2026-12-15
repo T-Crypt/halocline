@@ -59,6 +59,10 @@ These hold for every change until the maintainer replaces them.
    the Phrourios org ([`data/packs/sources.json`](../data/packs/sources.json)). Releases are fixed-bpw ladders (EXL3
    style, 3.0 / 3.5 / 4.0 / 4.5 body bpw to start); a best-pack-per-VRAM-tier view is a secondary listing drawn from
    the same cards.
+   *2026-12-10, later:* custom packs come from the maintainer's Halo Packs collection under the `ttindall` account
+   (`ttindall/halo-packs-6b1973f30a5086e07b27e046`), not the Phrourios org. Phrourios holds the maintainer's
+   experimental models; they serve only on experimental branches (such as `halo-cyber`), never on `main`. EXL3 stays a
+   measured reference line on the bpw charts and is never served.
 
 Status:
 

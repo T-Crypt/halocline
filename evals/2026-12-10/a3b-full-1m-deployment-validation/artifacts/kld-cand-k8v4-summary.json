@@ -1,0 +1,42 @@
+{
+ "kind": "kld",
+ "profile": "qwen4-35b-a3b",
+ "model": "/models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo",
+ "t": 3,
+ "engine_flags": [
+  "--kv",
+  "k8v4"
+ ],
+ "rows_files": {
+  "261616": "/models/kld/cand-k8v4/depth261616/rows.tsv",
+  "32768": "/models/kld/cand-k8v4/depth32768/rows.tsv"
+ },
+ "buckets": {
+  "32768": {
+   "rows": 2048,
+   "chunks": 4,
+   "min_pos": 32768,
+   "max_pos": 33279,
+   "kld_mean": 0.013540492797139399,
+   "kld_se": 0.0005303134632729832,
+   "kld_median": 0.005584507,
+   "kld_p99": 0.1208128,
+   "kld_max": 0.3051218,
+   "top1": 0.94580078125,
+   "nll_minus_base": 0.0010698564453124986
+  },
+  "261616": {
+   "rows": 2048,
+   "chunks": 4,
+   "min_pos": 261616,
+   "max_pos": 262127,
+   "kld_mean": 0.0165740453252372,
+   "kld_se": 0.0009510132775401961,
+   "kld_median": 0.005554042,
+   "kld_p99": 0.1687316,
+   "kld_max": 0.9833591,
+   "top1": 0.95458984375,
+   "nll_minus_base": -0.0006588544921874976
+  }
+ }
+}

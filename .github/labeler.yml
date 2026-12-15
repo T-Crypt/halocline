@@ -1,0 +1,67 @@
+# Changed paths to area labels. The triage workflow applies these to every pull request.
+area/engine:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/artifact/**"
+          - "src/core/**"
+          - "src/kernels/**"
+          - "src/model/**"
+          - "src/ngram/**"
+          - "src/platform/**"
+          - "src/prefill/**"
+          - "src/program/**"
+          - "src/spec/**"
+          - "src/vision/**"
+          - "include/**"
+          - "cmake/**"
+          - "tests/**"
+          - "CMakeLists.txt"
+
+area/models:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/dense/**"
+          - "src/models/**"
+
+area/serve:
+  - changed-files:
+      - any-glob-to-any-file: "serve/**"
+
+area/console:
+  - changed-files:
+      - any-glob-to-any-file: "console/**"
+
+area/site:
+  - changed-files:
+      - any-glob-to-any-file: "site/**"
+
+area/tools:
+  - changed-files:
+      - any-glob-to-any-file: "tools/**"
+
+area/evals:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "evals/**"
+          - "gates/**"
+          - "data/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "README.md"
+          - "CONTRIBUTING.md"
+          - "SECURITY.md"
+          - "SUPPORT.md"
+          - "AGENTS.md"
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ".github/**"
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "requirements*.txt"
+          - "site/requirements.txt"

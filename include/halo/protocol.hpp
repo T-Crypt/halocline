@@ -40,11 +40,16 @@ inline std::string context_overflow_line(long long prompt, long long max_new, lo
     return l + std::to_string(context) + ")\n";
 }
 
+/// `context_no_room prompt=N context=C: <message>`: the same, for a caller that prints the `ERR ` itself.
+inline std::string context_no_room_words(long long prompt, long long context) {
+    return "context_no_room prompt=" + std::to_string(prompt) + " context=" + std::to_string(context) +
+           ": prompt (" + std::to_string(prompt) + " tokens) leaves no room to answer in the context (" +
+           std::to_string(context) + ")";
+}
+
 /// `ERR context_no_room prompt=N context=C: <message>`: the prompt leaves no room to answer.
 inline std::string context_no_room_line(long long prompt, long long context) {
-    return "ERR context_no_room prompt=" + std::to_string(prompt) + " context=" + std::to_string(context) +
-           ": prompt (" + std::to_string(prompt) + " tokens) leaves no room to answer in the context (" +
-           std::to_string(context) + ")\n";
+    return "ERR " + context_no_room_words(prompt, context) + "\n";
 }
 
 /// `CONV parked=N bytes=N evictions=N[ restored=N restored_ms=X]`: the conversation cache's RAM tier, after a park

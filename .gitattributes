@@ -2,3 +2,5 @@
 tests/data/native_experts/** -text
 # the table is checked byte for byte (tools/check_benchmarks.py), so it stays LF on every checkout
 docs/community/benchmarks.json text eol=lf
+# git apply on Linux refuses a patch whose lines end in CRLF; a Windows checkout with core.autocrlf would add them (#77)
+*.patch text eol=lf

@@ -1,0 +1,13 @@
+2026-12-08T22:37:46-05:00
+host: Linux 7.3.8-1-cachyos
+load: 4.16 8.31 9.68
+NVIDIA GeForce RTX 4090, 450.00 W
+engine: 54560bbeee3de4127c679497f3b559298f1c9898392fa18a8d8ae99cce3e8351  /var/tmp/halo-review/bin/halocline
+sidecar: 86294073ff6f763f42cfee60db0ff768607e7f5c5c20813c329605e615053796  /var/tmp/halo-review/bin/halocline-vision
+model: qwen3.8-flash-next
+unit: Id=halo-scratch-server.service NRestarts=0 ExecMainStartTimestamp=Tue 2026-12-08 22:37:21 EST 
+toolchain: pillow 12.3.0 python 3.14.9
+sidecar start lines:
+VIDEO on FFmpeg 9 (libavformat 63.16.100) from /usr/lib/libavformat.so.63
+INFO media_max_tokens=4096 media_max_frames=768
+READY 2560

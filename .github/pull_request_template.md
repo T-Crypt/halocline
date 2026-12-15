@@ -2,6 +2,10 @@
 
 ## Why
 
+## Linked issue
+
+<!-- Fixes #123, or the issue this serves. -->
+
 ## Checks
 
 - [ ] `python3 -m unittest discover -s serve/tests -t .`

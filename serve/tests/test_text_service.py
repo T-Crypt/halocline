@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from serve.engine.mock import MockEngine
+from serve.engine.process import request_err
 from serve.frontend import ChatTemplate
 from serve.handler import serve
 from serve.prompt import CTX_SLACK, PromptText
@@ -25,12 +26,14 @@ class TextEngine(MockEngine):
             self.seen_text = ids.text
             n = len(ByteTokenizer().encode(ids.text, parse_special=True))   # what an engine would count
             room = CTX - CTX_SLACK - n
+            def refused(line: str) -> Exception:      # exactly what ProcessEngine raises for an engine ERR line
+                return request_err(line, ids.explain(line))
             if ids.clip:
                 if room < 1:
-                    raise ValueError(ids.explain(f"context_no_room prompt={n} context={CTX}: prompt ({n} tokens) leaves no room to answer in the context ({CTX})"))
+                    raise refused(f"context_no_room prompt={n} context={CTX}: prompt ({n} tokens) leaves no room to answer in the context ({CTX})")
                 max_new = min(max_new, room)
             elif max_new > room:
-                raise ValueError(ids.explain(f"context_overflow prompt={n} max_new={max_new} context={CTX}: prompt ({n} tokens) + max_new ({max_new}) exceeds the context ({CTX})"))
+                raise refused(f"context_overflow prompt={n} max_new={max_new} context={CTX}: prompt ({n} tokens) + max_new ({max_new}) exceeds the context ({CTX})")
             ids.set_counted(n, max_new)
             yield None
             ids = ids.ids()
@@ -98,7 +101,12 @@ class TextService(unittest.TestCase):
         for stream in (False, True):
             status, body = self.post("/v1/chat/completions", self.chat("y" * (CTX + 10), max_tokens=8, stream=stream))
             self.assertEqual(status, 400, body)
-            self.assertIn("exceeds the context window", json.loads(body)["error"]["message"])
+            err = json.loads(body)["error"]
+            self.assertIn("exceeds the context window", err["message"])
+            # the engine counted this prompt, so its numbers ride the 400: the prompt alone is past the window, which
+            # is why output_max is 0 and why no smaller max_tokens would help
+            self.assertEqual((err["n_ctx"], err["output_max"]), (CTX, 0), body)
+            self.assertGreater(err["n_prompt_tokens"], CTX, body)
 
     def test_an_unset_cap_is_clipped_to_the_room(self):
         status, body = self.post("/v1/chat/completions", self.chat("hi"))

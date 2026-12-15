@@ -415,30 +415,36 @@ def main() -> int:
         signal.signal(signal.SIGTERM, on_sigterm)
     except (ValueError, OSError, AttributeError):         # not the main thread
         pass
-    rc = 0
-    try:
+
+    def wait_for_stop():
+        """1 when the start-up load failed. Ctrl+C and SIGTERM raise KeyboardInterrupt out of here."""
         while True:
             time.sleep(1)                               # a timed wait keeps Ctrl+C deliverable
             if svc.boot_error is not None:              # the start-up load failed: requests waiting on it get the error
                 time.sleep(2)
-                rc = 1
-                raise KeyboardInterrupt
+                return 1
+
+    # The loop runs in its own function, so the try below covers only a call. Python 3.14 runs signal handlers at
+    # the loop's backward jump and leaves that jump outside an enclosing try's range: an interrupt raised there
+    # skipped this except and the engine's QUIT (#101).
+    rc = 0
+    try:
+        rc = wait_for_stop()
     except KeyboardInterrupt:
-        if not rc:
-            print("[server] stopping (Ctrl+C again to force)", flush=True)
-        closers = [router.stop, httpd.shutdown]
-        for s in services:
-            closers.append(getattr(s.engine, "close", None))
-            if s.vision is not None:
-                closers.append(lambda v=s.vision: v.close(final=True))   # final: the scratch directory goes too
-        for close in filter(None, closers):
-            try:
-                close()
-            except KeyboardInterrupt:                   # second Ctrl+C: do not wait for the engine
-                for s in services:
-                    if getattr(s.engine, "proc", None):
-                        s.engine.proc.kill()
-        print("[server] stopped", flush=True)
+        print("[server] stopping (Ctrl+C again to force)", flush=True)
+    closers = [router.stop, httpd.shutdown]
+    for s in services:
+        closers.append(getattr(s.engine, "close", None))
+        if s.vision is not None:
+            closers.append(lambda v=s.vision: v.close(final=True))   # final: the scratch directory goes too
+    for close in filter(None, closers):
+        try:
+            close()
+        except KeyboardInterrupt:                       # second Ctrl+C: do not wait for the engine
+            for s in services:
+                if getattr(s.engine, "proc", None):
+                    s.engine.proc.kill()
+    print("[server] stopped", flush=True)
     return rc
 
 

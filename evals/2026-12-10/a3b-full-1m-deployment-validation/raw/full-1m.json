@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "/models/packs/Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo",
+      "alias": "qwen4-35b",
+      "parallel": 1,
+      "vision": "dynamic",
+      "expert-profile-save": "/models/data/learned-full1m.prof",
+      "idle-sleep": 900
+    }
+  ],
+  "engine": {
+    "vision-weights": "on-demand",
+    "max-context": 1048576,
+    "kv": "k8v4",
+    "spec": 8,
+    "prefill": "auto",
+    "ram-reserve-mib": 2048,
+    "conversation-cache-mib": 2048,
+    "conversation-cache-disk-mib": 49152,
+    "conversation-cache-dir": "/models/cache/conversations"
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8090
+  }
+}

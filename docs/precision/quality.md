@@ -52,6 +52,38 @@ weights alone move 0.0136 to 0.0162 when only the arithmetic changes
 Numerics changes: report PPL, mean KLD and top-1 next to the previous build. Bitwise-neutral changes: show greedy
 identity.
 
+## The A3B floor, and what it is made of (2026-12-11)
+
+On Qwen4-35B-A3B, a Q8 pack sits 0.021 to 0.023 mean KLD from the BF16 base. Three measured parts reach that level on
+their own. They do not subtract: KLD between two runs is not an additive distance.
+
+| Change, UD-Q8_K_XL or its BF16 source | KLD vs the BF16 base | Interval |
+|---|---|---|
+| BF16, same flags (control) | 0 | max 0.000058 |
+| BF16, experts on the CPU (`--no-op-offload`) | 0.01359 | ± 0.00059 |
+| BF16, `-b 2048 -ub 2048` | 0.01618 | ± 0.00083 |
+| Q8, the base's own shape (QZ), 20 chunks | 0.02048 | ± 0.00082 |
+| Q8, the base's own shape (QZ), 40 chunks | 0.02302 | ± 0.00071 |
+| Q8, `-ub 2048` (QB) | 0.01834 | ± 0.00063 |
+| Q8, `--no-op-offload` (QN) | 0.01948 | ± 0.00082 |
+| Halocline Q8 against the llama.cpp Q8 base, same weights | 0.02312 | n/a |
+| Halocline Q8 against BF16 (R1, 4,600 slots) | 0.02307 | n/a |
+
+- **The reference's own arithmetic reaches the floor with BF16 and no quantization.** A batch-shape or expert-placement
+  change alone costs 0.0136 to 0.0162.
+- **Q8 rounding reaches 0.0205 to 0.0230 in llama.cpp with only the weights changed.** Changing the shape on top of Q8
+  does not add to it.
+- **No measurement puts Halocline's kernels above the floor.** At the same Q8 weights, Halocline is 0.0231 from the
+  llama.cpp Q8 base, while each engine is about 0.023 from BF16. The two engines act as independent perturbations of the
+  floor's size, so the subtraction (0.0231 minus 0.0230) is not a kernel cost. Inside Halocline, expert placement moves
+  KLD by 0.0013 across the full CPU-share range (slope -0.0031, 95% [-0.0050, -0.0010]), about 6% of the floor.
+- **The floor appears without quantization, without Halocline, and between two engines.** The router is the suspected
+  cause and is untested.
+
+The intervals above are row-iid. The depth runs score four 512-token windows, so an interval over rows is narrower than
+the data supports; `tools/ppl_gate.py` and `tools/longctx` now print the per-window split beside it. The stage 31 and R1
+rows are not committed, so those two intervals are not yet re-reported.
+
 ## Greedy identity
 
 Different expert placement rounds differently, so pin it first: `--adapt-swaps 0` turns the adaptive tier off, and a

@@ -67,6 +67,10 @@ recipe lane is the Phrourios org and only the repos listed, which mirror the mai
 listed repo is a maintainer change to that file. The check reads the file, not the network, so it runs offline and an
 upload to the org does not verify by itself.
 
+2026-12-10, later: the recipe lane is the `ttindall` account and its Halo Packs collection
+(`ttindall/halo-packs-6b1973f30a5086e07b27e046`), not Phrourios. Phrourios holds experimental models, which serve only
+on experimental branches such as `halo-cyber` and never get a card on `main`.
+
 The engine still loads any pack. The allowlist decides whether a card verifies, so you can measure a local build
 before you publish it.
 
@@ -118,7 +122,7 @@ names the pack. `--arm reference` draws the llama.cpp arm instead of the engine'
 
 ```sh
 python3 tools/halo_card.py bpw PACK.halo
-python3 tools/halo_card.py init PACK.halo --kind quant-lab --repo Phrourios/NAME --revision COMMIT \
+python3 tools/halo_card.py init PACK.halo --kind quant-lab --repo ttindall/NAME --revision COMMIT \
     --base ca42cdb0a114c9192e6f854279725ed74be09ea43d91fbdcf082574b2d70f641 --target-bpw 3.5 \
     --recipe recipe.json --out PACK.card.json
 # reference: the pack's GGUF in the base's batch shape, at the base writer's build

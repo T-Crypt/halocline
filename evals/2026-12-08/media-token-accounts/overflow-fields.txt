@@ -1,0 +1,7 @@
+/v1/chat/completions: 400 fields={n_prompt_tokens=53, n_ctx=262144, output_max=262083}
+    message: request exceeds the context window: prompt (53 tokens) + max tokens (400000) exceeds the context (262144); requests are never truncated. Send a smaller max_toke
+/v1/responses: 400 fields={n_prompt_tokens=53, n_ctx=262144, output_max=262083}
+    message: request exceeds the context window: prompt (53 tokens) + max tokens (400000) exceeds the context (262144); requests are never truncated. Send a smaller max_toke
+/v1/messages: 400 fields={n_prompt_tokens=53, n_ctx=262144, output_max=262083}
+    message: request exceeds the context window: prompt (53 tokens) + max tokens (400000) exceeds the context (262144); requests are never truncated. Send a smaller max_toke
+the count's price per image: 4098 tokens (text 53, two images 8249); that is the ceiling the encoder states on its start line (its INFO line in run-record.txt), less the one pad the reserve credits, plus the three tokens the template renders around the picture

@@ -1,0 +1,75 @@
+The second review round's cases, run against the branch head before the fix and against the tree this file ships in. The
+pre-fix tree is `git worktree add --detach /var/tmp/mta-red-tree ca4d85f` with the branch's test files copied into it, so
+the tests are the branch's and the code under test is the branch's own pre-review answer. Both halves use the repo's venv
+(python 3.14.9) with `TMPDIR=/tmp` on the host named in README.md, against the test files exactly as they ship. The
+four-case runs quoted below are from 2026-12-10T15:18:41-05:00 and the five-case runs from 15:18:35-05:00, load
+10.46 5.48 3.93, which is the host running the full server suite beside them; none of these cases touches a GPU or the
+card. Neither half starts an engine: `ProcessEngine(..., lazy=True)` records the spawn and returns, which is the state
+under test.
+
+What the case asserts, and what the review asked for: a media count against a lazy engine whose arguments name
+`--max-context`. `ProcessEngine.__init__` copies that figure out of the arguments before any model loads, so the split
+that asked `max_context <= 0` called such a server "up and silent", which is a 500.
+
+RED: `ca4d85f`, the branch's own test file.
+
+    $ python -m unittest -v serve.tests.test_vision_media_readiness
+    test_a_lazy_engine_that_names_its_context_has_not_loaded_yet ... FAIL
+    test_an_engine_restarting_says_starting ... FAIL
+    test_an_engine_up_and_silent_about_ceilings_stays_the_server_s_fault ... ok
+    test_no_engine_yet_answers_the_load_the_model_way ... ok
+    Ran 4 tests in 0.001s
+    FAILED (failures=2)
+
+What each failing case says there, verbatim:
+
+    test_a_lazy_engine_that_names_its_context_has_not_loaded_yet
+        AssertionError: EngineError('this vision encoder states no media ceilings: its start lines do not state both
+        media_max_tokens and media_max_frames (its INFO line), so a counted prompt cannot be priced for its media') is
+        not an instance of <class 'serve.engine.errors.EngineStarting'> : a media count before the model loads answers
+        EngineError, not not-ready
+    test_an_engine_restarting_says_starting
+        AssertionError: EngineError('this vision encoder states no media ceilings: its start lines do not state both
+        media_max_tokens and media_max_frames (its INFO line), so a counted prompt cannot be priced for its media') is
+        not an instance of <class 'serve.engine.errors.EngineStarting'> : a media count during a restart answers
+        EngineError, not not-ready
+
+The two `ok` lines are the cases that pin what must not move: an engine that is up and states neither ceiling keeps the
+500, and an engine that does not exist yet answers the load-the-model way. Both pass before the fix and after it, so the
+not-ready answer did not swallow them.
+
+GREEN: the same four, against the tree this file ships in, which reads `engine is None or engine.ended`.
+
+    $ python -m unittest -v serve.tests.test_vision_media_readiness
+    Ran 4 tests in 0.001s
+    OK
+
+The counters are not the only readers of those ceilings, and the video route reads them before the refusals a video
+request would otherwise meet: `_check_videos` asks `media_caps()[1]` for the frame bound at `serve/service.py:940`, and
+the refusal naming an encoder that reads no video is at line 960, after it. So a video request to a server that has not
+loaded yet met the ceiling's `EngineError` and was answered 500 at `serve/handler.py:529`; it now meets
+`EngineStarting` and is answered 503 at line 547, the pair the count routes already answer.
+`test_video.Refusals.test_a_video_before_the_model_has_loaded_is_not_ready` drives that path with the same real lazy
+engine, and its first half is:
+
+    $ python -m unittest -v serve.tests.test_video.Refusals.test_a_video_before_the_model_has_loaded_is_not_ready
+    Ran 1 test in 0.020s
+    FAILED (failures=1)              # ca4d85f
+
+        AssertionError: EngineError('this vision encoder states no media ceilings: its start lines do not state both
+        media_max_tokens and media_max_frames (its INFO line), so a counted prompt cannot be priced for its media') is
+        not an instance of <class 'serve.engine.errors.EngineStarting'> : a video request before the model loads
+        answers EngineError, not not-ready
+
+Copied to the pre-fix tree exactly as they ship, the five cases run together, at 15:18:35-05:00:
+
+    $ python -m unittest -v serve.tests.test_vision_media_readiness \
+        serve.tests.test_video.Refusals.test_a_video_before_the_model_has_loaded_is_not_ready
+    Ran 5 tests in 0.019s
+    FAILED (failures=3)              # ca4d85f: the two count answers and the video route's, the pinning cases ok
+
+and against the tree this file ships in the same five report `Ran 5 tests in 0.018s, OK`. The three files they live in,
+`serve.tests.test_video`, `serve.tests.test_vision_media_readiness` and `serve.tests.test_image_sources`, run 171 tests
+OK (2 skipped) there.
+
+The round's gates, server suite and the legs around it, are in server-suite.txt beside this file.

@@ -49,6 +49,10 @@ class RecordingVision(Vision):
 
     def __init__(self, directory):
         self.dir, self.got = Path(directory), []
+        self.info = {"media_max_tokens": 4096, "media_max_frames": 768}      # what its start line states
+
+    def stated(self) -> dict:
+        return self.info
 
     def encode(self, images):
         self.got.extend(images)

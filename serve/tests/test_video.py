@@ -13,9 +13,10 @@ from pathlib import Path
 from unittest import mock
 
 from serve.api.responses import input_messages
+from serve.engine.errors import EngineStarting
 from serve.engine.mock import MockEngine
 from serve.engine.process import ProcessEngine
-from serve.engine.vision import VideoRows, video_rows
+from serve.engine.vision import EngineVision, VideoRows, video_rows
 from serve.frontend import ChatTemplate, anthropic_to_messages, media_of, openai_to_messages
 from serve.service import Service
 from serve.util.text import ByteTokenizer
@@ -29,9 +30,14 @@ class FakeVision:
 
     def __init__(self, d, state="on FFmpeg 8 (test)", video=VideoRows(2, 3, [0.25, 1.375]), image_rows=4):
         self.dir, self.state, self.video, self.image_rows, self.jobs = Path(d), state, video, image_rows, []
+        self.info = {"media_max_tokens": 4096, "media_max_frames": 768}      # what its start line states
 
     def video_state(self):
         return self.state
+
+    def media_caps(self):
+        """The ceilings this fake encodes at, as a real encoder states them on its start line."""
+        return self.info["media_max_tokens"], self.info["media_max_frames"]
 
     def read(self, sources, allowed=None):
         return [s.encode() for s in sources]
@@ -142,6 +148,23 @@ class Prompt(unittest.TestCase):
             svc.prepare(user(VIDEO), None, {})
             self.assertEqual(vision.jobs[0][2], {"max_tokens": 2048})
 
+    def test_a_count_prices_a_video_at_least_what_its_prompt_costs(self):
+        # /v1/messages/count_tokens and /v1/chat/completions/count_tokens neither read nor decode the video, so the
+        # price they give is the most its encoder can charge: it must never fall short of the prompt the engine runs
+        with tempfile.TemporaryDirectory() as d:
+            vision = FakeVision(d)
+            tok, svc = service(vision)
+            plain, _, _ = svc.prepare(user({"type": "text", "text": "watch "}), None, {})
+            video = user({"type": "text", "text": "watch "}, VIDEO)
+            ids, _, _ = svc.prepare(video, None, {})
+            self.assertGreaterEqual(svc.media_reserve(video), len(ids) - len(plain))
+            wide = user(VIDEO, VIDEO, {"type": "image", "source": "a.png"})
+            ids, _, _ = svc.prepare(wide, None, {})
+            self.assertGreaterEqual(svc.media_reserve(wide), len(ids) - len(plain))
+            vision.jobs.clear()
+            svc.media_reserve(wide)                             # pricing it stays free: no read, no decode
+            self.assertEqual(vision.jobs, [])
+
 
 class Refusals(unittest.TestCase):
     def refused(self, svc, messages, words):
@@ -160,6 +183,33 @@ class Refusals(unittest.TestCase):
             for bad in ({"fps": 0}, {"fps": 61}, {"fps": "2"}, {"max_frames": 3}, {"max_frames": 769}, {"max_frames": 8.5}):
                 with self.subTest(bad=bad):
                     self.refused(svc, user(dict(VIDEO, **bad)), "fps|max_frames")
+
+    def test_the_frame_bound_is_what_the_encoder_states(self):
+        """769 frames is refused because this encoder states 768; state a different number and the bound moves with
+        it, which is the proof the server reads the encoder's figure rather than keeping a copy of it."""
+        with tempfile.TemporaryDirectory() as d:
+            vision = FakeVision(d)
+            _, svc = service(vision)
+            self.refused(svc, user(dict(VIDEO, max_frames=769)), "from 4 to 768")
+            vision.info["media_max_frames"] = 100
+            self.refused(svc, user(dict(VIDEO, max_frames=101)), "from 4 to 100")
+            svc.prepare(user(dict(VIDEO, max_frames=100)), None, {})     # now it fits what the encoder says
+
+    def test_a_video_before_the_model_has_loaded_is_not_ready(self):
+        """The bound `_check_videos` refuses with is the same ceiling a count prices from, and it is read before the
+        refusals a video request would otherwise meet. Against the real engine object a `--lazy` server holds, arguments
+        naming `--max-context` and no READY yet, that is not-ready rather than the server fault the ceiling alone reads
+        as: the dispatch answers the two classes 503 and 500."""
+        vision = EngineVision({})
+        self.addCleanup(vision.close)
+        engine = ProcessEngine("halocline-under-test", ["--model", "t.gguf", "--max-context", "262144"], lazy=True)
+        vision.attach(engine)
+        _, svc = service(vision)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Exception) as got:
+            svc.prepare(user(VIDEO), None, {})        # the two answers are unrelated trees: assert which one it was
+        self.assertIsInstance(got.exception, EngineStarting,
+                              f"a video request before the model loads answers {type(got.exception).__name__}, "
+                              "not not-ready")
 
 
 FAKE = r'''

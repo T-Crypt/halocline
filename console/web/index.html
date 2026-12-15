@@ -21,6 +21,7 @@
 <script defer src="web/app.js"></script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <div class="abyss" aria-hidden="true"><i class="band"></i></div>
 
 <header class="top">
@@ -35,6 +36,7 @@
     <button role="tab" data-view="history" tabindex="-1">History</button>
     <button role="tab" data-view="hardware" tabindex="-1">Hardware</button>
     <button role="tab" data-view="logs" tabindex="-1">Logs</button>
+    <button role="tab" data-view="support" tabindex="-1">Support</button>
   </nav>
   <span class="grow"></span>
   <div class="onair" id="onair">
@@ -186,11 +188,95 @@
       <div class="seg" id="l-lvl"><button data-l="all" aria-pressed="true">Any level</button><button data-l="warn">Warn+</button><button data-l="error">Errors</button></div>
       <input id="l-q" type="search" placeholder="Filter" aria-label="Filter log lines">
       <label class="chk"><input type="checkbox" id="l-follow" checked> Follow</label>
+      <button class="btn" id="l-report" type="button">Report a problem</button>
     </div>
     <div class="panel logs-panel"><div class="logs" id="l-lines" role="log" tabindex="0"></div></div>
   </section>
 
+  <!-- ============================================================ Support -->
+  <section class="view" data-view="support" hidden>
+    <div class="about">
+      <div class="about-hero">
+        <p class="eyebrow">One engine · one card · one model family</p>
+        <h1>Halocline</h1>
+        <p class="lede">This console watches one inference engine and every model it serves on this machine. Read what it runs here, then report what broke without hunting for versions or logs.</p>
+        <div class="about-meta">
+          <span class="tag" id="a-console">console</span>
+          <span class="tag" id="a-engine">engine</span>
+          <span class="tag" id="a-source">source</span>
+        </div>
+        <div class="about-links" id="a-links"></div>
+      </div>
+      <div class="panel about-card">
+        <div class="panel-h"><h2>This machine</h2><span class="hint" id="a-host"></span></div>
+        <div id="a-machine"><div class="empty">Reading this machine</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h"><h2>The fleet</h2><span class="hint" id="a-fleet-note">Each model names its own release. One on the card at a time.</span></div>
+      <div id="a-fleet"><div class="empty">Reading the fleet</div></div>
+    </div>
+
+    <div class="panel issue-panel" id="issue-panel">
+      <div class="panel-h"><h2>Report a problem</h2><span class="hint">Sent to GitHub only when you choose</span></div>
+      <p class="issue-lede">Describe what broke. The console adds the versions, the machine, the engine log tail, crash exit codes and load or swap events. Review the preview, then copy it, save the bundle, or open the bug form pre-filled. For a security problem, use the private advisory link in About, not this form.</p>
+      <form id="issue-form" class="issue-form" novalidate>
+        <div class="field">
+          <label for="i-title">Title</label>
+          <input id="i-title" type="text" maxlength="160" placeholder="[bug] One line: what broke">
+        </div>
+        <div class="field">
+          <label for="i-model">Model</label>
+          <select id="i-model"></select>
+        </div>
+        <div class="field wide">
+          <label for="i-what">What happened <span class="req">required</span></label>
+          <textarea id="i-what" rows="3" maxlength="8000" placeholder="The request or command, the model, and what went wrong."></textarea>
+        </div>
+        <div class="field wide">
+          <label for="i-expected">What you expected</label>
+          <textarea id="i-expected" rows="2" maxlength="8000" placeholder="What should have happened instead."></textarea>
+        </div>
+        <div class="field wide">
+          <label for="i-steps">Steps to reproduce</label>
+          <textarea id="i-steps" rows="3" maxlength="8000" placeholder="1. Load a model&#10;2. Send a request&#10;3. ..."></textarea>
+        </div>
+        <fieldset class="picks wide">
+          <legend>Attach</legend>
+          <label class="chk"><input type="checkbox" id="i-logs" checked> Engine log tail</label>
+          <label class="chk"><input type="checkbox" id="i-errors" checked> Warnings and errors only</label>
+          <label class="chk"><input type="checkbox" id="i-events" checked> Load, swap and crash events (24 h)</label>
+        </fieldset>
+        <div class="issue-actions wide">
+          <button class="btn primary" id="i-build" type="submit">Build report</button>
+          <span class="hint" id="i-status" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+      <div class="issue-out" id="i-out" hidden>
+        <div class="panel-h"><h3>Preview</h3><span class="hint" id="i-note"></span></div>
+        <pre class="report" id="i-preview" tabindex="0"></pre>
+        <div class="issue-actions">
+          <button class="btn" id="i-copy" type="button">Copy report</button>
+          <button class="btn" id="i-md" type="button">Download .md</button>
+          <button class="btn" id="i-zip" type="button">Download bundle .zip</button>
+          <a class="btn primary disabled" id="i-gh" aria-disabled="true">Open the bug form</a>
+        </div>
+        <p class="hint">The bundle holds the report, the engine log and the events. Add it to the issue as a file. The console never sends anything by itself. System core dumps are listed when <code>coredumpctl</code> has them; the console does not read the dump itself.</p>
+      </div>
+    </div>
+  </section>
+
 </main>
+
+<footer class="foot">
+  <span class="foot-brand">Halocline <span id="foot-version">console</span></span>
+  <span class="hint" id="foot-host"></span>
+  <span class="grow"></span>
+  <button class="link" type="button" data-goto="support">About and support</button>
+  <a href="https://github.com/T-Crypt/halocline/blob/main/docs/console.md" target="_blank" rel="noreferrer">Docs</a>
+  <a href="https://github.com/T-Crypt/halocline/issues" target="_blank" rel="noreferrer">Issues</a>
+</footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
