@@ -1,0 +1,9 @@
+  32768 T=1 vs T=3: 4096/4096 identical, 0 argmax changed, d_kld_upper95 0.000000
+  32768 T=1 vs T=8: 4096/4096 identical, 0 argmax changed, d_kld_upper95 0.000000
+  32768 run1 vs run2 at T=3: 4096/4096 identical, d_kld_upper95 0.000000
+ 131072 T=1 vs T=3: 4096/4096 identical, 0 argmax changed, d_kld_upper95 0.000000
+ 131072 T=1 vs T=8: 4096/4096 identical, 0 argmax changed, d_kld_upper95 0.000000
+ 131072 run1 vs run2 at T=3: 4096/4096 identical, d_kld_upper95 0.000000
+ 261616 T=1 vs T=3: 4096/4096 identical, 0 argmax changed, d_kld_upper95 0.000000
+ 261616 T=1 vs T=8: 354/4096 identical, 72 argmax changed, d_kld_upper95 0.000580
+ 261616 run1 vs run2 at T=3: 4096/4096 identical, d_kld_upper95 0.000000
