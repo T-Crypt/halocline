@@ -196,6 +196,36 @@ class FlowTest(unittest.TestCase):
         self.assertFalse(any(r[6] for r in full))
         self.assertTrue(any(r[0] == "loops" and not r[4] for r in full))
 
+    def test_profile_limits_lay_over_the_shared_ones(self):
+        doc = json.loads((HERE / "thresholds.json").read_text())
+        shared = G.gate_limits(doc, None)
+        self.assertEqual(shared, G.gate_limits(doc, "no-such-profile"))
+        self.assertTrue(shared["loops"]["provisional"])
+        for prof in doc["profiles"]:
+            th = G.gate_limits(doc, prof)
+            self.assertEqual(sorted(th), sorted(shared))
+            for g, v in doc["profiles"][prof]["gates"].items():
+                self.assertFalse(th[g]["provisional"], (prof, g))
+                # a profile entry keeps the shared limit values it does not restate
+                for k in shared[g]:
+                    if k not in v:
+                        self.assertEqual(th[g][k], shared[g][k], (prof, g, k))
+            self.assertTrue(th["depth_growth"]["provisional"])
+        # the shared block itself is not changed by a lookup
+        self.assertTrue(doc["gates"]["loops"]["provisional"])
+
+    def test_gate_reads_the_profile_limits(self):
+        pair = {"kind": "kld_pair", "growth_from_to": [32768, 261616], "growth_ref": 1.0, "growth_cand": 1.0,
+                "buckets": {"32768": {"d_kld_upper95": 0.0, "d_kld_p99": 0.0, "ref_kld_p99": 0.1,
+                                      "d_top1_lo95_pp": 0.0}}}
+        (self.t / "p.json").write_text(json.dumps(pair))
+        _, out = self.run_gate("gate", str(self.t / "p.json"))
+        self.assertIn("depth_kld_mean         32768", out)
+        line = lambda o: next(x for x in o.splitlines() if x.startswith("depth_kld_mean"))
+        self.assertIn("provisional", line(out))
+        _, out = self.run_gate("gate", "--profile", "qwen4-27b", str(self.t / "p.json"))
+        self.assertNotIn("provisional", line(out))
+
     def test_invariance(self):
         rc, _ = self.run_gate("invariance", "--model", "/m.halo", "--engine-bin", str(self.eng), "--out",
                               str(self.t / "inv"), "--bases", *self.bases, "--widths", "1,3,8")

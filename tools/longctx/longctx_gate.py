@@ -56,6 +56,15 @@ def load_profile(name):
     return {"name": name, **profiles[name]}
 
 
+def gate_limits(doc: dict, profile: str | None) -> dict:
+    """The limits for one profile: the shared `gates` block, with the profile's calibrated entries from `profiles`
+    laid over it gate by gate. A profile with no entry, or no --profile, gets the shared (provisional) limits."""
+    th = {g: dict(v) for g, v in doc["gates"].items()}
+    for g, v in doc.get("profiles", {}).get(profile or "", {}).get("gates", {}).items():
+        th.setdefault(g, {}).update(v)
+    return th
+
+
 def kv_of(extra: list[str]) -> str | None:
     return extra[extra.index("--kv") + 1] if "--kv" in extra and extra.index("--kv") + 1 < len(extra) else None
 
@@ -475,7 +484,7 @@ GATE_OF_KIND = {"kld_pair": "depth_kld", "loops_pair": "loops", "ruler_pair": "r
 
 
 def cmd_gate(a, _extra) -> int:
-    th = json.loads(Path(a.thresholds).read_text())["gates"]
+    th = gate_limits(json.loads(Path(a.thresholds).read_text()), a.prof["name"])
     applies = a.prof.get("gates")
     fails = 0
     print(f"{'gate':22} {'bucket':26} {'value':>12} {'limit':>12}  verdict")
