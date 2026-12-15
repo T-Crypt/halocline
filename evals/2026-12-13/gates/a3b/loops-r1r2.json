@@ -1,0 +1,74 @@
+{
+ "kind": "loops_pair",
+ "buckets": {
+  "32768": {
+   "loop": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "seq_rep_4": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "longest_repeat_frac": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "prompts": 8,
+   "distinct_4_ref": 0.17301344743276284,
+   "distinct_4_cand": 0.17301344743276284
+  },
+  "131072": {
+   "loop": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "seq_rep_4": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "longest_repeat_frac": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "prompts": 8,
+   "distinct_4_ref": 0.1634474327628362,
+   "distinct_4_cand": 0.1634474327628362
+  },
+  "261616": {
+   "loop": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "seq_rep_4": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "longest_repeat_frac": {
+    "prompts": 8,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "prompts": 8,
+   "distinct_4_ref": 0.20650977995110023,
+   "distinct_4_cand": 0.20650977995110023
+  }
+ }
+}
