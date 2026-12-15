@@ -85,10 +85,10 @@ G="python3 tools/longctx/longctx_gate.py"; P="--profile qwen4-35b-a3b --model PA
 $G kld        $P --bases BASES/*.kld --out main/kld              [served KV flags]
 $G invariance $P --bases BASES/*.kld --out main/inv --widths 1,3,8
 $G resident   $P --bases BASES/*.kld --out main/res --resident 20480 --kv int8 --expert-cache N   # N: the fully resident arm's fit
-$G loops      $P --bases BASES/*.kld --out main/loops-ref  [reference KV flags] --seeds 0-3 --max-new 2048
-$G loops      $P --bases BASES/*.kld --out main/loops-cand [candidate KV flags] --seeds 0-3 --max-new 2048
-$G ruler      $P --tokenizer ANY-QUANT.gguf --out main/ruler-ref  [reference KV flags]
-$G ruler      $P --tokenizer ANY-QUANT.gguf --out main/ruler-cand [candidate KV flags]
+$G loops      $P --bases BASES/*.kld --out main/loops-ref  [reference KV flags] --seeds 0-3 --max-new 2048 --expert-cache M
+$G loops      $P --bases BASES/*.kld --out main/loops-cand [candidate KV flags] --seeds 0-3 --max-new 2048 --expert-cache M
+$G ruler      $P --tokenizer ANY-QUANT.gguf --out main/ruler-ref  [reference KV flags] --expert-cache M
+$G ruler      $P --tokenizer ANY-QUANT.gguf --out main/ruler-cand [candidate KV flags] --expert-cache M
 ```
 
 Then judge:
@@ -104,6 +104,10 @@ $G gate kld.json loops.json ruler.json inv.json res.json --profile qwen4-35b-a3b
 
 Notes:
 
+- `M` (sparse models only) is one fixed expert cache for every loops and ruler arm: at most the slots `auto` picks
+  for the arm with the largest KV, minus the slots its log says it lends to KV. `loops` and `ruler` refuse `auto` and
+  turn `--adapt-swaps` off, so the expert placement stays the same from request to request (#104). On the A3B at
+  262,144 cells of fp16 KV, `auto` picks 5,600 and lends 1,661, so `M` is 3,900.
 - The loop and retrieval arms differ only in their KV flags: same pack, prompts and seeds. None of the three BF16
   models fits the card, so the reference arm is the engine's best KV at that depth, and the depth KLD gate ties the
   whole system to BF16.
@@ -176,9 +180,15 @@ Turn each provisional limit into a measured one from main's own spread, per mode
    only, so its upper bound per bucket is the noise floor at depth. Set `max_upper95` per bucket to 0.0011 plus that
    floor. If the floor alone exceeds 0.0011, the gate cannot rank lossless paths at that depth; write that down rather
    than loosen the limit.
-2. **Loops and retrieval.** Run main's reference arm again with other seeds (`--seeds 4-7`, `ruler --seed 1`) and
-   `compare` the two runs. The bootstrap interval of that pair is the run-to-run spread. A limit tighter than the
-   spread fails identical builds, so set each limit to the larger of the starting value and the spread's bound.
+2. **Loops and retrieval.** Run main's reference arm twice with the same seeds and `compare` the two runs. The
+   bootstrap interval of that pair is the run-to-run spread. A limit tighter than the spread fails identical builds, so
+   set each limit to the larger of the starting value and the spread's bound. `loops` decodes greedily by default, and
+   a greedy run ignores its seed, so a second seed set measures nothing more; `compare` also pairs rows by prompt and
+   seed, so two disjoint seed sets give it no pair. On a sparse model both runs need the expert tiers pinned: `loops`
+   and `ruler` take one fixed `--expert-cache N`, below the slots the arm's whole KV leaves, and turn `--adapt-swaps`
+   off. Unpinned, the placement a request meets depends on the requests before it, and two runs of one build differ
+   (#104). If two pinned greedy runs still differ, that is an engine determinism bug, and the loops limit cannot be
+   calibrated until it is fixed.
 3. **Width invariance.** Main's own counts serve as the reference, so this limit needs no extra run.
 4. **Growth.** Use main's measured ratio. Revisit 1.10 once two KV formats have run at every depth of the profile.
 

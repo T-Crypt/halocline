@@ -46,6 +46,13 @@ class GreedyIdentity(unittest.TestCase):
                          ["--model", str(pack), "--spec", "0", "--max-context", "8192",
                           "--adapt-swaps", "0", "--expert-cache", "7000"])
 
+    def test_ppl_gate_places_experts_only_on_a_sparse_pack(self):
+        import ppl_gate  # noqa: E402  (tools/ is on sys.path)
+        # the dense engine refuses --adapt-swaps as unknown, so the 27B's gates need none
+        self.assertEqual(ppl_gate.placement_flags(str(self.pack("qwen35"))), [])
+        self.assertEqual(ppl_gate.placement_flags(str(self.pack("qwen4exp"))), ["--adapt-swaps", "0"])
+        self.assertEqual(ppl_gate.placement_flags(str(self.dir / "missing.halo")), ["--adapt-swaps", "0"])
+
     def test_set_args_replaces_a_value_and_appends_a_bare_flag(self):
         self.assertEqual(gi.set_args(["--a", "1", "--b"], ["--a", "2", "--c"]), ["--a", "2", "--b", "--c"])
         self.assertEqual(gi.set_args(["--greedy", "--x", "1"], ["--greedy"]), ["--greedy", "--x", "1"])

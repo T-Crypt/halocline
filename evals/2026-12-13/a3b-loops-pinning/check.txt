@@ -1,0 +1,10 @@
+unpinned  chunk 0 seed 0: identical
+unpinned  chunk 0 seed 1: identical
+unpinned  chunk 1 seed 0: differs from token 129
+unpinned  chunk 1 seed 1: differs from token 8
+unpinned  run a vs run b: 2/4 identical; seed 0 == seed 1 inside run a: [False, False]
+pinned    chunk 0 seed 0: identical
+pinned    chunk 0 seed 1: identical
+pinned    chunk 1 seed 0: identical
+pinned    chunk 1 seed 1: identical
+pinned    run a vs run b: 4/4 identical; seed 0 == seed 1 inside run a: [True, True]
