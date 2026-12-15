@@ -1,0 +1,8 @@
+engine /home/tcrypt/halocline/releases/gates-4fdc1a95/bin/halocline
+args --model /data/models/halocline/packs/Qwen3.8-27B-UD-Q4_K_XL-vision.halo --spec 5 --max-context 140809 --long-context --ppl-base /data/models/halocline/kld-bases/depth-27b/qwen3.8-27b-bf16-depth140288-w512-c8.kld --ppl-out /var/tmp/halocline/gates-1213/runs/27b/run1/inv/t3/depth140288/rows.tsv
+chunks 8  rows 4096
+PPL 5.9390 +/- 0.2281   base PPL 5.9117   ln(PPL/base) 0.00461
+KLD mean 0.00665  median 0.00314  p99 0.0645  max 0.3640
+  per window (8): mean 0.00665  SE 0.00034  95% [0.00584, 0.00746]   (row-iid SE 0.00024, too narrow: rows inside a window are correlated)
+same top-1 96.24%   per window: 96.24%  95% [95.44, 97.04]   mean |dlogp| of the base top-1 0.04221
+T 3  load s 3  run s 709.1  prompt ms/chunk 73447  decode ms/chunk 15174  decode routed experts 0: VRAM hits 0.0%, PCIe 0.0%, CPU 0.0%

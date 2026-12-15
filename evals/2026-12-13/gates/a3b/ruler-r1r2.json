@@ -1,0 +1,41 @@
+{
+ "kind": "ruler_pair",
+ "buckets": {
+  "32768": {
+   "score": {
+    "prompts": 60,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "mean_ref": 0.9800000000000001,
+   "mean_cand": 0.9800000000000001,
+   "worst_position_ref": 1.0,
+   "worst_position_cand": 1.0
+  },
+  "131072": {
+   "score": {
+    "prompts": 60,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "mean_ref": 1.0,
+   "mean_cand": 1.0,
+   "worst_position_ref": 1.0,
+   "worst_position_cand": 1.0
+  },
+  "261616": {
+   "score": {
+    "prompts": 60,
+    "delta": 0.0,
+    "lo95": 0.0,
+    "hi95": 0.0
+   },
+   "mean_ref": 1.0,
+   "mean_cand": 1.0,
+   "worst_position_ref": 1.0,
+   "worst_position_cand": 1.0
+  }
+ }
+}
