@@ -211,6 +211,11 @@ The 27B and Flash-Next run once each. The A3B showed that pinned greedy runs rep
 placement to move, so a second run would measure nothing new. With a floor of 0, `depth_kld_mean` stays at 0.0011 on
 both calibrated profiles.
 
+**How many runs (operator, 2026-12-14).** The current models stand in for Qwen4 and run once each; Flash-Next adds a
+short repeat check (one pinned loops arm at 261,616, twice) instead of a full second run. Each Qwen4 model gets the full
+two runs when it lands, because it will be served for a long time. Its limits come from its own bases and runs: a limit
+measured on one model does not carry to another.
+
 The runs used 8 prompts per depth, so `loops` verdicts on a candidate at that count still read `INCONCLUSIVE`; a
 candidate needs 16 prompts per bucket for a verdict. Depth p99, top-1 and growth have no calibration step yet and stay
 provisional.
