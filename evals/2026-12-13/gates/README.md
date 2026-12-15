@@ -56,5 +56,5 @@ Served-KV depth KLD (`inv/t3`): mean 0.01621, 0.01270, 0.01511; p99 0.1368, 0.10
 In each of the 24 prompt pairs (8 prompts at each of the 3 depths) the seed-1 greedy request reproduced the seed-0
 request's tokens exactly, against the same pinned `--expert-cache 3418`. A separate two-run repeat check (one pinned
 loops arm at 261,616 run twice) was planned to stand in for a second full run: at 261,616 the engine stopped itself
-under its 60-second progress watchdog while refilling the expert-cache slots lent to the prompt read (see the engine
-issue). The single run and the 24 matching prompt pairs are used instead.
+under its 60-second progress watchdog while refilling the expert-cache slots lent to the prompt read (#109). The
+single run and the 24 matching prompt pairs are used instead.
