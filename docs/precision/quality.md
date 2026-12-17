@@ -121,3 +121,29 @@ llama-perplexity -m Qwen3.8-Flash-Next-BF16-00001-of-00008.gguf -f wikitext-2-ra
 
 The dense base's provenance and hash are on [the 27B precision page](qwen38-27b.md); the runs that score against it are
 in [`halocline-dense-quality`](../../evals/2026-11-17/halocline-dense-quality/).
+
+## Issue #66 item 2: no live FP16 activation path (2026-12-17)
+
+Issue #66 item 2 asked for an unmerged scratch patch that feeds FP32 activations to the GPU Q8 expert kernel. A code
+trace on main `8112c0dc` found no live FP16 activation path to patch for Qwen4-35B-A3B `UD-Q8_K_XL`.
+
+The pack stores routed experts as Q8_0 in all 40 layers (`experts.layout`: `gu_type 8`, `d_type 8`, 3,342,336 B per
+expert blob). The shared-expert gate, up and down matrices are BF16. The MTP drafter's routed experts are Q2_0, and its
+shared expert is Q8_0.
+
+On the verify path, the GPU computes the Q8_0 routed experts through `native_expert_grouped` and `dec_moe` with
+`block_q8_1` activations (`quantize_q8_1_rows` at `src/models/qwen4exp/decode/verify/record_layer.cpp:280` and
+`q8_1_store` at `src/models/qwen4exp/kernels/dec_moe_kernels.cuh:87`). The CPU pool calls `native_quant_act`
+(`src/kernels/cpu/native_expert.cpp:138`), which reaches ggml `quantize_row_q8_0` and `ggml_vec_dot_q8_0_q8_0`. Both
+paths use an fp16 activation scale. The GPU divides by `d` and rounds half away from zero; the CPU multiplies by
+`127/amax` and rounds to nearest even. The Q2_0 drafter path and the legacy S2 paths use `quantize_q8_0_scaled` with
+fp32 scales (`src/models/qwen4exp/decode/mtp/forward.cpp:262`).
+
+The comments in `src/kernels/cuda/quantize_act.cu` about FP16 activations describe older callers. `s_gemv_kernel` and
+`s_gemv_split_kernel` are the only FP16-activation kernels, and only parity tests call them. No decode, verify or
+expert path calls them.
+
+Item 2 closes on this trace and the R1 placement record (`evals/2026-12-09/a3b-placement-rounding` on branch
+`origin/evals/2026-12-09-campaign`). This work does not build the scratch patch because no FP16 activation gap
+exists. An FP32-activation arm would need a new scratch change in the Q8_0 GPU kernel. That probe measures activation
+quantization error; it does not repair a live path.
