@@ -12,6 +12,8 @@
 //
 // The gain is the weight-side work and the weight bytes, read once per verify window instead of once per token.
 #include "halo/kernels/cpu/kq_avx2.hpp"
+#include "halo/kernels/cpu/native_expert.hpp"
+#include "halo/ggml/ggml.h"
 
 #define GGML_COMMON_DECL_CPP
 #define GGML_COMMON_IMPL_CPP
@@ -21,6 +23,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
 
 namespace halo::kernels::cpu {
 namespace {
@@ -169,8 +172,9 @@ void q5_1_dot(const block_q5_1* x, int nb, const void* const* act, int nt, float
 }
 
 // ---- Q8_0 x Q8_0 (ggml_vec_dot_q8_0_q8_0, __AVX2__; mul_sum_i8_pairs_float without AVX-VNNI-INT8)
-void q8_0_dot(const block_q8_0* x, int nb, const void* const* act, int nt, float* res) {
-    __m256 acc[MAXT];
+template<int nt>
+void q8_0_dot(const block_q8_0* x, int nb, const void* const* act, const float* scales, float* res) {
+    __m256 acc[nt];
     for (int t = 0; t < nt; ++t) acc[t] = _mm256_setzero_ps();
     for (int ib = 0; ib < nb; ++ib) {
         const float xd = h2f(x[ib].d);
@@ -178,7 +182,7 @@ void q8_0_dot(const block_q8_0* x, int nb, const void* const* act, int nt, float
         const __m256i ax = _mm256_sign_epi8(qx, qx);
         for (int t = 0; t < nt; ++t) {
             const block_q8_0* y = (const block_q8_0*) act[t] + ib;
-            const __m256 d = _mm256_set1_ps(xd * h2f(y->d));
+            const __m256 d = _mm256_set1_ps(xd * scales[ib * nt + t]);
             const __m256i qy = _mm256_loadu_si256((const __m256i*) y->qs);
             const __m256i sy = _mm256_sign_epi8(qy, qx);
             const __m256 q = mul_sum_us8_pairs_float(ax, sy);
@@ -188,11 +192,34 @@ void q8_0_dot(const block_q8_0* x, int nb, const void* const* act, int nt, float
     for (int t = 0; t < nt; ++t) res[t] = hsum_float_8(acc[t]);
 }
 
-void dot_rows(int type, const uint8_t* row, int n, const void* const* act, int nt, float* res) {
+// Expand activation scales once per tile in the order the dot consumes them.
+struct Q8Scales {
+    static constexpr int blocks = kNativeActBytes / sizeof(block_q8_0);
+    static_assert(kNativeHBytes <= kNativeActBytes);
+    float values[blocks * MAXT];
+
+    Q8Scales(int type, int n, const void* const* act, int nt) {
+        if (type != GGML_TYPE_Q8_0) return;
+        if (n / QK8_0 > blocks) throw std::invalid_argument("Q8_0 row exceeds the native activation buffer");
+        for (int ib = 0; ib < n / QK8_0; ++ib)
+            for (int t = 0; t < nt; ++t)
+                values[ib * nt + t] = h2f(((const block_q8_0*) act[t])[ib].d);
+    }
+};
+
+void dot_rows(int type, const uint8_t* row, int n, const void* const* act, int nt, const Q8Scales& scales, float* res) {
     switch (type) {
         case 12: q4k_dot((const block_q4_K*) row, n / QK_K, act, nt, res); break;
         case 7: q5_1_dot((const block_q5_1*) row, n / QK5_1, act, nt, res); break;
-        case 8: q8_0_dot((const block_q8_0*) row, n / QK8_0, act, nt, res); break;
+        case GGML_TYPE_Q8_0: {
+            // A fixed width lets the compiler keep each token's accumulator in a register.
+            static constexpr decltype(&q8_0_dot<1>) dots[] = {
+                q8_0_dot<1>, q8_0_dot<2>, q8_0_dot<3>, q8_0_dot<4>,
+                q8_0_dot<5>, q8_0_dot<6>, q8_0_dot<7>, q8_0_dot<8>};
+            static_assert(sizeof(dots) / sizeof(dots[0]) == MAXT);
+            dots[nt - 1]((const block_q8_0*) row, n / QK8_0, act, scales.values, res);
+            break;
+        }
         default: break;
     }
 }
@@ -218,12 +245,14 @@ void bf16_rows_dot_multi(const uint16_t* w, int rows, int cols, const float* x, 
 
 void kq256_gu_rows(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
                    float* const* ff, int r0, int r1) {
+    if (r0 >= r1) return;
     for (int t0 = 0; t0 < nt; t0 += MAXT) {
         const int m = nt - t0 < MAXT ? nt - t0 : MAXT;
+        const Q8Scales scales(type, n, act + t0, m);
         float g[MAXT], u[MAXT];
         for (int r = r0; r < r1; ++r) {
-            dot_rows(type, blob + (size_t) r * gu_row, n, act + t0, m, g);
-            dot_rows(type, blob + up_off + (size_t) r * gu_row, n, act + t0, m, u);
+            dot_rows(type, blob + (size_t) r * gu_row, n, act + t0, m, scales, g);
+            dot_rows(type, blob + up_off + (size_t) r * gu_row, n, act + t0, m, scales, u);
             // native_gu_rows' own SwiGLU expression: the same bits as the per-token ggml path
             for (int t = 0; t < m; ++t) ff[t0 + t][r] = (g[t] / (1.f + std::exp(-g[t]))) * u[t];
         }
@@ -232,11 +261,13 @@ void kq256_gu_rows(int type, const uint8_t* blob, size_t gu_row, size_t up_off, 
 
 void kq256_rows(int type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
                 int r0, int r1) {
+    if (r0 >= r1) return;
     for (int t0 = 0; t0 < nt; t0 += MAXT) {
         const int m = nt - t0 < MAXT ? nt - t0 : MAXT;
+        const Q8Scales scales(type, n, act + t0, m);
         float s[MAXT];
         for (int r = r0; r < r1; ++r) {
-            dot_rows(type, w + (size_t) r * row_bytes, n, act + t0, m, s);
+            dot_rows(type, w + (size_t) r * row_bytes, n, act + t0, m, scales, s);
             for (int t = 0; t < m; ++t) out[t0 + t][r] = s[t];
         }
     }

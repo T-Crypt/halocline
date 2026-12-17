@@ -423,7 +423,8 @@ int ExpertPool::split_multi_batch(const NativeFmt& f, ExpertJobMulti* jobs, int 
     // The share of tasks follows the share of bytes of the two projections.
     gu_share = (double) f.down_off / (double) (f.down_off + f.d_row * (size_t) f.n_embd);
     fused_n_ = nb;
-    fused_tail_ = threads;
+    // Amortize scale expansion over equal row ranges for balanced Q8 jobs. Keep short tails for skewed jobs.
+    fused_tail_ = max_tokens - min_tokens <= 1 && use_q8_multi(f, max_tokens) ? 0 : threads;
     fused_gu_parts_ = (std::min)((int) f.n_ff, (std::max)(1, (int) std::lround(tpt * threads * gu_share / nb)));
     fused_d_parts_ = (std::min)((int) f.n_embd, (std::max)(1, (int) std::lround(tpt * threads * (1.0 - gu_share) / nb)));
     for (int e = 0; e < nb; ++e) {

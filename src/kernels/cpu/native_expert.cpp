@@ -152,6 +152,12 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
     traits(f.d_act)->from_float(h, dst, f.n_ff);
 }
 
+bool use_q8_multi(const NativeFmt& f, int nt) {
+    // The rows use AVX2. Limit the change to the CPU class measured with the pool.
+    return nt > 1 && f.gu_type == GGML_TYPE_Q8_0 && f.up_type == f.gu_type && f.d_type == f.gu_type &&
+           f.swiglu_limit <= 0.f && cpu_avx512_ok() && cpu_avx2_ok();
+}
+
 void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
                     int r0, int r1) {
     // The multi-token kernels decode the weights once for all tokens; the single-token ggml dot below serves the
@@ -174,6 +180,10 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
         }
         if (f.swiglu_limit > 0.f) gu_rows_ggml<true>(f, blob, act, nt, ff, r0, r1, 1.f, 1.f);
         else gu_rows_ggml<false>(f, blob, act, nt, ff, r0, r1, 1.f, 1.f);
+        return;
+    }
+    if (use_q8_multi(f, nt)) {
+        kq256_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);
         return;
     }
     // the multi-token kernels have the plain SwiGLU built in: a limited layer takes the ggml dot below
@@ -225,8 +235,12 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
         iq4nl256_down_rows(blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
-    const ggml_vec_dot_t dot = traits(f.d_type)->vec_dot;
     const int n = (int) f.n_ff;
+    if (use_q8_multi(f, nt)) {
+        kq256_rows(f.d_type, blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
+        return;
+    }
+    const ggml_vec_dot_t dot = traits(f.d_type)->vec_dot;
     float sd = 1.f;
     if (f.tail) std::memcpy(&sd, blob + f.bytes - f.tail + 8, 4);
     static const bool avx512 = cpu_avx512_ok();

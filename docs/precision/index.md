@@ -9,4 +9,7 @@ Each model has one page for what it computes in and what each rounding costs. Th
   UD-Q6_K_XL and UD-IQ4_XS, on the model guide until it has its own page.
 - [How quality is measured](quality.md): the gate, the BF16 references, greedy identity and reproduction commands.
 
+The [Q8_0 CPU row check](../../evals/2026-12-12/q8-pool/) compares multi-token expert outputs with single-token
+ggml and a double-precision reference. It checks the CPU arithmetic, not greedy identity through the full model.
+
 History: DeepSeek-V4.1-Flash was removed with the sm_89 scope. The [changelog](../changelog/index.md) records it.

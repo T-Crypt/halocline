@@ -46,6 +46,9 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst);
 /// h (n_ff floats) -> the down activation (h_bytes).
 void native_quant_h(const NativeFmt& f, const float* h, void* dst);
 
+/// Shared by the row kernels and the pool when it partitions a batch.
+bool use_q8_multi(const NativeFmt& f, int nt);
+
 /// NVFP4 blobs end in FP32 {s_gate, s_up, s_down, 0}: the scale tail's byte count.
 inline constexpr size_t kNvfp4Tail = 16;
 

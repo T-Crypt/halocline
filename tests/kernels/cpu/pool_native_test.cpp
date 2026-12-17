@@ -100,6 +100,9 @@ void serial_expert(const Format& fm, const uint8_t* blob, int nt, float* const* 
         cpu::q2_rows_any(blob + f.up_off, f.gu_row, nbk, ap, nt, upp, 0, FF);
         for (int t = 0; t < nt; ++t)
             for (int r = 0; r < FF; ++r) ff[t][r] = (gate[t][r] / (1.f + std::exp(-gate[t][r]))) * up[t][r];
+    } else if (f.gu_type == GGML_TYPE_Q8_0) {
+        // Keep the reference on ggml even when the pool shares Q8 weights across tokens.
+        for (int t = 0; t < nt; ++t) cpu::native_gu_rows(f, blob, act + t, 1, ffp + t, 0, FF);
     } else {
         cpu::native_gu_rows(f, blob, act, nt, ffp, 0, FF);
     }
@@ -112,7 +115,11 @@ void serial_expert(const Format& fm, const uint8_t* blob, int nt, float* const* 
         alignas(64) uint8_t hq[MAXT][cpu::kNativeHBytes];
         const void* hp[MAXT];
         for (int t = 0; t < nt; ++t) { cpu::native_quant_h(f, ff[t], hq[t]); hp[t] = hq[t]; }
-        cpu::native_down_rows(f, blob, hp, nt, out, 0, H);
+        if (f.d_type == GGML_TYPE_Q8_0) {
+            for (int t = 0; t < nt; ++t) cpu::native_down_rows(f, blob, hp + t, 1, out + t, 0, H);
+        } else {
+            cpu::native_down_rows(f, blob, hp, nt, out, 0, H);
+        }
     }
 }
 
@@ -207,7 +214,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     std::vector<Format> formats;
-    for (auto g : {std::pair<int, int>{22, 20}, {18, 20}, {21, 20}, {23, 20}, {22, 42}, {21, 42}, {42, 20}, {42, 42}, {40, 40}}) {
+    for (auto g : {std::pair<int, int>{22, 20}, {18, 20}, {21, 20}, {23, 20}, {22, 42}, {21, 42}, {42, 20}, {42, 42},
+                   {40, 40}, {GGML_TYPE_Q8_0, GGML_TYPE_Q8_0}}) {
         Format fm;
         fm.gu = g.first;
         fm.d = g.second;

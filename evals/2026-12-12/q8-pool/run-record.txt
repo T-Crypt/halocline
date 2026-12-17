@@ -1,0 +1,79 @@
+Linux x86_64, Ryzen 9 7950X3D, AVX2 and AVX-512 probes passed. GCC 16.2.1, CUDA 13.5.79, Release sm_89.
+Pack: Qwen4-35B-A3B-UD-Q8_K_XL-vision.halo. CPU pool only, no GPU work or tier movement in the benchmark.
+RTX 4090 power limit 450 W. Serving remained active. No engine launch in either arm.
+Commands: README.md. Per-arm one-minute host load, serial times and pool percentiles: timings.txt.
+
+A: 4de8705fd41afe78f46cfb2faa240445eb1656ea
+B: A plus the CPU sources and pool test in this change (e9fdb31479cd05d1ea2d8749c2931df2ef9924d7).
+Built before commit. Both arms use this directory's screen.cpp and parity.cpp.
+SHA-256:
+6604828a76b78ba5bfef16dfad46df5de1607f0ef5d31a586b31833491faec42  A libkernels_cpu.a
+56ba09245e175de72c7ec25e3a5034205651c95e555a5813577dbf6a8630d74a  B libkernels_cpu.a
+da23211de3753c447d66a4304e0cf2ae741d7b551327c39dedc8ded1c26cd738  screen-A
+f60306f9b88e8c1690c95fe4c6f62da4c614551c039d62e579fe15f2312920c4  screen-B
+5e7b91b4e9368178ee38a98dc350bcb733a5ee4372067e462e426ff6ad48e886  parity-A
+ac7183d794c1f4f28d287c01eab47c906512d64aeed2e13c7e1b3d2433c035ab  parity-B
+f8fdf36de9f8fcacc8be5dae4701fc0afb2ece5aba6551a535c923b9dd5dba7b  B pool_native_test
+d576935969c498ad17aecebd394239076da280b74d315d1639339d5d91144e97  B halocline
+
+parity-A (exit 1)
+6400 ranges, FNV1a 8418355fe4794056, ggml bitwise equal, double max abs 0.0330395055 rel 0.0234762853 (floor 1e-6)
+oversize Q8 row accepted gu=1
+
+parity-B (exit 0)
+6400 ranges, FNV1a 8418355fe4794056, ggml bitwise equal, double max abs 0.0330395055 rel 0.0234762853 (floor 1e-6)
+oversize rejected
+
+Negative controls: recompile kq_avx2.cpp with one substitution, link that object before libkernels_cpu.a.
+scales[ib * nt + t] replaced with scales[ib * nt] (both exit 1, first mismatches):
+mismatch gu=1 n=2048 nt=2 shift=0 token=1 row=0 range=[0,1)
+MISMATCH gu 8 down 8: 1 experts, active workers 15, expert 0 token 1
+n / QK8_0 > blocks replaced with n / QK8_0 > blocks + 1 (parity exit 1):
+oversize Q8 row accepted gu=1
+
+Focused CTest output (exit 0):
+SKIP high-CPU mask: no allowed CPU ID is >= 64 (use --require-high-cpu to require it)
+pool_stress OK
+pool_native_test: 670 runs over 10 formats, 0 mismatches
+Scheduling contract: 420 uniform/uneven, sync/async, worker-count cases passed
+100% tests passed out of 3
+
+cmake --build build --parallel 4 (exit 0, final build after focused targets)
+[724/724] Linking CXX executable tools/vision/vision_cuda_parity
+13 warnings in unchanged files. All changed translation units passed -Wall -Wextra -Werror.
+No CUDA source changes. No SASS comparison, GPU suite, pinned-tier greedy identity or halocline-bench run.
+
+python3 site/build.py (exit 0)
+built 8 pages from 1374 sourced values
+python3 -m unittest discover -s site/tests (exit 0)
+Ran 41 tests in 0.525s
+OK
+
+CUDA_VISIBLE_DEVICES='' ctest --test-dir build -L cpu --output-on-failure -j4 --timeout 900 --no-tests=error (exit 0)
+100% tests passed out of 103
+file_expert_source_test: no CUDA device, unaligned direct reads not run
+
+With the device visible, standalone build/file_expert_source_test (exit 1):
+file_expert_source_test: cannot allocate pinned memory
+The call at tests/core/file_expert_source_test.cpp:226 also fails with just the CUDA runtime linked:
+devices=1 cudaHostAlloc(1000, cudaHostAllocPortable): 2 out of memory
+
+Selected tools/verify.sh build output with the GPU visible (exit 1):
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+FAIL  cpu suite (ctest -L cpu)
+99% tests passed, 1 tests failed out of 103
+17 - file_expert_source_test (Failed)
+verify: 1 failed: cpu suite (ctest -L cpu)
+
+CTest also reported a host limit:
+lock_resident: the 256 MiB case is SKIPPED, the locked-memory limit is lower; locking 4096 KiB instead
