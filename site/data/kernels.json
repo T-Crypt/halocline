@@ -232,7 +232,7 @@
     "parity.r6.shape": "evals/2026-12-05/a3b-e0-kernels/README.md line 39",
     "parity.r6.test": "evals/2026-12-05/a3b-e0-kernels/README.md line 39",
     "paths.bf16_tc.mma": "src/kernels/cuda/bf16_proj.cu line 58",
-    "paths.dense_tc.mma": "src/models/qwen4exp/kernels/dense_tc.cu line 69",
+    "paths.dense_tc.mma": "src/models/qwen4exp/kernels/dense_tc.cu line 64",
     "paths.glue.ff": "src/models/qwen4exp/kernels/dec_moe_host.cuh line 84",
     "paths.mid.q6": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 326",
     "paths.mid.q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 325",
