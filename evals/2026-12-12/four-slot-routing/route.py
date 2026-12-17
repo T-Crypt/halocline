@@ -23,7 +23,7 @@ def local_choices(matrix, bound):
             for i in range(4):
                 engine.claim_slot(i, str(i))
         for i in order:
-            b = engine.pick_slot(matrix[i], 250276, str(i) if bound else None)
+            b = engine.pick_slot(matrix[i], str(i) if bound else None)
             assert b is not None
             engine.slot_busy[b] = True
             count += b == i

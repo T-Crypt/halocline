@@ -127,6 +127,7 @@ public:
     /// starts. The disk tier keeps a GiB above that floor either way.
     void start_guard();
     virtual int64_t slot_context(int slot) const = 0;
+    virtual bool cvec_wanted(bool) const { return true; }
     virtual bool copy_to_slot(int b, const std::vector<int32_t>& ids, std::string& e) = 0;
     virtual bool slots_share_cells() const { return true; }   // one slot's positional state can be copied to another
     virtual bool slot0_solo() const = 0;   // slot 0 of the batch windows is the solo session
@@ -191,7 +192,7 @@ public:
     // ---- --batch: a prompt the server sends once (`PROMPT`: text the engine tokenizes, `PROMPTI`: ids) and then names by
     // handle (`#<handle>[+<id>,...]` where a GEN line has its ids), so a request that runs in several engine runs or
     // waits for a slot does not send or tokenize it again.  The input thread takes it in and answers `PROMPT <handle>
-    // <n>` at once, even while a request runs; `PMATCH <handle>` then says what each idle slot holds of it.  Guarded by gent_mu.
+    // <n>` at once, even while a request runs. PMATCH reserves the answer before scoring each slot. Guarded by gent_mu.
     struct HeldPrompt {
         std::vector<int32_t> ids;
         bool media = false;   ///< its pictures are placed by the request that reads it: a held conversation meets it only as an exact prefix
@@ -201,15 +202,16 @@ public:
     /// The tokens an idle slot's conversation holds for its next turn; null when it holds none (or is decoding).
     const std::vector<int32_t>* idle_ids(int b) const;
     struct SlotMeet {
-        int64_t match = 0;   ///< the tokens of the prompt the slot's conversation covers, the same ones the request would reuse from it
+        int64_t match = 0;   ///< reusable held tokens, not necessarily the canonical prompt's token count
         int64_t held = 0;    ///< the tokens it holds
     };
-    std::vector<SlotMeet> slot_meets(const std::vector<int32_t>& prompt, bool media) const;
+    std::vector<SlotMeet> slot_meets(const std::vector<int32_t>& prompt, bool media, int64_t max_new,
+                                     bool clip = false, bool cvec = true) const;
     /// Holds a prompt and returns its handle.
     uint64_t hold_prompt(HeldPrompt&& p);
     /// PROMPTI [img] <id,id,...>, from the input thread: held and answered.
     void take_prompt_ids(const std::string& line);
-    /// PMATCH <handle> | PFREE <handle>, from the main loop.
+    /// PMATCH <handle> <request> [clip=1] [cvec=0|1] | PFREE <handle>, from the main loop.
     void prompt_command(const std::string& line);
     std::atomic<bool> stop_req{};
     std::atomic<bool> stdin_lost{};

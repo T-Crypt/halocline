@@ -36,11 +36,18 @@ while True:
         open(sys.argv[2], "ab").write(head + body + b"|")
         n = len(body.decode("utf-8", "replace").split())
         clip = "clip=1" in f
-        room = 4096 - 8 - n
         if n > 4000:
             say("ERR context_overflow prompt=%d max_new=%s context=4096: prompt (%d tokens) + max_new (%s) exceeds the context (4096)" % (n, f[1], n, f[1]))
             continue
-        say("PT %d %d" % (n, min(int(f[1]), room) if clip else int(f[1])))
+        physical = n + 2 if body == b"split" else n
+        room = 4096 - 8 - physical
+        cap = int(f[1])
+        request = next((int(w[8:]) for w in f if w.startswith("request=")), cap)
+        if not clip and request > room:
+            say(f"ERR context_overflow prompt={n} max_new={request} context=4096: overflow")
+            continue
+        say("PT %d %d %d %d" % (n, min(cap, room), physical, min(request, room)))
+        n = physical
         say("PP %d %d 0 100" % (n, n))
         say("T 7")
         say("DONE 1 %d 1.0 1.0 stop" % n)
@@ -86,6 +93,25 @@ class TextPrompt(unittest.TestCase):
             engine, _ = self.engine(d)
             list(engine.generate(prompt, 100000, {}, threading.Event()))
         self.assertEqual(prompt.max_new, 4096 - 8 - 3)
+
+    def test_split_prompt_reports_pass_and_request_separately(self):
+        prompt = PromptText(ByteTokenizer(), "split", clip=True)
+        prompt.request_max = 4088
+        with tempfile.TemporaryDirectory() as d:
+            engine, seen = self.engine(d)
+            list(engine.generate(prompt, 20, {}, threading.Event()))
+            self.assertIn(b" request=4088 ", seen.read_bytes())
+        self.assertEqual((len(prompt), prompt.max_new, prompt.physical, prompt.answer), (1, 20, 3, 4085))
+        prompt.ids()
+        self.assertEqual(len(prompt), 1)
+
+    def test_short_pass_does_not_hide_strict_overflow_from_priming(self):
+        prompt = PromptText(ByteTokenizer(), "a b c")
+        prompt.request_max = 4086
+        with tempfile.TemporaryDirectory() as d:
+            engine, _ = self.engine(d)
+            with self.assertRaisesRegex(ValueError, r"max tokens \(4086\)"):
+                primed(engine.generate(prompt, 20, {}, threading.Event()), prompt)
 
     def test_an_overflow_comes_back_in_the_servers_words(self):
         prompt = PromptText(ByteTokenizer(), " ".join(["w"] * 4001))

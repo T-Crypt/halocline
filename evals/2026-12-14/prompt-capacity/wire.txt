@@ -1,0 +1,21 @@
+4fdc1a95a4178218e38a416318157bb71f43d1f8
+test_pmatch_and_admission_receive_the_same_flexible_allowance FAIL
+AssertionError: Lists differ: [['16', '#1']] != [['64', 'clip=1']]
+AssertionError: Lists differ: [['12', '#2']] != [['12', 'clip=1']]
+test_a_flexible_prompt_settles_its_cap_with_the_engine_in_a_solo_slot_run FAIL
+AssertionError: Lists differ: ['PMATCH 1'] != ['PMATCH 1 64 clip=1 cvec=0']
+AssertionError: 'clip=1' not found in ['SGEN', '0', '16', 'cvec=0', '#1']
+AssertionError: Tuples differ: (1000, 16) != (1000, 14)
+AssertionError: 1009 != 1011
+test_batch_keeps_the_full_request_separate_from_a_short_pass FAIL
+AssertionError: 'PMATCH 1 64 clip=1' not found in ['PMATCH 1', 'BGEN 0 5 #1', 'PFREE 1']
+test_split_prompt_reports_pass_and_request_separately FAIL
+AssertionError: b' request=4088 ' not found in b'GENT 20 clip=1 5\nsplit|'
+test_short_pass_does_not_hide_strict_overflow_from_priming FAIL
+AssertionError: ValueError not raised
+candidate
+test_pmatch_and_admission_receive_the_same_flexible_allowance OK
+test_a_flexible_prompt_settles_its_cap_with_the_engine_in_a_solo_slot_run OK
+test_batch_keeps_the_full_request_separate_from_a_short_pass OK
+test_split_prompt_reports_pass_and_request_separately OK
+test_short_pass_does_not_hide_strict_overflow_from_priming OK

@@ -16,6 +16,7 @@ from unittest import mock
 from serve.frontend import ChatTemplate
 from serve.engine.process import ProcessEngine
 from serve.handler import serve
+from serve.prompt import PromptText
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -24,6 +25,7 @@ from serve.util.text import ByteTokenizer
 # A window gives a slot up to MULTI tokens in ONE line, `BT <slot> <id> [<id> ..]`.
 # Every reply is the bytes of "ok, done." then <|im_end|> (ByteTokenizer: 257). A request with logprobs=K gets a
 # P line ahead of each T line (BP <slot> ahead of a BT line): the pick at -0.25, then K alternatives.
+# --flexpt: SPLIT occupies two more tokens at PT than the canonical count announced at PROMPT.
 FAKE_BATCH = r'''import os, queue, sys, threading, time
 args = sys.argv[1:]
 slots = int(args[args.index("--batch") + 1]) if "--batch" in args else 0
@@ -38,6 +40,9 @@ CH = 4096 if s0 else 32
 sstore = {}                           # slot -> the stream its storage holds (s0 only)
 pms = "--pms" in args                 # a run that extends an earlier prompt re-reads next to nothing (0.4 ms), else 500 ms
 seen = []                             # prompts (as id lists) of earlier runs
+flexpt = "--flexpt" in args           # a flexible text prompt: what a slot holds outgrows the count the engine announced
+GROW = 2                              # ... a prompt holding SPLIT costs the engine GROW ids past that announced count
+SLACK = 8                             # tokens a slot keeps free beyond its prompt and its answer (the engine's margin)
 keep = "--reuse" in args              # a conversation cache: a prompt reuses the longest start some earlier stream had
 held = []                             # streams (prompt + tokens read so far) of earlier requests
 def lcp(a, b):
@@ -60,11 +65,13 @@ def tok(text):             # the engine's tokenizer: one id per UTF-8 byte, the 
             i += 1
     return out
 prompts, hseq = {}, 0   # the prompts held by handle
-def hold(pids):         # the input thread answers a prompt as soon as it is in, as the engine does
+announced = {}          # handle -> the count the engine announced; the ids its slot holds can grow past it
+def hold(pids, canon=None):           # the input thread answers a prompt as soon as it is in, as the engine does
     global hseq
     hseq += 1
     prompts[hseq] = pids
-    print(f"PROMPT {hseq} {len(pids)}", flush=True)
+    announced[hseq] = len(pids) if canon is None else canon
+    print(f"PROMPT {hseq} {announced[hseq]}", flush=True)
 def reader():
     rd = sys.stdin.buffer
     while True:
@@ -76,7 +83,10 @@ def reader():
             stop.set()
             continue
         if l.startswith("PROMPT "):                # PROMPT <nbytes> [plain=..] and the text after the line: held at once
-            hold(tok(rd.read(int(l.split()[1])).decode()))
+            body = rd.read(int(l.split()[1])).decode()
+            pids = tok(body)
+            # flexpt: the engine's tokenization is flexible: it announces the canonical count and holds GROW ids more
+            hold(pids, len(pids) - GROW if flexpt and "SPLIT" in body else None)
             continue
         if l.startswith("PROMPTI"):
             w = l.split()
@@ -156,9 +166,10 @@ while True:
             open(args[args.index("--log") + 1] + ".free", "a").write("PFREE\n")
         continue
     if line.startswith("PMATCH "):
-        pids = prompts[int(line.split()[1])]
+        w = line.split()
+        pids = prompts[int(w[1])]
         pairs = " ".join(f"{match(b, pids)}:{len(held_slot.get(b, []))}" for b in range(fit))
-        print(f"PMATCH {line.split()[1]} {pairs}".rstrip(), flush=True)
+        print(f"PMATCH {w[1]} {pairs}".rstrip(), flush=True)
         continue
     if line.startswith(("GEN ", "BGEN ", "SGEN ")):
         f = line.split()
@@ -166,8 +177,10 @@ while True:
         max_new = int(f[2] if slot is not None else f[1])
         bslot = slot if f[0] == "BGEN" else None      # SGEN: a solo run on that slot's own state
         ids = f[-1].split(",")
+        hnum = None
         if f[-1].startswith("#"):                 # a held prompt, then the ids this run adds after it
             hh, _, more = f[-1][1:].partition("+")
+            hnum = int(hh)
             ids = [str(x) for x in prompts[int(hh)]] + [x for x in more.split(",") if x]
         if slot is not None:
             held_slot.pop(slot, None)             # the run overwrites what the slot held
@@ -189,6 +202,13 @@ while True:
             src = [sstore.get(slot, [])] if slot is not None else list(sstore.values())
             reused = min(max([lcp([int(x) for x in ids], h) for h in src], default=0), len(ids) - 1)
         stop.clear()
+        if hnum is not None:
+            full = next((int(w[8:]) for w in f if w.startswith("request=")), max_new)
+            remaining = min(full, ready - SLACK - len(ids)) if "clip=1" in f else full
+            max_new = min(max_new, remaining)
+            canonical = announced[hnum] + len(ids) - len(prompts[hnum])
+            print(f"PT {canonical} {max_new} {len(ids)} {remaining}", flush=True)
+            print(f"RESUME {reused}", flush=True)
         # the prompt read: CH tokens a chunk, a PP line each; a BYIELD <s> gives way at a chunk boundary
         given = None
         for q in range(CH * (reused // CH + 1) if s0 else CH, len(ids) - 1, CH):
@@ -284,7 +304,13 @@ class PickSlot(unittest.TestCase):
 
     def pick(self, e, prompt, session=None):
         meet = [len(h) if h and len(h) < len(prompt) and prompt[:len(h)] == h else 0 for h in self.held]
-        return e.pick_slot(meet, len(prompt), session)
+        return e.pick_slot(meet, session)
+
+    def test_match_counts_held_pieces_not_canonical_prompt_tokens(self):
+        e = self.engine(2)
+        # Two newline pieces stand for a single token. The prompt still has a final token to read.
+        e.slot_held = [0, 3]
+        self.assertEqual(e.pick_slot([0, 3]), 1)
 
     def test_the_slot_that_holds_the_conversation(self):
         e = self.engine(3)
@@ -305,7 +331,7 @@ class ParallelService(unittest.TestCase):
     """The real ProcessEngine and Service over HTTP, the fake engine behind them."""
 
     def start(self, slots, fit=None, slot_cache=False, fail=False, ready=None, multi=None, drafts=False, counts=False,
-              nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False):
+              nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, flexpt=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_engine.py"
         script.write_text(FAKE_BATCH, encoding="utf-8")
@@ -323,6 +349,7 @@ class ParallelService(unittest.TestCase):
         extra += ["--slot0solo"] if slot0_solo else []
         extra += ["--soloany"] if solo_any else []
         extra += ["--pms"] if pms else []
+        extra += ["--flexpt"] if flexpt else []
         with mock.patch.object(subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
             self.engine = ProcessEngine("halo", extra)
@@ -360,6 +387,60 @@ class ParallelService(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(freed.read_text().split(), ["PFREE"])
         self.assertEqual([x.split()[0] for x in self.log.read_text().splitlines()], ["GEN"])
+
+    def test_pmatch_and_admission_receive_the_same_flexible_allowance(self):
+        self.start(2, ready=1024, slot0_solo=True)   # force BGEN even for one request
+        for handle, requested, expected in ((1, 64, 16), (2, 12, 12)):
+            with self.subTest(requested=requested):
+                prompt = PromptText(ByteTokenizer(), "x" * 1000, clip=True)
+                with mock.patch.object(self.engine, "_send", wraps=self.engine._send) as send:
+                    list(self.engine.generate(prompt, requested, {}, threading.Event()))
+                self.assertEqual((prompt.n, prompt.max_new), (1000, expected))
+                commands = [call.args[0] for call in send.call_args_list]
+                self.assertEqual([line.split()[2:4] for line in commands if line.startswith("BGEN ")], [[str(requested), "clip=1"]])
+                self.assertEqual([line for line in commands if line.startswith("PMATCH ")], [f"PMATCH {handle} {requested} clip=1"])
+
+    def test_a_flexible_prompt_settles_its_cap_with_the_engine_in_a_solo_slot_run(self):
+        """A text prompt the engine tokenizes flexibly: the count it announces at PROMPT (canonical) is not the count
+        its slot ends up holding (physical). Only the engine can settle the answer against its own count, so PMATCH
+        asks with the full remaining budget and clip=1 (cvec=0 behind it), the solo run in the slot says clip=1 too,
+        and the run answers with PT <canonical> <pass> <physical> <full remaining settled> before RESUME and DONE.
+        The server is to run at the engine's cap and keep in its slot table what the slot really holds."""
+        self.start(2, ready=1024, slot_cache=True, slot0_solo=True, solo_any=True, flexpt=True)
+        prompt = PromptText(ByteTokenizer(), "SPLIT " + "x" * 996, clip=True)   # announced 1000, the slot holds 1002
+        with mock.patch.object(self.engine, "_send", wraps=self.engine._send) as send:
+            got = [t for t in self.engine.generate(prompt, 64, {"experimental_speed_projection": False},
+                                                   threading.Event()) if t is not None]
+        commands = [call.args[0] for call in send.call_args_list]
+        physical, generated = self.engine.last["prompt_tokens"], self.engine.last["generated"]
+        self.assertEqual(got, list(b"ok, done.") + [257])                       # the reply is shorter than either cap
+        with self.subTest(surface="the engine holds more than it announced"):
+            self.assertEqual(physical, 1002)            # the fake grows a prompt holding SPLIT by two ids
+        with self.subTest(surface="PMATCH"):
+            # the full remaining budget with clip=1: never a cap the server already cut on its own canonical count
+            self.assertEqual([line for line in commands if line.startswith("PMATCH ")], ["PMATCH 1 64 clip=1 cvec=0"])
+        sgen = [line for line in commands if line.startswith("SGEN ")]
+        self.assertEqual(len(sgen), 1, commands)
+        with self.subTest(surface="SGEN"):
+            self.assertIn("clip=1", sgen[0].split())           # the run is clipped on the engine's count, not ours
+        with self.subTest(surface="answer cap"):
+            # the canonical count stays the server's; the cap is what the engine's physical count leaves in the context
+            self.assertEqual((prompt.n, prompt.max_new), (1000, 1024 - 8 - physical))
+        with self.subTest(surface="slot held"):
+            slot = int(sgen[0].split()[1])
+            # the slot holds the physical prompt and every token it fed, all but the last: the canonical count is short
+            self.assertEqual(self.engine.slot_held[slot], physical + generated - 1)
+
+    def test_batch_keeps_the_full_request_separate_from_a_short_pass(self):
+        self.start(2, ready=1024, slot_cache=True, slot0_solo=True, flexpt=True)
+        prompt = PromptText(ByteTokenizer(), "SPLIT " + "x" * 996, clip=True)
+        prompt.request_max = 64
+        with mock.patch.object(self.engine, "_send", wraps=self.engine._send) as send:
+            got = [t for t in self.engine.generate(prompt, 5, {}, threading.Event()) if t is not None]
+        commands = [call.args[0] for call in send.call_args_list]
+        self.assertIn("PMATCH 1 64 clip=1", commands)
+        self.assertEqual((len(got), prompt.max_new, prompt.answer, prompt.physical), (5, 5, 14, 1002))
+        self.assertEqual(self.engine.slot_held[self.engine.last["slot"]], 1006)
 
     def test_a_prompt_over_the_context_is_refused_before_the_stream_starts(self):
         self.start(2, ready=1024)
@@ -612,13 +693,13 @@ class ParallelService(unittest.TestCase):
         nxt = a + first[:-1] + [10, 11]
         handle, n = self.engine._hold_prompt(nxt, None)
         with self.engine.ctl:
-            meet = self.engine._meet(handle, self.engine.gen)
+            meet = self.engine._meet(handle, self.engine.gen, 64)
         self.engine._send(f"PFREE {handle}")
         self.assertEqual(n, len(nxt))
         covered = [b for b, m in enumerate(meet) if m]
         self.assertEqual(len(covered), 1, meet)
         self.assertEqual(meet[covered[0]], len(a) + len(first) - 1)
-        self.assertEqual(self.engine.pick_slot(meet, n), covered[0])
+        self.assertEqual(self.engine.pick_slot(meet), covered[0])
 
     def test_a_failed_window_names_its_error(self):
         # a batch window fails while every request reads its own slot's lines, so no request reads the engine's ERR

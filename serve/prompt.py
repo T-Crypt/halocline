@@ -58,7 +58,19 @@ def overflow_error(n: int, max_new: int, ctx: int) -> ExceedsContext:
                           f"({ctx}); requests are never truncated. {advice}", n, ctx)
 
 
-class PromptText:
+class PromptBudget:
+    """One service pass. Counts exclude prior passes' output from the remaining allowance."""
+    clip = False
+    request_max: int | None = None  # remaining request, not just this pass
+    answer: int | None = None       # remaining request after native settlement
+    physical: int | None = None     # native prompt size, including any prior passes
+
+
+class PromptIds(list, PromptBudget):
+    """An ID prompt or continuation with the same policy as a text prompt."""
+
+
+class PromptText(PromptBudget):
     def __init__(self, tokenizer, text: str, plain=(), tail: str = "", clip: bool = False):
         self.tok = tokenizer
         self.text = text            # what the engine tokenizes: the rendered prompt, then `tail`
@@ -77,7 +89,8 @@ class PromptText:
             if self.tail:
                 ids = ids + self.tok.encode(self.tail, parse_special=True)
             self._ids = ids
-            self.n = len(ids)
+            if self.n is None:
+                self.n = len(ids)
         return self._ids
 
     def __len__(self) -> int:
@@ -92,22 +105,25 @@ class PromptText:
         """The plain spans as byte offsets into the UTF-8 text."""
         return [(len(self.body[:a].encode("utf-8")), len(self.body[:b].encode("utf-8"))) for a, b in self.plain]
 
-    def set_counted(self, n: int, max_new: int) -> None:
+    def set_counted(self, n: int, max_new: int, physical: int | None = None, answer: int | None = None) -> None:
         self.n, self.max_new = n, max_new
+        self.physical = n if physical is None else physical
+        self.answer = max_new if answer is None else answer
+
+    def validate(self, n: int, max_new: int, ctx: int) -> int:
+        """Reject a canonical overflow before admission. Only PT settles a cached spelling."""
+        room = room_left(n, ctx)
+        if room < 1 or (not self.clip and max_new > room):
+            self.n = n
+            raise room_error(n, ctx) if self.clip else overflow_error(n, max_new, ctx)
+        return min(max_new, room)
 
     def settle(self, n: int, max_new: int, ctx: int) -> int:
-        """The answer cap for a prompt of `n` tokens counted by the engine, as the engine itself settles a text prompt:
-        cut to the room the context leaves when clipping, else a ValueError when it does not fit."""
-        self.n = n  # The count is known even when the cap is refused.
-        room = ctx - CTX_SLACK - n
-        if self.clip:
-            if room < 1:
-                raise room_error(n, ctx)
-            max_new = min(max_new, room)
-        elif max_new > room:
-            raise overflow_error(n, max_new, ctx)
-        self.max_new = max_new
-        return max_new
+        """Resolve a canonical prompt for an engine that takes IDs."""
+        answer = self.validate(n, self.request_max or max_new, ctx)
+        cap = min(max_new, answer)
+        self.set_counted(n, cap, answer=answer)
+        return cap
 
     def resolve(self, max_new: int, ctx: int) -> tuple[list[int], int]:
         """(ids, max_new) for an engine that takes ids: the answer cap the engine would have settled on."""

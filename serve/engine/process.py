@@ -10,12 +10,13 @@ Protocol (one line each):
     figures after a park or a restore (never a reply line, like INFO).
   * solo, text (INFO text_prompt=1): `GENT <max_new> [k=v ...] <nbytes> [plain=a:b,...]`, a newline, then nbytes of
     raw UTF-8: the engine tokenizes (control literals on; `plain` byte spans are text) and answers like a GEN, with
-    `PT <n> <max_new>` before the first PP line. `clip=1` cuts max_new to the room the context leaves after the prompt.
+    `PT <canonical> <pass> <physical> <answer>` before prefill. `request=N` reserves the entire remaining answer
+    when a pass is shorter. `clip=1` permits fitting that allowance after choosing the cached spelling.
     The slot and batch forms are SGENT and BGENT; the server uses only GENT.
   * held prompts (--batch): `PROMPT <nbytes> [plain=a:b,...]` + text (the engine tokenizes) or `PROMPTI [img] <ids>` ->
-    `PROMPT <handle> <n>` at once, even while a request runs (or `PROMPT ERR <why>`). `PMATCH <handle>` -> `PMATCH
-    <handle> <match>:<held> ...`, one pair per slot: the tokens of the prompt the slot's idle conversation covers (the
-    engine's own matching: an exact prefix, or the model's own pieces for the same bytes) and the tokens it holds.
+    `PROMPT <handle> <n>` at once, even while a request runs (or `PROMPT ERR <why>`).
+    `PMATCH <handle> <request> [clip=1] [cvec=0|1]` -> `PMATCH <handle> <match>:<held> ...`, one pair per slot: reusable held tokens
+    after reserving the answer (exact prefix, equivalent bytes or turn checkpoint), and total held tokens.
     `BGEN`/`SGEN` then name the prompt where the ids go: `#<handle>[+<id>,...]` (the ids a request that ran in several
     engine runs adds after it); `PFREE <handle>` drops it.
   * batch slots: `BGEN <slot> ...` -> `BADM <slot> <continues>`, `BT <slot> <id>`, `BDONE <slot> ...`; with
@@ -51,7 +52,7 @@ from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
 from serve.engine.slots import AdmissionQueue
-from serve.prompt import ExceedsContext, PromptText
+from serve.prompt import ExceedsContext, PromptBudget, PromptText
 from serve.util.console import tagged
 from serve.engine.progress import narrate_start, server_line, start_errors, start_failure_hint, start_last_line
 
@@ -62,7 +63,6 @@ ENGINE_SILENCE_S = 300.0
 # While a prompt is read the allowance grows: before the first PP line by the chunk's tokens at PP_FLOOR_TOK_S,
 # afterwards a chunk may take PP_SLACK x the previous one's time.
 PP_CHUNK_MAX = 32768
-SLOT_MARGIN = 8       # tokens the engine keeps free in a slot's context beyond prompt and answer
 PP_FLOOR_TOK_S = 50.0
 PP_SLACK = 3.0
 # The read of the engine's READY line has a timeout: a blocking read that never returns would hold the request turn
@@ -750,7 +750,7 @@ class ProcessEngine:
             raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})") from None
 
     def _control(self, cancel, on_token, stop_when=None, idle=None, stop_soon=None):
-        """Read the control lines of a GEN/BGEN, yielding None as heartbeat and False per token (on_token gets the id).
+        """Read GEN/BGEN control lines: yield the PT line, None for heartbeats and False per token (on_token gets the id).
         Ends at DONE (solo) or BADM; `stop_when()` true sends STOP once, and so does `stop_soon` once set (checked
         as well whenever the consumer comes back). `idle()` runs whenever no line came for 0.5 s: a prompt read
         beside the slots' windows sends no progress line."""
@@ -787,6 +787,8 @@ class ProcessEngine:
                     self._send("STOP")
                     stopped = True
                 yield False                              # a token (not a heartbeat)
+            elif line.startswith("PT "):
+                yield line
             elif line.startswith("PP "):
                 f = line.split()
                 if len(f) >= 3 and f[1].isdigit() and f[2].isdigit():
@@ -1026,9 +1028,8 @@ class ProcessEngine:
         handle, n = self._hold_prompt(ids, embeddings)
         held = {"handle": handle, "gen": self.gen}      # the prompt on this engine process (a restart loses it)
         try:
-            if isinstance(ids, PromptText):     # counted: an over-long prompt is refused here, before the stream starts
-                max_new = ids.settle(n, int(max_new), self.max_context)
-                yield None
+            if isinstance(ids, PromptText):
+                ids.validate(n, ids.request_max or int(max_new), self.max_context)
             yield from self._generate_batched(ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon)
         finally:
             if held["gen"] == self.gen and self.alive():
@@ -1042,6 +1043,8 @@ class ProcessEngine:
         out: list[int] = []
         pending: list[int] = []
         left = int(max_new)
+        request = getattr(ids, "request_max", None) or left
+        clip = getattr(ids, "clip", False)
         extra: list[int] = []         # the tokens an earlier run of this request generated: the held prompt, then these
         meet, epoch = [], []          # per slot: the tokens of the prompt it covers, and the slot's epoch when it said so
         handle = held["handle"]
@@ -1049,15 +1052,33 @@ class ProcessEngine:
         def attach() -> None:       # the control lines are held: the prompt on this engine, and what its slots cover of it
             nonlocal handle, meet, epoch
             if held["gen"] != self.gen:             # the engine restarted while this request waited: hold it again
-                handle, _ = self._hold_prompt(ids, embeddings)
+                handle, count = self._hold_prompt(ids, embeddings)
                 held.update(handle=handle, gen=self.gen)
+                if count != n:
+                    raise EngineError("prompt count changed after restart")
+                if isinstance(ids, PromptText):
+                    ids.validate(n, request, self.max_context)
                 meet = []
             if not meet:
-                meet = self._meet(handle, self.gen)
+                # The handle names the original prompt, without the generated tokens deducted from left.
+                flags = (" clip=1" if clip else "") + self.projection_key(sampling or {})
+                meet = self._meet(handle, self.gen, request, flags)
                 epoch = list(self.slot_epoch)
 
         def gen_keys() -> str:      # a run that continues after tokens were generated tells the grammar where the prompt ends
-            return keys + (f" gprompt={n}" if out and " grammar=" in keys else "")
+            limits = self._capacity_keys(clip, request - len(extra), left)
+            return keys + limits + (f" gprompt={n}" if out and " grammar=" in keys else "")
+
+        def control(**options):
+            nonlocal run_size, max_new, request, left
+            run_size = size()
+            for event in self._control(cancel, pending.append, **options):
+                if isinstance(event, str):
+                    run_size, max_new, request = self._settled(event, ids, len(extra))
+                    left = max_new - len(extra)
+                    yield None
+                else:
+                    yield event
 
         def size() -> int:
             return n + len(extra)
@@ -1101,7 +1122,7 @@ class ProcessEngine:
                     any_slot = bool(self.info.get("solo_any_slot"))
                     alone = not any(self.slot_busy) and self.waiting == 0 and (any_slot or not self.info.get("slot0_solo"))
                     if alone and left > 1 and any_slot:
-                        solo_slot = self.pick_slot(meets(), size(), session)   # the slot holding the longest start, else a free one
+                        solo_slot = self.pick_slot(meets(), session)   # the slot holding the longest start, else a free one
                         if solo_slot is None:
                             alone = False
                         else:
@@ -1115,7 +1136,7 @@ class ProcessEngine:
                     else:
                         head = f"GENI {left}{gen_keys()} {embeddings}" if embeddings else f"GEN {left}{gen_keys()}"
                     self._send(f"{head} {ref()}")
-                    run0, run_size, yield_sent = len(out), size(), False
+                    run0, yield_sent = len(out), False
                     if solo_slot is not None:
                         last_slot = solo_slot
                         self._hold(solo_slot, 0)                # the run overwrites what the slot held
@@ -1125,7 +1146,7 @@ class ProcessEngine:
                     def others():       # a request waiting moves this one into a slot, if one can ever hold it
                         with self.slot_cv:
                             return self.waiting > 0
-                    for x in self._control(cancel, pending.append, stop_when=others, stop_soon=stop_soon):
+                    for x in control(stop_when=others, stop_soon=stop_soon):
                         while pending:
                             t = pending.pop(0)
                             out.append(t)
@@ -1135,7 +1156,7 @@ class ProcessEngine:
                                     self._shorter_waiting(size(), 2 if solo_slot is None else 1)):
                                 if solo_slot is None:
                                     with self.slot_cv:      # slot the partial read will wait in
-                                        reserved = self.pick_slot(meets(), size(), session)
+                                        reserved = self.pick_slot(meets(), session)
                                         if reserved is not None:
                                             self.slot_busy[reserved] = True
                                             self.claim_slot(reserved, session)
@@ -1175,8 +1196,9 @@ class ProcessEngine:
                             ticket = self.admission.join()
                             try:
                                 while True:
-                                    slot = self.pick_slot(meets(), size(), session)
-                                    if slot is not None and self.admission.may_go(ticket, self._resumes(slot, meets(), size())):
+                                    scores = meets()
+                                    slot = self.pick_slot(scores, session)
+                                    if slot is not None and self.admission.may_go(ticket, scores[slot] > 0):
                                         self.slot_busy[slot] = True
                                         self.claim_slot(slot, session)
                                         break
@@ -1213,7 +1235,6 @@ class ProcessEngine:
                             return
                         holding, born = True, self.gen
                         attach()
-                    left = max(1, min(left, self.max_context - size() - SLOT_MARGIN))   # the slot's room
                     while not self.slot_q[slot].empty():
                         self.slot_q[slot].get_nowait()
                     head = f"BGENI {slot} {left}{gen_keys()} {embeddings}" if embeddings else f"BGEN {slot} {left}{gen_keys()}"
@@ -1231,7 +1252,7 @@ class ProcessEngine:
                                 self._shorter_waiting(size())):
                             self._send(f"BYIELD {slot}")
                             asked = True
-                    for x in self._control(cancel, pending.append, idle=ask_yield):
+                    for x in control(idle=ask_yield):
                         while pending:
                             t = pending.pop(0)
                             out.append(t)
@@ -1297,7 +1318,7 @@ class ProcessEngine:
                         self._note_bdone(slot, f)
                         self._bdone_last(f)
                         # the slot holds the prompt and every token fed (all but the last)
-                        self._hold(slot, size() + len(out) - gen0 - 1 if len(out) > gen0 else 0)
+                        self._hold(slot, run_size + len(out) - gen0 - 1 if len(out) > gen0 else 0)
                         note(slot)
                         again = (going_solo and f[3:4] == ["cancel"] and not cancel.is_set() and len(out) < int(max_new)
                                  and not (out and out[-1] in self.eos_ids())
@@ -1345,7 +1366,7 @@ class ProcessEngine:
                 self.slot_used[slot] = time.time()
                 if phase == "slot":
                     self._hold(slot, 0)
-                    stream = size() + len(out) - gen0 if gen0 is not None and len(out) > gen0 else None
+                    stream = run_size + len(out) - gen0 if gen0 is not None and len(out) > gen0 else None
                     f = self._release_slot_when_done(slot, stream, wait_s=self.BDONE_WAIT_S)
                     if f is not None:
                         self._bdone_last(f)
@@ -1374,11 +1395,6 @@ class ProcessEngine:
             return
         self._hold(slot, run_size + len(gen) - 1 if gen else 0)
         self.slot_used[slot] = time.time()
-
-    @staticmethod
-    def _resumes(slot: int, meet: list[int], size: int) -> bool:
-        """Whether `slot` holds the start of a prompt of `size` tokens (`meet`: what each slot covers of it)."""
-        return 0 < meet[slot] < size
 
     def _hold_prompt(self, ids, embeddings):
         """Hand the engine the prompt once: its text to tokenize, or its ids (a picture's request, a continued one).
@@ -1414,10 +1430,10 @@ class ProcessEngine:
         except (IndexError, ValueError):
             raise EngineError(f"the engine's reply to a prompt was not understood: {line}") from None
 
-    def _meet(self, handle: int, born: int) -> list[int]:
+    def _meet(self, handle: int, born: int, max_new: int, flags: str = "") -> list[int]:
         """Per slot, the tokens of the held prompt its idle conversation covers (the engine's matching); the caller
         holds the control lines. The engine's counts of what each idle slot holds also correct ours."""
-        self._send(f"PMATCH {handle}")
+        self._send(f"PMATCH {handle} {max_new}{flags}")
         line = self._drain_control("PMATCH", born=born)
         if line is None:
             raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
@@ -1439,9 +1455,9 @@ class ProcessEngine:
         with self.slot_cv:
             return self.waiting + len(self.admission)
 
-    def pick_slot(self, meet: list[int], size: int, session: str | None = None) -> int | None:
-        """A free slot for a prompt of `size` tokens (caller holds slot_cv; `meet`: the tokens of it each slot's idle
-        conversation covers, as the engine matched them): this session's own slot first (a conversation stays
+    def pick_slot(self, meet: list[int], session: str | None = None) -> int | None:
+        """A free slot (caller holds slot_cv). The engine leaves a final token to read. A match counts held pieces,
+        so it can exceed the canonical prompt size. Choose this session's own slot first (a conversation stays
         where its K/V sits), then the longest held prefix, else an empty one, then the least recently used; None
         when none is free.  A slot owned by another session is taken only when no unowned one is free: the owner
         lost its conversation either way, and the least recently used goes first.  Read-only: `claim_slot` records
@@ -1453,11 +1469,9 @@ class ProcessEngine:
         if own is not None and own in free:
             return own
 
-        def held_prefix(b):
-            return meet[b] if 0 < meet[b] < size else 0
         pool = [b for b in free if b not in self.slot_owner] or free   # slot_owner is keyed by slot
-        best = max(pool, key=held_prefix)
-        return best if held_prefix(best) > 0 else min(pool, key=lambda b: (self.slot_held[b] > 0, self.slot_used[b]))
+        best = max(pool, key=meet.__getitem__)
+        return best if meet[best] > 0 else min(pool, key=lambda b: (self.slot_held[b] > 0, self.slot_used[b]))
 
     def claim_slot(self, slot: int, session: str | None) -> None:
         """Bind `slot` to `session` (caller holds slot_cv), dropping whoever held it and the session's own previous
@@ -1484,6 +1498,24 @@ class ProcessEngine:
             return [{"owner": self.slot_thread[b] if self.slot_busy[b] else None, "held": self.slot_held[b]}
                     for b in range(self.batch)]
 
+    @staticmethod
+    def _capacity_keys(clip, request, cap):
+        return (" clip=1" if clip else "") + (f" request={request}" if request != cap else "")
+
+    @staticmethod
+    def _settled(line, prompt, extra=0):
+        fields = line.split()[1:]
+        if len(fields) != 4 or not all(f.isdecimal() for f in fields):
+            raise EngineError("invalid prompt settlement")
+        canonical, cap, physical, answer = map(int, fields)
+        if not 1 <= cap <= answer or min(canonical, physical) < extra:
+            raise EngineError("invalid prompt capacity")
+        if isinstance(prompt, PromptText):
+            prompt.set_counted(canonical - extra, cap + extra, physical - extra, answer + extra)
+        elif isinstance(prompt, PromptBudget):
+            prompt.physical, prompt.answer = physical - extra, answer + extra
+        return physical, cap + extra, answer + extra
+
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None):
         """Yield token ids, and None as a 10 s heartbeat while the engine is quiet. An early-leaving consumer or
         `cancel` makes the engine STOP. `stop_soon` (an Event), once set, makes it STOP too, but the tokens of the
@@ -1500,15 +1532,15 @@ class ProcessEngine:
             return
         self.progress = None
         self.prefill_tok_s_mean = None
-        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {})} {embeddings}" if embeddings else \
-            f"GEN {int(max_new)}{self.sampling_keys(sampling or {})}"
+        keys = self.sampling_keys(sampling or {}) + self._capacity_keys(
+            getattr(ids, "clip", False), getattr(ids, "request_max", None) or max_new, max_new)
+        head = f"GENI {int(max_new)}{keys} {embeddings}" if embeddings else f"GEN {int(max_new)}{keys}"
         try:
             if text is not None:
                 body = text.text
                 spans = text.byte_spans()
                 plain = " plain=" + ",".join(f"{a}:{b}" for a, b in spans) if spans else ""
-                clip = " clip=1" if text.clip else ""
-                self.proc.stdin.write(f"GENT {int(max_new)}{self.sampling_keys(sampling or {})}{clip} "
+                self.proc.stdin.write(f"GENT {int(max_new)}{keys} "
                                       f"{len(body.encode('utf-8'))}{plain}\n{body}")
             else:
                 self.proc.stdin.write(f"{head} {','.join(str(int(t)) for t in ids)}\n")
@@ -1566,11 +1598,9 @@ class ProcessEngine:
                         return
                     yield logprob_token(int(line[2:]), lp)
                     lp = None
-                elif line.startswith("PT ") and text is not None:   # the engine tokenized the text
-                    f = line.split()
-                    if len(f) >= 3 and f[1].isdigit() and f[2].lstrip("-").isdigit():
-                        text.set_counted(int(f[1]), int(f[2]))
-                        allow = silence + min(int(f[1]), PP_CHUNK_MAX) / PP_FLOOR_TOK_S if silence > 0 else 0.0
+                elif line.startswith("PT "):
+                    physical, _, _ = self._settled(line, ids)
+                    allow = silence + min(physical, PP_CHUNK_MAX) / PP_FLOOR_TOK_S if silence > 0 else 0.0
                     yield None
                 elif line.startswith("PP "):
                     f = line.split()

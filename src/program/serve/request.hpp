@@ -37,13 +37,16 @@ protected:
     int req_ppl{};
     int req_ppl_t{};
     int req_clip{};
+    int64_t request_max{};   // remaining request, including any passes after this one
+    int64_t context{};
+    long long& pass_limit() { return runtime_.admit_slot >= 0 ? runtime_.admit_max_new : max_new; }
     int req_logprobs{};   // logprobs=K: a P line ahead of every sent pick, with the K likeliest tokens (-1: off)
     std::vector<float> req_bias{};
     std::string emb_path{};
     std::vector<int64_t> ids{};
     std::string pe{};
     bool ids_ok{};
-    bool from_text{};
+    bool report_prompt{};
     int64_t n{};
     std::unique_ptr<halo::program::grammar::Guard> gguard{};
     std::vector<float> grammar_bias{};
@@ -152,7 +155,6 @@ protected:
     /// A template whose turn token opens the user's turn: the turn's checkpoint sits before the prompt's last token.
     virtual bool turn_checkpoint_at_last_token() const { return false; }
     // ---- restoring a conversation: what it does to the model's sessions.  Per request.
-    virtual bool cvec_wanted() const { return true; }
     virtual void set_cvec() {}
     virtual void select_view() {}
     virtual bool slot_draft_in(int) { return true; }

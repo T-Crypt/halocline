@@ -153,6 +153,7 @@ public:
     void between_requests(const std::string& line) override;
     Flow run_request() override;
     bool slot0_solo() const override { return slot0_is_solo; }
+    bool cvec_wanted(bool requested) const override;
     int64_t slot_context(int slot) const override { return slot_cap[(size_t) slot]; }
 
 private:

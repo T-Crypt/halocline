@@ -2,6 +2,7 @@
 context is still a 400 before the stream starts."""
 import http.client
 import json
+import threading
 import unittest
 from pathlib import Path
 
@@ -111,6 +112,116 @@ class TextService(unittest.TestCase):
     def test_an_unset_cap_is_clipped_to_the_room(self):
         status, body = self.post("/v1/chat/completions", self.chat("hi"))
         self.assertEqual(status, 200, body)
+
+
+class _ReasoningPass:
+    """Capture the limits at entry, before the engine reports the effective size."""
+
+    def __init__(self, ids, cap):
+        self.cap = cap
+        self.request_max = ids.request_max
+        self.clip = ids.clip
+        self.generated = 0                                   # tokens the engine yielded into this pass
+
+
+class CappedReasoningEngine(MockEngine):
+    """The held prefix adds two tokens to a prompt that just fit canonically."""
+
+    takes_text = True
+    REASON = "A thinking pass with plain text, and nothing that closes the thinking itself. "   # long enough to hit the cap
+    ANSWER = "42"
+
+    def __init__(self, tok, max_context=CTX):
+        super().__init__(tok, self.ANSWER, max_context=max_context)
+        self.passes = []
+        self.canonical = None
+
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None):
+        seen = _ReasoningPass(ids, max_new)
+        self.passes.append(seen)
+        if isinstance(ids, PromptText):
+            canonical = len(ids.ids())                       # the engine's single count of the prompt: the client's count
+            self.canonical = canonical
+            seen.physical = canonical + 2
+            seen.answer = min(seen.request_max, self.max_context - CTX_SLACK - seen.physical)
+            ids.set_counted(canonical, max_new, seen.physical, seen.answer)
+            self.last = {"slot": 0, "prompt_tokens": ids.physical, "reused": 3, "prompt_ms": 1, "prompt_read": 1}
+            yield None                                       # the PT heartbeat: the count has arrived
+            ids = ids.ids()
+        if len(self.passes) == 1:                            # the reasoning pass: plain thinking up to the cap
+            for code in self.REASON.encode()[:max_new]:      # no "</think>" here, so only the budget can close it
+                if cancel.is_set():
+                    return
+                seen.generated += 1
+                yield code
+        else:                                                # the continuation: the answer, then the turn's end
+            for code in self.tok.encode(self.ANSWER) + [256 + self.tok.SPECIALS.index("<|im_end|>")]:
+                if cancel.is_set():
+                    return
+                seen.generated += 1
+                yield code
+
+
+class CappedReasoningPass(unittest.TestCase):
+    """A capped thinking pass followed by an answer on the same request."""
+
+    REASONING_BUDGET = 30       # caps the first pass
+    ANSWER_CAP = 300            # the request's answer cap: the full remaining before any thinking
+    CTX2 = 310
+
+    def setUp(self):
+        self.tok = ByteTokenizer()
+        self.engine = CappedReasoningEngine(self.tok, max_context=self.CTX2)
+        self.svc = Service(self.engine, self.tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+        self.svc.answer_room = 0                    # keep the reasoning budget at its face value: no answer-room split
+        self.svc.thinking_loop_tokens = 0           # close the thinking on the budget alone, not on a detected loop
+        self.svc.thinking_loop_lines = 0
+        # an unset/fitted cap: clip to the room the context leaves, so clip is True on the first pass
+        self.prompt = PromptText(self.tok, "hi", clip=True)
+        # the close the server writes between the passes: these tokens enter the prompt and shrink the remaining
+        self.inserted = len(self.tok.encode(self.svc.dialect.reasoning_close, parse_special=True))
+
+    def drive(self):
+        cancel = threading.Event()
+        for kind, value in self.svc.run(self.prompt, True, None, self.ANSWER_CAP,
+                                        {"reasoning_budget_tokens": self.REASONING_BUDGET}, cancel):
+            if kind == "done":
+                self.done = value
+        return self.engine.passes
+
+    def test_request_max_is_the_full_remaining_and_survives_the_continuation(self):
+        passes = self.drive()
+        self.assertEqual(len(passes), 2, "a reasoning budget must run a capped pass and then an answer continuation")
+        first, second = passes
+        # the budget caps the first pass below the full remaining: the engine still has to learn the full remaining
+        self.assertLess(first.cap, self.REASONING_BUDGET + self.inserted)   # sanity: this pass really is the capped one
+        self.assertIsNotNone(first.request_max, "the engine must be told the request's full remaining (ids.request_max), not only its capped pass")
+        self.assertGreater(first.request_max, first.cap, "the full remaining must exceed a pass the reasoning budget capped")
+        # the continuation must still be the same clipping request (prompt+seg+close must keep clip), and the full
+        # remaining must fall by the tokens the first pass generated and the close the server inserted
+        self.assertIsNotNone(second.clip, "clip must ride through the continuation pass, not only the first text pass")
+        self.assertTrue(second.clip, "the continuation must stay clipped to the room the context leaves")
+        self.assertIsNotNone(second.request_max, "the continuation must still be told the request's full remaining")
+        self.assertEqual(first.request_max, 300)
+        self.assertEqual(second.request_max, first.answer - first.generated - self.inserted,
+                         "the full remaining must drop by the tokens generated and the close inserted between passes")
+
+    def test_client_count_is_canonical_while_the_engine_states_occupancy(self):
+        passes = self.drive()
+        first = passes[0]
+        # the engine's one count is the count the client keeps: the grown prompt of the continuation (prompt +
+        # thinking + inserted close) must not leak into the reported prompt tokens
+        self.assertEqual(self.engine.canonical, len(self.tok.encode("hi", parse_special=True)))
+        self.assertEqual(self.prompt.n, self.engine.canonical, "the canonical client count must not be re-counted on continuation")
+        self.assertEqual(self.done["prompt_tokens"], self.prompt.n)
+        self.assertEqual(self.done["reused"], 2)
+        self.assertEqual(self.done["timings"]["prompt_n"], 1)
+        self.assertEqual(self.svc.slot_last[0]["ctx"], 4 + self.done["completion_tokens"])
+        # the engine states the effective prompt occupancy it holds (physical) and the full settled remaining
+        self.assertIsNotNone(first.physical, "the engine's effective prompt occupancy (ids.physical) must be surfaced")
+        self.assertEqual(first.physical, 4)
+        self.assertIsNotNone(first.answer, "the engine's full settled remaining (ids.answer) must be surfaced")
+        self.assertEqual(first.answer, 298)
 
 
 if __name__ == "__main__":

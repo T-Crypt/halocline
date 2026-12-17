@@ -2,6 +2,8 @@
 #include "prefix_anchor.hpp"
 #include "state.hpp"
 
+#include <charconv>
+
 namespace halo::program::serve {
 
 const std::vector<int32_t>* Runtime::idle_ids(int b) const {
@@ -11,15 +13,23 @@ const std::vector<int32_t>* Runtime::idle_ids(int b) const {
     return bs[(size_t) b].cached && !bs[(size_t) b].ids.empty() ? &bs[(size_t) b].ids : nullptr;
 }
 
-std::vector<Runtime::SlotMeet> Runtime::slot_meets(const std::vector<int32_t>& prompt, bool media) const {
+std::vector<Runtime::SlotMeet> Runtime::slot_meets(const std::vector<int32_t>& prompt, bool media, int64_t max_new,
+                                                   bool clip, bool cvec) const {
     std::vector<SlotMeet> out(bs.size());
+    const bool projection = cvec_wanted(cvec);
+    const int64_t n = (int64_t) prompt.size();
     const auto bytes = [this](int32_t id) { return token_bytes(id); };
     for (size_t b = 0; b < bs.size(); ++b) {
         const std::vector<int32_t>* h = idle_ids((int) b);
         if (h == nullptr) continue;
         out[b].held = (int64_t) h->size();
-        out[b].match = meet_held(prompt.data(), (int64_t) prompt.size(), h->data(), (int64_t) h->size(),
-                                 !media && text_tokenizer_note.empty(), bytes).held;
+        const int64_t ctx = slot_context((int) b);
+        if (o.prompt_cache <= 0 || projection != (h == &live ? cvec_cached : bs[b].cvec) ||
+            !answer_capacity(n, max_new, ctx, clip)) continue;
+        if ((h == &live ? live_imgs : bs[b].imgs).empty()) {
+            const HeldMeet m = meet_held(prompt.data(), n, h->data(), out[b].held, !media && text_tokenizer_note.empty(), bytes);
+            if (answer_capacity(m.prompt_size(n), max_new, ctx, clip)) out[b].match = m.held;
+        }
         // A rewritten reply can still resume its turn in place. Shared roots and strides do not identify a chat.
         if (out[b].match || media) continue;
         for (const auto& c : h == &live ? checks : bs[b].checks)
@@ -60,10 +70,24 @@ void Runtime::take_prompt_ids(const std::string& cmd) {
 }
 
 void Runtime::prompt_command(const std::string& cmd) {
-    const uint64_t handle = std::strtoull(cmd.c_str() + 6, nullptr, 10);
     if (cmd.rfind("PFREE ", 0) == 0) {
         std::lock_guard<std::mutex> lk(gent_mu);
-        prompts.erase(handle);
+        prompts.erase(std::strtoull(cmd.c_str() + 6, nullptr, 10));
+        return;
+    }
+    uint64_t handle = 0;
+    int64_t max_new = 0;
+    const char* end = cmd.data() + cmd.size();
+    const auto id = std::from_chars(cmd.data() + 7, end, handle);
+    const auto cap = std::from_chars(id.ptr == end ? end : id.ptr + 1, end, max_new);
+    std::string_view flags(cap.ptr, (size_t) (end - cap.ptr));
+    const bool clip = flags.starts_with(" clip=1");
+    if (clip) flags.remove_prefix(7);
+    const bool cvec = flags != " cvec=0";
+    if (id.ec != std::errc{} || id.ptr == end || *id.ptr != ' ' || cap.ec != std::errc{} || max_new < 1 ||
+        (!flags.empty() && cvec && flags != " cvec=1")) {
+        std::printf("ERR PMATCH: expected handle request [clip=1] [cvec=0|1]\n");
+        std::fflush(stdout);
         return;
     }
     HeldPrompt p;
@@ -78,7 +102,7 @@ void Runtime::prompt_command(const std::string& cmd) {
         p = it->second;
     }
     std::string reply = "PMATCH " + std::to_string((unsigned long long) handle);
-    for (const SlotMeet& m : slot_meets(p.ids, p.media))
+    for (const SlotMeet& m : slot_meets(p.ids, p.media, max_new, clip, cvec))
         reply += " " + std::to_string((long long) m.match) + ":" + std::to_string((long long) m.held);
     std::printf("%s\n", reply.c_str());
     std::fflush(stdout);

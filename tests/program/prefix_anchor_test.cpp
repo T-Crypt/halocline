@@ -9,7 +9,7 @@
 
 using halo::program::serve::HeldMeet;
 using halo::program::serve::meet_held;
-using halo::program::serve::respell_fits;
+using halo::program::serve::answer_capacity;
 using halo::program::serve::splice_held;
 using Ids = std::vector<int32_t>;
 
@@ -80,8 +80,12 @@ int main() {
         const Ids slot_a = {10, 11, 1, 2}, slot_b = {10, 99, 1, 2};
         check(meet(prompt, slot_a).held == 4 && meet(prompt, slot_b).held == 0, "the slot with the conversation meets the prompt, the other does not");
     }
-    check(respell_fits(7, 6, 16, 8 + 7 + 16), "a longer prompt that leaves max_new room is taken");
-    check(!respell_fits(7, 6, 16, 8 + 6 + 16), "a longer prompt that leaves no max_new room is not");
-    check(respell_fits(6, 6, 16, 8 + 6 + 16 - 100), "a prompt that does not grow always fits");
+    check(answer_capacity(7, 16, 31, false) == 16, "a longer prompt that leaves max_new room is taken");
+    check(!answer_capacity(7, 16, 30, false), "a longer prompt that leaves no max_new room is not");
+    check(!answer_capacity(6, 16, 29, false), "validate the slot even when the prompt does not grow");
+    check(answer_capacity(7, 16, 16, true) == 1, "clipping can leave a single answer token");
+    check(!answer_capacity(7, 16, 15, true), "clipping cannot consume the last answer token");
+    check(answer_capacity(5, 16, 31, true) == 16, "a shorter spelling cannot enlarge an explicit cap");
+    check(answer_capacity(5, 31, 31, true) == 18, "an automatic allowance uses the shorter spelling's room");
     return failures == 0 ? 0 : 1;
 }

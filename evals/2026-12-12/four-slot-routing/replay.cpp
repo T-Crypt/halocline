@@ -27,6 +27,8 @@ struct Replay final : Runtime {
     int64_t disk_min_tokens() const override { std::abort(); }
 };
 
+constexpr int64_t kAnswerReserve = 262144 - 261776 - 8;   // room after the longest prompt
+
 int main() {
     halo::program::CommonOptions opts;
     opts.batch = 4;
@@ -57,8 +59,8 @@ int main() {
         auto prompt = r.bs[i].checks[1].ids;
         prompt.resize(250276, 55);
         const auto handle = r.hold_prompt({prompt, false});
-        r.prompt_command("PMATCH " + std::to_string(handle));
-        const auto matches = r.slot_meets(prompt, false);
+        r.prompt_command("PMATCH " + std::to_string(handle) + " " + std::to_string(kAnswerReserve));
+        const auto matches = r.slot_meets(prompt, false, kAnswerReserve);
         for (int b = 0; b < 4; ++b) {
             check(matches[b].held == 261775, "held count still includes generated text");
             check(matches[b].match == (b == i ? 250271 : 0), "only the matching turn attracts the replay");
@@ -67,35 +69,40 @@ int main() {
     auto& slot = r.bs[3];
     auto prompt = slot.ids;
     prompt.push_back(55);
-    check(r.slot_meets(prompt, false)[3].match == 261775, "a full continuation wins");
+    check(r.slot_meets(prompt, false, kAnswerReserve)[3].match == 261775, "a full continuation wins");
     prompt = slot.checks.back().ids;
-    check(!r.slot_meets(prompt, false)[3].match, "leave the final token for verification");
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[3].match, "leave the final token for verification");
     prompt.push_back(55);
-    check(!r.slot_meets(prompt, true)[3].match, "a media request lacks image keys at admission");
+    check(!r.slot_meets(prompt, true, kAnswerReserve)[3].match, "a media request lacks image keys at admission");
     slot.active = true;
-    check(!r.slot_meets(prompt, false)[3].match, "no active slot");
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[3].match, "no active slot");
     slot.active = false;
     slot.checks.back().imgs.push_back({1, 47});
-    check(!r.slot_meets(prompt, false)[3].match, "no checkpoint containing an image");
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[3].match, "no checkpoint containing an image");
     slot.checks.back().imgs.clear();
     slot.checks.back().source = ConvCheckpoint::kPeriodic;
-    check(!r.slot_meets(prompt, false)[3].match, "a stride is not a turn");
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[3].match, "a stride is not a turn");
     r.live_ok = true;
+    r.cvec_cached = true;
     r.live = r.bs[0].ids;
     r.checks = std::move(r.bs[0].checks);
     r.bs[0].cached = false;
     prompt = r.checks.back().ids;
     prompt.push_back(55);
-    check(r.slot_meets(prompt, false)[0].match == 250271, "solo state in slot zero");
+    check(r.slot_meets(prompt, false, kAnswerReserve)[0].match == 250271, "solo state in slot zero");
     r.checks.front().source = ConvCheckpoint::kTurnEnd;
     std::swap(r.checks.front(), r.checks.back());
-    check(r.slot_meets(prompt, false)[0].match == 250271, "a later short turn cannot displace a longer match");
+    check(r.slot_meets(prompt, false, kAnswerReserve)[0].match == 250271,
+          "a later short turn cannot displace a longer match");
     r.bs[1].checks.front().source = ConvCheckpoint::kTurnEnd;
     prompt[1000] = 99;
-    const auto shared = r.slot_meets(prompt, false);
+    const auto shared = r.slot_meets(prompt, false, kAnswerReserve);
     check(shared[0].match == 1000 && shared[1].match == 1000, "equal shared turns have equal scores");
+    r.cvec_cached = false;
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[0].match, "a different projection cannot claim a turn");
+    r.cvec_cached = true;
     r.live_ok = false;
-    check(!r.slot_meets(prompt, false)[0].match, "an invalid solo session cannot claim a turn");
+    check(!r.slot_meets(prompt, false, kAnswerReserve)[0].match, "an invalid solo session cannot claim a turn");
 
     auto& turn = r.checks.front();
     turn.source = ConvCheckpoint::kPeriodic;

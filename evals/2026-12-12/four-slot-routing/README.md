@@ -4,7 +4,7 @@ The CPU replay checks slot choice near the context limit. The [GPU screen](#four
 
 ## Reproduce from the repository root
 
-Use a configured Release build with `BUILD_TESTING=ON`. The replay links the shared serving library. Its synthetic IDs need no model, tokenizer or GPU. Compile the two control translation units from upstream ahead of the archive. The control replay must exit 1 on the matching and checkpoint assertions. The candidate must exit 0.
+Run the historical control block in a checkout of `4fdc1a95a4178218e38a416318157bb71f43d1f8`. It uses the previous `slot_meets` signature. Run the candidate block in the current checkout. Use a separate configured Release build with `BUILD_TESTING=ON` in each checkout. The replay links the shared serving library. Its synthetic IDs need no model, tokenizer or GPU. Compile the two control translation units from upstream ahead of the archive. The control replay must exit 1 on the matching and checkpoint assertions. The candidate must exit 0.
 
 ```sh
 d=evals/2026-12-12/four-slot-routing

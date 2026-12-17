@@ -17,7 +17,7 @@ from serve.frontend import ChatTemplate, Event, effort_kwargs, images_of, mark_t
 from serve.util.logbuf import LogBuffer
 from serve.security import LOOPBACK_NAMES
 from serve.models import Dialect, dialect_for
-from serve.prompt import CTX_SLACK, PromptText, overflow_error, room_error
+from serve.prompt import CTX_SLACK, PromptBudget, PromptIds, PromptText, overflow_error, room_error
 from serve.util.text import Detokenizer, StopMatcher, control_literals, stop_strings
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused, ImageSources
 from serve.engine.vision import (IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision)
@@ -995,7 +995,6 @@ class Service:
         if unset:
             max_new = ctx - CTX_SLACK
         prompt = PromptText(self.tok, text + tail, plain, tail, clip=unset or self.fit_max_tokens)
-        prompt.max_new = max_new
         return prompt, kwargs.get("enable_thinking", True) is not False, max_new
 
     def _check_images(self, messages, images) -> None:
@@ -1144,6 +1143,8 @@ class Service:
             if ctx <= 0:
                 raise EngineStarting("the engine is starting (a minute or two); try again shortly")
         room = ctx - CTX_SLACK - len(ids)
+        ids = PromptIds(ids)
+        ids.clip = not max_new or max_new <= 0 or self.fit_max_tokens
         if max_new is None or max_new <= 0 or (self.fit_max_tokens and room < 1):
             if room < 1:
                 raise room_error(len(ids), ctx)
@@ -1282,6 +1283,7 @@ class Service:
         tail = ""                                       # the last characters written (the newlines before a call)
         reused0 = None                                  # reused prefix of the request's first engine run
         pass_lasts, n_passes = [], 0                    # each engine pass's DONE figures, in order; passes run
+        physical = None                                 # original prompt after the engine chooses its spelling
         timings, before = None, None                    # this request's timings; the engine's `last` before it
         raw_ids = []                                    # every generated id (--debug)
         emb = getattr(self.embeddings, "path", None)
@@ -1364,7 +1366,6 @@ class Service:
                     line_hit = False                    # the thinking's recent lines repeat (LineLoop)
                     for ev in opening:
                         yield "event", ev
-                    text_cap_settled = not isinstance(ids, PromptText)
                     while True:
                         # answer now stops the engine at its own pace: the tokens it still writes are kept, so the
                         # next pass extends exactly what it holds and reads only the close
@@ -1377,6 +1378,8 @@ class Service:
                             budget, grace = self.answer_budget_grace(budget_req, max_new, budget)
                             budget_ready = True
                         cap = max_new - n
+                        if isinstance(prompt, PromptBudget):
+                            prompt.request_max = cap
                         capped = bool(budget) and parser.state == "reasoning" and budget + grace - thought < cap
                         if capped:
                             cap = max(1, budget + grace - thought)
@@ -1396,21 +1399,21 @@ class Service:
                             # a held-back tool argument can leave the stream silent for long: ping after a quiet spell
                             last_out = time.monotonic()
                             for t in gen:
-                                # PT reports the cap of the first engine pass, not necessarily the request.
-                                # Validate the full request against the counted prompt before sending any tokens.
-                                if not text_cap_settled and ids.n is not None and ids.max_new is not None:
-                                    if capped:
-                                        max_new = ids.settle(ids.n, max_new, self.engine.max_context)
-                                    else:
-                                        max_new = ids.max_new
-                                    text_cap_settled = True
+                                # PT covers the whole remaining request, not only this thinking pass.
+                                if (t is None or n == n_pass0) and isinstance(prompt, PromptBudget) and prompt.answer is not None:
+                                    if n_passes == 1 and physical is None:
+                                        physical = prompt.physical
+                                    limit = n_pass0 + prompt.answer
+                                    if limit != max_new and parser.state == "reasoning" and not closed_early:
+                                        budget_ready = False
+                                    max_new = limit
                                 if thinking and not budget_ready and (not isinstance(ids, PromptText) or ids.n is not None):
                                     budget, grace = self.answer_budget_grace(budget_req, max_new, budget)
                                     budget_ready = True
                                 if t is None:               # heartbeat
-                                    if isinstance(ids, PromptText) and ids.n is not None and st.get("prompt_tokens") != ids.n:
-                                        with self.status_lock:  # the engine has counted the prompt
-                                            st.update(prompt_tokens=ids.n, max_tokens=max_new)
+                                    if physical is not None and (st.get("prompt_tokens") != physical or st.get("max_tokens") != max_new):
+                                        with self.status_lock:
+                                            st.update(prompt_tokens=physical, max_tokens=max_new)
                                     last_print = self._progress(last_print, st=st)
                                     last_out = time.monotonic()
                                     yield "ping", None
@@ -1521,7 +1524,7 @@ class Service:
                             pass_lasts.append(run_last)         # this pass's DONE figures (merge_passes)
                         if reused0 is None and isinstance(run_last, dict) and run_last is not engine_last0 \
                                 and run_last.get("reused") is not None:
-                            reused0 = min(int(run_last["reused"]), len(ids))    # later passes extend this reply
+                            reused0 = min(int(run_last["reused"]), physical if physical is not None else len(ids))
                         if drained and capped and not wrap and n - n_pass0 >= cap and n < max_new and not cancel.is_set():
                             if parser.state == "reasoning" and thought >= budget and not parser.buf and not detok.pending():
                                 wrap = True             # the budget's last token: close the thinking
@@ -1590,7 +1593,8 @@ class Service:
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
                             break
-                        prompt = prompt + seg + extra
+                        prompt = PromptIds(prompt + seg + extra)
+                        prompt.clip = getattr(ids, "clip", False)
                     if cancel.is_set():
                         finish = "cancel"
                 except GeneratorExit:                  # client disconnected
@@ -1620,7 +1624,7 @@ class Service:
                             pcie_share = round(last["offloaded"] / routed, 3) \
                                 if last.get("offloaded") is not None and routed else None
                             ssd_share = round(last["file_reads"] / routed, 3) if last.get("file_reads") and routed else None
-                            seen = prompt_tokens_seen(len(ids), last)   # less than len(ids) when cancelled mid-read
+                            seen = prompt_tokens_seen(physical if physical is not None else len(ids), last)
                             self.requests_done += 1
                             for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
@@ -1631,7 +1635,10 @@ class Service:
                             if slot is None and (not par or last):
                                 slot = self._slot_of(st)
                             if slot is not None:
-                                self.slot_last[slot] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
+                                occupied = seen + n
+                                if n_passes > 1 and getattr(prompt, "physical", None) is not None:
+                                    occupied = prompt_tokens_seen(prompt.physical, final_last or {}) + n - n_pass0
+                                self.slot_last[slot] = {"ctx": occupied, "offered": last.get("drafts_offered"),
                                                         "accepted": last.get("drafts_accepted"), "at": time.time()}
                             ft = st.get("first_token")
                             ttft = ft - st["started"] if ft and st.get("started") else None
@@ -1694,7 +1701,7 @@ class Service:
         if stops is not None and stops.hit is None and stops.held:
             yield "event", Event("content", stops.flush())     # the held tail was not a stop string
         # prompt_tokens: the engine's count, now known; a text prompt's length before the engine reads it is an estimate
-        done = {"finish": finish, "completion_tokens": n, "reused": (timings or {}).get("cache_n", 0),
+        done = {"finish": finish, "completion_tokens": n, "reused": min(len(ids), (timings or {}).get("cache_n", 0)),
                 "timings": timings, "reasoning_tokens": thinking_n, "prompt_tokens": len(ids)}
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit

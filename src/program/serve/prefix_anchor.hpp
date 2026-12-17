@@ -21,6 +21,7 @@ struct HeldMeet {
     int64_t resume = 0;   ///< where the prompt's own tokens go on after them
     bool exact = false;   ///< the held ids are the prompt's first tokens as they are
     bool respelled() const { return held > 0 && !exact; }
+    int64_t prompt_size(int64_t n) const { return n + held - resume; }
 };
 
 /// The held ids past the common prefix that may be respelled: a reply's worth.
@@ -53,9 +54,12 @@ HeldMeet meet_held(const int32_t* prompt, int64_t n, const int32_t* held, int64_
     return {h, j, false};
 }
 
-/// Whether a prompt that grows from `n` to `grown` tokens still leaves `want` tokens of answer in a context of `ctx`
-/// (the engine keeps 8 free). A prompt that does not grow always fits: the request was admitted with it.
-inline bool respell_fits(int64_t grown, int64_t n, int64_t want, int64_t ctx) { return grown <= n || grown + want + 8 <= ctx; }
+/// Zero rejects this spelling. Reserve the whole request, even for a short reasoning pass.
+inline int64_t answer_capacity(int64_t prompt, int64_t want, int64_t ctx, bool clip) {
+    const int64_t room = ctx - prompt - 8;
+    if (room < 1 || want < 1 || (!clip && want > room)) return 0;
+    return std::min(want, room);
+}
 
 /// The prompt with the held ids standing for the tokens they spell: the held sequence, then the prompt from `m.resume`.
 template <class Out>

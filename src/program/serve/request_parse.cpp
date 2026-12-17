@@ -2,6 +2,7 @@
 #include "request.hpp"
 #include "../cli/tokens.hpp"
 #include "logprobs.hpp"
+#include <charconv>
 
 namespace halo::program::serve {
 
@@ -39,7 +40,8 @@ Flow Request::parse() {
     req_ppl = -1;
     req_ppl_t = 3;
     req_logprobs = -1;   // logprobs=K (0..20): each sent pick's log probability and the row's K likeliest tokens
-    req_clip = 0;   // clip=1 (GENT): max_new is a cap, cut to the room the context leaves after the prompt
+    req_clip = 0;
+    request_max = pass_limit();
     if (endp != nullptr) {   // GENI takes the same keys (image requests were always greedy); its
                              // embedding file path is the first token without an =
         for (;;) {
@@ -67,7 +69,12 @@ Flow Request::parse() {
             else if (key == "seed") { req_seed = std::strtoull(tok.c_str() + eq + 1, nullptr, 10); req_seed_given = true; }
             else if (key == "relax") req_relax = fv;
             else if (key == "logprobs") req_logprobs = std::atoi(tok.c_str() + eq + 1);
-            else if (key == "clip") req_clip = std::atoi(tok.c_str() + eq + 1);
+            else if (key == "clip") req_clip = tok == "clip=1" ? 1 : tok == "clip=0" ? 0 : -1;
+            else if (key == "request") {
+                const auto end = tok.data() + tok.size();
+                const auto value = std::from_chars(tok.data() + eq + 1, end, request_max);
+                if (value.ec != std::errc{} || value.ptr != end) request_max = -1;
+            }
             else if (key == "ppl") req_ppl = std::atoi(tok.c_str() + eq + 1);
             else if (key == "ppl_t") req_ppl_t = std::atoi(tok.c_str() + eq + 1);
             // unknown keys are skipped: the ids start at the first token without '='
@@ -106,7 +113,7 @@ Flow Request::parse() {
     }
 
     ids_ok = false;
-    from_text = false;   // the ids came from a GENT request's text
+    report_prompt = req_clip || request_max != pass_limit();
     if (endp != nullptr) {
         while (*endp == ' ') ++endp;
         if (*endp == '@') {
@@ -115,11 +122,12 @@ Flow Request::parse() {
             if (it != runtime_.gent_ids.end()) {
                 ids.assign(it->second.begin(), it->second.end());
                 runtime_.gent_ids.erase(it);
-                ids_ok = from_text = true;
+                ids_ok = report_prompt = true;
             } else {
                 pe = "the tokenized prompt is gone";
             }
         } else if (*endp == '#') {   // a prompt held by handle, then the ids this request adds after it
+            report_prompt = true;
             char* after = nullptr;
             std::lock_guard<std::mutex> lk(runtime_.gent_mu);
             const auto it = runtime_.prompts.find(std::strtoull(endp + 1, &after, 10));
@@ -134,6 +142,10 @@ Flow Request::parse() {
         } else {
             ids_ok = cli::parse_i64_list(endp, ids, pe);
         }
+    }
+    if (req_clip < 0 || request_max < pass_limit()) {
+        std::printf("ERR bad request: invalid clip or request allowance\n");
+        return Flow::next;
     }
     if (max_new < 1 || endp == nullptr || (geni && emb_path.empty()) || !ids_ok) {
         std::printf("ERR bad request: %s\n", pe.empty() ? "max_new" : pe.c_str());

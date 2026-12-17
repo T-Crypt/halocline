@@ -28,22 +28,20 @@ void Request::respell_prompt() {
     const auto offer = [&](const std::vector<int32_t>& held, int slot) {
         if ((int64_t) held.size() <= meet.held) return;
         const HeldMeet m = meet_held(ids32.data(), n, held.data(), (int64_t) held.size(), true, bytes);
-        if (m.held > 0) {
+        if (m.held > 0 && answer_capacity(m.prompt_size(n), request_max, context, req_clip)) {
             best = &held;
             meet = m;
             from_slot = slot;
         }
     };
-    if (runtime_.live_ok && runtime_.live_imgs.empty()) offer(runtime_.live, own_slot);
+    if (runtime_.live_ok && runtime_.cvec_cached == want_cvec && runtime_.live_imgs.empty()) offer(runtime_.live, own_slot);
     if (!in_slot && runtime_.slots_share_cells())
         for (int b = 0; b < (int) runtime_.bs.size(); ++b) {
             const BSlot& sl = runtime_.bs[(size_t) b];
             if (b != own_slot && !sl.active && sl.cached && sl.cvec == want_cvec && sl.imgs.empty()) offer(sl.ids, b);
         }
     if (best == nullptr || !meet.respelled()) return;
-    const int64_t grown = meet.held + n - meet.resume;
-    const int64_t ctx = runtime_.admit_slot >= 0 ? runtime_.slot_context(runtime_.admit_slot) : runtime_.o.max_context;
-    if (!respell_fits(grown, n, runtime_.admit_slot >= 0 ? runtime_.admit_max_new : (long long) max_new, ctx)) return;
+    const int64_t grown = meet.prompt_size(n);
     const int64_t from = std::mismatch(best->begin(), best->begin() + std::min<int64_t>((int64_t) best->size(), n), ids32.begin()).first - best->begin();
     splice_held(best->data(), meet, ids32.data(), n, ids);
     ids32 = std::vector<int32_t>(ids.begin(), ids.end());
@@ -61,7 +59,7 @@ Flow Request::restore() {
     // is matched by one bulk compare over the slice instead of a per-token scan.
     ids32 = std::vector<int32_t>(ids.begin(), ids.end());
     r0 = Clock::now();
-    want_cvec = cvec_wanted();
+    want_cvec = runtime_.cvec_wanted(req_cvec != 0);
     if (!restore_begin()) {
         std::printf("ERR %s\n", runtime_.err.c_str());
         return Flow::error;
@@ -69,7 +67,6 @@ Flow Request::restore() {
     // A request for a slot other than 0 reads its prompt in that slot: the request path works on a view of the
     // solo session that carries the slot's state, with the slot's own conversation bookkeeping swapped in
     // for the request (the solo one is put back after it)
-    slot_b = runtime_.solo_slot >= 0 ? runtime_.solo_slot : runtime_.admit_slot;
     in_slot = runtime_.slot0_solo() && slot_b > 0;
     solo_req = in_slot && runtime_.solo_slot > 0;   // decoded here, solo-style, on the slot's own state
     select_view();
@@ -121,7 +118,14 @@ Flow Request::restore() {
     from_live = false;
     // the slot this request reads into: its own conversation is `live` already
     own_slot = in_slot ? slot_b : runtime_.slot0_solo() ? 0 : -1;
-    if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) respell_prompt();
+    const int64_t canonical = n;
+    if (runtime_.o.prompt_cache > 0) respell_prompt();
+    request_max = answer_capacity(n, request_max, context, req_clip);
+    pass_limit() = std::min<int64_t>(pass_limit(), request_max);
+    if (report_prompt || canonical != n) {
+        std::printf("PT %lld %lld %lld %lld\n", (long long) canonical, pass_limit(), (long long) n, (long long) request_max);
+        std::fflush(stdout);
+    }
     if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
         for (const ConvCheckpoint& c : runtime_.checks)
@@ -302,6 +306,7 @@ Flow Request::restore() {
                 runtime_.live = runtime_.bs[(size_t) slot_source].ids;
             }
             runtime_.live_imgs = slot_ck != nullptr ? slot_ck->imgs : runtime_.bs[(size_t) slot_source].imgs;
+            runtime_.cvec_cached = want_cvec;
             resume = slot_tokens;
             from_live = true;
             halo::log::info("halo batch", "slot %d gave back %lld tokens of this conversation (%s) in "

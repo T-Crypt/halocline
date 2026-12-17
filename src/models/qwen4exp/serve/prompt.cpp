@@ -196,7 +196,7 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
 // read: the rest is read beside them in the same chunk), text only, and the slot is not decoding
 bool QfnRequest::can_yield(int64_t q, int64_t b0, int ys, bool beside) {
     return ys >= 0 && ys < (int) runtime_.bs.size() && !runtime_.bs[(size_t) ys].active &&
-           n + (runtime_.admit_slot >= 0 ? runtime_.admit_max_new : (long long) max_new) + 8 <= runtime_.slot_cap[(size_t) ys] &&
+           n + request_max + 8 <= runtime_.slot_cap[(size_t) ys] &&
            (runtime_.admit_slot < 0 || ys == runtime_.admit_slot) && runtime_.req_imgs.empty() && runtime_.o.prompt_cache > 0 &&
            (!in_slot || ys == slot_b) &&
            b0 - q > (beside ? runtime_.o.short_read : std::max<int64_t>(std::max<int64_t>(runtime_.sp.chunk(), 1), runtime_.o.short_read));
