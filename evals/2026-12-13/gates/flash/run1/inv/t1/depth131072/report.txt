@@ -1,0 +1,8 @@
+engine /home/tcrypt/halocline/releases/gates-4fdc1a95/bin/halocline
+args --model /mnt/models/halocline/packs/QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo --spec 5 --adapt-swaps 0 --max-context 131593 --kv int8 --ple-io ram --ppl-base /data/models/halocline/kld-bases/depth-flash/qfn-ud-iq4xs-depth131072-w512-c8.kld --ppl-out /var/tmp/halocline/gates-1213/runs/flash/run1/inv/t1/depth131072/rows.tsv
+chunks 8  rows 4096
+PPL 3.6004 +/- 0.1171   base PPL 3.5862   ln(PPL/base) 0.00395
+KLD mean 0.01270  median 0.00402  p99 0.1079  max 0.3707
+  per window (8): mean 0.01270  SE 0.00146  95% [0.00924, 0.01616]   (row-iid SE 0.00039, too narrow: rows inside a window are correlated)
+same top-1 96.07%   per window: 96.07%  95% [95.11, 97.03]   mean |dlogp| of the base top-1 0.04708
+T 1  load s 30  run s 1503.4  prompt ms/chunk 162832  decode ms/chunk 25041  decode routed experts 1966080: VRAM hits 40.1%, PCIe 0.0%, CPU 59.9%

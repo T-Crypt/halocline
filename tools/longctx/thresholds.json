@@ -18,5 +18,47 @@
   "kv_resident_identity": {"provisional": false, "rule": "--kv-resident R rows byte-identical to the whole cache in VRAM"},
   "width_invariance": {"provisional": true, "max_extra_argmax_frac": 0.001,
    "why": "argmax changes between T=1 and T=3/8 may exceed main's by at most 0.1% of rows; --lossless demands zero"}
+ },
+ "profiles_about": "Calibrated limits per profile (docs/longctx-gates.md, 'Calibrating the provisional limits'). `gate --profile P` lays P's entries over `gates`, gate by gate; a gate a profile does not list keeps the shared provisional limit. Depth p99, top-1 and growth have no calibration step yet and stay provisional on every profile.",
+ "profiles": {
+  "qwen4-35b-a3b": {
+   "calibrated_on": "main 3ee64fa0 (KLD, invariance; evals/2026-12-09/a3b-gates) and main 4fdc1a95 (loops, RULER, pinned; evals/2026-12-13/gates/a3b)",
+   "gates": {
+    "depth_kld_mean": {"provisional": false, "max_upper95": 0.0011,
+     "why": "the floor is 0 at 32768, 131072 and 261616: T=1 against T=3 gave 4096/4096 identical rows per bucket, and two runs at T=3 gave 4096/4096 identical rows, so the limit is the starting 0.0011 plus 0"},
+    "loops": {"provisional": false,
+     "why": "two pinned greedy runs (--expert-cache 3875 --adapt-swaps 0, fp16 reference KV) matched token for token, 16/16 generations: run-to-run spread 0, so the starting limits stand"},
+    "ruler": {"provisional": false,
+     "why": "two pinned runs scored 0.98, 1.0, 1.0 at the three depths in both, case for case: spread 0, so the starting limits stand"},
+    "width_invariance": {"provisional": false,
+     "why": "main's own counts are the reference (calibration step 3). Main at served int8: 0 argmax changes at T=3 at every depth; T=8 changes 72 of 4096 at 261616 and 0 at 32768 and 131072"}
+   }
+  },
+  "qwen4-27b": {
+   "calibrated_on": "main 4fdc1a95, one run (evals/2026-12-13/gates/27b/run1); the run-to-run spread is taken from the A3B, whose pinned generation arms matched exactly",
+   "gates": {
+    "depth_kld_mean": {"provisional": false, "max_upper95": 0.0011,
+     "why": "T=1 against T=3 at --long-context gave 4096/4096 identical rows at all 5 depths: floor 0, limit 0.0011 plus 0"},
+    "loops": {"provisional": false,
+     "why": "one run of the int8 reference KV (--kv-resident 98304); the dense path has no expert placement to move between runs, and the A3B's pinned spread is 0, so the starting limits stand"},
+    "ruler": {"provisional": false,
+     "why": "one run, 1.0 at all 5 depths; spread taken as 0 as for loops, so the starting limits stand"},
+    "width_invariance": {"provisional": false,
+     "why": "main is width-invariant on the dense path: 0 argmax changes and identical rows at T=3 and T=8 at all 5 depths, so any change a candidate adds counts against the 0.1% margin"}
+   }
+  },
+  "qwen4-flash": {
+   "calibrated_on": "main 4fdc1a95, one run (evals/2026-12-13/gates/flash/run1); loops determinism from the 24 seed-0/seed-1 prompt pairs of that run",
+   "gates": {
+    "depth_kld_mean": {"provisional": false, "max_upper95": 0.0011,
+     "why": "T=1 against T=3 at the served int8 KV gave 4096/4096 identical rows at all 3 depths: floor 0, limit 0.0011 plus 0"},
+    "loops": {"provisional": false,
+     "why": "one run: in each of the 24 prompt pairs (8 prompts at each of the 3 depths) the second greedy request (seed 1) reproduced the first request's tokens exactly, against the same pinned --expert-cache 3418. A separate two-run repeat check at 261616 was stopped by an engine watchdog stall (issue to follow); the A3B's two pinned full runs also matched exactly. Starting limits stand"},
+    "ruler": {"provisional": false,
+     "why": "one run scored 0.90, 0.95, 1.0 at the 3 depths; the run-to-run spread is carried from the A3B (0), as for the 27B, so the starting limits stand"},
+    "width_invariance": {"provisional": false,
+     "why": "main's own counts are the reference (calibration step 3): T=3 against T=1 on the served int8 KV gave 0 argmax changes and 4096/4096 identical rows at all 3 depths"}
+   }
+  }
  }
 }

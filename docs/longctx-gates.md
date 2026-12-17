@@ -196,6 +196,30 @@ The three models sit at different KLD levels and floors, so a limit measured on 
 the calibrated values in `tools/longctx/thresholds.json`, one block per profile, with `"provisional": false` and the
 eval directory that produced them.
 
+### Calibrated so far (2026-12-14)
+
+`thresholds.json` now has a `profiles` block, and `gate --profile P` lays P's calibrated entries over the shared
+limits. A gate a profile does not list keeps the shared provisional limit.
+
+| Profile | Depth KLD floor (T=1 against T=3) | Loops and RULER spread | Width invariance on main | Source |
+|---|---|---|---|---|
+| `qwen4-35b-a3b` | 0 at all 3 depths; two T=3 runs also identical | 0: two pinned runs matched token for token | T=3: 0 changes; T=8: 72 of 4,096 rows at 261,616 | `evals/2026-12-09/a3b-gates`, `evals/2026-12-13/gates/a3b` |
+| `qwen4-27b` | 0 at all 5 depths | one run; the A3B's 0 carries over | 0 changes at T=3 and T=8: the dense path is width-invariant | `evals/2026-12-13/gates/27b/run1` |
+| `qwen4-flash` | 0 at all 3 depths | loops: one run, 24 of 24 prompt pairs (seed 1 against seed 0) matched token for token; RULER: one run, the A3B's 0 carries over | T=3: 0 changes at all 3 depths | `evals/2026-12-13/gates/flash` |
+
+The 27B and Flash-Next run once each. The A3B showed that pinned greedy runs repeat exactly, and the 27B has no expert
+placement to move, so a second run would measure nothing new. With a floor of 0, `depth_kld_mean` stays at 0.0011 on
+all three calibrated profiles.
+
+**How many runs (operator, 2026-12-14).** The current models stand in for Qwen4 and run once each. Each Qwen4 model
+gets the full two runs when it lands, because it will be served for a long time. Its limits come from its own bases and
+runs: a limit measured on one model does not carry to another. Flash-Next's loops determinism comes from the run itself:
+in all 24 prompt pairs (8 prompts at each depth) the seed-1 greedy request gave the seed-0 tokens.
+
+The runs used 8 prompts per depth, so `loops` verdicts on a candidate at that count still read `INCONCLUSIVE`; a
+candidate needs 16 prompts per bucket for a verdict. Depth p99, top-1 and growth have no calibration step yet and stay
+provisional.
+
 ## Not covered yet
 
 - **QSA block ids and route replay** (sparse models). The blueprint's record/replay harness (`.hroute`, forced top-8

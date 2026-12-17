@@ -33,6 +33,28 @@ Invariance at widths 1, 3 and 8 on `--long-context` (the served KV), all 5 depth
 | 174,080 | 0.625 | 0.743 | 1.0 |
 | 261,616 | 0.688 | 0.868 | 1.0 |
 
-## Flash-Next
+## Flash-Next (`flash/run1/`): one run
 
-One run, the night of 2026-12-15: invariance at widths 1 and 3, loops and RULER pinned. Added here when it ends.
+Pack `QFN-UD-IQ4_XS-v3.1-compat-mtp-vision`, main `4fdc1a95`. Invariance at widths 1 and 3 on `--kv int8 --ple-io ram`
+(the served KV), all 3 depths: T=1 against T=3 gave 4096/4096 identical rows at every depth, so the arithmetic floor is
+0. Loops and RULER on the reference KV with the experts pinned: `--kv fp16 --ple-io ram --expert-cache 3418 --adapt-swaps 0`
+(probe at 261,616: auto 6158 slots, 2676 lent to KV). 8 prompts per depth, seeds 0-1, 2,048 new tokens.
+
+| Depth | Loop rate | seq-rep-4 | RULER mean |
+| --- | --- | --- | --- |
+| 32,768 | 0.25 | 0.561 | 0.90 |
+| 131,072 | 0.0 | 0.214 | 0.95 |
+| 261,616 | 0.5 | 0.536 | 1.0 |
+
+The RULER gaps are all `niah_multiquery`: 0.5 at 32,768 and 0.75 at 131,072; 261,616 scores 1.0.
+
+Served-KV depth KLD (`inv/t3`): mean 0.01621, 0.01270, 0.01511; p99 0.1368, 0.1079, 0.1285; top-1 0.9553, 0.9607,
+0.9485. Growth 0.932.
+
+### Determinism inside the run
+
+In each of the 24 prompt pairs (8 prompts at each of the 3 depths) the seed-1 greedy request reproduced the seed-0
+request's tokens exactly, against the same pinned `--expert-cache 3418`. A separate two-run repeat check (one pinned
+loops arm at 261,616 run twice) was planned to stand in for a second full run: at 261,616 the engine stopped itself
+under its 60-second progress watchdog while refilling the expert-cache slots lent to the prompt read (#109). The
+single run and the 24 matching prompt pairs are used instead.
