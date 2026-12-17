@@ -79,19 +79,19 @@
     },
     "gates": {
       "build": {
-        "result": "728 targets, clean"
+        "result": "Release build 364 targets, 0 warnings (-DWERROR=ON); test build 764 targets (2026-12-17)"
       },
       "sass": {
-        "result": "101 objects, 2,724 functions"
+        "result": "107 objects, 2,758 functions (2026-12-17)"
       },
       "cpu": {
-        "result": "93 registered, all pass (2026-11-18, tools/verify.sh)"
+        "result": "104 registered, all pass (2026-12-17, tools/verify.sh)"
       },
       "gpu": {
-        "result": "124 of 124 (2026-11-18); with HALO_QWEN35_PACK set the 27B round trip runs too"
+        "result": "129 tests: 125 passed, 4 skipped (2026-12-17); with HALO_QWEN35_PACK set the 27B round trip runs too"
       },
       "python": {
-        "result": "1,089 OK, 4 skips (2026-11-19)"
+        "result": "1,116 test cases OK (2026-12-17, tools/verify.sh)"
       }
     },
     "formats": {
