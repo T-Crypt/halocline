@@ -339,7 +339,7 @@ def main() -> int:
         fail(f"--max-payload-mib {a.max_payload_mib} must be at least 1")
     svc.max_payload = a.max_payload_mib << 20
     try:
-        svc.api_key, _, made_new = resolve_api_key(a.api_key, a.api_key_file, a.no_api_key)
+        svc.api_key, _, _ = resolve_api_key(a.api_key, a.api_key_file, a.no_api_key)
     except (ValueError, OSError) as e:
         print(f"[server] error: API key: {e} (give a key, or --no-api-key to run without one)", file=sys.stderr)
         return 2
@@ -351,8 +351,7 @@ def main() -> int:
     if not svc.api_key:
         print(tagged("api-key", "off (--no-api-key): any program that reaches the port can use the model"), flush=True)
     else:
-        print(tagged("api-key", f"{'new key made in' if made_new else 'on, from'} {source}; clients send it as "
-                                "Authorization: Bearer <key>"), flush=True)
+        print(tagged("api-key", "on; clients send it as Authorization: Bearer <key>"), flush=True)
     if svc.key_grace:
         print(tagged("warning", "a request without the key still passes in this release and is refused from the "
                                 "next; send the key, or start with --no-api-key to keep the server open"), flush=True)
