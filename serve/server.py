@@ -36,7 +36,7 @@ from serve.engine.vision import (EngineVision, Vision, check_gpu, child_env, eng
                                  gpu_text, gpus_in_play, model_plan, vision_card, vision_env, vision_item)
 from serve.models import dialect_for  # noqa: E402
 from serve.handler import Server, serve  # noqa: E402
-from serve.security import (KEY_ENV, LOOPBACK_NAMES, allowed_hosts_of, exposed_without_key,  # noqa: E402
+from serve.security import (KEY_ENV, LOOPBACK_NAMES, allowed_hosts_of, api_key_origin, exposed_without_key,  # noqa: E402
                             lan_addresses, origins_of, resolve_api_key)
 from serve.router import Router  # noqa: E402
 from serve.service import Service  # noqa: E402
@@ -339,18 +339,19 @@ def main() -> int:
         fail(f"--max-payload-mib {a.max_payload_mib} must be at least 1")
     svc.max_payload = a.max_payload_mib << 20
     try:
-        svc.api_key, key_source, key_made = resolve_api_key(a.api_key, a.api_key_file, a.no_api_key)
+        svc.api_key, _, made_new = resolve_api_key(a.api_key, a.api_key_file, a.no_api_key)
     except (ValueError, OSError) as e:
         print(f"[server] error: API key: {e} (give a key, or --no-api-key to run without one)", file=sys.stderr)
         return 2
     # the key's source, never its value. A key the user did not ask for (the default file) is in grace for 0.5.x:
     # a request without a key passes with a warning, so an existing client keeps working until it sends the key.
-    svc.key_source = key_source
+    source = api_key_origin(a.api_key, a.api_key_file, a.no_api_key)
+    svc.key_source = str(a.api_key_file) if a.api_key_file else source
     svc.key_grace = bool(svc.api_key) and not (a.api_key or a.api_key_file or KEY_ENV in os.environ)
     if not svc.api_key:
         print(tagged("api-key", "off (--no-api-key): any program that reaches the port can use the model"), flush=True)
     else:
-        print(tagged("api-key", f"{'new key made in' if key_made else 'on, from'} {key_source}; clients send it as "
+        print(tagged("api-key", f"{'new key made in' if made_new else 'on, from'} {source}; clients send it as "
                                 "Authorization: Bearer <key>"), flush=True)
     if svc.key_grace:
         print(tagged("warning", "a request without the key still passes in this release and is refused from the "

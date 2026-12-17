@@ -95,6 +95,20 @@ def resolve_api_key(api_key: str = "", api_key_file: str = "", no_api_key: bool 
     return key, str(path), made
 
 
+def api_key_origin(api_key: str = "", api_key_file: str = "", no_api_key: bool = False, env=None) -> str:
+    """Where the key came from, for the start log; never reads or returns the key."""
+    env = os.environ if env is None else env
+    if no_api_key:
+        return "off"
+    if api_key:
+        return "--api-key"
+    if api_key_file:
+        return "--api-key-file"
+    if KEY_ENV in env:
+        return f"${KEY_ENV}"
+    return str(default_key_file())
+
+
 def key_matches(given: str, key: str) -> bool:
     """`given` is a header's value as http.server read it, each byte one character. A key with characters outside
     ASCII arrives as UTF-8 from most clients and as Latin-1 from some; the right key passes in both forms.
