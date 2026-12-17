@@ -53,11 +53,6 @@ __host__ __device__ constexpr int row_stride(int sb) {
     return ((r / 16) & 1) ? r : r + 16;
 }
 
-// a row's bytes rounded up to an odd number of 16-byte units (row_bytes is a multiple of 16)
-__host__ __device__ constexpr int one_row_stride(int row_bytes) {
-    return ((row_bytes / 16) & 1) ? row_bytes : row_bytes + 16;
-}
-
 __device__ __align__(4) int8_t dtc_iq4nl[16] = {-127, -104, -83, -65, -49, -35, -22, -10,
                                                 1,    13,   25,  38,  53,  69,  89,  113};
 

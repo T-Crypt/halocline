@@ -36,8 +36,8 @@ template <typename T> T* dalloc(size_t n) {
 template <typename T> void up(T* d, const std::vector<T>& h) {
     ck(cudaMemcpy(d, h.data(), h.size() * sizeof(T), cudaMemcpyHostToDevice), "up");
 }
-uint16_t f16(float x) { __half h = __float2half(x); uint16_t b; std::memcpy(&b, &h, 2); return b; }
-float f32(uint16_t b) { __half h; std::memcpy(&h, &b, 2); return __half2float(h); }
+uint16_t f16(float x) { return __half_as_ushort(__float2half(x)); }
+float f32(uint16_t b) { return __half2float(__ushort_as_half(b)); }
 
 void run(int n_head, int mode, int cap, int n_q, int width, bool masked, std::mt19937& rng) {
     k::QsaShapes s = k::qsa_real_shapes();

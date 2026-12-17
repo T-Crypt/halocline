@@ -653,29 +653,28 @@ __device__ __forceinline__ void dec_k8_cp(unsigned char* rawK, unsigned char* ra
             cp16(rawK + cell * kQ4B + b, q4.k + (ce * n_kv + kvh) * kQ4B + b, ok);
             cp16(rawV + cell * kQ4B + b, q4.v + (ce * n_kv + kvh) * kQ4B + b, ok);
         }
-        return;
     } else {
         (void) q4;
-    }
-    for (int u = tid; u < CHUNK * (HD / 16); u += THREADS) {
-        const int cell = u / (HD / 16), d16 = (u - cell * (HD / 16)) * 16;
-        int64_t ce = cell0 + cell;
-        if (ce >= r.cap) ce -= r.cap;
-        cp16(rawK + cell * HD + d16, k8v4.k + (ce * n_kv + kvh) * HD + d16,
-             cell >= from && cell < to && c0 + cell < hi_max);
-    }
-    for (int cell = tid; cell < CHUNK; cell += THREADS) {
-        int64_t ce = cell0 + cell;
-        if (ce >= r.cap) ce -= r.cap;
-        cp8(rawS + cell * (HD / 64) * 2, k8v4.ks + (ce * n_kv + kvh) * (HD / 64),
-            cell >= from && cell < to && c0 + cell < hi_max);
-    }
-    for (int u = tid; u < CHUNK * (kQ4B / 16); u += THREADS) {
-        const int cell = u / (kQ4B / 16), b = (u - cell * (kQ4B / 16)) * 16;
-        int64_t ce = cell0 + cell;
-        if (ce >= r.cap) ce -= r.cap;
-        cp16(rawV + cell * kQ4B + b, k8v4.vq + (ce * n_kv + kvh) * kQ4B + b,
-             cell >= from && cell < to && c0 + cell < hi_max);
+        for (int u = tid; u < CHUNK * (HD / 16); u += THREADS) {
+            const int cell = u / (HD / 16), d16 = (u - cell * (HD / 16)) * 16;
+            int64_t ce = cell0 + cell;
+            if (ce >= r.cap) ce -= r.cap;
+            cp16(rawK + cell * HD + d16, k8v4.k + (ce * n_kv + kvh) * HD + d16,
+                 cell >= from && cell < to && c0 + cell < hi_max);
+        }
+        for (int cell = tid; cell < CHUNK; cell += THREADS) {
+            int64_t ce = cell0 + cell;
+            if (ce >= r.cap) ce -= r.cap;
+            cp8(rawS + cell * (HD / 64) * 2, k8v4.ks + (ce * n_kv + kvh) * (HD / 64),
+                cell >= from && cell < to && c0 + cell < hi_max);
+        }
+        for (int u = tid; u < CHUNK * (kQ4B / 16); u += THREADS) {
+            const int cell = u / (kQ4B / 16), b = (u - cell * (kQ4B / 16)) * 16;
+            int64_t ce = cell0 + cell;
+            if (ce >= r.cap) ce -= r.cap;
+            cp16(rawV + cell * kQ4B + b, k8v4.vq + (ce * n_kv + kvh) * kQ4B + b,
+                 cell >= from && cell < to && c0 + cell < hi_max);
+        }
     }
 }
 
@@ -713,31 +712,31 @@ __device__ __forceinline__ void dec_k8_dequant(__half (*ks)[HD + 8], __half (*vs
             *reinterpret_cast<uint4*>(&ks[cell][d8]) = kw;
             *reinterpret_cast<uint4*>(&vs[cell][d8]) = vw;
         }
-        return;
-    }
-    for (int idx = tid; idx < CHUNK * HD / 8; idx += THREADS) {
-        const int cell = idx / (HD / 8), d8 = (idx - cell * (HD / 8)) * 8;
-        if (cell < from || cell >= to) continue;
-        uint4 kw = make_uint4(0, 0, 0, 0), vw = make_uint4(0, 0, 0, 0);
-        if (c0 + cell < hi_max) {
-            const float sk = __half2float(
-                __ushort_as_half(*reinterpret_cast<const uint16_t*>(rawS + cell * (HD / 64) * 2 + (d8 >> 6) * 2)));
-            const int8_t* kb = reinterpret_cast<const int8_t*>(rawK + cell * HD + d8);
-            __half2 kh[4], vh[4];
+    } else {
+        for (int idx = tid; idx < CHUNK * HD / 8; idx += THREADS) {
+            const int cell = idx / (HD / 8), d8 = (idx - cell * (HD / 8)) * 8;
+            if (cell < from || cell >= to) continue;
+            uint4 kw = make_uint4(0, 0, 0, 0), vw = make_uint4(0, 0, 0, 0);
+            if (c0 + cell < hi_max) {
+                const float sk = __half2float(
+                    __ushort_as_half(*reinterpret_cast<const uint16_t*>(rawS + cell * (HD / 64) * 2 + (d8 >> 6) * 2)));
+                const int8_t* kb = reinterpret_cast<const int8_t*>(rawK + cell * HD + d8);
+                __half2 kh[4], vh[4];
 #pragma unroll
-            for (int e = 0; e < 4; ++e) kh[e] = __floats2half2_rn((float) kb[2 * e] * sk, (float) kb[2 * e + 1] * sk);
-            kw = *reinterpret_cast<uint4*>(kh);
-            const KvQ4Block* blk = reinterpret_cast<const KvQ4Block*>(rawV + cell * kQ4B) + (d8 >> 5);
-            const float vd = f32_from_f16(blk->d);
-            int codes[8];
-            kv_q4_codes8(blk->qs, d8, codes);
+                for (int e = 0; e < 4; ++e) kh[e] = __floats2half2_rn((float) kb[2 * e] * sk, (float) kb[2 * e + 1] * sk);
+                kw = *reinterpret_cast<uint4*>(kh);
+                const KvQ4Block* blk = reinterpret_cast<const KvQ4Block*>(rawV + cell * kQ4B) + (d8 >> 5);
+                const float vd = f32_from_f16(blk->d);
+                int codes[8];
+                kv_q4_codes8(blk->qs, d8, codes);
 #pragma unroll
-            for (int e = 0; e < 4; ++e)
-                vh[e] = __floats2half2_rn(kv_q4_dequant(codes[2 * e], vd), kv_q4_dequant(codes[2 * e + 1], vd));
-            vw = *reinterpret_cast<uint4*>(vh);
+                for (int e = 0; e < 4; ++e)
+                    vh[e] = __floats2half2_rn(kv_q4_dequant(codes[2 * e], vd), kv_q4_dequant(codes[2 * e + 1], vd));
+                vw = *reinterpret_cast<uint4*>(vh);
+            }
+            *reinterpret_cast<uint4*>(&ks[cell][d8]) = kw;
+            *reinterpret_cast<uint4*>(&vs[cell][d8]) = vw;
         }
-        *reinterpret_cast<uint4*>(&ks[cell][d8]) = kw;
-        *reinterpret_cast<uint4*>(&vs[cell][d8]) = vw;
     }
 }
 

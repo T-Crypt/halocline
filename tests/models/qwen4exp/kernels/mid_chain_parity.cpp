@@ -35,17 +35,11 @@ constexpr int HC = 4, LR = 320, NE = 512, KT = 10, S = 128, HK = 16, TM = K::kMi
 int N = 2560, D = N * HC, HV = 48;
 int C = 2 * HK * S + HV * S, ZV = HV * S, NQ = C, NZ = ZV, NO_IN = ZV;
 void set_a3b() { N = 2048; D = N * HC; HV = 32; C = 2 * HK * S + HV * S; ZV = HV * S; NQ = C; NZ = ZV; NO_IN = ZV; }
-size_t xq_bytes() { return (size_t) TM * (ZV / 32) * 36; }   // holds the read's rows and the recurrence's output rows (ZV >= n_embd)
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_) { std::printf("CUDA %s @%d\n", cudaGetErrorString(e_), __LINE__); std::exit(1); } } while (0)
 
 uint16_t bf16(float x) { uint32_t u; std::memcpy(&u, &x, 4); return (uint16_t) ((u + 0x7fff + ((u >> 16) & 1)) >> 16); }
 uint16_t sane_half(std::mt19937& r) { const uint32_t v = r(); return (uint16_t) (((v >> 31) << 15) | ((5u + (v >> 10) % 5u) << 10) | (v & 0x3ffu)); }
-float half_to_float(uint16_t h) {
-    const int e = (h >> 10) & 31, m = h & 1023;
-    const float v = e == 0 ? std::ldexp((float) m, -24) : std::ldexp((float) (m + 1024), e - 25);
-    return (h >> 15) ? -v : v;
-}
 template <typename V> V* upload(const std::vector<V>& h) {
     V* d;
     CK(cudaMalloc(&d, h.size() * sizeof(V) + 64));
@@ -72,32 +66,6 @@ std::vector<uint8_t> rand_type_host(int type, size_t nb, std::mt19937& r) {
     }
     return w;
 }
-// one Q8_0 super-block (eight blocks of a half scale and 32 values)'s 256 values
-void deq_q80(const uint8_t* b, float* y) {
-    for (int j = 0; j < 8; ++j) {
-        uint16_t dh;
-        std::memcpy(&dh, b + 34 * j, 2);
-        for (int i = 0; i < 32; ++i) y[32 * j + i] = half_to_float(dh) * (int8_t) b[34 * j + 2 + i];
-    }
-}
-// one Q6_K super-block's 256 values
-void deq_q6k(const uint8_t* b, float* y) {
-    const uint8_t *ql = b, *qh = b + 128;
-    const int8_t* sc = (const int8_t*) (b + 192);
-    uint16_t dh;
-    std::memcpy(&dh, b + 208, 2);
-    const float d = half_to_float(dh);
-    for (int n = 0; n < 256; n += 128) {
-        for (int l = 0; l < 32; ++l) {
-            const int is = l / 16;
-            const int q1 = (int) ((ql[l] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32, q2 = (int) ((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
-            const int q3 = (int) ((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) - 32, q4 = (int) ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) - 32;
-            y[n + l] = d * sc[is] * q1; y[n + l + 32] = d * sc[is + 2] * q2; y[n + l + 64] = d * sc[is + 4] * q3; y[n + l + 96] = d * sc[is + 6] * q4;
-        }
-        ql += 64; qh += 32; sc += 8;
-    }
-}
-
 struct Hc {   // the two reads' weights (shared by every layer)
     uint16_t *wd[2], *wu[2], *wi[2], *wr;
     float* wn[2];
