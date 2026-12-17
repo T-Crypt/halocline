@@ -45,6 +45,15 @@ __host__ __device__ Runs runs_int8(const QsaAttnPools& slots, const KvHostPools&
     return r;
 }
 
+__host__ __device__ Runs runs_f16(const QsaAttnPools& slots, const KvHostPools& host, const QsaShapes& s) {
+    const int bytes = (int) (s.n_head_kv * s.page_size * s.head_dim * 2);
+    Runs r{};
+    r.src[0] = (const uint8_t*) host.k_pool; r.dst[0] = (uint8_t*) slots.k_pool; r.len[0] = bytes;
+    r.src[1] = (const uint8_t*) host.v_pool; r.dst[1] = (uint8_t*) slots.v_pool; r.len[1] = bytes;
+    r.n = 2;
+    return r;
+}
+
 Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const QsaShapes& s) {
     const int rows = (int) (s.n_head_kv * s.page_size);
     Runs r{};
@@ -56,10 +65,7 @@ Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const 
     } else if (fmt == kKvInt8) {
         r = runs_int8(slots, host, s);
     } else {
-        const int bytes = rows * (int) s.head_dim * 2;
-        r.src[0] = (const uint8_t*) host.k_pool; r.dst[0] = (uint8_t*) slots.k_pool; r.len[0] = bytes;
-        r.src[1] = (const uint8_t*) host.v_pool; r.dst[1] = (uint8_t*) slots.v_pool; r.len[1] = bytes;
-        r.n = 2;
+        r = runs_f16(slots, host, s);
     }
     return r;
 }
@@ -207,7 +213,8 @@ __global__ void copy_seg_kernel(QsaSegTable t, QsaShapes s) {
     if (sg.slot < 0 || sg.len <= 0) return;
     const QsaSegSlot& sl = t.slots[sg.slot];
     if (sl.map.ctl == nullptr) return;
-    copy_misses(sl.map, runs_int8(sl.pools(), sl.host, s), blockIdx.x, gridDim.x);
+    const Runs runs = sl.k_pool ? runs_f16(sl.pools(), sl.host, s) : runs_int8(sl.pools(), sl.host, s);
+    copy_misses(sl.map, runs, blockIdx.x, gridDim.x);
 }
 
 __global__ void reset_kernel(KvStreamMap m) {

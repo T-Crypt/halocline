@@ -43,6 +43,7 @@
 #include "halo/models/qwen4exp/kernels/qsa.hpp"
 
 #include "halo/kernels/f16_bits.hpp"
+#include "kv_append_f16.cuh"
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
 #include "halo/models/qwen4exp/kernels/rope.hpp"
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
@@ -127,19 +128,7 @@ __global__ void kv_append_kernel(uint16_t* __restrict__ k_pool, uint16_t* __rest
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= kv_heads * head_dim) return;
     const int h = i / head_dim, d = i - h * head_dim;
-    // `[page][kv_head][page_size][head_dim]`: one head's consecutive cells are contiguous inside a page.
-    // KV streaming: the host copy (identity layout) always, the VRAM page only if the block is resident.
-    const long long page = (long long) table[pos / page_size];
-    if (page >= 0) {
-        const long long row = (page * kv_heads + h) * page_size + (pos % page_size);
-        k_pool[row * head_dim + d] = f16_from_f32(kcur[i]);
-        v_pool[row * head_dim + d] = f16_from_f32(vcur[i]);
-    }
-    if (host.k_pool != nullptr) {
-        const long long row = ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size);
-        host.k_pool[row * head_dim + d] = f16_from_f32(kcur[i]);
-        host.v_pool[row * head_dim + d] = f16_from_f32(vcur[i]);
-    }
+    append_f16_cell(k_pool, v_pool, host, table, pos, h, d, kv_heads, head_dim, page_size, kcur[i], vcur[i]);
 }
 
 // ================= 2. indexer_key_append =================

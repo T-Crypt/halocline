@@ -15,7 +15,7 @@
 //   residency (streamed slots)   kv_stream_resolve_seg  (each segment resolves into its own slot's map)
 //   chunks and merge             qsa_dec_attn_seg
 //   commit (tail restore + appends)  native_qsa_indexer_commit_seg
-// A streamed slot (kv_mode 1, INT8) carries its residency map; a resident one a null map, which the resolve skips.
+// A streamed slot (kv_mode 1, INT8 or FP16) carries its residency map; a resident one a null map, which the resolve skips.
 // Rows are `steps`-indexed as in the single-sequence kernels (the row's own position and counts), INT8 or FP16 pools.
 #pragma once
 
@@ -74,7 +74,7 @@ struct QsaSegTable {
 
 constexpr int kQsaSegMaxRows = 16;
 
-/// qsa_dec_kv_post's contract with the per-sequence fields (k_q .. block_pos, tail_snap, max_cells) taken from the
+/// qsa_dec_kv_post's contract with the per-sequence fields (K/V pools, indexer state, tail_snap, max_cells) taken from the
 /// row's slot; `a.tail_snap` non-null: each segment's indexer block first copies its slot's tail to the slot's
 /// tail_snap. `n` is the window's row count.
 void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, const QsaShapes& s,
@@ -84,7 +84,7 @@ void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, con
 void qsa_block_scores_seg(const QsaSegTable& t, const float* q_idx, const int32_t* steps, int64_t nq, int64_t max_blocks,
                           const QsaShapes& s, float* scores, void* stream, bool skip_identity = false);
 
-/// kv_stream_resolve over segments, INT8 pools: segment j's rows (their ids and steps from its first row on) resolve
+/// kv_stream_resolve over segments, INT8 or FP16 pools: segment j's rows (their ids and steps from its first row on) resolve
 /// into its slot's map and the misses are copied from that slot's host copy into its pool, for each slot what
 /// kv_stream_resolve does over that slot's rows alone.  A segment with a negative slot or no rows, and a resident slot
 /// (null map), are skipped.  Capturable.  Every streamed slot holds at least kKvStreamMinSlots pages.

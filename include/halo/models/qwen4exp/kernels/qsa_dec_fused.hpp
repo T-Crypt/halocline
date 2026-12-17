@@ -6,7 +6,7 @@
 //                     indexer keys in order (native_qsa_indexer_append)
 //   qsa_dec_q_post    the query heads out of q_full with norm + RoPE, the indexer query heads with norm + RoPE
 //
-// INT8 K/V without rotation only (qsa_dec_kv_post_supported).
+// The solo post uses unrotated INT8. The segment post also accepts unrotated FP16 slot pools.
 #pragma once
 
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"

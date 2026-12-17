@@ -1,0 +1,3 @@
+f8aeb7e226852482 src/models/qwen4exp/kernels/kv_stream.cu.o
+89afd529d1332eb4 src/models/qwen4exp/kernels/qsa.cu.o
+afa1fd9480db9dc6 src/models/qwen4exp/kernels/qsa_dec_fused.cu.o

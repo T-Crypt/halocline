@@ -6,6 +6,7 @@
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/kernels/f16_bits.hpp"
+#include "kv_append_f16.cuh"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
 
@@ -164,7 +165,7 @@ __device__ __forceinline__ void indexer_append_row(const float* raw, int pos, co
 // indexer tail snapshot and the n indexer appends in row order
 template <bool TAB>
 __device__ __forceinline__ void kv_post_dev(const QsaDecKvPost& a, int n, int n_kv, int page_size, const RopeArgs& ra,
-                                            int b) {
+                                            int b, const QsaSegSlot* slot = nullptr) {
     __shared__ float row[HD];
     __shared__ float sums[32];
     const int d = threadIdx.x;
@@ -179,6 +180,11 @@ __device__ __forceinline__ void kv_post_dev(const QsaDecKvPost& a, int n, int n_
         rope_row<TAB>(row, a.pos_k[t * (a.pos_stride > 0 ? a.pos_stride : n_kv) + h], d, ra);
         const float y = row[d];
         kp[d] = y;
+        if (slot && slot->k_pool) {
+            const float v = a.vcur[((size_t) t * n_kv + h) * HD + d];
+            append_f16_cell(slot->k_pool, slot->v_pool, a.host, a.page_table, pos, h, d, n_kv, HD, page_size, y, v);
+            return;
+        }
         append_q8_row(y, d, pos, h, n_kv, page_size, a.page_table, a.k_q, a.k_scale, a.host.k_q, a.host.k_scale, sums);
         const float v = a.vcur[((size_t) t * n_kv + h) * HD + d];
         append_q8_row(v, d, pos, h, n_kv, page_size, a.page_table, a.v_q, a.v_scale, a.host.v_q, a.host.v_scale, sums);
@@ -240,9 +246,10 @@ __global__ void __launch_bounds__(THREADS) kv_post_seg_kernel(QsaDecKvPost a, Qs
                                                               int page_size, RopeArgs ra) {
     const int b = blockIdx.x + (a.part == 2 ? n * n_kv : 0);
     if (b < n * n_kv) {
-        take_slot(a, t.slots[t.rows[b / n_kv].slot]);
+        const QsaSegSlot& slot = t.slots[t.rows[b / n_kv].slot];
+        take_slot(a, slot);
         a.tail_snap = nullptr;
-        kv_post_dev<TAB>(a, n, n_kv, page_size, ra, b);
+        kv_post_dev<TAB>(a, n, n_kv, page_size, ra, b, &slot);
         return;
     }
     const QsaSeg sg = t.segs[b - n * n_kv];
