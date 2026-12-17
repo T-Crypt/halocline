@@ -21,6 +21,11 @@ Status, 2026-12-09: the harness is in `tools/longctx/`, unit-tested against a mo
 yet.** Every limit marked provisional is a starting value, not a measured one; calibrate it as the calibration section
 says before it blocks a merge.
 
+Status, 2026-12-17: the gates have run on all three profiles at their depths. The calibrated values are in
+`tools/longctx/thresholds.json` under `profiles`, with the source eval directories in the table under
+[Calibrated so far](#calibrated-so-far-2026-12-14). A profile entry lies over the shared limits in the table below;
+limits a profile does not list stay provisional.
+
 ## The gates
 
 | Gate | Metric | Limit | Why |

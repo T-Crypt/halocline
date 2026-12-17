@@ -115,7 +115,7 @@ without the key. While the key is in grace, the Host and Origin checks for an op
 - To require the key now, pass `--api-key-file ~/.config/halo/api.key`.
 - A key given with `--api-key`, `--api-key-file` or `$HALOCLINE_API_KEY` is required from the first request.
 
-The [console](../console.md) reads each engine's key the same way and sends it, so a fleet needs no change.
+A [console](../console.md) on this release reads each engine's key the same way and sends it, so a fleet needs no key entry.
 
 ## Model and GPUs
 

@@ -293,12 +293,15 @@
     {
       "id": "gaps",
       "title": "What this site does not claim",
-      "claim": "None of these exist in the repository: a KLD score for Strata, a KLD score for NInfer, KLD at long context, and a task-level eval. This site therefore makes no quality comparison against either engine and no claim that the caches hold at depth. The runs ledger is assembled from eval directories because no release-gate report file exists; profile and manifest hashes are not recorded by these runs.",
+      "claim": "Strata and NInfer have no KLD score, and no task-level eval has run. Depth KLD on the served KV cache is measured and calibrated on all three profiles, so the records hold quality at the depths they name; the per-cache-format depth tables are open. The runs ledger is assembled from eval directories because no release-gate report file exists; profile and manifest hashes are not recorded by these runs.",
       "caveat": "Each gap is a row in docs/testing.md with its accept criteria, not a hidden assumption.",
       "status": "open",
-      "date": "2026-11-17",
+      "date": "2026-12-17",
       "values": {},
-      "evals": [],
+      "evals": [
+        "evals/2026-12-09/a3b-gates/",
+        "evals/2026-12-13/gates/"
+      ],
       "docs": [
         "docs/testing.md",
         "docs/roadmap.md"
