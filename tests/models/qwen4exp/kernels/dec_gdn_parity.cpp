@@ -680,7 +680,7 @@ bool parity_wide(cudaStream_t s) {
     return ok;
 }
 
-// ple_hist_gather / ple_hist_scatter: shuffled slots, per-segment keep counts (0 leaves the slot's history).
+// ple_hist_scatter: shuffled slots, per-segment keep counts (0 leaves the slot's history).
 bool parity_ple_hist(cudaStream_t s) {
     const int64_t n = 4 * 1000 + 37;
     std::mt19937 rng(7);
@@ -711,15 +711,6 @@ bool parity_ple_hist(cudaStream_t s) {
         }
         CK(cudaMemcpy(d_rows, rows.data(), (size_t) S * sizeof(SegRow), cudaMemcpyHostToDevice));
         CK(cudaDeviceSynchronize());   // the stream is non-blocking: pageable copies are not ordered before its kernels
-        ple_hist_gather(d_work, d_tab, d_rows, n, S, s);
-        CK(cudaStreamSynchronize(s));
-        std::vector<float> got(hw.size());
-        CK(cudaMemcpy(got.data(), d_work, got.size() * 4, cudaMemcpyDeviceToHost));
-        for (int t = 0; t < S; ++t)
-            for (int64_t i = 0; i < n; ++i)
-                if (got[(size_t) t * n + i] != hs[(size_t) rows[(size_t) t].slot * n + i]) ok = false;
-        CK(cudaMemcpy(d_work, hw.data(), hw.size() * 4, cudaMemcpyHostToDevice));
-        CK(cudaDeviceSynchronize());
         ple_hist_scatter(d_tab, d_work, d_rows, n, S, s);
         CK(cudaStreamSynchronize(s));
         std::vector<float> after(hs.size());
@@ -731,7 +722,7 @@ bool parity_ple_hist(cudaStream_t s) {
         if (after != want) ok = false;
         cudaFree(d_hist); cudaFree(d_work); cudaFree(d_tab); cudaFree(d_rows);
     }
-    std::printf("ple_hist gather/scatter: %s\n", ok ? "ok" : "MISMATCH");
+    std::printf("ple_hist scatter: %s\n", ok ? "ok" : "MISMATCH");
     return ok;
 }
 
