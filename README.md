@@ -172,7 +172,7 @@ are in `gates/`.
 
 ## Branches
 
-`main` is the default install and the branch this README describes. Four research branches add other weights. Install
+`main` is the default install and the branch this README describes. Five research branches add other weights. Install
 none, one or more, alone or beside `main`. Only `main` is supported; the others are published for people to build and
 test on their own. Each branch keeps its own docs, configs and data under `branches/<name>/`, and its README lists its
 model, weights and the engine changes it needs.
@@ -180,13 +180,14 @@ model, weights and the engine changes it needs.
 | Branch | What it adds | Status |
 |---|---|---|
 | [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, sparse and dense, with the packs and flags in this README. | supported |
+| [`halo-mistral`](https://github.com/T-Crypt/halocline/tree/halo-mistral) | Mistral 5 Nano (95B-A7B Preview) from Mistral AI, text only, on its own forward. | research |
 | [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | A smaller expert pool for Ada cards with less VRAM, built on ISTA-DASLab's bit allocation. | experimental |
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's Cyber 27B, byte-identical, at 262,144 tokens. | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini, a 26B model from Thinking Machines, on its own forward. | experimental |
 | [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models, starting with HauhauCS's Qwen3.8-27B Uncensored Aggressive. | research |
 
 Each branch builds from its own clone and serves on its own port. `main` uses 8092 and 8093; the research branches use
-8094 to 8099. Without `--port`, `halocline serve` listens on 8080.
+8094 to 8105. Without `--port`, `halocline serve` listens on 8080.
 
 ## Documentation
 
