@@ -205,8 +205,9 @@ public:
     /// the row before it (argmax drafts: a point mass).  A sampled window whose request lets its drafts be drawn
     /// (SamplerParams::draw_drafts, a request without its own seed) then keeps row t's draft with probability p(d) and
     /// otherwise draws from p without d (speculative sampling, sampler.hpp): each token keeps the row's distribution p
-    /// exactly, and a draft is kept where it is likely rather than only where the row's own draw lands on it.  Off: the
-    /// row's own draw, which keeps a draft only when they agree.  Cleared by run(); never with the draft probe.
+    /// exactly.  For a point mass the kept rate is p(d), as for the row's own draw; a drafter that draws from q would
+    /// keep sum min(p, q) under the same rule.  Off: the row's own draw, which keeps a draft only when they agree.
+    /// Cleared by run(); never with the draft probe.
     void set_drawn_drafts(bool on) { drawn_next_ = on; }
     /// On: a sampled window also leaves draft_prob(t), the probability row t's final distribution gives the window's
     /// token t + 1 (t < T - 1), for relaxed acceptance.  The picks are unchanged.  Off by default; set per request.
