@@ -1120,14 +1120,19 @@ class OutputParser:
                 self._reset_scan()
                 self.state, self.lead = "content", True
 
-    def finish(self) -> list[Event]:
+    def finish(self, capped: bool = False) -> list[Event]:
         """End of generation: flush what is held (an unterminated call becomes content; an announced one is left
-        unfinished with no "tool_call")."""
+        unfinished with no "tool_call"). `capped`: the token cap ended the output, so an unterminated call is cut,
+        not text, and is dropped as the other dialects' parsers drop one."""
         out = self.feed("", final=True)
         if self.state == "call" and self.stream_tools and self.scall is not None:
             if self.ss == "done":               # only </tool_call> is missing
                 out.append(Event("tool_call", call=self.scall))
             self.buf = ""
+            self._reset_scan()
+            return out
+        if self.state == "call" and capped:
+            self.buf, self.state = "", "content"
             self._reset_scan()
             return out
         if self.state == "reasoning" and self.buf == THINK_END:     # the output ends on a held tag: the thinking's end
