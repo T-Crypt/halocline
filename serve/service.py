@@ -13,7 +13,8 @@ from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
 from serve.engine.mock import Engine
-from serve.frontend import ChatTemplate, Event, OutputParser, effort_kwargs, images_of, mark_think_literals, media_of, unmark_think_literals
+from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, OutputParser, effort_kwargs, images_of, mark_think_literals,
+                            media_of, unmark_think_literals)
 from serve.util.logbuf import LogBuffer
 from serve.security import LOOPBACK_NAMES
 from serve.models import Dialect, dialect_for
@@ -173,6 +174,7 @@ class Service:
         self.engine, self.tok, self.template, self.model, self.vision = engine, tokenizer, template, model_name, vision
         self.dialect = dialect or dialect_for(None)      # how this model's prompts and replies are written
         self.literals = self.dialect.literal_tags(control_literals(tokenizer))   # control texts that stay text inside a message
+        self._marks = None                            # control token id -> the Detokenizer's mark for it
         self.fit_max_tokens = fit_max_tokens          # clamp the output cap instead of a 400
         self.video_max_tokens = video_max_tokens      # one video's merged tokens over all its groups
         self._video_reserve: tuple[int, int] | None = None   # (frames ceiling it was derived at, the reserve)
@@ -233,6 +235,32 @@ class Service:
         self.thinking_loop_lines = 128                   # a window of thinking lines this long, 3/16 distinct, ends it (0: off)
         self.anthropic_think_unasked = True               # "anthropic_thinking": "on_request" -> False
         self.stop_ids = {t for s in self.dialect.stop_texts for t in tokenizer.encode(s, parse_special=True)}
+
+    @property
+    def marks(self) -> dict:
+        """Control token id -> the mark the Detokenizer writes for it: the dialect's tags its reply parser reads by id."""
+        if self._marks is None:
+            marks = {}
+            for tag in self.dialect.marked_controls:
+                ids = self.tok.encode(tag, parse_special=True)
+                if len(ids) != 1:
+                    raise ValueError(f"the tokenizer has no control token {tag}, which this model's replies are read by")
+                try:
+                    plain = self.tok.encode(tag, parse_special=True, plain=[(0, len(tag))])
+                except TypeError:
+                    plain = self.tok.encode(tag, parse_special=False)
+                if ids == plain:
+                    raise ValueError(f"the tokenizer has no control token {tag}, which this model's replies are read by")
+                marks[ids[0]] = LITERAL_TAGS[tag]
+            self._marks = marks
+        return self._marks
+
+    def as_written(self, text: str) -> str:
+        """`text` as the reply parser reads the model's tokens of it (control tokens as their marks)."""
+        if not self.marks:
+            return text
+        detok = Detokenizer(self.tok, self.marks)
+        return "".join(detok.push(t) for t in self.tok.encode(text, parse_special=True))
 
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
@@ -1250,7 +1278,7 @@ class Service:
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
         parser = self.dialect.parser(thinking, tools, stream_tools=True)
-        detok, n, finish = Detokenizer(self.tok), 0, "length"
+        detok, n, finish = Detokenizer(self.tok, self.marks), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
         grace = 0                                      # tokens an answer-room budget may run on to reach a line end
@@ -1279,7 +1307,7 @@ class Service:
         one_call = self.dialect.forced_call_ends_reply and bool(force) and force.rstrip().endswith(">")     # a named choice: the reply is that one call
         opening = []                                    # without thinking the prompt ends with the forced opening:
         if force and not thinking:                      # the parser reads it as if the model had written it
-            opening, force = parser.feed(self.dialect.nothink_lead + force), None
+            opening, force = parser.feed(self.as_written(self.dialect.nothink_lead + force)), None
         tail = ""                                       # the last characters written (the newlines before a call)
         reused0 = None                                  # reused prefix of the request's first engine run
         pass_lasts, n_passes = [], 0                    # each engine pass's DONE figures, in order; passes run

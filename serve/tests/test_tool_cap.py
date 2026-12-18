@@ -65,7 +65,7 @@ class ServiceCap(unittest.TestCase):
                                  ("\n" + CALL, [])):
             with self.subTest(tail=tail):
                 reply = HEAD + tail
-                cap = len(tok.encode(reply)) - 3
+                cap = len(tok.encode(reply, parse_special=True)) - 3   # the mock engine reads tags as tokens
                 text, calls, done = self.run_reply(reply, cap)
                 self.assertEqual(done["finish"], "length")
                 self.assertNotIn("<function=", text)

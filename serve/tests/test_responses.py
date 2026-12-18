@@ -191,8 +191,9 @@ class OverHttp(Server):
         self.assertEqual(msg["type"], "message")
         self.assertEqual(msg["content"][0]["text"], "The file says before.")
         u = r["usage"]
-        self.assertEqual(u["output_tokens"], len(self.tok.encode(ANSWER)) + 1)        # + the end-of-turn token
-        self.assertEqual(u["output_tokens_details"]["reasoning_tokens"], len("Read it.\n</think>"))
+        self.assertEqual(u["output_tokens"], len(self.tok.encode(ANSWER, parse_special=True)) + 1)        # + the end-of-turn token
+        self.assertEqual(u["output_tokens_details"]["reasoning_tokens"],
+                         len(self.tok.encode("Read it.\n</think>", parse_special=True)))
         self.assertEqual(u["total_tokens"], u["input_tokens"] + u["output_tokens"])
         self.assertEqual(r["store"], False)
 

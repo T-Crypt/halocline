@@ -867,6 +867,12 @@ def parse_tool_call(body: str, schema: dict | None = None) -> ToolCall:
 class OutputParser:
     """Incremental parser of model text: feed deltas, get events; a split tag is held until complete."""
 
+    call_in_reasoning = True    # a call written inside the thinking ends it (Qwen's own parsers take one)
+    think_close, call_open, call_close = THINK_END, CALL_START, CALL_END   # the tags as the fed text spells them
+    # by_id: the tags are the Detokenizer's marks of control tokens, so each one is the model's token and text that
+    # spells a tag is text: no tag is a mention (quoted or in code), a call opens on its tag and ends on the next close
+    by_id = False
+
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False):
         self.state = "reasoning" if thinking else "content"
         self.buf = ""
@@ -1016,7 +1022,9 @@ class OutputParser:
         return out
 
     def _reasoning(self, text: str) -> Event:
-        """A reasoning event for text going out; remembers its last character for the quote check."""
+        """A reasoning event for text going out; remembers its last character for the quote check and tracks its
+        lines and code fences so a call token inside the thinking is judged where it stands."""
+        self._track(text)
         self.rtail = text[-1:] or self.rtail
         return Event("reasoning", text)
 
@@ -1027,10 +1035,16 @@ class OutputParser:
         before = self.buf[i - 1] if i else self.rtail
         if before not in ('"', "'", "`"):
             return False
-        after = self.buf[i + len(THINK_END):]
+        after = self.buf[i + len(self.think_close):]
         if not after:
             return None
         return after[0] not in "\r\n"
+
+    def _call_end(self, final: bool) -> int:
+        """Where the open call's body ends in self.buf (at its close tag); -1: not yet."""
+        if self.by_id:
+            return self.buf.find(self.call_close)
+        return call_end(self.buf, final=final)
 
     def _hold(self, text: str, tags: tuple[str, ...]) -> int:
         """Length of the longest suffix of `text` that is a proper prefix of one of `tags`."""
@@ -1046,26 +1060,50 @@ class OutputParser:
         out: list[Event] = []
         while True:
             if self.state == "reasoning":
-                i = self.buf.find(THINK_END)
+                i = self.buf.find(self.think_close)
+                c = self.buf.find(self.call_open) if self.call_in_reasoning else -1
+                if 0 <= c and (i < 0 or c < i):
+                    # A call the model wrote inside its thinking ends the thinking, as Qwen's own parsers take one:
+                    # at the start of a line, outside code, with the `<function=` behind it. A tag the thinking
+                    # writes elsewhere (or while it quotes code) is reasoning text.
+                    snap = (self.fence, self.line, self.ticks)
+                    self._track(self.buf[:c])
+                    opens = not self._in_code() and not self.line.strip()
+                    self.fence, self.line, self.ticks = snap
+                    rest = self.buf[c + len(self.call_open):].lstrip() if opens else ""
+                    if opens and len(rest) < len(FUNC_START) and FUNC_START.startswith(rest):
+                        return out                  # the name has not arrived: hold until it does
+                    if not (opens and rest.startswith(FUNC_START)):
+                        out.append(self._reasoning(self.buf[:c + len(self.call_open)]))
+                        self.buf = self.buf[c + len(self.call_open):]
+                        continue
+                    if c:
+                        out.append(self._reasoning(self.buf[:c]))
+                    self.buf = self.buf[c + len(self.call_open):]
+                    self.state = "call"
+                    self.fence, self.line, self.ticks = "", "", 0
+                    self._reset_scan()
+                    continue
                 if i < 0:
-                    keep = self._hold(self.buf, (THINK_END,))
+                    keep = self._hold(self.buf, (self.think_close, self.call_open) if self.call_in_reasoning
+                                      else (self.think_close,))
                     if len(self.buf) > keep:
                         out.append(self._reasoning(self.buf[:len(self.buf) - keep]))
                         self.buf = self.buf[len(self.buf) - keep:]
                     return out
-                quoted = self._quoted_think_end(i)
+                quoted = False if self.by_id else self._quoted_think_end(i)
                 if quoted is None:                   # held like a partial tag until the character after it is here
                     if i:
                         out.append(self._reasoning(self.buf[:i]))
                         self.buf = self.buf[i:]
                     return out
                 if quoted:                           # a quoted tag is reasoning text
-                    out.append(self._reasoning(self.buf[:i + len(THINK_END)]))
-                    self.buf = self.buf[i + len(THINK_END):]
+                    out.append(self._reasoning(self.buf[:i + len(self.think_close)]))
+                    self.buf = self.buf[i + len(self.think_close):]
                     continue
                 if i:
                     out.append(self._reasoning(self.buf[:i]))
-                self.buf = self.buf[i + len(THINK_END):]
+                self.buf = self.buf[i + len(self.think_close):]
                 self.state, self.lead = "content", True
                 self.fence, self.line, self.ticks = "", "", 0     # the answer's own text starts here
             elif self.state == "content":
@@ -1075,31 +1113,32 @@ class OutputParser:
                         self.buf = ""
                         return out
                     self.buf, self.lead = stripped, False
-                i = self.buf.find(CALL_START)
+                i = self.buf.find(self.call_open)
                 if i < 0:
                     # hold a partial tag and the newlines before it: a following tool call drops them
-                    j = len(self.buf) - self._hold(self.buf, (CALL_START,))
+                    j = len(self.buf) - self._hold(self.buf, (self.call_open,))
                     while j > 0 and self.buf[j - 1] == "\n":
                         j -= 1
                     if j > 0:
                         out.append(Event("content", self._track(self.buf[:j])))
                         self.buf = self.buf[j:]
                     return out
-                # an opener inside a code fence or inline code is a quoted example: text, decided by the text before it
-                snap = (self.fence, self.line, self.ticks)
-                self._track(self.buf[:i])
-                in_code = self._in_code()
-                self.fence, self.line, self.ticks = snap
-                if in_code:
-                    out.append(Event("content", self._track(self.buf[:i + len(CALL_START)])))
-                    self.buf = self.buf[i + len(CALL_START):]
-                    continue
+                if not self.by_id:
+                    # an opener inside a code fence or inline code is a quoted example: text, decided by the text before it
+                    snap = (self.fence, self.line, self.ticks)
+                    self._track(self.buf[:i])
+                    in_code = self._in_code()
+                    self.fence, self.line, self.ticks = snap
+                    if in_code:
+                        out.append(Event("content", self._track(self.buf[:i + len(self.call_open)])))
+                        self.buf = self.buf[i + len(self.call_open):]
+                        continue
                 if i and self.buf[:i].strip():
                     out.append(Event("content", self._track(self.buf[:i].rstrip("\n"))))
-                self.buf = self.buf[i + len(CALL_START):]
+                self.buf = self.buf[i + len(self.call_open):]
                 self.state = "call"
             else:
-                i = call_end(self.buf, final=final)
+                i = self._call_end(final)
                 if self.stream_tools:
                     if i >= 0:
                         whole, self.buf = self.buf, self.buf[:i]     # scan only the body
@@ -1111,9 +1150,15 @@ class OutputParser:
                 if i < 0:
                     return out
                 body = self.buf[:i]
-                self.buf = self.buf[i + len(CALL_END):]
+                self.buf = self.buf[i + len(self.call_close):]
                 name = body.strip()[len("<function="):].split(">", 1)[0]
-                call = parse_tool_call(body, self.schemas.get(name))
+                try:
+                    call = parse_tool_call(body, self.schemas.get(name))
+                except ValueError:
+                    out.append(Event("content", self.call_open + body + self.call_close))
+                    self._reset_scan()
+                    self.state, self.lead = "content", True
+                    continue
                 if self.scall is not None:
                     call.id = self.scall.id
                 out.append(Event("tool_call", call=call))
@@ -1135,11 +1180,11 @@ class OutputParser:
             self.buf, self.state = "", "content"
             self._reset_scan()
             return out
-        if self.state == "reasoning" and self.buf == THINK_END:     # the output ends on a held tag: the thinking's end
+        if self.state == "reasoning" and self.buf == self.think_close:     # the output ends on a held tag: the thinking's end
             self.buf, self.state = "", "content"
         if self.buf:
             kind = {"reasoning": "reasoning", "content": "content"}.get(self.state, "content")
-            text = self.buf if self.state != "call" else CALL_START + self.buf
+            text = self.buf if self.state != "call" else self.call_open + self.buf
             out.append(Event(kind, text))
             self.buf = ""
         return out
