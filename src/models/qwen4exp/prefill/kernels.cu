@@ -1,5 +1,7 @@
 // src/models/qwen4exp/prefill/kernels.cu - see include/halo/models/qwen4exp/prefill/kernels.hpp.
 #include "halo/models/qwen4exp/prefill/kernels.hpp"
+#include "halo/kernels/f16_bits.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
 #include "halo/models/qwen4exp/kernels/router_top10.hpp"
 #include "common.hpp"   // detail::N, D, LR, K, FF, NH: the pack's widths, set at start
@@ -519,33 +521,37 @@ __global__ void kv_append_kernel(const float* __restrict__ K, const float* __res
     const int64_t row = (page * 2 + kvh) * page_size + pos % page_size;
     const int64_t row_id = ((pos / page_size) * 2 + kvh) * page_size + pos % page_size;
     if (k_pool != nullptr) {
-        const uint16_t h = hf(x);
+        const uint16_t h = hf(halo::kernels::q8_1_finite(x));   // past fp16's max it would store inf
         if (page >= 0) (is_v ? v_pool : k_pool)[row * 256 + d] = h;
         if (host.k_pool != nullptr) (is_v ? host.v_pool : host.k_pool)[row_id * 256 + d] = h;
         if (stage.k_pool != nullptr) (is_v ? stage.v_pool : stage.k_pool)[row_id * 256 + d] = h;
         return;
     }
-    float a = fabsf(x);
+    // as kv_q8's append: the value held to the finite half range, so no stored scale or dequantized value is inf
+    const float xq = halo::kernels::q8_1_finite(x);
+    float a = fabsf(xq);
     for (int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
     __shared__ float wm[2];
     if ((threadIdx.x & 31) == 0) wm[threadIdx.x >> 5] = a;
     __syncthreads();
     const float amax = fmaxf(wm[0], wm[1]);
-    const uint16_t sb = hf(amax / 127.0f);
-    const float sf = __half2float(__ushort_as_half(sb));
+    const halo::kernels::q8_group gs = halo::kernels::q8_group_quant(amax);
     int q = 0;
-    if (sf > 0.0f) { q = __float2int_rn(x / sf); q = q < -127 ? -127 : (q > 127 ? 127 : q); }
+    if (gs.sf > 0.0f && halo::kernels::f32_is_finite(xq)) {
+        q = __float2int_rn(xq / gs.sf);
+        q = q < -gs.qcap ? -gs.qcap : (q > gs.qcap ? gs.qcap : q);
+    }
     if (page >= 0) {
         (is_v ? v_q : k_q)[row * 256 + d] = (int8_t) q;
-        if (threadIdx.x == 0) (is_v ? v_scale : k_scale)[row * 4 + g] = sb;
+        if (threadIdx.x == 0) (is_v ? v_scale : k_scale)[row * 4 + g] = gs.sbits;
     }
     if (host.k_q != nullptr) {
         (is_v ? host.v_q : host.k_q)[row_id * 256 + d] = (int8_t) q;
-        if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[row_id * 4 + g] = sb;
+        if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[row_id * 4 + g] = gs.sbits;
     }
     if (stage.k_q != nullptr) {
         (is_v ? stage.v_q : stage.k_q)[row_id * 256 + d] = (int8_t) q;
-        if (threadIdx.x == 0) (is_v ? stage.v_scale : stage.k_scale)[row_id * 4 + g] = sb;
+        if (threadIdx.x == 0) (is_v ? stage.v_scale : stage.k_scale)[row_id * 4 + g] = gs.sbits;
     }
 }
 __global__ void to_f16_kernel(const float* __restrict__ x, uint16_t* __restrict__ y, int64_t n) {

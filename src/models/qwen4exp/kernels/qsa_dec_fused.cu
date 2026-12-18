@@ -6,6 +6,7 @@
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/kernels/f16_bits.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "kv_append_f16.cuh"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
@@ -76,33 +77,35 @@ __device__ __forceinline__ void rope_row(float* row, int pos, int d, const RopeA
     __syncthreads();
 }
 
-// kv_q8.cu's kv_append_q8_kernel for one row of one KV head: thread d holds value d; groups of 64 are warp pairs
+// kv_q8.cu's kv_append_q8_kernel for one row of one KV head: thread d holds value d; groups of 64 are warp pairs.
+// The same finite-scale arithmetic as that kernel (q8_1_finite + q8_group_quant), so a huge value cannot store an
+// inf scale here either; this file runs with fast math, so the divisions keep their pinned form.
 __device__ __forceinline__ void append_q8_row(float x, int d, long long pos, int h, int n_kv_heads, int page_size,
                                               const int32_t* table, int8_t* codes, uint16_t* scales, int8_t* host_codes,
                                               uint16_t* host_scales, float* wmax) {
     const int groups = HD / KV_Q8_GROUP, g = d / KV_Q8_GROUP, t = d % KV_Q8_GROUP;
-    float a = abs_ieee(x);
+    const float xq = q8_1_finite(x);
+    float a = abs_ieee(xq);
     for (int o = 16; o > 0; o >>= 1) a = max_ieee(a, __shfl_xor_sync(0xffffffffu, a, o));
     if ((d & 31) == 0) wmax[d >> 5] = a;
     __syncthreads();
     const float amax = max_ieee(wmax[2 * g], wmax[2 * g + 1]);
-    const uint16_t sbits = f16_from_f32(div_ieee(amax, 127.0f));
-    const float sf = f32_from_f16(sbits);
+    const q8_group gs = q8_group_quant(amax);
     int q = 0;
-    if (sf > 0.0f) {
-        q = __float2int_rn(div_ieee(x, sf));
-        q = q < -127 ? -127 : (q > 127 ? 127 : q);
+    if (gs.sf > 0.0f && f32_is_finite(xq)) {
+        q = __float2int_rn(div_ieee(xq, gs.sf));
+        q = q < -gs.qcap ? -gs.qcap : (q > gs.qcap ? gs.qcap : q);
     }
     const long long page = (long long) table[pos / page_size];
     if (page >= 0) {
         const long long row = (page * n_kv_heads + h) * page_size + (pos % page_size);
         codes[row * HD + g * KV_Q8_GROUP + t] = (int8_t) q;
-        if (t == 0) scales[row * groups + g] = sbits;
+        if (t == 0) scales[row * groups + g] = gs.sbits;
     }
     if (host_codes != nullptr) {
         const long long row = ((pos / page_size) * n_kv_heads + h) * page_size + (pos % page_size);
         host_codes[row * HD + g * KV_Q8_GROUP + t] = (int8_t) q;
-        if (t == 0) host_scales[row * groups + g] = sbits;
+        if (t == 0) host_scales[row * groups + g] = gs.sbits;
     }
     __syncthreads();
 }
