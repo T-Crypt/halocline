@@ -30,6 +30,14 @@ struct SlotWin;
 /// offers every draft of it; the drafts read back are as many as the session made.
 int drafts_ahead(int T, int most) { return std::clamp(std::max(T, 2), 1, most - 1); }
 
+/// The request may have its drafts drawn from the drafter's distribution (speculative sampling: sampled, no seed of its
+/// own).  Its windows then take DraftPolicy's drawn rule, which never reads what a draft moved before choosing to verify
+/// it.  The session draws them only from a block drafter on the narrow lists; elsewhere the drafts stay argmax picks and
+/// the rule only changes the width.  Greedy and seeded requests keep the best window over every size.
+bool may_draw_drafts(const halo::kernels::SamplerParams& sp) {
+    return !sp.greedy && sp.temperature > 0.0f && sp.draw_drafts;
+}
+
 /// A picture's (or a video group's) embedding rows, placed at prompt position `at`, and its grid.
 struct Block {
     int64_t at = 0;
@@ -420,19 +428,21 @@ public:
     }
     int max_window() const { return rt_.session().max_window(); }
     int draft_window() {
-        const int T = rt_.policy->window(conf_.data(), n_draft_);
+        const int T = rt_.policy->window(conf_.data(), n_draft_, may_draw_drafts(req_sp));
         return (int) std::max<int64_t>(1, std::min<int64_t>(T, runtime_.o.max_context - p));
     }
     // a lookup proposal takes the window when its first token is the drafter's (or the drafter has none) and the policy
-    // expects more tokens per ms from it
+    // expects more tokens per ms from it.  Drawn drafts skip the first-token test: it reads draft 0's own value, so
+    // whether draft 0 is verified would depend on it (DraftPolicy, drawn rule).
     void lookup_window(int& T, bool& from_sfx, int& sfx_match) {
         if (!rt_.sfx || first_window || ppl != nullptr) return;
         const int most = (int) std::min<int64_t>(max_window(), runtime_.o.max_context - p);
         if (most < 2) return;
         const int k = rt_.sfx->propose(most - 1, sbuf_.data());
         sfx_match = rt_.sfx->last_match();
-        if (k <= 0 || (n_draft_ > 0 && sbuf_[0] != drafts_[0])) return;
-        const halo::spec::DraftPolicy::Pick pk = rt_.policy->choose_window(conf_.data(), n_draft_, k, sfx_match);
+        const bool drawn = may_draw_drafts(req_sp);
+        if (k <= 0 || (n_draft_ > 0 && !drawn && sbuf_[0] != drafts_[0])) return;
+        const halo::spec::DraftPolicy::Pick pk = rt_.policy->choose_window(conf_.data(), n_draft_, k, sfx_match, drawn);
         if (pk.lookup) {
             T = std::min(pk.t, most);
             from_sfx = true;
@@ -644,14 +654,16 @@ struct SlotWin {
 void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit) {
     BSlot& sl = bs[(size_t) b];
     const int most = (int) std::min<int64_t>({(int64_t) sessions_[(size_t) b]->max_window(), o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1, (int64_t) limit});
-    w.T = std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr), most));
+    const bool drawn = may_draw_drafts(slot_sampling_[(size_t) b]);
+    w.T = std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr, drawn), most));
     w.from_sfx = false;
     w.match = 0;
     if (sl.sfx && most >= 2) {   // a lookup proposal, as in the solo loop
         const int k = sl.sfx->propose(most - 1, sl.sbuf);
         w.match = sl.sfx->last_match();
-        if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
-            const halo::spec::DraftPolicy::Pick pk = bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, w.match);
+        if (k > 0 && (sl.n_dr == 0 || drawn || sl.sbuf[0] == sl.dr[0])) {
+            const halo::spec::DraftPolicy::Pick pk =
+                bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, w.match, drawn);
             if (pk.lookup) {
                 w.T = std::min(pk.t, most);
                 w.from_sfx = true;
