@@ -239,6 +239,14 @@ class VisionCache(unittest.TestCase):
             self.assertIsNone(v.recorded_image_rows("a.png"))
             self.assertIsNone(v.recorded_image_rows("data:image/png;base64,AAAA"))
 
+    def test_recorded_rows_fall_back_when_normalize_raises(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"pixels"
+        data = "data:image/png;base64," + base64.b64encode(png).decode()
+        for v in self.each_path():
+            v.encode([png])
+            with mock.patch.object(v, "normalize", side_effect=RuntimeError("bad image")):
+                self.assertIsNone(v.recorded_image_rows(data))
+
     def test_a_failed_write_leaves_no_combined_file(self):
         for v in self.each_path():
             encode_pinned = v._encode_pinned

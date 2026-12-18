@@ -678,6 +678,16 @@ class RecordedRows(ImageServer):
         self.assertEqual(self.price(body), completed["usage"]["prompt_tokens"],
                          "the cached picture's 2 rows replace the 4096-token ceiling")
 
+    def test_a_normalize_error_falls_back_to_the_ceiling(self):
+        self.start(peer=(("203.0.113.9", 1),))
+        body = openai_body(DATA)
+        cold = self.price(body)
+        self.post("/v1/chat/completions", body)
+        with mock.patch.object(self.vision, "normalize", side_effect=RuntimeError("bad image")):
+            status, raw = self.post("/v1/chat/completions/count_tokens", body)
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["input_tokens"], cold)
+
     def test_mixed_inline_and_named_sources_price_each_on_its_own(self):
         self.start(peer=(("203.0.113.9", 1),))
         body = {"model": MODEL, "max_tokens": 2, "messages": [{"role": "user", "content": [

@@ -317,7 +317,7 @@ class Vision:
             return None
         try:
             data = self.normalize(load_image(source, ImageSources()))
-        except (ValueError, OSError):
+        except Exception:
             return None
         key = self._image_key(data)
         lock = getattr(self, "lock", None)

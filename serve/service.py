@@ -1111,12 +1111,10 @@ class Service:
         video's marker becomes each group's time, its start and end, and that group's pads. An inline image already
         encoded and in its encoder's cache is priced at the rows the encoder recorded for it (issue #70); every
         other item is priced at the ceiling its encoder states, the only figure the server has and keeps no copy of.
-        A picture ceiling is the volume an encode aims at, not a bound it cannot pass: `fit_size` clamps a short side
-        up after scaling, so a picture of extreme aspect ends with more rows than it was given (issue #60). The
-        counted `output_max` is the room that ceiling or those rows leave, which is what a refusal is decided on
-        rather than a promise about every picture. The ceilings are the encoder's own (`Vision.media_caps`), because
-        it can be started with a larger picture ceiling than the default; a text request never asks, and never needs
-        to."""
+        Each ceiling is the volume its encoder aims an encode at. The counted `output_max` is the room that ceiling
+        or those rows leave, which is what a refusal is decided on rather than a promise about every picture. The
+        ceilings are the encoder's own (`Vision.media_caps`), because it can be started with a larger picture ceiling
+        than the default; a text request never asks, and never needs to."""
         items = media_of(messages)
         if not items:
             return 0                                    # a text request prices without ever asking the encoder
