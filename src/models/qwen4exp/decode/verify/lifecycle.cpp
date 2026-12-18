@@ -139,6 +139,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: the window must hold 2.." + std::to_string(halo::kernels::kVerifyMaxT) + " tokens";
         return false;
     }
+    // the 27B routes no experts and has no verify window yet (docs/qwen4-27b.md): said before the expert tier's check
+    if (halo::kernels::active_shape() == halo::kernels::Qwen4Shape::Q27) {
+        err = "verify: the Qwen4-27B shape has no verify window yet (docs/qwen4-27b.md)";
+        return false;
+    }
     if (hits.d_res == nullptr || hits.cache_base == nullptr || hits.blob <= 0) {
         err = "verify: needs the profile-filled VRAM expert tier (the model file's profile and --expert-cache); with "
               "--expert-cache auto, no VRAM was left for it - the 'no VRAM is left for the expert cache' line above "
@@ -154,7 +159,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     // The BF16 gated-residual read is built for Flash-Next's widths; an A3B window runs the 8-bit copies' read,
     // which takes any width, and routes 8 experts instead of 10.
     const bool a3b = halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B;
-    const int want_k = a3b ? (int) halo::kernels::qwen4exp_dims::A3B::KT : 10;
+    const int want_k = a3b ? (int) halo::kernels::qwen4exp_dims::A3B::KT : (int) halo::kernels::qwen4exp_dims::FlashNext::KT;
     if (!(halo::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || (a3b && halo::kernels::hc8_enabled())) ||
         ss.k != want_k || g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";

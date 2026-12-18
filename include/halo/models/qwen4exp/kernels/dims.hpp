@@ -38,18 +38,45 @@ struct A3B {
     static constexpr int S = 128;
 };
 
+/// Qwen4-27B as predicted (docs/qwen4-27b.md, 2026-12-06): the Qwen3.8-27B backbone with the Qwen4 layers.  Dense:
+/// no routed experts, one SwiGLU per layer at FF.  No kernel is built at these widths yet (port plan step 3); a
+/// shape switch that meets it refuses it by name (`refuse_active_shape`).
+struct Q27 {
+    static constexpr int N = 5120;
+    static constexpr int HC = 4;
+    static constexpr int LR = 640;
+    static constexpr int NE = 0;      ///< no routed experts
+    static constexpr int KT = 0;
+    static constexpr int FF = 17408;  ///< the dense SwiGLU width (feed_forward_length)
+    static constexpr int NH = 24;
+    static constexpr int NKV = 4;
+    static constexpr int HK = 16;
+    static constexpr int HV = 48;
+    static constexpr int S = 128;
+};
+
 }  // namespace halo::kernels::qwen4exp_dims
 
 namespace halo::kernels {
 
-enum class Qwen4Shape : int { FlashNext = 0, A3B = 1 };
+enum class Qwen4Shape : int { FlashNext = 0, A3B = 1, Q27 = 2 };
 
 /// The shape this process runs; Flash-Next until the start sets it from the pack.  An engine serves one model.
 Qwen4Shape active_shape();
 void set_active_shape(Qwen4Shape s);
+/// The model name of a shape, for messages.
+const char* shape_name(Qwen4Shape s);
+/// Ends the process with an error that names `what` and the active shape: a shape switch with no variant for the
+/// active shape calls it instead of running another shape's widths.
+[[noreturn]] void refuse_active_shape(const char* what);
 /// The active shape's n_embd, for a kernel whose arguments do not carry the width.
 inline int active_n_embd() {
-    return active_shape() == Qwen4Shape::A3B ? qwen4exp_dims::A3B::N : qwen4exp_dims::FlashNext::N;
+    switch (active_shape()) {
+    case Qwen4Shape::A3B: return qwen4exp_dims::A3B::N;
+    case Qwen4Shape::Q27: return qwen4exp_dims::Q27::N;
+    case Qwen4Shape::FlashNext: break;
+    }
+    return qwen4exp_dims::FlashNext::N;
 }
 
 }  // namespace halo::kernels

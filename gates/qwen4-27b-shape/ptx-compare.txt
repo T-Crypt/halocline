@@ -1,0 +1,15 @@
+# The changed .cu files of feat/qwen4-27b-shape against main 1d44365, 2026-12-18.  This host has no cuobjdump or
+# nvdisasm, so the record is PTX, not SASS: each file compiled with the build's own nvcc command
+# (cu13 from /var/tmp/halo-cuda/p135, -arch=sm_89 -ptx), once from this branch and once from `git archive 1d44365`,
+# comment lines dropped and the per-file anonymous-namespace hashes (_GLOBAL__N__<hash>_..._cu_<hash>,
+# _INTERNAL_<hash>_..._cu_<hash>) replaced, since nvcc derives them from the file's path.  ptxas then gets the
+# same input on both sides.  The changed files change host code only: the shape switches and the ple_block check.
+# Re-check SASS on a host with cuobjdump: tools/halocline/sass_gate.py.
+# file  .entry count  sha256[:16] of the normalized PTX (branch = main)
+s2_expert_grouped.cu  0  813a85149ec60f89  identical
+s2_expert_grouped_fn.cu  12  8f32ba794208ee69  identical
+s2_expert_grouped_a3b.cu  12  8ea7a896103e4e2c  identical
+native_ple_postops.cu  0  813a85149ec60f89  identical
+native_ple_postops_fn.cu  10  e6cea7dd9ff616ea  identical
+native_ple_postops_a3b.cu  10  f9ac0b9514ff7a30  identical
+ple.cu  1  ae7d9e0e58b36a26  identical

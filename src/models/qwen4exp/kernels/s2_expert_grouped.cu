@@ -50,7 +50,15 @@ int moe_grouped_last_path();
 }  // namespace v_a3b
 
 namespace {
-bool a3b() { return active_shape() == Qwen4Shape::A3B; }
+// The variant of the active shape.  The 27B routes no experts, so a call here with it active is refused by name.
+bool a3b() {
+    switch (active_shape()) {
+    case Qwen4Shape::FlashNext: return false;
+    case Qwen4Shape::A3B: return true;
+    case Qwen4Shape::Q27: break;
+    }
+    refuse_active_shape("the grouped expert kernels (s2_expert_grouped)");
+}
 }  // namespace
 
 uint64_t moe_hit_grouped_scratch_bytes(int64_t n_hits, int64_t n_embd, int64_t n_ff) {

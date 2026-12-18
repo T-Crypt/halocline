@@ -77,7 +77,8 @@ bool ple_block_available() {
 
 uint64_t ple_block_scratch_bytes() {
     // five hc_dim floats + n_embd + hc, then the Q8 activation image, each 16-byte aligned because `d_scratch` is
-    // cast to `float*` and `d_act` to `uint8_t*` at those offsets.  Sized for the widest shape (Flash-Next's).
+    // cast to `float*` and `d_act` to `uint8_t*` at those offsets.  Sized for the widest built shape (Flash-Next's);
+    // ple_block refuses a wider one.
     const size_t f = (size_t) (5 * NG_HC_DIM + NG_N_EMBD + NG_HC) * sizeof(float);
     const size_t q = (size_t) (NG_N_EMBD / 32) * 34;
     return ((f + 15) & ~(size_t) 15) + ((q + 15) & ~(size_t) 15) + 256;
@@ -93,7 +94,9 @@ void ple_block(const float* emb, const float* hidden, const float* hist_rows, co
         throw std::invalid_argument("ple_block: native key requires Q2_0, IQ3_XXS, IQ4_XS or Q8_0 weights, input/output, private scratch and explicit stream");
     if (emb == nullptr || hidden == nullptr || hist_rows == nullptr || out.result == nullptr) return;
     const int n_embd = active_n_embd(), hc = NG_HC, hc_dim = NG_HC * n_embd;
-    static_assert(NG_N_EMBD == qwen4exp_dims::FlashNext::N, "the scratch is sized for the widest shape");
+    static_assert(NG_N_EMBD == qwen4exp_dims::FlashNext::N, "the scratch is sized for Flash-Next, the widest built shape");
+    // the 27B's 5120 is wider than the scratch and has no post-op build yet (docs/qwen4-27b.md, port plan step 3)
+    if (n_embd > NG_N_EMBD) refuse_active_shape("ple_block");
     const size_t float_bytes = (size_t) (5 * hc_dim + n_embd + hc) * sizeof(float);
     cudaStream_t st = (cudaStream_t) stream;
 
