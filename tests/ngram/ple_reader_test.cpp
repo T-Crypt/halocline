@@ -490,8 +490,8 @@ int warm_rows_check(const std::string& dir) {
     return g_fail ? 1 : 0;
 }
 
-// The hash constants from a pack's metadata (ple_consts_from): the artifact's values read back, the pack's EOS used
-// by the hash, a structural key the engine does not take refused by name, and a table head wider than the row buffers
+// The hash constants from a pack's metadata (ple_consts_from): the artifact's values read back, the pack's
+// ple.eos_token_id not read (the hash cuts at PLE_EOS_TOKEN_ID), a structural key the engine does not take refused by name, and a table head wider than the row buffers
 // refused by its width (the 27B's 320, docs/qwen4-27b.md).
 int ple_consts_check(const std::string& dir) {
     namespace fx = fixture;
@@ -514,27 +514,24 @@ int ple_consts_check(const std::string& dir) {
         return e;
     };
     k::PleConsts c{};
-    CHECK(read(base(), c).empty() && c.eos == k::PLE_EOS_TOKEN_ID && !std::memcmp(c.mult, art.mult, sizeof c.mult) &&
+    CHECK(read(base(), c).empty() && !std::memcmp(c.mult, art.mult, sizeof c.mult) &&
               !std::memcmp(c.vocab, art.vocab, sizeof c.vocab) && !std::memcmp(c.offset, art.offset, sizeof c.offset),
-          "the artifact's constants do not read back from a pack without an EOS key");
+          "the artifact's constants do not read back from the pack");
     std::vector<fx::Kv> kv = base();
     kv.push_back(fx::u32("qwen4exp.ple.ngram_size", k::NGRAM_SIZE));
     kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", k::HEADS_PER_NGRAM));
     kv.push_back(fx::u32("qwen4exp.ple.conv_kernel", k::PLE_CONV_KERNEL));
     kv.push_back(fx::u32("qwen4exp.ple.eos_token_id", 248046));
-    CHECK(read(kv, c).empty() && c.eos == 248046, "the pack's ple.eos_token_id is not read (eos %d)", (int) c.eos);
-    {   // the pack's EOS cuts the context as a missing predecessor does; the compiled 248044 no longer cuts it
-        const int32_t tok = 5, at_eos[2] = {7, 248046}, none[2] = {k::TOKEN_NULL, k::TOKEN_NULL},
-                      old_eos[2] = {7, k::PLE_EOS_TOKEN_ID};
-        uint32_t a[k::PLE_N_HEADS], b[k::PLE_N_HEADS], d[k::PLE_N_HEADS], o[k::PLE_N_HEADS], on[k::PLE_N_HEADS];
+    CHECK(read(kv, c).empty(), "a pack with the engine's structure and a ple.eos_token_id is refused");
+    {   // a pack's ple.eos_token_id (here <|im_end|>) does not move the cut: the hash cuts at PLE_EOS_TOKEN_ID only
+        const int32_t tok = 5, at_eos[2] = {7, k::PLE_EOS_TOKEN_ID}, at_key[2] = {7, 248046},
+                      none[2] = {k::TOKEN_NULL, k::TOKEN_NULL};
+        uint32_t a[k::PLE_N_HEADS], b[k::PLE_N_HEADS], d[k::PLE_N_HEADS];
         k::ngram_rows(&tok, at_eos, 1, c, a);
         k::ngram_rows(&tok, none, 1, c, b);
-        k::ngram_rows(&tok, old_eos, 1, c, d);
-        k::ngram_rows(&tok, old_eos, 1, art, o);
-        k::ngram_rows(&tok, none, 1, art, on);
-        CHECK(!std::memcmp(a, b, sizeof a), "the pack's EOS does not cut the n-gram context");
-        CHECK(std::memcmp(d, b, sizeof d) != 0, "the compiled EOS still cuts with the pack's constants");
-        CHECK(!std::memcmp(o, on, sizeof o), "the artifact's constants do not cut at their own EOS");
+        k::ngram_rows(&tok, at_key, 1, c, d);
+        CHECK(!std::memcmp(a, b, sizeof a), "PLE_EOS_TOKEN_ID does not cut the n-gram context");
+        CHECK(std::memcmp(d, b, sizeof d) != 0, "the pack's ple.eos_token_id cuts the n-gram context");
     }
     kv = base();
     kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", 16));

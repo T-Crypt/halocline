@@ -149,3 +149,10 @@ keys and `expert_count` 0, the missing FFN width, the vocabulary from the pack);
 (`ple_consts_from`: the pack's EOS, a structural key refused, a 320-wide head refused); the changed `.cu` files
 compile to main's PTX (`gates/qwen4-27b-shape/ptx-compare.txt`). Flash-Next and A3B output on a card is not checked:
 greedy identity against main and `ple_parity` wait for a GPU.
+
+**Update 2026-12-18, the PLE EOS.** The pack read of `qwen4exp.ple.eos_token_id` above is removed; the hash cuts at the
+compiled `PLE_EOS_TOKEN_ID` (248044) again. `tools/convert/checkpoint.py:590` writes that key from
+`text_config.eos_token_id`, which in a Qwen config can be `<|im_end|>` (248046), not `<|endoftext|>`; reading it would
+change the PLE hash of a shipped pack that carries 248046 and break the llama.cpp parity. No shipped pack's value has
+been read. The `ngram_size`, `heads_per_ngram` and `conv_kernel` refusals stay. Release day: compare the pack's
+qwen4exp.ple.eos_token_id with PLE_EOS_TOKEN_ID before reading it from the pack.

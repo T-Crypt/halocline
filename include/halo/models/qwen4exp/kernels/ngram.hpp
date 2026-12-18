@@ -73,13 +73,14 @@ struct PleConsts {
     uint64_t mult[NGRAM_SIZE];
     uint64_t vocab[PLE_N_HEADS];
     uint64_t offset[PLE_N_HEADS];
-    int32_t eos = PLE_EOS_TOKEN_ID;   ///< the token that cuts the n-gram context (qwen4exp.ple.eos_token_id)
 };
 PleConsts ple_artifact_consts();
-/// The hash constants from a pack's metadata (qwen4exp.ple.layer_multipliers, head_vocab_sizes, head_offsets, and
-/// eos_token_id when the pack carries it): empty on success, else why not.  The offsets must be the running sum of the
-/// vocabulary sizes.  The hash's structure (qwen4exp.ple.ngram_size, heads_per_ngram, conv_kernel) is compiled in;
-/// a pack that states another value is refused by the key's name, not hashed with the compiled one.
+/// The hash constants from a pack's metadata (qwen4exp.ple.layer_multipliers, head_vocab_sizes, head_offsets): empty on
+/// success, else why not.  The offsets must be the running sum of the vocabulary sizes.  The hash's structure
+/// (qwen4exp.ple.ngram_size, heads_per_ngram, conv_kernel) is compiled in; a pack that states another value is refused
+/// by the key's name, not hashed with the compiled one.  The EOS is PLE_EOS_TOKEN_ID, not the pack's
+/// qwen4exp.ple.eos_token_id: the converter writes that key from text_config.eos_token_id, which in a Qwen config can
+/// be <|im_end|> rather than the <|endoftext|> the hash cuts at, and no shipped pack's value has been read yet.
 std::string ple_consts_from(const halo::GgufFile& meta, PleConsts& out);
 
 /// `mixed_n = (ctx[0]*m[0]) ^ (ctx[1]*m[1]) ^ ... ^ (ctx[n-1]*m[n-1])` in uint64.

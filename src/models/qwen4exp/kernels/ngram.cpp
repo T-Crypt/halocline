@@ -69,10 +69,6 @@ std::string ple_consts_from(const GgufFile& meta, PleConsts& out) {
                    ", the engine takes " + std::to_string(f.want);
     }
     PleConsts c{};
-    if (const MetaValue* v = meta.get("qwen4exp.ple.eos_token_id")) {
-        if (!v->is_num() || v->u > (uint64_t) INT32_MAX) return "qwen4exp.ple.eos_token_id is not a token id";
-        c.eos = (int32_t) v->u;
-    }
     for (auto e : {arr("qwen4exp.ple.layer_multipliers", c.mult, NGRAM_SIZE),
                    arr("qwen4exp.ple.head_vocab_sizes", c.vocab, PLE_N_HEADS),
                    arr("qwen4exp.ple.head_offsets", c.offset, PLE_N_HEADS)})
@@ -109,8 +105,8 @@ void ngram_rows(const int32_t* tokens, const int32_t* prev, int n_tokens, const 
             // The cut is evaluated BEFORE the value is stored, so the position whose predecessor was EOS is
             // itself EOS.  Storing first and then cutting would leave position s holding the real token while
             // position s+1 became EOS - one token of history too much.
-            cut = cut || t < 0 || t == c.eos;
-            ctx[s] = cut ? c.eos : t;
+            cut = cut || t < 0 || t == PLE_EOS_TOKEN_ID;
+            ctx[s] = cut ? PLE_EOS_TOKEN_ID : t;
         }
         for (int n = 2; n <= NGRAM_SIZE; ++n) {
             const uint64_t mixed = ngram_mixed(ctx, c.mult, n);
