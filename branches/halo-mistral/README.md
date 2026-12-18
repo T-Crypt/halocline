@@ -270,3 +270,12 @@ Added on `halo-mistral-vision` (build `/var/tmp/halo-mistral-vision-build`, no G
   not a true BF16 model. The current MXFP8 engine path is arm W (weight-only: E4M3 codes dequantized with per-32
   E8M0 scales against fp32 activations); arm WA (dynamic block-32 E4M3 activation quantization) is not implemented.
   Do not delete bases, rows.tsv, logs, or eval artifacts.
+
+## Performance paper (2026-12-18)
+
+[`NEMOCHONK-4090.md`](NEMOCHONK-4090.md) explains why NemoChonk runs at 17-41 tok/s decode and 20-39 tok/s
+prefill on the 4090, compares bytes read per token with QFN, and ranks branch fixes. The paper records measured
+inputs from `evals/2026-12-17/validation.md` and marks computed estimates.
+
+[`PR-PLAN-2026-12-18.md`](PR-PLAN-2026-12-18.md) records the review verdicts for the 21 open Mistral PRs
+and their landing order.
