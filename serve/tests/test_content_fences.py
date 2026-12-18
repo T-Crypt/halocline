@@ -74,9 +74,13 @@ class VisibleAnswer(unittest.TestCase):
 class OverHttp(unittest.TestCase):
     """The same rules through the real server: OpenAI chat (whole and streamed), Anthropic and Responses."""
 
-    def ask(self, script, max_tokens=800):
+    def ask(self, pieces, max_tokens=800):
         tok = ByteTokenizer()
-        svc = Service(MockEngine(tok, script, max_context=CTX), tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+        ids = [t for text, control in pieces for t in tok.encode(text, parse_special=control)]
+        engine = MockEngine(tok, "x", max_context=CTX)
+        engine.scripts = [ids + tok.encode("<|im_end|>", parse_special=True)]
+        engine.script = engine.scripts[0]
+        svc = Service(engine, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
         httpd = serve(svc, port=0)
         base = f"http://127.0.0.1:{httpd.server_address[1]}"
         msgs = [{"role": "user", "content": "save my notes"}]
@@ -122,11 +126,12 @@ class OverHttp(unittest.TestCase):
         return sum(e["type"] == "response.output_item.added" and e["item"]["type"] == "function_call" for e in evs)
 
     def test_visible_answer_fences_on_all_three_apis(self):
-        for name, body, want in (("fence", "Format:\n```xml\n" + RM + "\n```\nDone.", 0),
-                                 ("inline", "Use `" + RM + "` here.", 0),
-                                 ("real", "Doing it.\n\n" + CALL, 1)):
+        head = ("ok</think>\n\n", True)
+        for name, body, want, control in (("fence", "Format:\n```xml\n" + RM + "\n```\nDone.", 0, False),
+                                          ("inline", "Use `" + RM + "` here.", 0, False),
+                                          ("real", "Doing it.\n\n" + CALL, 1, True)):
             with self.subTest(name):
-                a = self.ask("ok</think>\n\n" + body)
+                a = self.ask([head, (body, control)])
                 self.assertEqual(set(a.values()), {want}, a)
 
 
