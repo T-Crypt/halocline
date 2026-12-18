@@ -88,3 +88,64 @@ format. The head kernels do: a Q6_K head and a Q8_0 head at width 5120.
 - **Every BF16 projection on its fp32 input.** The A3B work found BF16 matrices read on q8_1-rounded activations;
   `bf16_proj` is the one entry that avoids it, and the dense path's BF16 tensors take it too.
 - **KV.** q4_0 at 262,144 costs +0.0011 mean KLD over K8V4; K8V4 caps the context at 175,616 on 24 GB.
+
+## Steps 1, 2 and 4, 2026-12-18
+
+Branch `feat/qwen4-27b-shape`. Step 1 is done, step 4 is done for the constants, and step 2 is done where a path
+could step aside in a few lines. Step 3 is not started. No GPU ran any of it; the CPU tests are the evidence.
+
+**Step 1, the shape and the pack check.**
+
+- `kernels/dims.hpp` has a third shape, `qwen4exp_dims::Q27` (N 5120, HC 4, LR 640, NE 0, KT 0, FF 17408, NH 24,
+  NKV 4, HK 16, HV 48, S 128), `Qwen4Shape::Q27`, and `active_n_embd()` returns 5120 for it.
+- Every switch on the shape names Q27. A switch with no Q27 variant calls `refuse_active_shape`, which ends the
+  process with the call's name and the shape's: `native_ple_postops.cu` (three entry points), `s2_expert_grouped.cu`,
+  and `ple.cu` `ple_block` (its scratch holds n_embd 2560). The fused prompt expert gates (`prefill/layout.cpp`
+  `fused_ring`, `prefill/experts.hpp` `fused_ok`) now take Flash-Next only, not "anything but A3B". The verify window
+  (`decode/verify/lifecycle.cpp:143`) refuses Q27 by name before its expert-tier check.
+- `meta.hpp`: `read_geometry` takes a pack with no expert keys, or `expert_count` 0, as dense: `n_expert` and
+  `n_expert_used` 0 and `n_ff` from `qwen4exp.feed_forward_length`, which such a pack must carry. `expert_used_count`
+  without `expert_count` is refused. `q27_geometry()`, `shape_of` and `geometry_diff` know Q27 (a shape with no
+  experts takes `expert_count` 0 only; the FFN width is named `feed_forward_length` for it). `k27BKernelsReady` is
+  false, so a 27B pack is refused by name: "this pack is the Qwen4-27B shape, whose kernels are not finished yet". A
+  dense pack at other widths is refused with each difference from the 27B shape.
+- `describe_meta` reads `n_vocab` from the length of `tokenizer.ggml.tokens` (the converter pads it to the
+  checkpoint's `vocab_size`), and `n_ff_exp` is 0 for a dense pack.
+- `load/qfn_run.cpp` runs the pack check before it looks for the pack's sections. The start used to check the
+  sections first, so a 27B pack (no `experts` section) was refused as a missing section, not by its shape.
+
+**Step 4, the PLE constants.** Wave 6 of the A3B work read the hash multipliers, head vocabularies and offsets from
+the pack (`ple_consts_from`) and took the table's head width from its shape. What was left, now done:
+`qwen4exp.ple.eos_token_id` is read into `PleConsts::eos` and the hash cuts at it (248044 when the key is absent);
+`qwen4exp.ple.ngram_size`, `heads_per_ngram` and `conv_kernel` are compiled in, and a pack that states another value
+is refused by the key's name instead of being hashed with the compiled one. The shipped packs' value of
+`ple.eos_token_id` was not read here; if it is not 248044, their hash changes, so check it on the next GPU run.
+What remains for the 27B is width, which is step 3: `NG_N_EMBD` 2560 (`kernels/ngram.hpp:34`) sizes the PLE scratch
+and the gathered row, `PLE_HEAD_DIM` 160 (`kernels/ngram.hpp:35`) sizes the row buffers, so a table of 320-value
+heads is refused by its width (`kernels/ngram.cpp:230`), and `native_ple_postops` needs a build at N 5120.
+
+**Step 2, no routed experts.** Done: the pack check above, the planner (`plan/plan.hpp:145`: with `expert_blob` 0 the
+plan has no expert cache and no "no room for one slot" refusal), the grouped expert kernels and the verify window
+refuse Q27 by name. Each path below still assumes `n_expert > 0`; none is reached while `k27BKernelsReady` is false.
+
+| Path | File:line | What it needs |
+|---|---|---|
+| Pack sections | `load/qfn_run.cpp:41` | `experts` and `experts.layout` required only when the pack has routed experts |
+| Expert profile | `load/qfn_run.cpp:53`, `load/model.cpp:93,104`, `cli/options.cpp:22` | no profile lookup, no `--resident-experts` error at 0 experts |
+| Expert layout | `load/qfn_run.cpp:135,146` | skipped at 0 experts; the dense FFN's formats checked in its place |
+| Expert sources | `load/sources.cpp:57,63` | no `ExpertSource` / `ArenaExpertSource` (both refuse `n_expert <= 0`: `core/expert_source.cpp:48,188`); `srcp` null downstream |
+| Expert cache sizing | `load/cache_size.cpp:251` | no `ExpertCache` (refuses `n_expert <= 0`: `core/expert_cache.cpp:285`); the VRAM it would take goes to KV |
+| Residency and tiers | `load/token_path.cpp:24,224`, `load/resident_plan.cpp:47,71`, `load/dispatch.cpp:65,80` (divides by `n_layers * n_expert`), `load/decode.cpp:96`, `load/prefill.cpp:100` | skipped as a block |
+| Decode MoE | `decode/layer.cpp:287,292` (`moe_buffers_init`, router), `decode/expert_dispatch.cpp`, `decode/verify/record_moe.cpp:94`, `decode/verify/expert_resources.cpp:52` | the layer's FFN is the shared-expert path at 17,408 without the sigmoid gate |
+| Dense FFN tensors | `decode/layout.cpp:60-63`, `decode/layer.cpp:330` (`moe_shared` needs `ffn_gate_inp_shexp` and the `_shexp` names) | `ffn_gate`, `ffn_up`, `ffn_down`, no router, no gate input |
+| Prefill experts | `prefill/lifecycle.cpp:63` (refuses `n_expert < 1`), `prefill/routing.cpp:25`, `prefill/expert_stream.cpp:23`, `prefill/experts.hpp`, `prefill/expert_fused.cpp`, `prefill/cpu_experts.cpp` | a dense prompt FFN |
+| Learned profile and swaps | `serve/tier_profile.cpp:14`, `serve/tiers.cpp`, `serve/memory.cpp`, `serve/rank_swaps.inc` | skipped at 0 experts |
+| Drafter | `load/sessions.cpp:185` | the 27B drafter's geometry |
+| Quality flags | `adapter.cpp:43` (`--resident-experts`) | flags without the expert tier for a dense pack |
+| Token embedding | `load/model.cpp:59` (vocabulary 248320 written in) | the vocabulary from the pack, as `describe_meta` now reads it |
+
+Evidence: `adapter_registry_test` 24 of 24 (10 new: the 27B pack accepted as geometry and refused by name, no expert
+keys and `expert_count` 0, the missing FFN width, the vocabulary from the pack); `ple_reader_test --selftest`
+(`ple_consts_from`: the pack's EOS, a structural key refused, a 320-wide head refused); the changed `.cu` files
+compile to main's PTX (`gates/qwen4-27b-shape/ptx-compare.txt`). Flash-Next and A3B output on a card is not checked:
+greedy identity against main and `ple_parity` wait for a GPU.
