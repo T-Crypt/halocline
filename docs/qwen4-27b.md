@@ -156,3 +156,25 @@ compiled `PLE_EOS_TOKEN_ID` (248044) again. `tools/convert/checkpoint.py:590` wr
 change the PLE hash of a shipped pack that carries 248046 and break the llama.cpp parity. No shipped pack's value has
 been read. The `ngram_size`, `heads_per_ngram` and `conv_kernel` refusals stay. Release day: compare the pack's
 qwen4exp.ple.eos_token_id with PLE_EOS_TOKEN_ID before reading it from the pack.
+
+## Step 3, 2026-12-18
+
+**(a) QSA query group 6: done.** `qsa_decode_attn.cu`, `qsa_dec_attn.cu` (verify, segment, draft) and
+`qsa_prompt_attn.cu` are built at G 6 beside 12 and 8. A group narrower than 8 needed guards that the wider groups
+never reach (one head per warp in the chunk softmax, MMA rows 0 to 7 in the draft and prompt kernels, and the int8
+prompt merge's rows `warp * G + gid`, where rows 6 and 7 would land on the next warp's). Every G 12 and G 8 function
+compiles to the same PTX as main (`gates/qwen4-27b-shape/ptx-qsa-g6.txt`). `qsa_decode_attn_groups_parity` runs G 6;
+it waits for a GPU.
+
+**(b) The gated-residual read at rank 640: needs a design decision, not started.** The table above says "a wider
+scratch and a third instantiation"; the code needs more than that.
+
+- `hc8_gr.cu:25` `MAX_LR = 512`: the generic 8-bit read, the one `hc_read_ada` must equal bit for bit, refuses rank
+  640 (`hc8_gr.cu:291`). Raising it changes the up kernel's shared array (`hc8_gr.cu:180`) and loop count
+  (`hc8_gr.cu:200,224`) for Flash-Next and A3B too, so it needs a template on the rank bound or a second build.
+- `hc_read_ada.cu:57`: the class geometry takes 160 < D / 32 <= 320 scale groups per row: each down thread takes two
+  runs of groups (g and g + 160). At n_embd 5120, D / 32 is 640, four runs. The class tile (`kPlaneF4`, two runs), the
+  per-thread weight registers (`down_unit`'s `qa[2][2]`, under `__launch_bounds__(512, 1)`) and the shared-memory
+  budget (`kSmemMax` 98 KiB) are all built for two runs.
+- The choice: route the 27B through `hc8_gr`'s three kernels only (a rank bound of 640 there; `hc_read_ada` stays at
+  Flash-Next and A3B, a speed item for later), or redesign `hc_read_ada`'s down phase for four runs.
