@@ -6,6 +6,7 @@
 //
 // Every row the synthetic table holds encodes its own index, so a wrong offset, a straddle mishandled or a
 // dedup slot mixed up shows as a mismatch rather than as plausible data.
+#include "../core/gguf_fixture.hpp"
 #include "halo/artifact/dequant.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
@@ -489,6 +490,69 @@ int warm_rows_check(const std::string& dir) {
     return g_fail ? 1 : 0;
 }
 
+// The hash constants from a pack's metadata (ple_consts_from): the artifact's values read back, the pack's EOS used
+// by the hash, a structural key the engine does not take refused by name, and a table head wider than the row buffers
+// refused by its width (the 27B's 320, docs/qwen4-27b.md).
+int ple_consts_check(const std::string& dir) {
+    namespace fx = fixture;
+    const int before = g_fail;
+    const k::PleConsts art = k::ple_artifact_consts();
+    const std::vector<uint64_t> mult(art.mult, art.mult + k::NGRAM_SIZE), vocab(art.vocab, art.vocab + k::PLE_N_HEADS),
+        offset(art.offset, art.offset + k::PLE_N_HEADS);
+    auto base = [&] {
+        return std::vector<fx::Kv>{fx::str("general.architecture", "qwen4exp"),
+                                   fx::u64_array("qwen4exp.ple.layer_multipliers", mult),
+                                   fx::u64_array("qwen4exp.ple.head_vocab_sizes", vocab),
+                                   fx::u64_array("qwen4exp.ple.head_offsets", offset)};
+    };
+    int n = 0;
+    auto read = [&](const std::vector<fx::Kv>& kv, k::PleConsts& c) {
+        const std::filesystem::path path = std::filesystem::path(dir) / ("ple_consts_" + std::to_string(n++) + ".gguf");
+        fx::write(path, kv, {});
+        const std::string e = k::ple_consts_from(halo::GgufFile(path.string()), c);
+        std::filesystem::remove(path);
+        return e;
+    };
+    k::PleConsts c{};
+    CHECK(read(base(), c).empty() && c.eos == k::PLE_EOS_TOKEN_ID && !std::memcmp(c.mult, art.mult, sizeof c.mult) &&
+              !std::memcmp(c.vocab, art.vocab, sizeof c.vocab) && !std::memcmp(c.offset, art.offset, sizeof c.offset),
+          "the artifact's constants do not read back from a pack without an EOS key");
+    std::vector<fx::Kv> kv = base();
+    kv.push_back(fx::u32("qwen4exp.ple.ngram_size", k::NGRAM_SIZE));
+    kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", k::HEADS_PER_NGRAM));
+    kv.push_back(fx::u32("qwen4exp.ple.conv_kernel", k::PLE_CONV_KERNEL));
+    kv.push_back(fx::u32("qwen4exp.ple.eos_token_id", 248046));
+    CHECK(read(kv, c).empty() && c.eos == 248046, "the pack's ple.eos_token_id is not read (eos %d)", (int) c.eos);
+    {   // the pack's EOS cuts the context as a missing predecessor does; the compiled 248044 no longer cuts it
+        const int32_t tok = 5, at_eos[2] = {7, 248046}, none[2] = {k::TOKEN_NULL, k::TOKEN_NULL},
+                      old_eos[2] = {7, k::PLE_EOS_TOKEN_ID};
+        uint32_t a[k::PLE_N_HEADS], b[k::PLE_N_HEADS], d[k::PLE_N_HEADS], o[k::PLE_N_HEADS], on[k::PLE_N_HEADS];
+        k::ngram_rows(&tok, at_eos, 1, c, a);
+        k::ngram_rows(&tok, none, 1, c, b);
+        k::ngram_rows(&tok, old_eos, 1, c, d);
+        k::ngram_rows(&tok, old_eos, 1, art, o);
+        k::ngram_rows(&tok, none, 1, art, on);
+        CHECK(!std::memcmp(a, b, sizeof a), "the pack's EOS does not cut the n-gram context");
+        CHECK(std::memcmp(d, b, sizeof d) != 0, "the compiled EOS still cuts with the pack's constants");
+        CHECK(!std::memcmp(o, on, sizeof o), "the artifact's constants do not cut at their own EOS");
+    }
+    kv = base();
+    kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", 16));
+    const std::string e = read(kv, c);
+    CHECK(e == "qwen4exp.ple.heads_per_ngram is 16, the engine takes 8", "a structural key is not refused: '%s'", e.c_str());
+    {   // a table of 320-value heads (the 27B's n_embd / 16) is wider than the row buffers
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
+        k::PleTable t;
+        std::string err;
+        CHECK(!t.open(path.string(), err) && err.find("rows of 320 values; this build reads at most 160") != std::string::npos,
+              "a 320-wide PLE head is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    std::printf("ple_consts_from: %s\n", g_fail != before ? "FAILED" : "OK");
+    return g_fail != before ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -524,8 +588,9 @@ int main(int argc, char** argv) {
         const int q51 = q5_1_decode_check();
         const int bf16 = bf16_decode_check();
         const int warm = warm_rows_check(dir);
+        const int consts = ple_consts_check(dir);
         return r90 != 0 ? r90 : r110 != 0 ? r110 : r120 != 0 ? r120 : r170 != 0 ? r170 : r320 != 0 ? r320
-               : q8 != 0 ? q8 : q51 != 0 ? q51 : bf16 != 0 ? bf16 : warm;
+               : q8 != 0 ? q8 : q51 != 0 ? q51 : bf16 != 0 ? bf16 : warm != 0 ? warm : consts;
     }
     if (!gguf.empty()) return real(gguf, rows, tokens, inflight, direct_first, direct_only, stress_secs);
     std::fprintf(stderr, "nothing to do\n");
