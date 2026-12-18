@@ -13,8 +13,8 @@ from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
 from serve.engine.mock import Engine
-from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, effort_kwargs, images_of, mark_think_literals, media_of,
-                            unmark_think_literals)
+from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, OutputParser, effort_kwargs, images_of, mark_think_literals,
+                            media_of, unmark_think_literals)
 from serve.util.logbuf import LogBuffer
 from serve.security import LOOPBACK_NAMES
 from serve.models import Dialect, dialect_for
@@ -1341,7 +1341,7 @@ class Service:
                 # timeout does not abort a healthy queued request; one that left while queued gives its place up.
                 got = False
                 try:
-                    while not got:
+                    while not got and not cancel.is_set():
                         got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
                         if got:
                             turn.callback(self.fifo.release)
@@ -1354,7 +1354,8 @@ class Service:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
                     raise
-                if not got:                              # cancelled while queued
+                if not got or cancel.is_set():
+                    turn.close()                        # cancellation may win while the FIFO is acquired
                     with self.status_lock:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
@@ -1718,7 +1719,10 @@ class Service:
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
-        last_evs = cut(parser.finish())
+        if finish == "length" and isinstance(parser, OutputParser):
+            last_evs = cut(parser.finish(capped=True))  # a call the cap cut is dropped, not sent as text
+        else:
+            last_evs = cut(parser.finish())
         if lp_channels is not None:
             if stops is not None and stops.hit is not None:
                 lp_channels.pending.clear()             # the stop string's tokens: not in the answer

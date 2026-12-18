@@ -36,6 +36,8 @@ from serve.util.text import stop_strings
 
 
 CONTROL_BODY_MAX = 64 << 10                 # the unused body of /load and /unload
+# A refusal's drain holds the connection this long for a body that stops arriving, as _control_body does.
+DRAIN_BODY_S = 2.0
 # What this server offers beyond the OpenAI, Anthropic and llama.cpp APIs, listed under /props "halo"
 CAPABILITIES = ["answer_now", "logprobs", "documents"]
 TURN_POLL_S = 0.5                           # how soon a request waiting for its turn notices its client left
@@ -149,9 +151,10 @@ def make_handler(target: Service | Router):
                 if self.rfile.read(2) != b"\r\n":
                     raise BadBody(400, "malformed chunked request body")
 
-        def _body(self) -> bytes:
-            """The request body, chunked or by Content-Length, at most svc.max_payload bytes."""
-            limit = svc.max_payload
+        def _body(self, limit: int | None = None) -> bytes:
+            """The request body, chunked or by Content-Length, at most `limit` (default svc.max_payload) bytes."""
+            self._body_read = True                      # a drain after this point has nothing left to read
+            limit = svc.max_payload if limit is None else min(limit, svc.max_payload)
             if self._chunked():
                 return self._read_chunked(limit)
             try:
@@ -165,6 +168,22 @@ def make_handler(target: Service | Router):
                 raise BadBody(413, f"the request body is larger than {_size_text(limit)}")
             return self.rfile.read(length)
 
+        def _drain_body(self) -> None:
+            """Read and drop a body this route will not read, up to the control-body cap: a connection closed
+            with unread bytes in its receive buffer is reset on Windows, and the client can lose the answer
+            owed to it; a body above the cap is left unread rather than held. A body already read is not read
+            again, and a body that stops arriving holds the refusal for the drain deadline, not the socket's."""
+            if getattr(self, "_body_read", False):
+                return
+            timeout = self.connection.gettimeout()
+            self.connection.settimeout(DRAIN_BODY_S)
+            try:
+                self._body(limit=CONTROL_BODY_MAX)
+            except (BadBody, OSError, ValueError):
+                self.close_connection = True
+            finally:
+                self.connection.settimeout(timeout)
+
         def _foreign_page(self) -> bool:
             """Without an API key, refuse a /v1 POST from another site's page: its Origin must be allowed (no Origin
             is fine) and, with one, the body must be JSON."""
@@ -175,11 +194,13 @@ def make_handler(target: Service | Router):
                                   [*svc.trusted_origins, *svc.cors_origins]):
                 print(f"[server] error: refused a request from web page {origin!r} "
                       f"(--api-key KEY, --allowed-host, --cors-origin)", flush=True)
+                self._drain_body()
                 self._json(403, {"error": {"type": "forbidden", "message":
                                  f"web pages of {origin} may not use this server without an API key; start the server with --api-key KEY, "
                                  f"or add the page's host with --allowed-host (or its origin with --cors-origin)"}})
                 return True
             if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._drain_body()
                 self._json(415, {"error": {"message": "send application/json"}})
                 return True
             return False
@@ -302,6 +323,7 @@ def make_handler(target: Service | Router):
                     print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
                           f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
                 return True
+            self._drain_body()
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
 
@@ -413,6 +435,7 @@ def make_handler(target: Service | Router):
                 if self._authorized():
                     self._json(200, {**router.shown().v1_status(), "models": router.models(), "swap": router.swap_status()})
             else:
+                self._drain_body()
                 self._json(404, {"error": {"message": "not found"}})
 
         def do_POST(self):
@@ -620,7 +643,8 @@ def make_handler(target: Service | Router):
                     return False
             timeout = self.connection.gettimeout()
             try:
-                self.connection.settimeout(2.0)
+                self.connection.settimeout(DRAIN_BODY_S)
+                self._body_read = True
                 if chunked:
                     self._read_chunked(CONTROL_BODY_MAX, keep=False)
                     complete = True
@@ -640,12 +664,14 @@ def make_handler(target: Service | Router):
         def _own_page(self, what) -> bool:
             """Require a JSON body and no foreign Origin, so another site's page cannot control the model."""
             if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._drain_body()
                 self._json(415, {"error": {"message": "send application/json"}})
                 return False
             # Origin must be this server's address or a trusted origin; proxy-added headers prove nothing
             origin = (self.headers.get("Origin") or "").rstrip("/")
             if origin and origin.split("://", 1)[-1] != self.headers.get("Host", "") and \
                     origin not in svc.trusted_origins:
+                self._drain_body()
                 self._json(403, {"error": {"message": f"{what} only from the server's own page"}})
                 return False
             return True
