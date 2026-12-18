@@ -1,0 +1,13 @@
+Verifier staging: SASS for the changed CUDA source
+Base 086fb2ee037e96343cbd3bfbd971d06f557e602d
+Head 5f0af4c75a7d16caa4e0469a5677babc9fb22de7
+CUDA 13.5.79, sm_89, Release, WERROR=ON. Ninja built this object alone in 4.220 s.
+
+src/models/qwen4exp/kernels/verify_kernels.cu.o
+Object hash (base -> head): 8e461b4ffda05466 -> 1e1f26a9d5a9eb96
+Functions: 37 identical, 0 differ, 1 gone, 1 new.
+Gone: ple_hist_seg_kernel c71bcf150fd1107e
+New: ple_hist_scatter_kernel 7606ca626ce7b197
+
+Run tools/halocline/sass_gate.py hash and funcs on each build.
+Compare the rows for this object with compare and compare-funcs.
