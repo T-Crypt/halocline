@@ -115,11 +115,17 @@ DraftPolicy::Pick DraftPolicy::choose(int t_mtp, int lookup_k, int match) const 
     return lookup_over(t, mtp_tokens(t) / cost_ms(t), lookup_k, match);
 }
 
-DraftPolicy::Pick DraftPolicy::choose_window(const float* chance, int n, int lookup_k, int match) const {
+DraftPolicy::Pick DraftPolicy::choose_window(const float* chance, int n, int lookup_k, int match, bool drawn) const {
     Pick p;
-    p.t = window(chance, n);
+    p.t = window(chance, n, drawn);
     if (lookup_k <= 0) return p;
-    return lookup_over(p.t, drafter_tokens(chance, p.t) / cost_ms(p.t), lookup_k, match);
+    if (!drawn) return lookup_over(p.t, drafter_tokens(chance, p.t) / cost_ms(p.t), lookup_k, match);
+    // drawn drafts: the lookup window replaces draft 0, so the choice reads what draft 0's own place reads, chance[0]
+    // (whether t >= 2 is decided on it alone); the drafter's longer window is kept when the lookup loses
+    const int t0 = std::min(p.t, 2);
+    Pick l = lookup_over(t0, drafter_tokens(chance, t0) / cost_ms(t0), lookup_k, match);
+    if (!l.lookup) l.t = p.t;
+    return l;
 }
 
 double DraftPolicy::drafter_tokens(const float* chance, int t) const {
@@ -160,7 +166,7 @@ DraftPolicy::Pick DraftPolicy::lookup_over(int t, double base, int lookup_k, int
     return p;
 }
 
-int DraftPolicy::window(const float* chance, int n) const {
+int DraftPolicy::window(const float* chance, int n, bool drawn) const {
     const int most = std::clamp(n + 1, 1, max_t_);
     double e = 1.0, all = 1.0, best = 1.0 / cost_ms(1);
     int best_t = 1;
@@ -169,6 +175,7 @@ int DraftPolicy::window(const float* chance, int n) const {
         e += all;
         const double r = e / cost_ms(t);
         if (r > best) { best = r; best_t = t; }
+        else if (drawn) break;   // a larger size would read chance[t - 1] on, which draft t - 2 moved (header)
     }
     // as for lookup windows: a size whose cost is only guessed (or old) is tried a few times when its drafts are
     // likely accepted, so a guessed or stale cost cannot keep the window from ever growing
