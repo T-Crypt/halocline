@@ -135,3 +135,9 @@ the fallback so the trap is never launched.
   3.37e-5 against 3e-5): its tf32 mma accumulates below fp32 (the test's own comment), and the engine no longer calls it.
   `bf16_rows_dot` itself passes. The thresholds were left as they are.
 
+## 2026-12-18: FP4 dense product on FP8 tensor cores
+- `kernel_ada` in `src/prefill/fp4_dense.cu` now converts E2M1 codes to E4M3 bytes and runs one e4m3 mma per 16-value
+  scale group from zero, then adds the group sum with the token and row scales in fp32. This ports `basalt_ada`
+  `8842831c`. It removes `narrow_bf16.cuh` from this file and adds warp-local fp32 scale staging in shared memory.
+- Status: source port and compile check only. The GPU parity test, ABBA microbench and SASS gate have not run here.
+

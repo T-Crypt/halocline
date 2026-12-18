@@ -1,6 +1,7 @@
 // tests/kernels/fp4_dense_tma_test.cpp - the TMA dense W4A4 product (prefill::fp4_dense) against a double-precision
 // reference over the same quantized codes and scales: the plain product, the Add epilogue and the SwiGLU product; a
-// token's row is the same bits at 1, 1000 and 1100 tokens (on 8.9 the product is the f16 kernel).  --bench: TFLOP/s at
+// token's row is the same bits at 1, 1000 and 1100 tokens (on 8.9 the product sums each scale group on the FP8 tensor
+// cores).  --bench: TFLOP/s at
 // the Qwen3.8-27B MLP shapes.  Exit 77 without a GPU.
 #include "halo/kernels/nvfp4_planes.hpp"
 #include "halo/prefill/fp4_dense.hpp"
