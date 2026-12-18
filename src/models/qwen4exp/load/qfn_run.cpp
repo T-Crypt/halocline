@@ -25,6 +25,19 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         halo::core::model_sources(model_file, srcs);
         // the source tensors (embedding, PLE table, native projections, head) are served through the GGUF view of the file
         o.native_shards = {o.model};
+        {   // the pack check first: a shape this build does not run (the 27B while k27BKernelsReady is false, whose
+            // pack has no expert sections) is refused by name here, not as a missing section below
+            std::string ge;
+            try {
+                halo::core::ModelGeometry gp;
+                const halo::GgufFile meta_shard(o.model);
+                ge = read_geometry(meta_shard, gp);
+                if (ge.empty()) ge = unsupported_geometry(gp);
+            } catch (const std::exception& e) {
+                ge = e.what();
+            }
+            if (!ge.empty()) return fatal_start_error(o.model + ": " + ge);
+        }
         if (srcs.dense.empty() || srcs.dense_index.empty() || srcs.experts.empty() || srcs.experts_layout.empty() ||
             srcs.hc8.empty()) {
             return fatal_start_error(o.model + " lacks the dense, dense.index, experts, experts.layout or hc8 section");

@@ -25,7 +25,7 @@ public:
     std::string validate(const GgufFile& g) const override {
         core::ModelGeometry geom;
         if (read_geometry(g, geom).empty())
-            name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : "Qwen3.8-Flash-Next";
+            name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : is_dense_shape(geom) ? "Qwen4-27B" : "Qwen3.8-Flash-Next";
         return validate_meta(g);
     }
 

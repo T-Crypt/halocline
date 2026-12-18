@@ -1,6 +1,6 @@
 // tests/core/gguf_fixture.hpp - synthetic GGUF v3 files for the loader tests (no gguf-py, no model, no GPU).
 //
-// A file is a header, metadata (strings and integers only), a tensor directory whose offsets are 32-byte aligned
+// A file is a header, metadata (strings, integers, and arrays of strings or u64), a tensor directory whose offsets are 32-byte aligned
 // in the data section, and the tensors' payloads, each filled with a pattern the test can recognise.
 #pragma once
 
@@ -18,14 +18,19 @@ namespace fixture {
 
 struct Kv {
     std::string key;
-    uint32_t type = 8;         ///< GGUF value type: 8 string, 2 u16, 4 u32, 5 i32
+    uint32_t type = 8;         ///< GGUF value type: 8 string, 2 u16, 4 u32, 5 i32, 9 array
     std::string s;
     uint64_t u = 0;
+    uint32_t elem = 0;                 ///< an array's element type: 8 string, 10 u64
+    std::vector<std::string> strings;  ///< an array of strings
+    std::vector<uint64_t> u64s;        ///< an array of u64
 };
-inline Kv str(const std::string& k, const std::string& v) { return Kv{k, 8, v, 0}; }
-inline Kv u16(const std::string& k, uint64_t v) { return Kv{k, 2, {}, v}; }
-inline Kv i32(const std::string& k, uint64_t v) { return Kv{k, 5, {}, v}; }
-inline Kv u32(const std::string& k, uint64_t v) { return Kv{k, 4, {}, v}; }
+inline Kv str(const std::string& k, const std::string& v) { return Kv{k, 8, v, 0, 0, {}, {}}; }
+inline Kv u16(const std::string& k, uint64_t v) { return Kv{k, 2, {}, v, 0, {}, {}}; }
+inline Kv i32(const std::string& k, uint64_t v) { return Kv{k, 5, {}, v, 0, {}, {}}; }
+inline Kv u32(const std::string& k, uint64_t v) { return Kv{k, 4, {}, v, 0, {}, {}}; }
+inline Kv str_array(const std::string& k, std::vector<std::string> v) { return Kv{k, 9, {}, 0, 8, std::move(v), {}}; }
+inline Kv u64_array(const std::string& k, std::vector<uint64_t> v) { return Kv{k, 9, {}, 0, 10, {}, std::move(v)}; }
 
 struct Tensor {
     std::string name;
@@ -65,7 +70,15 @@ inline Written write(const std::filesystem::path& path, const std::vector<Kv>& k
         if (k.type == 8) puts(k.s);
         else if (k.type == 2) { const uint16_t v = (uint16_t) k.u; put(&v, 2); }
         else if (k.type == 4 || k.type == 5) { const uint32_t v = (uint32_t) k.u; put(&v, 4); }
-        else throw std::runtime_error("fixture: unsupported metadata type");
+        else if (k.type == 9 && k.elem == 8) {
+            put32(8);
+            put64(k.strings.size());
+            for (const std::string& v : k.strings) puts(v);
+        } else if (k.type == 9 && k.elem == 10) {
+            put32(10);
+            put64(k.u64s.size());
+            for (uint64_t v : k.u64s) put64(v);
+        } else throw std::runtime_error("fixture: unsupported metadata type");
     }
     Written w;
     std::vector<uint64_t> bytes;
