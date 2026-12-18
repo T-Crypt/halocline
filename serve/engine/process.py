@@ -48,6 +48,7 @@ from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY, engine_key as grammar_
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, engine_key as bias_key
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, engine_key as logprobs_key, parse_line as logprob_line, \
     token as logprob_token
+from serve.api.score import parse_engine_line as score_line
 from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
@@ -120,7 +121,7 @@ def relay_auto_flags(line: str) -> bool:
 # First words of the stdout lines the server reads (or knowingly ignores); any other line is the engine talking to
 # its log, such as a device-side trap message.
 PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL ", "PT ", "RESUME ", "REUSED ", "DONE", "ERR",
-                  "BADM ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
+                  "S ", "BADM ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
 
 
 def log_unparsed(line: str, log) -> None:
@@ -165,7 +166,7 @@ def _number(v) -> bool:
 FATAL_PREFIXES = ("ERR verify: timed out at layer ", "ERR verify batch: timed out at layer ",
                   "ERR verify: an earlier window never finished", "ERR verify batch: an earlier window never finished")
 # Engine ERR texts that are the request's fault (a 400); any other ERR of a request is an engine failure (a 500).
-REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar:", "ppl:",
+REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar:", "ppl:", "score:",
                 "a token id is outside the vocabulary", "this engine was started without --vision",
                 "the prompt cannot end in an image")
 
@@ -1659,6 +1660,82 @@ class ProcessEngine:
                         break
                     if not self.can_stop:
                         heard = time.monotonic()
+
+    def score(self, ids, prompt_len, top_k, cancel=None):
+        """Teacher-forced scoring: yield position dicts (`pos`, `token_id`, `logprob`, `top`) and None as a 10 s
+        heartbeat. `ids` is the prompt followed by the continuation; `prompt_len` is its prompt prefix length."""
+        if not self.alive():
+            raise EngineDied("the engine is unavailable; this request was not sent")
+        ids = [int(t) for t in ids]
+        cont = len(ids) - int(prompt_len)
+        if cont < 1:
+            raise ValueError("continuation: encoded to no tokens")
+        line_out = f"GEN {cont} score={int(prompt_len)} score_top={int(top_k)} " + ",".join(str(t) for t in ids)
+        self.progress = None
+        self.prefill_tok_s_mean = None
+        try:
+            with self.wlock:
+                self.proc.stdin.write(line_out + "\n")
+                self.proc.stdin.flush()
+        except (OSError, AttributeError):
+            raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})") from None
+        done = False
+        beat = time.monotonic()
+        try:
+            while True:
+                try:
+                    line = self.lines.get(timeout=0.5)
+                except queue.Empty:
+                    if cancel is not None and cancel.is_set():
+                        return
+                    if time.monotonic() - beat >= 10.0:
+                        beat = time.monotonic()
+                        yield None
+                    continue
+                if line is None:
+                    raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
+                beat = time.monotonic()
+                if line.startswith("S "):
+                    parsed = score_line(line.split()[1:])
+                    if parsed is not None:
+                        yield parsed
+                elif line.startswith("PP "):
+                    f = line.split()
+                    if len(f) >= 3 and f[1].isdigit() and f[2].isdigit():
+                        self.progress = (int(f[1]), int(f[2]))
+                        self.prefill_tok_s_mean = float(f[4]) if len(f) >= 5 else None
+                    if cancel is not None and cancel.is_set():
+                        return
+                    yield None
+                elif line.startswith(("INFO ", "CONV ", "PL ", "PT ", "RESUME ", "REUSED ", "P ", "T ")):
+                    continue
+                elif line.startswith("DONE"):
+                    self._parse_done(line)
+                    done = True
+                    return
+                elif line.startswith("ERR"):
+                    done = True
+                    raise request_err(line[4:].strip())
+                elif line.startswith("YIELDED"):
+                    continue
+        finally:
+            if not done:
+                if self.can_stop:
+                    try:
+                        self._send("STOP")
+                    except EngineDied:
+                        pass
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    try:
+                        line = self.lines.get(timeout=0.5)
+                    except queue.Empty:
+                        continue
+                    if line is None or line.startswith("ERR"):
+                        break
+                    if line.startswith("DONE"):
+                        self._parse_done(line)
+                        break
 
     def _silent(self, what: str) -> EngineSilent:
         """Kill an engine that lost step with the server so the next request restarts it."""
