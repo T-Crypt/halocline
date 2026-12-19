@@ -73,7 +73,8 @@ inline core::ModelGeometry a3b_geometry() {
     return g;
 }
 inline bool is_a3b_shape(const core::ModelGeometry& g) {
-    return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert == 256 && g.n_expert_used == 8;
+    // Pruning changes the expert count, not the family or its routing width.
+    return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert_used == 8;
 }
 
 /// Whether every path runs the A3B shape (the port in docs/qwen4-a3b.md).  The main decode and prompt paths do; the
@@ -83,15 +84,15 @@ inline constexpr bool kA3BKernelsReady = true;
 // Every dimension of `g` that differs from the shape `k`; a pruned pack may carry fewer experts than `k` holds.
 inline std::string geometry_diff(const core::ModelGeometry& g, const core::ModelGeometry& k) {
     std::string diff;
-    auto cmp = [&](const char* name, int64_t have, int64_t want, bool at_most = false) {
-        if (at_most ? (have >= 1 && have <= want) : have == want) return;
+    auto cmp = [&](const char* name, int64_t have, int64_t want, int64_t minimum = 0) {
+        if (minimum ? (have >= minimum && have <= want) : have == want) return;
         diff += std::string(diff.empty() ? "" : ", ") + name + " " + std::to_string(have) + " (kernels: " +
-                (at_most ? "at most " : "") + std::to_string(want) + ")";
+                (minimum ? std::to_string(minimum) + " to " : "") + std::to_string(want) + ")";
     };
     cmp("block_count", g.n_layers, k.n_layers);
     cmp("embedding_length", g.n_embd, k.n_embd);
     cmp("full_attention_interval", g.qsa_interval, k.qsa_interval);
-    cmp("expert_count", g.n_expert, k.n_expert, true);
+    cmp("expert_count", g.n_expert, k.n_expert, k.n_expert_used);
     cmp("expert_used_count", g.n_expert_used, k.n_expert_used);
     cmp("expert_feed_forward_length", g.n_ff, k.n_ff);
     cmp("attention.head_count", g.n_head, k.n_head);

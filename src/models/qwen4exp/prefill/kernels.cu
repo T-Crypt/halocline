@@ -652,12 +652,13 @@ void gr_broadcast(const float* e, float* R, int64_t T, void* stream) {
     check("gr_broadcast");
 }
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream) {
-    if (n_expert == 512)
+    // A pruned Flash-Next can have as many experts as A3B but still routes ten per token.
+    if (n_expert == 512 && detail::K == 10)
         route_kernel<16, 10><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T);
-    else if (n_expert == 256)
+    else if (n_expert == 256 && detail::K == 8)
         route_kernel<8, 8><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T);
     else
-        halo::kernels::router_top10(logits, (int) T, (int) n_expert, 10, ids, weights, stream);
+        halo::kernels::router_top10(logits, (int) T, (int) n_expert, (int) detail::K, ids, weights, stream);
     check("route");
 }
 __global__ void route_count_kernel(const int32_t* __restrict__ ids, int64_t n, uint32_t* __restrict__ hist, int n_expert) {
