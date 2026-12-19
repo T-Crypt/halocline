@@ -173,6 +173,66 @@ void indexer_scores(const float* q, const float* weights, float weights_scale, c
     check("indexer_scores");
 }
 
+// A tile of adjacent verification rows scores against the same BF16 key cache in one launch. Each warp owns one
+// position: the key vector is read and converted once and reused for every row in the tile. The arithmetic per row is
+// indexer_scores_kernel's, statement for statement, so every score is bit-identical to the single-row kernel on the
+// same inputs; only the key reads are shared. Row r's causal length is n_base + r * n_inc, the same convention
+// indexer_topk_kernel uses for the rows that consume these scores, and scores carries row stride score_stride.
+__global__ void indexer_scores_rows_kernel(const float* __restrict__ q, const float* __restrict__ weights,
+                                           int64_t q_stride, int64_t w_stride, float wscale,
+                                           const uint16_t* __restrict__ k_cache, int n_base, int n_inc, int n_rows,
+                                           int heads, int head_dim, int64_t score_stride, float* __restrict__ scores) {
+    extern __shared__ float s_q[];
+    const int tid = (int) threadIdx.x;
+    for (int i = tid; i < n_rows * heads * head_dim; i += (int) blockDim.x) {
+        const int r = i / (heads * head_dim);
+        s_q[i] = q[(size_t) r * q_stride + (i - r * heads * head_dim)];
+    }
+    __syncthreads();
+    const int warp = tid >> 5, lane = tid & 31;
+    const int s = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
+    if (s >= n_base + (n_rows - 1) * n_inc) return;
+    const uint16_t* kk = k_cache + (size_t) s * head_dim;
+    float kv[4];
+#pragma unroll
+    for (int w = 0; w < 4; ++w) kv[w] = f32_from_bf16(kk[w * 32 + lane]);
+    for (int r = 0; r < n_rows; ++r) {
+        if (s >= n_base + r * n_inc) continue;
+        const float* qr = s_q + r * heads * head_dim;
+        const float* wr = weights + (size_t) r * w_stride;
+        float total = 0.f;
+        for (int h = 0; h < heads; ++h) {
+            float dot = 0.f;
+#pragma unroll
+            for (int w = 0; w < 4; ++w) {
+                const float prod = qr[h * head_dim + w * 32 + lane] * kv[w];
+                const float part = warp_sum(prod);
+                if (lane == 0) dot += part;
+            }
+            if (lane == 0) total += fmaxf(dot, 0.f) * wr[h];
+        }
+        if (lane == 0) scores[(size_t) r * score_stride + (size_t) s] = total * wscale;
+    }
+}
+
+void indexer_scores_rows(const float* q, const float* weights, int64_t q_row_stride, int64_t w_row_stride,
+                         float weights_scale, const uint16_t* k_cache, int n_base, int n_inc, int n_rows, int heads,
+                         int head_dim, float* scores, int64_t score_row_stride, void* stream) {
+    if (head_dim != 128 || heads <= 0 || n_rows <= 0 || n_rows > 8 || n_base <= 0 || n_inc < 0) {
+        halo::log::error("halo mistral5", "indexer_scores_rows: bad geometry rows=%d heads=%d head_dim=%d n_base=%d",
+                         n_rows, heads, head_dim, n_base);
+        std::abort();
+    }
+    const int warps = 8, threads = warps * 32;
+    const int n_max = n_base + (n_rows - 1) * n_inc;
+    const unsigned grid = (unsigned) ((n_max + warps - 1) / warps);
+    const size_t shmem = (size_t) n_rows * heads * head_dim * sizeof(float);
+    indexer_scores_rows_kernel<<<grid, threads, shmem, (cudaStream_t) stream>>>(
+        q, weights, q_row_stride, w_row_stride, weights_scale, k_cache, n_base, n_inc, n_rows, heads, head_dim,
+        score_row_stride, scores);
+    check("indexer_scores_rows");
+}
+
 void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,
                   void* stream) {
     if (n_rows <= 0 || k <= 0 || k > kTopkMax || (k & (k - 1)) != 0 || n_base <= 0) {

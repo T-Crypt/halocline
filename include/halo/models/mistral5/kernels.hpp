@@ -51,6 +51,13 @@ void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream);
+// n_rows <= 8 adjacent rows of one window scored against the same key cache in one launch: each position's key is
+// read and converted once for the whole tile. Row r reads q + r * q_row_stride, weights + r * w_row_stride, scores
+// scores + r * score_row_stride, and its causal length is n_base + r * n_inc, the indexer_topk row convention.
+// Per-row arithmetic is bit-identical to indexer_scores on the same inputs.
+void indexer_scores_rows(const float* q, const float* weights, int64_t q_row_stride, int64_t w_row_stride,
+                         float weights_scale, const uint16_t* k_cache, int n_base, int n_inc, int n_rows, int heads,
+                         int head_dim, float* scores, int64_t score_row_stride, void* stream);
 // Top-k positions per row, descending score then ascending index, into out_idx[row][k].  Row r scores
 // scores + r * row_stride, first n_base + r * n_inc (>= 1) positions; k must be a power of two <= 2048.
 void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,

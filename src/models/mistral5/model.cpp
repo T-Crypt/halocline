@@ -1999,16 +1999,22 @@ private:
                 for (int r0 = 0; r0 < T; r0 += kScoreRows) {
                     const int C = std::min(kScoreRows, T - r0);
                     pbegin(kProfIndexer, kProfBucketSparse);
-                    for (int c = 0; c < C; ++c) {
-                        const int t = r0 + c;
-                        if (kv_fp8_)
+                    if (kv_fp8_) {
+                        for (int c = 0; c < C; ++c) {
+                            const int t = r0 + c;
                             indexer_scores_fp8(idx_q8_ + (size_t) t * 512, idx_w8_ + (size_t) t * 4, ik8,
                                                (int) (pos + t) + 1, kIdxHeads, kIdxDim,
                                                scores_ + (size_t) c * max_ctx_, stream_);
-                        else
-                            indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc,
-                                           (int) (pos + t) + 1, kIdxHeads, kIdxDim,
-                                           scores_ + (size_t) c * max_ctx_, stream_);
+                        }
+                    } else if (C == 1) {
+                        // single-row decode keeps the single-row kernel: no tile to amortize
+                        indexer_scores(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, kIdxScale, ikc,
+                                       (int) (pos + r0) + 1, kIdxHeads, kIdxDim, scores_, stream_);
+                    } else {
+                        // adjacent chunk rows share every key read; scores are bit-identical to the per-row kernel
+                        indexer_scores_rows(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, 512, 4, kIdxScale,
+                                            ikc, (int) pos + r0 + 1, 1, C, kIdxHeads, kIdxDim, scores_, max_ctx_,
+                                            stream_);
                     }
                     indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
                     pend();
