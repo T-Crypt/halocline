@@ -3,7 +3,9 @@
 // head read through a row map (rows of the whole head) against the same rows gathered into a copy, bitwise: the 2-bit
 // copy, the two-stage argmax, the one-column head, and the copy's 2..8-column head against the row map one column at a
 // time.
-//   q6k_head_parity [rows] [iters]
+//   q6k_head_parity [rows] [iters] [--q27]
+// --q27: n_in 5120 (the 27B's head, docs/qwen4-27b.md): the exact head and its fused argmax; the 2-bit copies are built
+// at 2560 only.  A host without a CUDA device skips (exit 77).
 #include "halo/kernels/native_mmvq.hpp"
 #include "halo/models/qwen4exp/kernels/q5k_head.hpp"
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"
@@ -45,9 +47,18 @@ void ck(cudaError_t e, const char* w) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
-    const int iters = argc > 2 ? std::atoi(argv[2]) : 50;
-    const int n_in = 2560, MT = 8, blk = 210, bpr = n_in / 256;
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
+    bool q27 = false;
+    int pos[2] = {248320, 50}, npos = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--q27") == 0) q27 = true;
+        else if (npos < 2) pos[npos++] = std::atoi(argv[i]);
+    }
+    const int rows = pos[0];
+    const int iters = pos[1];
+    const int n_in = q27 ? 5120 : 2560, MT = 8, blk = 210, bpr = n_in / 256;
+    std::printf("n_in %d\n", n_in);
     const size_t wbytes = (size_t) rows * bpr * blk;
     std::mt19937 rng(5);
     std::vector<uint8_t> hw(wbytes);
@@ -227,6 +238,10 @@ int main(int argc, char** argv) {
         std::printf("top1 with holes, rows %d: %s (%d bad), probability max rel diff %.2e | with map %.1f us, without %.1f us\n",
                     rr, bad ? "FAIL" : "bitwise", bad, max_rel, 1e3 * t_map / iters, 1e3 * t_plain / iters);
         if (bad || max_rel > 1e-5) fail = 1;
+    }
+    if (q27) {   // the 2-bit copies and the row-map draft head are built at n_in 2560 only
+        std::printf("%s\n", fail ? "q6k_head_parity: FAIL" : "q6k_head_parity: OK (bitwise)");
+        return fail;
     }
     // the two-stage argmax (2-bit copy, then exact rescoring of the near-best rows) against the exact argmax, on rows
     // scaled to logits of a few units' spread; rows without a token are skipped.  The planted rows come from a CPU

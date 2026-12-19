@@ -54,6 +54,20 @@ std::string ple_consts_from(const GgufFile& meta, PleConsts& out) {
         for (size_t i = 0; i < n; ++i) dst[i] = v->items[i].u;
         return {};
     };
+    // the hash's structure is compiled in (NGRAM_SIZE, HEADS_PER_NGRAM, PLE_CONV_KERNEL); a pack that states another
+    // value would hash or convolve differently and still give rows in range, so it is refused here by the key's name
+    const struct { const char* key; int64_t want; } fixed[] = {
+        {"qwen4exp.ple.ngram_size", NGRAM_SIZE},
+        {"qwen4exp.ple.heads_per_ngram", HEADS_PER_NGRAM},
+        {"qwen4exp.ple.conv_kernel", PLE_CONV_KERNEL},
+    };
+    for (const auto& f : fixed) {
+        const MetaValue* v = meta.get(f.key);
+        if (v == nullptr) continue;
+        if (!v->is_num() || (int64_t) v->u != f.want)
+            return std::string(f.key) + " is " + (v->is_num() ? std::to_string(v->u) : std::string("not a number")) +
+                   ", the engine takes " + std::to_string(f.want);
+    }
     PleConsts c{};
     for (auto e : {arr("qwen4exp.ple.layer_multipliers", c.mult, NGRAM_SIZE),
                    arr("qwen4exp.ple.head_vocab_sizes", c.vocab, PLE_N_HEADS),
@@ -154,7 +168,7 @@ struct PleTable::Impl {
     uint32_t prefetch_keys[kMaxPrefetch][PLE_N_HEADS] = {};
     uint8_t prefetch_raw[kMaxPrefetch][PLE_N_HEADS * PLE_ROW_BYTES_MAX] = {};
     uint32_t rb = PLE_ROW_BYTES;      // bytes per row
-    int hd = PLE_HEAD_DIM;            // values per row: the table's ne0 (160 Flash-Next, 128 the 35B-A3B)
+    int hd = PLE_HEAD_DIM;            // values per row: the table's ne0 (160 Flash-Next, 128 the A3B, 320 the 27B)
     void decode(const uint8_t* row, float* out160) const {
         switch (fmt) {
         case PleFormat::Q5_0:
@@ -203,8 +217,26 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         return false;
     }
     // [160, 320001536]: ne0 = 160 is the FAST axis, so the ROW index is shape[1] and a row is contiguous.
-    if (t->shape.size() != 2 || t->shape[0] % 32 != 0 || t->shape[0] == 0 || t->shape[0] > (uint64_t) PLE_HEAD_DIM) {
+    if (t->shape.size() != 2 || t->shape[0] % 32 != 0 || t->shape[0] == 0) {
         err = "per_layer_token_embd.weight has an unexpected shape";
+        close();
+        return false;
+    }
+    // the row buffers hold the widest built head (the 27B's 320)
+    if (t->shape[0] > (uint64_t) PLE_HEAD_DIM_MAX) {
+        err = "per_layer_token_embd.weight has rows of " + std::to_string(t->shape[0]) + " values; this build reads at "
+              "most " + std::to_string(PLE_HEAD_DIM_MAX) + " (docs/qwen4-27b.md)";
+        close();
+        return false;
+    }
+    // the active shape's PLE width: 16 heads must fill its n_embd exactly
+    const uint64_t head_values = t->shape[0] * (uint64_t) PLE_N_HEADS;
+    const uint64_t active_values = (uint64_t) ple_n_embd();
+    if (head_values != active_values) {
+        err = "per_layer_token_embd.weight has a head of " + std::to_string(t->shape[0]) + " values (" +
+              std::to_string(head_values) + " with " + std::to_string(PLE_N_HEADS) + " heads); " +
+              shape_name(active_shape()) + " needs a head of " + std::to_string(active_values / PLE_N_HEADS) +
+              " values (n_embd " + std::to_string(active_values) + ")";
         close();
         return false;
     }

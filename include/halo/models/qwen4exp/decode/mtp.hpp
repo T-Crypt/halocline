@@ -7,7 +7,8 @@
 //
 //   e = fc_embedding(rms(embed(tok)) * (1+w))           h = fc_hidden per stream(rms_10240(R) * (1+w))
 //   R = h + e  ->  attention hyper-connection  ->  QSA attention (own K/V)  ->  MLP hyper-connection  ->
-//   MoE (512 experts, top-10, shared expert)  ->  R += y * 2 sigmoid(inject / hc)  ->  final mixer  ->  head
+//   MoE (512 experts, top-10, shared expert) or a dense FFN on a dense pack (27B: ffn_gate/up/down at n_ff)  ->
+//   R += y * 2 sigmoid(inject / hc)  ->  final mixer  ->  head
 //
 // Runtime choices, each a trade of exactness for simplicity that only affects DRAFT quality, never the output
 // (the verify window decides every emitted token):
@@ -15,7 +16,8 @@
 //   * the attention is DENSE over every cell the layer has seen - identical to the model's sparse selection
 //     below 2,051 cells - so speculative cells (draft steps, rejected window rows) never touch indexer state and
 //     are simply overwritten when their positions are processed again;
-//   * all 512 routed experts live in VRAM (708 MB) and run through the grouped hit kernels.
+//   * all 512 routed experts live in VRAM (708 MB) and run through the grouped hit kernels (a dense pack has no
+//     experts section and its FFN runs through the shared-expert projections without a scalar gate).
 #pragma once
 
 #include "halo/models/qwen4exp/decode/layer.hpp"
@@ -40,7 +42,7 @@ struct ConversationKv;
 /// past it so a window launched ahead has drafts.
 constexpr int kMtpChainMax = 16;
 
-/// The drafter's files: the `mtp/...` sections of a pack (.halo).
+/// The drafter's files: the `mtp/...` sections of a pack (.halo). `experts` is empty on a dense pack.
 struct MtpFiles {
     FileRange dense, index, experts, draft_vocab;   ///< dense, dense.index, experts, draft_vocab (optional)
     /// `draft_vocab_file` (--draft-vocab): a token subset file in place of the pack's own (a pack converted without
@@ -105,6 +107,8 @@ public:
     /// The VRAM bind() will allocate for a native head of `head_row_bytes` per vocabulary row: the draft logits and
     /// the draft head over rt/draft_vocab.bin's subset.  The expert cache is sized before bind(), so it reserves this.
     uint64_t bind_bytes(uint64_t head_row_bytes, int head_type, int64_t n_vocab) const;
+    /// Bytes of a draft head's leading-rows 2-bit copy at this width: q80_proxy_bytes for Q8_0, q5k_proxy_bytes otherwise.
+    static uint64_t proxy_bytes(int head_type, int64_t n_cap, int64_t n_embd);
     /// The main model's embedding and head, and the verify window's final residuals (T rows, hc*n_embd each).
     bool bind(const WeightTable& wt, const NativeHead* head, const float* window_R, std::string& err);
 
@@ -268,6 +272,12 @@ private:
     std::vector<Tensor> tensors_;
     static bool parse_index(const FileRange& index, std::vector<Tensor>& out, std::string& err);
     static bool is_hc8_matrix(const Tensor& t);
+    /// dense pack (n_expert 0): the required Q8_0 tensors and their shapes, and the dense FFN's index names
+    static bool dense_tensors_ok(const std::vector<Tensor>& tensors, const ModelGeometry& g, const char*& gate,
+                                 const char*& up, const char*& down, std::string& err);
+    const char* dense_gate_name_ = "ffn_gate.weight";
+    const char* dense_up_name_ = "ffn_up.weight";
+    const char* dense_down_name_ = "ffn_down.weight";
     uint8_t* dense_ = nullptr;
     uint64_t dense_bytes_ = 0;
     uint8_t* experts_ = nullptr;

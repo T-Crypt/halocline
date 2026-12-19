@@ -25,6 +25,10 @@ using namespace verify_detail;
 // post(l, group): experts, combine
 bool Verifier::WindowRecorder::post(int64_t l) {
     using namespace halo::kernels;
+    if (NE == 0) {   // a dense layer: pre's FFN wrote the block output; no experts, no combine
+        stamp(l, 24);
+        return post_tail(l);
+    }
     const int n = T;
     const uint32_t ring = (uint32_t) (l - v_.lb_ + 1);
     const int64_t cap = (int64_t) n * K, capx = (int64_t) v_.max_t_ * K;
@@ -199,6 +203,13 @@ bool Verifier::WindowRecorder::post(int64_t l) {
         if (!moe_combine_parts(g, l, K, mb, v_.parts_ + (size_t) t * K * N, v_.bo_ + t * N, cs, err)) return false;
     }
     stamp(l, 24);
+    return post_tail(l);
+}
+
+// The layer's end once its block output is in bo_: the last layer's gated-residual write, and a control vector.
+bool Verifier::WindowRecorder::post_tail(int64_t l) {
+    using namespace halo::kernels;
+    const int n = T;
     if (l == g.n_layers - 1) {
         if (!fuse_head_gr) {
             for (int t = 0; t < T; ++t) gr_write(Rt(t), v_.bo_ + t * N, v_.inj2_ + t * HC, gs, Rt(t), cs);

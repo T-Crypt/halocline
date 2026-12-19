@@ -249,42 +249,61 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
             }
         }
         pscope_off();
-        // ---- MoE: router, the 512 resident experts, the shared expert, the combine, the write
-        // par_: the shared expert on the second stream, beside the router and the routed experts
-        const bool sh_par = par_;
-        if (sh_par) fork(cs);
-        for (int t = 0; t < T && !routed; ++t) {
-            bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * g.n_expert, (int) N, (int) g.n_expert, cs);
-            native_router_topk(logits_ + t * g.n_expert, (int) g.n_expert, (int) K, ids_ + t * K, w_ + t * K, cs);
-        }
-        moe_group_resident(ids_, (int) (T * K), (int) K, experts_, (int64_t) mtp_blob_bytes(g), grp_ptr_,
-                           grp_start_, grp_counts_, hit_dst_, hit_slot_, cs);
-        quantize_q8_0_scaled(mixed_, hit_xq_, hit_xs_, (int64_t) T * N, cs);
-        moe_grouped_s2(grp_ptr_, grp_start_, grp_counts_, hit_dst_, hit_slot_, (int64_t) T * K, (int64_t) T * K, hit_xq_,
-                       hit_xs_, hit_scratch_, parts_, cs);
-        NativeSharedWeights nsw;
-        nsw.gate_type = GGML_Q8_0; nsw.gate_data = q8("mlp.shared_expert.gate_proj.weight");
-        nsw.up_type = GGML_Q8_0; nsw.up_data = q8("mlp.shared_expert.up_proj.weight");
-        nsw.down_type = GGML_Q8_0; nsw.down_data = q8("mlp.shared_expert.down_proj.weight");
-        nsw.q8_1 = xq_;
-        const SForm none{};
         const bool fold_write = par_ && dec_draft_hcf();   // the mixer read applies the write
-        const cudaStream_t csh = sh_par ? cs2_ : cs;
-        for (int t = 0; t < T; ++t) {
-            shared_expert(nullptr, nullptr, none, nullptr, nullptr, nullptr, none, nullptr, nullptr, nullptr, none,
-                          nullptr, nullptr, nullptr, bf16("mlp.shared_expert_gate.weight"), sh_scratch_, shared_ + t * N,
-                          N, g.n_ff, 32, csh, mixed_ + t * N, &nsw);
-            if (sh_par) continue;
-            native_moe_combine(parts_ + (size_t) t * K * N, w_ + t * K, shared_ + t * N, y_ + t * N, N, K, cs);
-            if (!fold_write)
-                gr_write(R_ + (size_t) t * HC * N, y_ + t * N, inj2_ + t * HC, gs, R_ + (size_t) t * HC * N, cs);
-        }
-        if (sh_par) {
-            join(cs);
+        if (g.n_expert == 0) {
+            // ---- dense FFN: no router, no routed experts, no combine; shared_expert_multi with no scalar gate
+            if (T != 1) { err = "mtp: the dense drafter's FFN runs one row at a time"; return false; }
+            NativeSharedWeights nsw;
+            nsw.gate_type = GGML_Q8_0; nsw.gate_data = q8(dense_gate_name_);
+            nsw.up_type = GGML_Q8_0; nsw.up_data = q8(dense_up_name_);
+            nsw.down_type = GGML_Q8_0; nsw.down_data = q8(dense_down_name_);
+            nsw.q8_1 = xqr_;
+            if (!nsw.gate_data || !nsw.up_data || !nsw.down_data) {
+                err = "mtp: the dense FFN weights are missing";
+                return false;
+            }
+            const uint64_t a = ((uint64_t) g.n_ff * 4 + 15) & ~15ull;
+            float* gate = sh_scratch_;
+            float* up = (float*) ((uint8_t*) gate + a);
+            shared_expert_multi(1, mixed_, nsw, nullptr, gate, up, nullptr, y_, N, g.n_ff, cs);
+            if (!fold_write) gr_write(R_, y_, inj2_, gs, R_, cs);
+        } else {
+            // ---- MoE: router, the 512 resident experts, the shared expert, the combine, the write
+            // par_: the shared expert on the second stream, beside the router and the routed experts
+            const bool sh_par = par_;
+            if (sh_par) fork(cs);
+            for (int t = 0; t < T && !routed; ++t) {
+                bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * g.n_expert, (int) N, (int) g.n_expert, cs);
+                native_router_topk(logits_ + t * g.n_expert, (int) g.n_expert, (int) K, ids_ + t * K, w_ + t * K, cs);
+            }
+            moe_group_resident(ids_, (int) (T * K), (int) K, experts_, (int64_t) mtp_blob_bytes(g), grp_ptr_,
+                               grp_start_, grp_counts_, hit_dst_, hit_slot_, cs);
+            quantize_q8_0_scaled(mixed_, hit_xq_, hit_xs_, (int64_t) T * N, cs);
+            moe_grouped_s2(grp_ptr_, grp_start_, grp_counts_, hit_dst_, hit_slot_, (int64_t) T * K, (int64_t) T * K, hit_xq_,
+                           hit_xs_, hit_scratch_, parts_, cs);
+            NativeSharedWeights nsw;
+            nsw.gate_type = GGML_Q8_0; nsw.gate_data = q8("mlp.shared_expert.gate_proj.weight");
+            nsw.up_type = GGML_Q8_0; nsw.up_data = q8("mlp.shared_expert.up_proj.weight");
+            nsw.down_type = GGML_Q8_0; nsw.down_data = q8("mlp.shared_expert.down_proj.weight");
+            nsw.q8_1 = xq_;
+            const SForm none{};
+            const cudaStream_t csh = sh_par ? cs2_ : cs;
             for (int t = 0; t < T; ++t) {
+                shared_expert(nullptr, nullptr, none, nullptr, nullptr, nullptr, none, nullptr, nullptr, nullptr, none,
+                              nullptr, nullptr, nullptr, bf16("mlp.shared_expert_gate.weight"), sh_scratch_, shared_ + t * N,
+                              N, g.n_ff, 32, csh, mixed_ + t * N, &nsw);
+                if (sh_par) continue;
                 native_moe_combine(parts_ + (size_t) t * K * N, w_ + t * K, shared_ + t * N, y_ + t * N, N, K, cs);
                 if (!fold_write)
                     gr_write(R_ + (size_t) t * HC * N, y_ + t * N, inj2_ + t * HC, gs, R_ + (size_t) t * HC * N, cs);
+            }
+            if (sh_par) {
+                join(cs);
+                for (int t = 0; t < T; ++t) {
+                    native_moe_combine(parts_ + (size_t) t * K * N, w_ + t * K, shared_ + t * N, y_ + t * N, N, K, cs);
+                    if (!fold_write)
+                        gr_write(R_ + (size_t) t * HC * N, y_ + t * N, inj2_ + t * HC, gs, R_ + (size_t) t * HC * N, cs);
+                }
             }
         }
         // pre_next_: the next chain step's hidden input from this row's final residual (what the step end hands on),

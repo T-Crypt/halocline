@@ -15,6 +15,7 @@ int model(Context& context) {
 
     halo::core::ModelGeometry g;   // read from the model file below; the pack's check refused any shape the kernels lack
     int64_t K = g.n_expert_used;
+    int64_t n_vocab = 0;           // the pack's tokenizer vocabulary (tokenizer.ggml.tokens), read below
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
     // (rope_scaling.hpp); the only hard constraint is "set before that", and dying on a bad rope key beats
@@ -36,6 +37,7 @@ int model(Context& context) {
                 halo::kernels::Qwen4Shape shape = halo::kernels::Qwen4Shape::FlashNext;
                 shape_of(g, shape);   // refused above unless one of the compiled shapes
                 halo::kernels::set_active_shape(shape);
+                if (const MetaValue* toks = model_gguf.get("tokenizer.ggml.tokens")) n_vocab = (int64_t) toks->count;
                 keys = halo::model::rope_keys(model_gguf, "qwen4exp");
             } catch (const std::exception& e) {
                 halo::log::error("halo generate", "reading the model's expert shape from %s: %s",
@@ -56,8 +58,13 @@ int model(Context& context) {
                                  "--serve also takes 0) and --prefill CHUNK").c_str());
             return 2;
         }
+        if (n_vocab <= 0) {
+            halo::log::error("halo generate", "%s: the model file has no tokenizer.ggml.tokens vocabulary for the embedding",
+                         o.model.c_str());
+            return 2;
+        }
         const auto embed_t0 = std::chrono::steady_clock::now();
-        if (!native_embed.load(o.native_shards, g.n_embd, 248320, err)) {
+        if (!native_embed.load(o.native_shards, g.n_embd, n_vocab, err)) {
             return fatal_start_error(err);
         }
         halo::core::set_native_embed(&native_embed);
@@ -81,8 +88,13 @@ int model(Context& context) {
         }
         skip.insert("token_embd.weight");
     }
+    // A pack without routed experts has no expert profile, however one was named.
+    if (g.n_expert == 0) {
+        o.expert_profile.clear();
+        o.expert_profile_save.clear();
+    }
     std::vector<std::pair<int32_t, int32_t>> profile;
-    if (!o.expert_profile.empty()) {
+    if (g.n_expert > 0 && !o.expert_profile.empty()) {
         int64_t pslots = 0;
         // --expert-profile-save's file from an earlier run of this model: the start places what that run's adaptive
         // tier learned instead of the model's profile (the same format; another model's file is refused by its shape)
@@ -115,7 +127,7 @@ int model(Context& context) {
     // the whole ranking as loaded, the prior of --expert-profile-save's order (a layer split keeps only CUDA0's pairs
     // in `profile` below).  Empty without --expert-profile-save.
     std::vector<std::pair<int32_t, int32_t>> profile_loaded;
-    if (!o.expert_profile_save.empty()) profile_loaded = profile;
+    if (g.n_expert > 0 && !o.expert_profile_save.empty()) profile_loaded = profile;
 
     context.g = &g;
     context.K = &K;

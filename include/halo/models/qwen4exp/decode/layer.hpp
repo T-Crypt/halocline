@@ -180,6 +180,11 @@ bool moe_shared(const WeightTable& tables, const ModelGeometry& g, int64_t layer
                 const float* x, void* stream, std::string& err);
 bool moe_combine_parts(const ModelGeometry& g, int64_t layer, int64_t k, const MoEBuffers& b, const float* parts,
                        float* out, void* stream, std::string& err);
+/// A dense layer's FFN (no routed experts, the 27B): down(swiglu(ffn_gate x, ffn_up x)) into `out` for one token, from
+/// the native GGUF matrices; `b.sh_scratch` holds its gate and up rows.  `block_layer_pre` runs it in place of the
+/// router for a pack with n_expert 0, and `block_layer_post` then has nothing to combine.
+bool dense_ffn(const WeightTable& tables, const ModelGeometry& g, int64_t layer, const MoEBuffers& b, const float* x,
+               float* out, void* stream, std::string& err);
 
 /// (default ON): the shared expert runs at the END OF `pre[l]`, after the doorbell has rung, so the GPU computes it
 /// while the host runs the CPU pool; `post[l]` then only combines.  Same kernels on the same inputs in the same stream

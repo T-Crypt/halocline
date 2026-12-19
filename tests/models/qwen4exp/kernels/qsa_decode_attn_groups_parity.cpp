@@ -1,5 +1,6 @@
-// tests/models/qwen4exp/kernels/qsa_decode_attn_groups_parity.cpp - the QSA attention kernels at both group sizes
-// they are built for, 12 query heads per KV head (Flash-Next, 24 / 2) and 8 (35B-A3B, 16 / 2), against a CPU
+// tests/models/qwen4exp/kernels/qsa_decode_attn_groups_parity.cpp - the QSA attention kernels at the group sizes
+// they are built for, 12 query heads per KV head (Flash-Next, 24 / 2), 8 (35B-A3B, 16 / 2) and 6 (27B, 24 / 4,
+// docs/qwen4-27b.md), against a CPU
 // reference in double precision (dequantize, then accumulate), on FP16 and INT8 pools through a permuted page table
 // with masked pages, one and four queries, a full and a partial last chunk.  qsa_decode_attn_batch and qsa_dec_attn
 // (the decode kernel, bitwise equal to it; at cap 8192 the draft layer's tensor-core form) and qsa_prompt_attn_batch.
@@ -39,9 +40,10 @@ template <typename T> void up(T* d, const std::vector<T>& h) {
 uint16_t f16(float x) { return __half_as_ushort(__float2half(x)); }
 float f32(uint16_t b) { return __half2float(__ushort_as_half(b)); }
 
-void run(int n_head, int mode, int cap, int n_q, int width, bool masked, std::mt19937& rng) {
+void run(int n_head, int mode, int cap, int n_q, int width, bool masked, std::mt19937& rng, int n_head_kv = 2) {
     k::QsaShapes s = k::qsa_real_shapes();
     s.n_head = n_head;
+    s.n_head_kv = n_head_kv;
     const int H = (int) s.n_head_kv, D = (int) s.head_dim, NH = n_head, P = (int) s.page_size, G = NH / H;
     const int cells = 6000, pages = cells / P;
     const size_t rows = (size_t) pages * H * P;
@@ -172,6 +174,8 @@ void run(int n_head, int mode, int cap, int n_q, int width, bool masked, std::mt
 }  // namespace
 
 int main() {
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     std::mt19937 rng(11);
     for (int n_head : {24, 16})       // G 12 (Flash-Next) and G 8 (35B-A3B)
         for (int mode : {0, 1}) {
@@ -181,6 +185,14 @@ int main() {
             run(n_head, mode, 256, 1, 37, false, rng);      // a short selection
         }
     for (int n_head : {24, 16}) run(n_head, 1, 8192, 1, 5900, true, rng);   // the draft layer's wide window
+    // G 6 (27B: 24 query heads over 4 KV heads), after the others so their inputs stay as they were
+    for (int mode : {0, 1}) {
+        run(24, mode, 2048, 1, 2048, false, rng, 4);
+        run(24, mode, 2048, 4, 1500, true, rng, 4);
+        run(24, mode, 2048, 4, 1777, false, rng, 4);
+        run(24, mode, 256, 1, 37, false, rng, 4);
+    }
+    run(24, 1, 8192, 1, 5900, true, rng, 4);
     std::printf(g_fail ? "qsa_decode_attn_groups_parity: %d FAILED\n" : "qsa_decode_attn_groups_parity: all passed\n",
                 g_fail);
     return g_fail ? 1 : 0;

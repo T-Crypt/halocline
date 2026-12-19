@@ -124,7 +124,9 @@ void shared_expert_multi(int n_tok, const float* x, const NativeSharedWeights& n
         native_swiglu_quantize_q8_1(gate, up, nw.q8_1, (int) n_ff, n_tok, stream);
         native_mmvq(nw.down_type, nw.down_data, nw.q8_1, out, (int) n_ff, (int) n_embd, n_tok, stream);
     }
-    if (n_tok > 1) {   // one gemv for all rows (outputs identical), fused sigmoid+scale
+    if (gate_inp_bf16 == nullptr) {
+        // no scalar gate: a dense layer's FFN (the 27B's ffn_gate / ffn_up / ffn_down) is this SwiGLU alone
+    } else if (n_tok > 1) {   // one gemv for all rows (outputs identical), fused sigmoid+scale
         bf16_gemv_fp32_mmvf_multi(x, n_embd, gate_inp_bf16, g, 1, n_embd, 1, n_tok, stream);
         launch_pdl(sigmoid_scale_rows_kernel, dim3((unsigned) ((n_embd + THREADS - 1) / THREADS), (unsigned) n_tok),
                    dim3(THREADS), 0, cs, out, g, (int) n_embd);

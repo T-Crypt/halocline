@@ -35,7 +35,7 @@ public:
     std::string validate(const GgufFile& g) const override {
         core::ModelGeometry geom;
         if (read_geometry(g, geom).empty())
-            name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : "Qwen3.8-Flash-Next";
+            name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : is_dense_shape(geom) ? "Qwen4-27B" : "Qwen3.8-Flash-Next";
         return halo::core::refuse_settings(validate_meta(g));
     }
 
@@ -139,7 +139,10 @@ public:
         if (o.model.empty() || !file.open(o.model, err)) return 0;
         core::ModelSources srcs;
         core::model_sources(file, srcs);
-        return !srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty() ? 8 : 0;
+        // a sparse pack's drafter carries mtp/experts; a dense pack's (the 27B) does not (it has no experts section)
+        const bool drafter = !srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() &&
+                             (!srcs.mtp_experts.empty() || srcs.experts.empty());
+        return drafter ? 8 : 0;
     }
     std::optional<int> finish_flags(program::CommonOptions& o) const override {
         return qwen4exp::finish_flags(static_cast<Options&>(o));

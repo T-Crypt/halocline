@@ -60,7 +60,7 @@ struct Geometry {
 
 // ---- byte costs ------------------------------------------------------------
 struct Costs {
-    uint64_t expert_blob = 1382400; // one expert's gate_up+down, codes and scales (architecture §3.2)
+    uint64_t expert_blob = 1382400; // one expert's gate_up+down, codes and scales (architecture §3.2); 0: no routed experts
     uint64_t dense_bytes = 0;       // from the manifest: every non-expert tensor, canonical form
     uint64_t embd_bytes = 0;        // token embedding
     uint64_t mtp_bytes = 0;         // multi-token-prediction head, when present
@@ -141,6 +141,12 @@ inline Plan make_plan(uint64_t max_context, const Geometry& g, const Costs& c,
                            " B VRAM pool; reduce --max-context");
     }
     p.cache_bytes = pool - p.kv_bytes - fixed;
+    // a model without routed experts (the dense 27B) has no expert cache: what is left stays free
+    if (c.expert_blob == 0) {
+        p.cache_bytes = 0;
+        p.vram_used = p.kv_bytes + fixed;
+        return p;
+    }
     p.cache_slots = p.cache_bytes / c.expert_blob;
     p.vram_used = pool - p.cache_bytes % c.expert_blob; // slot remainder is unusable, not free
     if (p.cache_slots == 0) {

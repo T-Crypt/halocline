@@ -20,8 +20,8 @@ namespace halo::kernels {
 namespace {
 
 constexpr int HD = 256;           // head_dim
-// G, the query heads per KV head, is a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2);
-// the MMA rows past G are zero
+// G, the query heads per KV head, is a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2),
+// 6 for the 27B (24 / 4); the MMA rows past G are zero and are not stored
 #ifndef D1_CH
 #define D1_CH 32
 #endif
@@ -392,7 +392,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
 #pragma unroll
     for (int j = 0; j < 8; ++j) {
         const int d = warp * 64 + j * 8 + 2 * tig;
-        *reinterpret_cast<float2*>(attn + (size_t) gid * HD + d) = make_float2(acc[j][0] * i0, acc[j][1] * i0);
+        if (G >= 8 || gid < G)   // a group of 6 (the 27B) leaves MMA rows 6 and 7 unused
+            *reinterpret_cast<float2*>(attn + (size_t) gid * HD + d) = make_float2(acc[j][0] * i0, acc[j][1] * i0);
         if (gid + 8 < G)
             *reinterpret_cast<float2*>(attn + (size_t) (gid + 8) * HD + d) = make_float2(acc[j][2] * i1, acc[j][3] * i1);
     }
@@ -739,9 +740,11 @@ __global__ void __launch_bounds__(THREADS, 2) prompt_attn_i8_kernel(const float*
 #pragma unroll
     for (int b = 0; b < 16; ++b) {
         const int d = 16 * b + 4 * lid;
-        float* r0 = mrg + ((size_t) warp * G + gid) * OSTRIDE + d;
-        *reinterpret_cast<float4*>(r0) =
-            make_float4(o[b][0][0] * f0, o[b][1][0] * f0, o[b][0][1] * f0, o[b][1][1] * f0);
+        if (G >= 8 || gid < G) {   // a group of 6 (the 27B): rows 6 and 7 would land on the next warp's rows
+            float* r0 = mrg + ((size_t) warp * G + gid) * OSTRIDE + d;
+            *reinterpret_cast<float4*>(r0) =
+                make_float4(o[b][0][0] * f0, o[b][1][0] * f0, o[b][0][1] * f0, o[b][1][1] * f0);
+        }
         if (gid + 8 < G) {
             float* r1 = mrg + ((size_t) warp * G + gid + 8) * OSTRIDE + d;
             *reinterpret_cast<float4*>(r1) =
@@ -859,6 +862,7 @@ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int3
     cudaStream_t st = (cudaStream_t) stream;
     if (s.n_head == 12 * s.n_head_kv) return batch<12>(q, pools, ids, steps, cap, s, attn, n_q, st);
     if (s.n_head == 8 * s.n_head_kv) return batch<8>(q, pools, ids, steps, cap, s, attn, n_q, st);
+    if (s.n_head == 6 * s.n_head_kv) return batch<6>(q, pools, ids, steps, cap, s, attn, n_q, st);
     return false;
 }
 

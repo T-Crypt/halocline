@@ -34,8 +34,9 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
     if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err)) return false;
     if (!bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err)) return false;
-    rms_rows(m.Kc, (const float*) wkn->data, T * 2, 256, 256, EPS, m.cs);
-    rope(m.Kc, T, 2, 256, 512, p0, halo::kernels::rope_scaling(), m.cs);
+    const int64_t kv_row = s.n_head_kv * s.head_dim;
+    rms_rows(m.Kc, (const float*) wkn->data, T * s.n_head_kv, s.head_dim, s.head_dim, EPS, m.cs);
+    rope(m.Kc, T, s.n_head_kv, s.head_dim, kv_row, p0, halo::kernels::rope_scaling(), m.cs);
     // KV streaming: this layer's cells [0, p0) come in from the host copy to the staging pool, and the
     // chunk's cells go to the host copy, the staging pool, and the VRAM slots of resident blocks
     const bool staged = st.kv_mode == 1;
@@ -46,31 +47,32 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     }
     const halo::kernels::KvHostPools* host_w = &st.host;
     if (st.kv_hybrid) {   // K8V4: K INT8 unrotated, V rotated Q4_0 (only V and the output rotate)
-        halo::kernels::fwht256_inplace_cuda(m.Vc, T * 2, m.cs);
-        kv_append(m.Kc, m.Kc, T, p0, st.page_table, s.page_size, nullptr, nullptr,
+        halo::kernels::fwht256_inplace_cuda(m.Vc, T * s.n_head_kv, m.cs);
+        kv_append(m.Kc, m.Kc, T, p0, st.page_table, s.page_size, (int) s.n_head_kv, (int) s.head_dim, nullptr, nullptr,
                   st.k_q, st.k_q, st.k_scale, st.k_scale, m.cs, nullptr,   // mode 0: no host mirror
                   staged ? &m.stage : nullptr);
         halo::kernels::kv_append_q4(st.v_q4, st.v_q4, st.page_table, p0, T, m.Vc, m.Vc, s, m.cs,
                                       nullptr, staged ? &m.stage : nullptr);
     } else {
         if (st.kv_rot) {   // rotated K and V (kv_q4.hpp), the queries below too, the output back
-            halo::kernels::fwht256_inplace_cuda(m.Kc, T * 2, m.cs);
-            halo::kernels::fwht256_inplace_cuda(m.Vc, T * 2, m.cs);
+            halo::kernels::fwht256_inplace_cuda(m.Kc, T * s.n_head_kv, m.cs);
+            halo::kernels::fwht256_inplace_cuda(m.Vc, T * s.n_head_kv, m.cs);
         }
         if (st.kv_q4)
             halo::kernels::kv_append_q4(st.k_q4, st.v_q4, st.page_table, p0, T, m.Kc, m.Vc, s, m.cs,
                                           host_w, staged ? &m.stage : nullptr);
         else
-            kv_append(m.Kc, m.Vc, T, p0, st.page_table, s.page_size, st.kv_int8 ? nullptr : st.k_pool,
-                      st.kv_int8 ? nullptr : st.v_pool, st.k_q, st.v_q, st.k_scale, st.v_scale, m.cs,
-                      host_w, staged ? &m.stage : nullptr);
+            kv_append(m.Kc, m.Vc, T, p0, st.page_table, s.page_size, (int) s.n_head_kv, (int) s.head_dim,
+                      st.kv_int8 ? nullptr : st.k_pool, st.kv_int8 ? nullptr : st.v_pool, st.k_q, st.v_q, st.k_scale,
+                      st.v_scale, m.cs, host_w, staged ? &m.stage : nullptr);
     }
     split_q(m.Qf, m.q, T, m.cs);
-    rms_rows(m.q, (const float*) wqn->data, T * NH, 256, 256, EPS, m.cs);
-    rope(m.q, T, NH, 256, QD, p0, halo::kernels::rope_scaling(), m.cs);
+    rms_rows(m.q, (const float*) wqn->data, T * NH, s.head_dim, s.head_dim, EPS, m.cs);
+    rope(m.q, T, NH, s.head_dim, QD, p0, halo::kernels::rope_scaling(), m.cs);
     if (st.kv_rot) halo::kernels::fwht256_inplace_cuda(m.q, T * NH, m.cs);
-    rms_rows(m.q_idx, (const float*) wiqn->data, T * 4, 128, 128, EPS, m.cs);
-    rope(m.q_idx, T, 4, 128, 512, p0, halo::kernels::rope_scaling(), m.cs);
+    const int64_t q_idx_row = s.idx_n_head * s.idx_dim;
+    rms_rows(m.q_idx, (const float*) wiqn->data, T * s.idx_n_head, s.idx_dim, s.idx_dim, EPS, m.cs);
+    rope(m.q_idx, T, s.idx_n_head, s.idx_dim, q_idx_row, p0, halo::kernels::rope_scaling(), m.cs);
     // the indexer appends, token by token; then scores + selection for many queries at once:
     // a query reads completed blocks (final once completed) and `dead` for its own tail block
     const halo::kernels::QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
@@ -88,10 +90,10 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         const int64_t active = (int64_t) m.steps_host[(size_t) ((t0 + nb - 1) * halo::kernels::kStepCount +
                                                                 halo::kernels::kStepNBid)] + 1;
         // the scores on tensor cores (3xTF32: FP32-level, not bitwise)
-        if (!halo::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
+        if (!halo::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * q_idx_row,
                                                              steps0, nb, m.max_blocks, s, m.sel_scores,
                                                              m.cs, active))
-            halo::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
+            halo::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * q_idx_row, steps0, nb,
                                               m.max_blocks, s, m.sel_scores, m.cs, active);
         halo::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
                                         m.sel_ids + t0 * m.cap, m.cs, active);

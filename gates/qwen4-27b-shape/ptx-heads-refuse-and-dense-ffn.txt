@@ -1,0 +1,14 @@
+# Two small changes in the Qwen4-27B port against main 1d44365, per PTX function, 2026-12-18.  Method as in
+# ptx-qsa-g6.txt: the build's nvcc command with -arch=sm_89 -ptx, comment lines dropped, the path-derived names
+# normalized (_GLOBAL__N__<hash>_..._cu_<hash>, _INTERNAL_<hash>_..._cu_<hash>, $L__BB<function index>_,
+# __local_depot<function index>), each .entry / .func body hashed and matched by name.  No cuobjdump here.
+#
+# 1. The 2560-only head entries refuse the 27B by name: q6k_head.cu and q5k_head.cu change host code only (an
+#    include of dims.hpp and a call to refuse_active_shape ahead of the launch).  Host code is not in PTX, so one
+#    .cu compiled to deviceless PTX is checked by the object build; the PTX of the 80/64-block kernels is as main,
+#    and the 9 new q6k_head.cu functions are the 5120-block kernels of e364b4e.
+# 2. The dense FFN (n_expert 0) reuses the shared-expert kernels; shared_expert.cu gains one branch that skips the
+#    scalar gate when gate_inp_bf16 is null.  Every function is identical to main's.
+shared_expert.cu: 4 identical, 0 differ, 0 gone, 0 new (4 functions in the file)
+q6k_head.cu: 22 identical, 0 differ, 0 gone, 9 new (the 5120-block kernels)
+q5k_head.cu: 21 identical, 0 differ, 0 gone, 0 new

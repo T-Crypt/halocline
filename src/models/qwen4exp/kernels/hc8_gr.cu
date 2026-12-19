@@ -22,7 +22,8 @@ namespace {
 
 constexpr int MT = kFusedGrMaxT;
 constexpr int MAX_HC = 4;
-constexpr int MAX_LR = 512;
+constexpr int MAX_LR = 512;       // the up kernel's rank bound for Flash-Next (320) and the A3B (256)
+constexpr int MAX_LR_WIDE = 640;  // the 27B's rank (docs/qwen4-27b.md): its own build of the up kernel
 constexpr int G8 = 32;
 constexpr int DOWN_ROWS = 2;      // rows per down CTA
 constexpr int DOWN_THREADS = 160;
@@ -175,9 +176,11 @@ __global__ void __launch_bounds__(DOWN_THREADS) hc8_down_kernel(Hc8Gr p) { hc8_d
 
 // one warp per output column d: the hc rows c*n + d, lo staged in shared memory; a lane takes 4-value chunks.
 // B16: the rows are BF16 (p.wu16): the chunk's four products in the same order, added without a scale.
-template <bool B16>
-__device__ void hc8_up(const Hc8Gr& p, int blk) {
-    __shared__ __align__(16) float slo[MT * MAX_LR];
+// LR_MAX: the rank bound, which sizes lo's shared copy `slo` ([MT * LR_MAX]) and a lane's passes over a row
+// (LR_MAX / 128).  The wrappers below own the shared copy, so the 512 build keeps its symbols as before the bound was
+// a parameter.
+template <bool B16, int LR_MAX>
+__device__ __forceinline__ void hc8_up_body(const Hc8Gr& p, int blk, float* slo) {
     const int lr = p.lr;
     for (int i = threadIdx.x; i < p.T * lr; i += blockDim.x) slo[i] = p.lo[i / lr][i % lr];
     __syncthreads();
@@ -197,7 +200,7 @@ __device__ void hc8_up(const Hc8Gr& p, int blk) {
             if constexpr (B16) {
                 const uint2* wr = reinterpret_cast<const uint2*>(p.wu16 + row * lr);
 #pragma unroll
-                for (int j = 0; j < MAX_LR / 128; ++j) {
+                for (int j = 0; j < LR_MAX / 128; ++j) {
                     const int ch = lane + 32 * j;
                     if (ch < nch) {
                         const uint2 w = wr[ch];
@@ -221,7 +224,7 @@ __device__ void hc8_up(const Hc8Gr& p, int blk) {
             const uint32_t* qr = reinterpret_cast<const uint32_t*>(p.qu + row * lr);
             const uint16_t* sr = p.su + row * p.su_row;
 #pragma unroll
-            for (int j = 0; j < MAX_LR / 128; ++j) {
+            for (int j = 0; j < LR_MAX / 128; ++j) {
                 const int ch = lane + 32 * j;
                 if (ch < nch) {
                     const uint32_t w = qr[ch];
@@ -265,8 +268,20 @@ __device__ void hc8_up(const Hc8Gr& p, int blk) {
         }
     }
 }
+template <bool B16>
+__device__ void hc8_up(const Hc8Gr& p, int blk) {
+    __shared__ __align__(16) float slo[MT * MAX_LR];
+    hc8_up_body<B16, MAX_LR>(p, blk, slo);
+}
+template <bool B16>
+__device__ void hc8_up_wide(const Hc8Gr& p, int blk) {
+    __shared__ __align__(16) float slo[MT * MAX_LR_WIDE];
+    hc8_up_body<B16, MAX_LR_WIDE>(p, blk, slo);
+}
 __global__ void __launch_bounds__(UP_THREADS) hc8_up_kernel(Hc8Gr p) { hc8_up<false>(p, blockIdx.x); }
 __global__ void __launch_bounds__(UP_THREADS) hc8_up_b16_kernel(Hc8Gr p) { hc8_up<true>(p, blockIdx.x); }
+__global__ void __launch_bounds__(UP_THREADS) hc8_up_wide_kernel(Hc8Gr p) { hc8_up_wide<false>(p, blockIdx.x); }
+__global__ void __launch_bounds__(UP_THREADS) hc8_up_b16_wide_kernel(Hc8Gr p) { hc8_up_wide<true>(p, blockIdx.x); }
 
 }  // namespace
 
@@ -288,7 +303,7 @@ bool hc8_gr_read_multi(const FusedGrArgs* a, int n_tok, int64_t n_embd, int64_t 
         }
         return false;
     }
-    if (n_tok > MT || hc < 1 || hc > MAX_HC || vd.cols != D || vu.rows != D || vu.cols != vd.rows || vd.rows > MAX_LR ||
+    if (n_tok > MT || hc < 1 || hc > MAX_HC || vd.cols != D || vu.rows != D || vu.cols != vd.rows || vd.rows > MAX_LR_WIDE ||
         (inj && (vi.rows != hc || vi.cols != D)) || n_embd % G8 != 0) {
         halo::log::error("halo", "hc8_gr_read: unsupported geometry (%d tokens, n_embd %lld, hc %lld, lr %d)", n_tok,
                      (long long) n_embd, (long long) hc, vd.rows);
@@ -317,8 +332,14 @@ bool hc8_gr_read_multi(const FusedGrArgs* a, int n_tok, int64_t n_embd, int64_t 
     hc8_norm_kernel<<<dim3((unsigned) hc, (unsigned) n_tok), 256, 0, st>>>(p);
     hc8_down_kernel<<<(unsigned) ((p.lr + p.ninj + DOWN_ROWS - 1) / DOWN_ROWS), DOWN_THREADS, 0, st>>>(p);
     const unsigned up_grid = (unsigned) ((n_embd + UP_THREADS / 32 - 1) / (UP_THREADS / 32));
-    if (up16) hc8_up_b16_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
-    else hc8_up_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+    if (p.lr > MAX_LR) {   // the 27B's rank 640
+        if (up16) hc8_up_b16_wide_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+        else hc8_up_wide_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+    } else if (up16) {
+        hc8_up_b16_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+    } else {
+        hc8_up_kernel<<<up_grid, UP_THREADS, 0, st>>>(p);
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "hc8_gr_read: %s", cudaGetErrorString(e));

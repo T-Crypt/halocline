@@ -88,8 +88,8 @@ struct Prefill::Run::Chunk::Experts {
     const int mmq_dt = lay.native ? lay.fmt[(size_t) l].d_type : 42;
     const int mmq_ut = lay.native ? lay.fmt[(size_t) l].up_type : 42;   // the up rows' type
     // The fused prompt kernels are compiled at Flash-Next's widths; an A3B pack takes the generic MMQ path until
-    // their A3B variants exist (docs/qwen4-a3b.md, wave 6).
-    const bool fused_ok = halo::kernels::active_shape() != halo::kernels::Qwen4Shape::A3B;
+    // their A3B variants exist (docs/qwen4-a3b.md, wave 6).  Only Flash-Next takes them.
+    const bool fused_ok = halo::kernels::active_shape() == halo::kernels::Qwen4Shape::FlashNext;
     const bool fused_nat = fused_ok && use_mmq && stream_all && lay.native &&
                            fused::native_supported(mmq_gt, mmq_dt, mmq_ut);
     const bool fused_l = fused_ok && ((use_mmq && stream_all && !lay.native && fused::enabled()) || fused_nat);

@@ -676,6 +676,9 @@ int hc_read_ada_occupancy(int n_tok, int* smem_bytes, bool a3b) {
 }
 
 bool hc_read_ada_supported(const FusedGrArgs* a, int n_tok) {
+    // built for Flash-Next and the A3B (two runs of scale groups per row); the 27B's n_embd 5120 needs four, so it
+    // takes hc8_gr's three kernels (docs/qwen4-27b.md, a speed item)
+    if (active_shape() == Qwen4Shape::Q27) return false;
     const AdaDev& d = ada_dev();
     if (!g_on || !d.ok || a == nullptr || n_tok < 1 || n_tok > MT || grid_of(d) < kClasses) return false;
     Hc8View vd, vu, vi;
@@ -694,6 +697,7 @@ bool hc_read_ada_supported(const FusedGrArgs* a, int n_tok) {
 }
 
 void hc_read_ada(const FusedGrArgs* a, int n_tok, void* stream) {
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("hc_read_ada");
     AdaDev& d = ada_dev();
     if (!hc_read_ada_supported(a, n_tok)) {
         halo::log::error("halo", "hc_read_ada: unsupported arguments or device");

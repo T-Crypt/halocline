@@ -344,6 +344,7 @@ set_source_files_properties(src/kernels/cuda/native_mmvq.cu src/kernels/cuda/nat
     src/models/qwen4exp/kernels/native_rope.cu
     src/models/qwen4exp/kernels/native_ple_postops_fn.cu
     src/models/qwen4exp/kernels/native_ple_postops_a3b.cu
+    src/models/qwen4exp/kernels/native_ple_postops_q27.cu
     src/models/qwen4exp/kernels/native_qsa_indexer.cu
     src/models/qwen4exp/kernels/qsa_dec_fused.cu
     src/models/qwen4exp/kernels/q5k_head.cu
@@ -397,7 +398,8 @@ if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
   # the shape check over a synthetic weight table: the canonical shapes pass, one wrong dimension or form fails
   add_executable(layout_check_test tests/core/layout_check_test.cpp)
-  target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core)
+  target_include_directories(layout_check_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core model_qwen4exp_prefill)
   halo_cpu_test(NAME layout_check_test COMMAND layout_check_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)
@@ -879,6 +881,7 @@ add_executable(hc8_parity tests/models/qwen4exp/kernels/hc8_parity.cpp)
 target_include_directories(hc8_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(hc8_parity PRIVATE model_qwen4exp_prefill model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc8_parity COMMAND hc8_parity)
+set_tests_properties(hc8_parity PROPERTIES SKIP_RETURN_CODE 77)
 # native_expert_grouped's group stride and fused SwiGLU + q8_1, bitwise vs the launches before them (GPU, synthetic,
 # no model; --bench adds v1/new timings of a window's 48 calls in a graph)
 add_executable(native_grouped_parity tests/models/qwen4exp/kernels/native_grouped_parity.cpp)
@@ -1067,6 +1070,7 @@ add_executable(qsa_decode_attn_groups_parity tests/models/qwen4exp/kernels/qsa_d
 target_include_directories(qsa_decode_attn_groups_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_decode_attn_groups_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME qsa_decode_attn_groups_parity COMMAND qsa_decode_attn_groups_parity)
+set_tests_properties(qsa_decode_attn_groups_parity PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(qsa_dec_fused_parity tests/models/qwen4exp/kernels/qsa_dec_fused_parity.cpp)
 target_include_directories(qsa_dec_fused_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_dec_fused_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
@@ -1092,15 +1096,21 @@ target_include_directories(q80_proxy_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q80_proxy_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME q80_proxy_parity COMMAND q80_proxy_parity 100000 200)
 halo_gpu_test(NAME q80_proxy_parity_a3b COMMAND q80_proxy_parity 100000 200 --a3b)   # the A3B head (n_in 2048)
+halo_gpu_test(NAME q80_proxy_parity_q27 COMMAND q80_proxy_parity 100000 200 --q27)   # the 27B head (n_in 5120)
+set_tests_properties(q80_proxy_parity q80_proxy_parity_a3b q80_proxy_parity_q27 PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(q80_vhead_parity tests/models/qwen4exp/kernels/q80_vhead_parity.cpp)
 target_include_directories(q80_vhead_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q80_vhead_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME q80_vhead_parity COMMAND q80_vhead_parity 20000 3)
 halo_gpu_test(NAME q80_vhead_parity_a3b COMMAND q80_vhead_parity 20000 3 --a3b)   # the A3B head (n_in 2048)
+halo_gpu_test(NAME q80_vhead_parity_q27 COMMAND q80_vhead_parity 20000 3 --q27)   # the 27B head (n_in 5120)
+set_tests_properties(q80_vhead_parity q80_vhead_parity_a3b q80_vhead_parity_q27 PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(q6k_head_parity tests/models/qwen4exp/kernels/q6k_head_parity.cpp)
 target_include_directories(q6k_head_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q6k_head_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME q6k_head_parity COMMAND q6k_head_parity 20000 5)
+halo_gpu_test(NAME q6k_head_parity_q27 COMMAND q6k_head_parity 20000 5 --q27)   # the 27B head (n_in 5120)
+set_tests_properties(q6k_head_parity q6k_head_parity_q27 PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(q6k_vhead_parity tests/models/qwen4exp/kernels/q6k_vhead_parity.cpp)
 target_include_directories(q6k_vhead_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(q6k_vhead_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})

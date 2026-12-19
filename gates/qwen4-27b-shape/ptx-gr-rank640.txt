@@ -1,0 +1,13 @@
+# Step 3 (b) and (c) (docs/qwen4-27b.md): the gated-residual reads against main 1d44365, per PTX function, 2026-12-18.
+# Method as in ptx-qsa-g6.txt: the build's nvcc command with -arch=sm_89 -ptx, from this branch and from
+# `git archive 1d44365`, comments dropped, the path-derived names normalized (_GLOBAL__N__<hash>_..._cu_<hash>,
+# _INTERNAL_<hash>_..._cu_<hash>, $L__BB<function index>_), each .entry / .func body hashed and matched by name.
+# hc8_gr.cu: the up kernel's rank bound is a template parameter; the 512 build keeps its kernels and its shared array's
+# name (the wrapper hc8_up<B16> owns it), and the 640 build is two new kernels.  hc_read_ada.cu, fused_gr.cu and
+# hc_fused_ada.cu change host code only (the 27B refused by name).  No cuobjdump on this host: SASS not compared.
+src/models/qwen4exp/kernels/hc8_gr.cu: 4 identical, 0 differ, 0 gone, 2 new
+  new _ZN4halo7kernels41ANON18hc8_up_wide_kernelENS1_5Hc8GrE
+  new _ZN4halo7kernels41ANON22hc8_up_b16_wide_kernelENS1_5Hc8GrE
+src/models/qwen4exp/kernels/hc_read_ada.cu: 17 identical, 0 differ, 0 gone, 0 new
+src/models/qwen4exp/kernels/fused_gr.cu: 16 identical, 0 differ, 0 gone, 0 new
+src/models/qwen4exp/kernels/hc_fused_ada.cu: 17 identical, 0 differ, 0 gone, 0 new

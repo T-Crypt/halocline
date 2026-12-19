@@ -18,7 +18,7 @@ namespace halo::kernels {
 namespace {
 
 constexpr int WARP = 32;
-// KB: blocks of 32 per row (80 at n_in 2560, 64 at 2048); a row's bytes, the 2-bit copy's uint4 per row
+// KB: blocks of 32 per row (80 at n_in 2560, 64 at 2048, 160 at 5120); a row's bytes, the 2-bit copy's uint4 per row
 template <int KB> constexpr size_t RB = q80p::Lay<KB>::kRowBytes;
 template <int KB> constexpr int NW4 = KB / 2;
 
@@ -62,15 +62,19 @@ __global__ void q80_proxy_pack_kernel(const uint8_t* __restrict__ q8, int64_t ro
 // kqs = 2 (tid % 4), kqs + 1.  Lane L stands for its threads L, L + 32, L + 64, L + 96 (virtual threads 0..3: three
 // blocks for 0 and 1, two for 2 and 3); their sums are added in the cross-warp order before the same xor tree.  The
 // rows are the head's bit planes (q80p.cuh), read back to the Q8_0 codes.  A row of 64 blocks (n_in 2048): two blocks
-// per virtual thread.  Ex<KB>: a lane's chunks, virtual thread by virtual thread, blocks ascending within one.
+// per virtual thread; a row of 160 (n_in 5120, the 27B): five.  Ex<KB>: a lane's chunks, virtual thread by virtual
+// thread, blocks ascending within one.
 template <int KB> struct Ex;
 template <> struct Ex<80> { static constexpr int kNch = 10; };
 template <> struct Ex<64> { static constexpr int kNch = 8; };
+template <> struct Ex<160> { static constexpr int kNch = 20; };
 template <int KB>
 __device__ __forceinline__ int q80_kb(int lane, int c) {
     if constexpr (KB == 80) {
         constexpr int off[10] = {0, 32, 64, 8, 40, 72, 16, 48, 24, 56};
         return lane / 4 + off[c];
+    } else if constexpr (KB == 160) {
+        return lane / 4 + 8 * (c / 5) + 32 * (c % 5);   // virtual thread c / 5, its (c % 5)-th block
     } else {
         constexpr int off[8] = {0, 32, 8, 40, 16, 48, 24, 56};
         return lane / 4 + off[c];
@@ -96,7 +100,7 @@ __device__ __forceinline__ float q80_row_dot(const q80p::Quarter (&r)[Ex<KB>::kN
         int sumi = 0;
         sumi = DP4A(v0, e.x, sumi);
         sumi = DP4A(v1, e.y, sumi);
-        s[KB == 80 ? vt[c] : c >> 1] += r[c].d * __int_as_float(e.z) * float(sumi);
+        s[KB == 80 ? vt[c] : KB == 64 ? c >> 1 : c / 5] += r[c].d * __int_as_float(e.z) * float(sumi);
     }
     float t = s[0];
 #pragma unroll
@@ -202,11 +206,13 @@ void proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1, int
                rows_by_map ? 1 : 0);
 }
 
-bool supported_n_in(int n_in) { return n_in == 80 * 32 || n_in == 64 * 32; }
+bool supported_n_in(int n_in) { return n_in == 80 * 32 || n_in == 64 * 32 || n_in == 160 * 32; }
 
 }  // namespace
 
-size_t q80_proxy_bytes(int64_t n_cap, int n_in) { return n_in == 64 * 32 ? px::bytes<32>(n_cap) : px::bytes<40>(n_cap); }
+size_t q80_proxy_bytes(int64_t n_cap, int n_in) {
+    return n_in == 64 * 32 ? px::bytes<32>(n_cap) : n_in == 160 * 32 ? px::bytes<80>(n_cap) : px::bytes<40>(n_cap);
+}
 
 void q80_proxy_pack(const void* q80_rows, int64_t row0, int64_t n, void* proxy, int64_t n_cap, void* stream,
                     const int32_t* rows, int n_in) {
@@ -216,6 +222,7 @@ void q80_proxy_pack(const void* q80_rows, int64_t row0, int64_t n, void* proxy, 
         std::exit(1);
     }
     if (n_in == 64 * 32) proxy_pack<64>(q80_rows, row0, n, proxy, n_cap, stream, rows);
+    else if (n_in == 160 * 32) proxy_pack<160>(q80_rows, row0, n, proxy, n_cap, stream, rows);
     else proxy_pack<80>(q80_rows, row0, n, proxy, n_cap, stream, rows);
     check("q80_proxy_pack");
 }
@@ -227,6 +234,8 @@ bool q80_proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1,
         !supported_n_in(n_in))
         return false;
     if (n_in == 64 * 32) proxy_top1<64>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, scratch, stream, rows_by_map);
+    else if (n_in == 160 * 32)
+        proxy_top1<160>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, scratch, stream, rows_by_map);
     else proxy_top1<80>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, scratch, stream, rows_by_map);
     check("q80_proxy_top1");
     return true;
@@ -241,6 +250,9 @@ void q80_mmvq_rows(const void* weights, const int32_t* rows, const void* x_q8_1,
     const dim3 grid((unsigned) ((n_out + kRowWarps - 1) / kRowWarps)), block(kRowWarps * WARP);
     if (n_in == 64 * 32)
         launch_pdl(q80_rows_kernel<64>, grid, block, 0, (cudaStream_t) stream, (const uint8_t*) weights, rows,
+                   (const Q81Block*) x_q8_1, y, n_out);
+    else if (n_in == 160 * 32)
+        launch_pdl(q80_rows_kernel<160>, grid, block, 0, (cudaStream_t) stream, (const uint8_t*) weights, rows,
                    (const Q81Block*) x_q8_1, y, n_out);
     else
         launch_pdl(q80_rows_kernel<80>, grid, block, 0, (cudaStream_t) stream, (const uint8_t*) weights, rows,
