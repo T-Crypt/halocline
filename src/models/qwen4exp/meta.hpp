@@ -130,6 +130,40 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
     return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
+// A Qwen4 pack may carry no PLE module: no `per_layer_token_embd.weight` table and no `blk.*.ple_*`
+// tensors.  Then the engine loads the pack and skips layer 1's PLE add.  A table without the tensors, or
+// tensors without the table, is a broken pack and refused by name.
+inline bool is_ple_tensor_name(const std::string& name) {
+    if (name.rfind("blk.", 0) != 0) return false;
+    size_t p = 4;
+    while (p < name.size() && name[p] >= '0' && name[p] <= '9') ++p;
+    return p > 4 && name.compare(p, 5, ".ple_") == 0;
+}
+
+struct PlePack {
+    bool table = false;    // per_layer_token_embd.weight
+    bool tensors = false;  // any blk.*.ple_* tensor
+};
+
+inline PlePack ple_pack(const GgufModel& m) {
+    PlePack p;
+    for (size_t i = 0; i < m.size(); ++i) {
+        const GgufFile& g = m.shard(i);
+        if (g.find("per_layer_token_embd.weight") != nullptr) p.table = true;
+        for (const TensorInfo& t : g.tensors()) p.tensors = p.tensors || is_ple_tensor_name(t.name);
+    }
+    return p;
+}
+
+// Empty when the pack is consistent, else what is missing.  `optional` is true for a shape without PLE.
+inline std::string check_ple_pack(const GgufModel& m, bool& optional) {
+    const PlePack p = ple_pack(m);
+    optional = !p.table && !p.tensors;
+    if (p.tensors && !p.table) return "has blk.*.ple_* tensors but no per_layer_token_embd.weight";
+    if (p.table && !p.tensors) return "has per_layer_token_embd.weight but no blk.*.ple_* tensors";
+    return {};
+}
+
 inline std::string validate_meta(const GgufFile& f) {
     const MetaValue* arch = f.get("general.architecture");
     if (!arch) return "missing general.architecture";

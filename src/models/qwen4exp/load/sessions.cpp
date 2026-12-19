@@ -57,12 +57,13 @@ int sessions(Context& context) {
             halo::log::error("halo generate", "zeroing the session state failed");
             return 1;
         }
-        if (!ss.ple.ready()) {
+        if (!context.ple_optional && !ss.ple.ready()) {
             halo::log::error("halo generate", "the PLE run is not ready after construction");
             return 1;
         }
-        halo::log::info("halo generate", "PLE on, table %llu rows of %s",
-                     (unsigned long long) ple_table.rows(), o.model.c_str());
+        if (ss.ple.ready())
+            halo::log::info("halo generate", "PLE on, table %llu rows of %s",
+                         (unsigned long long) ple_table.rows(), o.model.c_str());
     }
 
     // --batch: o.batch more sessions like the solo one (same context), one per slot of the batch windows.  Before the expert cache is sized, so `--expert-cache auto` leaves them room.

@@ -79,12 +79,15 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     halo::core::qsa_set_kv_resident(o.kv_resident);
     const bool no_spec = cli::normalize_speculation_options(o);
     halo::core::layer_set_shared_early(true);
+    bool ple_optional = false;
     {
-        // the source tensors hold the PLE table
+        // The PLE table and its `blk.*.ple_*` tensors come as a pair; a pack with neither skips layer 1's PLE add.
         try {
             const halo::GgufModel model(o.native_shards);
-            if (model.find("per_layer_token_embd.weight") == nullptr) {
-                halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + " has no per_layer_token_embd.weight").c_str());
+            const std::string pe = check_ple_pack(model, ple_optional);
+            if (!pe.empty()) {
+                halo::log::error("halo generate", "%s",
+                                 halo::core::refuse_settings(o.model + " " + pe).c_str());
                 return 2;
             }
         } catch (const std::exception& e) {
@@ -207,6 +210,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                      !halo::kernels::cpu::cpu_avx2_ok() ? "ggml-cpu vec_dot (no AVX2)" : "AVX-2");
 
     context.o = &o;
+    context.ple_optional = ple_optional;
     context.ppl_base = &ppl_base;
     context.ppl_out = &ppl_out;
     context.chosen_cards = &chosen_cards;
