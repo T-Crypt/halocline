@@ -18,6 +18,7 @@ import convert  # noqa: E402
 import ggufq  # noqa: E402
 import hc8 as H  # noqa: E402
 import model_sections as S  # noqa: E402
+import verify_pack as V  # noqa: E402
 from gguf_writer import GGUFWriter  # noqa: E402
 from model_file import ModelFile, ModelWriter  # noqa: E402
 
@@ -68,6 +69,43 @@ class ConvertTest(unittest.TestCase):
         g.add_q2_0("blk.0.attn_gate.weight", q2, [64, 2])
         return g, dict(router=router, attn=attn, embd=embd, conv=conv, ple=ple,
                        ple_bf16=ple_bf16, q2=q2, hc_down=hc_down, hc_up=hc_up, experts=experts)
+
+    def _dense_model(self, kv=None, with_experts=False):
+        """A tiny qwen4exp dense GGUF, with optional expert tensors or metadata overrides."""
+        g = GGUFWriter()
+        g.add("general.architecture", "qwen4exp")
+        g.add("qwen4exp.block_count", 1, "u32")
+        g.add("qwen4exp.embedding_length", 8, "u32")
+        g.add("qwen4exp.attention.head_count", 1, "u32")
+        g.add("qwen4exp.attention.head_count_kv", 1, "u32")
+        for key, value in (kv or {}).items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                g.add(key, value, "i64" if value < 0 else "u32")
+            else:
+                g.add(key, value, "string")
+        g.add("tokenizer.ggml.tokens", TOKENS)
+        rng = np.random.default_rng(11)
+        embd = rng.standard_normal((5, 8)).astype(np.float32)
+        ple = rng.standard_normal((2, 6)).astype(np.float32)
+        g.add_f32("token_embd.weight", embd)
+        g.add_raw("per_layer_token_embd.weight", list(ple.shape), "BF16",
+                  (ple.view(np.uint32) >> 16).astype("<u2").tobytes())
+        g.add_f32("blk.0.attn_q.weight", rng.standard_normal((3, 8)).astype(np.float32))
+        for role, shape in (("gate", (8, 5)), ("up", (8, 5)), ("down", (5, 8))):
+            g.add_f32(f"blk.0.ffn_{role}.weight", rng.standard_normal(shape).astype(np.float32))
+        if with_experts:
+            g.add_f32("blk.0.ffn_gate_inp.weight", small_ints(rng, (8, N_EXPERT)))
+            for role, shape in (("gate", (3, 2, N_EXPERT)), ("up", (3, 2, N_EXPERT)), ("down", (2, 3, N_EXPERT))):
+                g.add_f32(f"blk.0.ffn_{role}_exps.weight", rng.standard_normal(shape).astype(np.float32))
+        return g.write(self.t / "dense-00001-of-00001.gguf")
+
+    def _verify_tokenizer(self):
+        self.tok = {
+            "vocab.json": json.dumps({t: i for i, t in enumerate(TOKENS)}).encode(),
+            "merges.txt": b"a b\n",
+            "token_type.json": json.dumps([1] * len(TOKENS)).encode(),
+            "tokenizer.json": json.dumps({"model": "gpt2", "vocab_size": len(TOKENS)}).encode(),
+        }
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -133,6 +171,53 @@ class ConvertTest(unittest.TestCase):
         for k, v in self.tok.items():
             self.assertEqual(m.read("tokenizer/" + k), v)
 
+    def test_dense_source_skips_experts_and_normalizes_expert_keys(self):
+        self._verify_tokenizer()
+        for meta in ({}, {"qwen4exp.expert_count": 0},
+                     {"qwen4exp.expert_count": 0, "qwen4exp.expert_used_count": 0}):
+            with self.subTest(meta=meta):
+                path = self._dense_model(meta)
+                convert.convert(self.args(gguf=[str(path)], force=True))
+                m = self.model()
+                self.assertNotIn("experts", m.names())
+                self.assertNotIn("experts.layout", m.names())
+                kv = json.loads(m.read("meta"))["gguf_kv"]
+                self.assertEqual(kv["qwen4exp.expert_count"], 0)
+                self.assertEqual(kv["qwen4exp.expert_used_count"], 0)
+                self.assertEqual(V.verify(str(m.path)), [])
+
+    def test_dense_source_refuses_nonzero_expert_keys(self):
+        self._verify_tokenizer()
+        for meta in ({"qwen4exp.expert_count": 4}, {"qwen4exp.expert_used_count": 2},
+                     {"qwen4exp.expert_count": 4, "qwen4exp.expert_used_count": 1},
+                     {"qwen4exp.expert_count": -1}):
+            with self.subTest(meta=meta):
+                path = self._dense_model(meta)
+                with self.assertRaises(SystemExit) as cm:
+                    convert.convert(self.args(gguf=[str(path)], force=True))
+                self.assertIn(next(iter(meta)), str(cm.exception))
+                self.assertFalse((self.t / "out.halo").exists())
+
+    def test_expert_tensors_with_zero_count_are_refused(self):
+        self._verify_tokenizer()
+        path = self._dense_model({"qwen4exp.expert_count": 0}, with_experts=True)
+        with self.assertRaises(SystemExit) as cm:
+            convert.convert(self.args(gguf=[str(path)]))
+        self.assertIn("qwen4exp.expert_count", str(cm.exception))
+        self.assertFalse((self.t / "out.halo").exists())
+
+    def test_sparse_expert_metadata_and_sections_are_preserved(self):
+        self._verify_tokenizer()
+        path = self._dense_model({"qwen4exp.expert_count": N_EXPERT, "qwen4exp.expert_used_count": 1},
+                                 with_experts=True)
+        convert.convert(self.args(gguf=[str(path)]))
+        m = self.model()
+        self.assertIn("experts", m.names())
+        self.assertIn("experts.layout", m.names())
+        kv = json.loads(m.read("meta"))["gguf_kv"]
+        self.assertEqual((kv["qwen4exp.expert_count"], kv["qwen4exp.expert_used_count"]), (N_EXPERT, 1))
+        self.assertEqual(V.verify(str(m.path)), [])
+
     def test_experts_and_layout(self):
         convert.convert(self.args())
         m = self.model()
@@ -184,6 +269,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(meta["gguf_kv"]["qwen.block_count"], N_LAYERS)
         self.assertEqual(meta["gguf_kv"]["qwen.rope.freqs"], [0.5, 1.5])
         self.assertEqual(meta["gguf_kv"]["qwen.nan"], "inf")
+        self.assertNotIn("qwen4exp.expert_count", meta["gguf_kv"])
+        self.assertNotIn("qwen4exp.expert_used_count", meta["gguf_kv"])
         tens = meta["tensors"]
         self.assertFalse(any("_exps" in k for k in tens))
         self.assertIn("per_layer_token_embd.weight", tens)

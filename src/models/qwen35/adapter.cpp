@@ -8,6 +8,7 @@
 #include "halo/core/start_refusal.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/model/rope_flags.hpp"
+#include "halo/program/memory_plan.hpp"
 #include "halo/program/options.hpp"
 #include "halo/log.hpp"
 #include "halo/platform/file.hpp"
@@ -604,6 +605,62 @@ public:
     const char* arch() const override { return "qwen35"; }
     std::string validate(const GgufFile& g) const override { return halo::core::refuse_settings(validate_meta(g)); }
     model::ModelDesc describe(const GgufFile& g) const override { return describe_meta(g); }
+
+    // --gpu-plan's memory section: the load's sizing and its fit check from the pack's tensor table alone (no weight
+    // byte is read, nothing is allocated).  Sections: the weights on the card by kind, the token embedding in pinned
+    // host RAM, one session's KV and state at the asked context, the shared scratch (window, chunk, streaming stage),
+    // the 512 MiB the check keeps for graph capture and runtime slack, and the reserve the start keeps free.
+    bool plan_memory(const program::CommonOptions& co, const std::string& path, uint64_t free_bytes,
+                     program::MemoryProfile& out, std::string& err) const override {
+        const GgufFile gg(path);
+        dense::Geometry g = geometry(gg, err);
+        if (!err.empty()) return false;
+        dense::Options o = run_options(gg, co.max_context, 1, co.spec, co.spec >= 2, co.vision, co.kv, co.kv_resident,
+                                       co.mtp_kv, co.mtp_window, co.draft_vocab);
+        if (!o.draft_vocab.empty() && o.drafter == dense::Drafter::Mtp) {
+            std::vector<int32_t> ids;
+            if (!dense::read_draft_vocab(o.draft_vocab, g.n_vocab, ids, err)) return false;
+            o.draft_vocab_rows = (int64_t) ids.size();
+        }
+        // the scratch paths the pack's on-card tensors run (dense::scratch_paths without loading the weights)
+        dense::ScratchPaths paths{false, false};
+        uint64_t layers = 0, head = 0, drafter = 0, host = 0;
+        int head_type = -1;
+        for (const TensorInfo& t : gg.tensors()) {
+            if (t.name == "token_embd.weight") { host += tensor_payload_bytes(t); continue; }
+            if (!on_card(t.name, o, 0, g.n_layers)) continue;
+            const uint64_t b = weight_bytes(t);
+            if (t.name.starts_with("blk.")) layers += b;
+            else if (t.name.starts_with("output")) { head += b; head_type = (int) t.type; }
+            else drafter += b;
+            if (t.type == kTypeF8 || t.type == kTypeNvfp4Planes) paths.has_wg = true;
+            if (t.type == kTypeNvfp4Planes) paths.has_fp4 = true;
+        }
+        if (o.drafter == dense::Drafter::Block) paths.has_wg = paths.has_fp4 = true;
+        if (o.draft_vocab_rows > 0 && head_type >= 0) {
+            const uint64_t row = kernels::iq_row_bytes(head_type, (int) g.n_embd);
+            drafter += row * (uint64_t) o.draft_vocab_rows + (uint64_t) o.draft_vocab_rows * 4;   // gathered head + row map
+        }
+        const uint64_t shared = dense::shared_bytes(g, o.max_context, o.kv, o.kv_resident, paths, o.drafter);
+        const uint64_t capture = 512ull << 20;   // the constant term of shared_bytes
+        const uint64_t reserve_margin = 512ull << 20;   // the check's slack on top of the reserve
+        out = {};
+        out.arch = arch();
+        out.model = model_name();
+        out.kv_format = co.kv;
+        out.context = o.max_context;
+        out.weights = {{"layers", layers}, {"head", head}, {"drafter", drafter}};
+        out.host_weights = host;
+        out.kv = (uint64_t) o.sessions * dense::session_bytes(g, o.max_context, o.drafter == dense::Drafter::Mtp, o.kv,
+                                                             o.kv_resident, o.mtp_format, o.mtp_window, o.draft_vocab_rows);
+        out.sparse = false;
+        out.dense = layers + head + drafter;
+        out.scratch = shared > capture ? shared - capture : 0;
+        out.capture = capture;
+        out.reserve = ((uint64_t) std::max(co.vram_reserve_mib, 0) << 20) + reserve_margin;
+        out.free_bytes = free_bytes;
+        return true;
+    }
 
     model::Result load(const model::LoadRequest& req, std::unique_ptr<model::LoadedModel>& out) const override {
         if (req.paths.empty()) return {model::Status::Error, "qwen35: no model path"};

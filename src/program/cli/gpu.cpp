@@ -1,8 +1,11 @@
 #include "gpu.hpp"
 
 #include "halo/build_archs.hpp"
+#include "halo/core/model_file.hpp"
 #include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
+#include "halo/model/adapter.hpp"
+#include "halo/program/memory_plan.hpp"
 #include "halo/program/options.hpp"
 
 #include <cstdio>
@@ -30,8 +33,43 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
     if (o.gpu_plan) {
         std::string lossy;
         for (const auto& f : o.lossy) lossy += (lossy.empty() ? "" : ",") + f.flag;
+        // the memory section: the start's dry run, from the pack's tables alone (no weight byte is read); only the
+        // chosen card's free VRAM is queried
+        std::string memory;
+        if (choice.error.empty() && !o.model.empty()) {
+            const auto null_memory = [&](const std::string& why) { memory = bp::memory_plan_null_json(why); };
+            halo::core::ModelFile mf;
+            std::string merr;
+            if (!mf.open(o.model, merr) || !mf.load_meta(merr) || !mf.register_gguf_view(merr)) {
+                null_memory(merr);
+            } else {
+                const halo::core::Json* kv = mf.meta().get("gguf_kv");
+                const halo::core::Json* ar = kv ? kv->get("general.architecture") : nullptr;
+                const std::string arch = ar != nullptr && ar->is_string() ? ar->s : std::string();
+                const halo::model::ModelAdapter* adapter = halo::model::find_adapter(arch);
+                if (adapter == nullptr) {
+                    null_memory(halo::model::unavailable_architecture(arch));
+                } else {
+                    size_t free_b = 0, total_b = 0;
+                    bool read = false;
+                    if (choice.cards.size() == 1 && cudaSetDevice(choice.cards[0]) == cudaSuccess &&
+                        cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) {
+                        read = true;
+                    } else {
+                        (void) cudaGetLastError();
+                    }
+                    halo::program::MemoryProfile prof;
+                    if (!adapter->plan_memory(o, o.model, read ? (uint64_t) free_b : 0, prof, merr)) {
+                        null_memory(merr.empty() ? std::string("no memory plan for this model") : merr);
+                    } else {
+                        if (read) prof.total_vram = (uint64_t) total_b;
+                        memory = bp::memory_plan_json(prof, bp::compute_memory_plan(prof));
+                    }
+                }
+            }
+        }
         std::printf("%s\n", bp::gpu_plan_json(visible, choice, o.arch, o.quality_flags, o.quality_window, o.plan_spec, o.max_context,
-                                             o.model_name, lossy).c_str());
+                                             o.model_name, lossy, memory).c_str());
         return choice.error.empty() ? 0 : 2;
     }
     if (!choice.error.empty()) {
