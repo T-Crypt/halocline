@@ -24,7 +24,7 @@ Configurations, each exercising a different chunk content across bank boundaries
 
 1. Greedy token equality against the control build, same prompt, same placement. Any divergence stops the
    evaluation.
-2. The teardown counters (`HALO_MISTRAL_TIMING`): grouped chunks (the extra launches), staged uploads and
+2. The teardown counters (`HALO_MISTRAL_TIMING`, `halo::log::info` lines prefixed `halo mistral5:`): grouped chunks (the extra launches), staged uploads and
    staged bytes per session.
 3. Exposed copy waits: the host time inside the bank consumed-event waits, timed around `decode_window` and
    prefill chunk calls.

@@ -901,12 +901,15 @@ public:
                          (timing_total_ms_ - timing_sparse_sync_ms_ - timing_router_sync_ms_) / n);
         }
         if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && transfer_overlap_) {
-            std::fprintf(stderr, "mistral5 transfer overlap: grouped chunks=%.0f staged uploads=%.0f bytes=%.1f MiB\n",
-                         (double) transfer_chunks_, (double) staged_uploads_, (double) staged_bytes_ / 1048576.0);
+            halo::log::info("halo mistral5",
+                            "transfer overlap: grouped chunks=%.0f staged uploads=%.0f bytes=%.1f MiB",
+                            (double) transfer_chunks_, (double) staged_uploads_,
+                            (double) staged_bytes_ / 1048576.0);
         }
         if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && scratch_uploads_ > 0) {
-            std::fprintf(stderr, "mistral5 scratch reuse: uploads=%.0f bytes=%.1f MiB rebinds=%.0f\n",
-                         (double) scratch_uploads_, (double) scratch_bytes_ / 1048576.0, (double) scratch_rebinds_);
+            halo::log::info("halo mistral5", "scratch reuse: uploads=%.0f bytes=%.1f MiB rebinds=%.0f",
+                            (double) scratch_uploads_, (double) scratch_bytes_ / 1048576.0,
+                            (double) scratch_rebinds_);
         }
         if (tc_handle_) {
             cublasDestroy(tc_handle_);

@@ -27,7 +27,7 @@ Configurations, each exercising a different cross-chunk expert pattern:
 
 1. Greedy token equality against the control build, same prompt, same placement. Any divergence stops the
    evaluation.
-2. The teardown counters (`HALO_MISTRAL_TIMING`): "mistral5 scratch reuse: uploads=... bytes=... rebinds=..."
+2. The teardown counters (`HALO_MISTRAL_TIMING`): "halo mistral5: scratch reuse: uploads=... bytes=... rebinds=..." (a `halo::log::info` line)
    per session, against the staged-upload counter the control prints. Uploads, not routing selections, per
    the design doc.
 3. Exposed rebind waits: the host time inside the rebind consumed/ready-event waits, timed around prefill

@@ -25,7 +25,7 @@ Implemented behind `--transfer-overlap` (off by default). No performance result 
 - The scratch budget (32 blobs) splits into `kTransferBanks = 2` alternating banks of 16 blobs; a
   `static_assert` keeps each bank at least `kTopK` blobs. The grouped chunk limit becomes one bank's capacity
   (32 to 16 distinct scratch experts per chunk), which raises the chunk count; the session counts chunks and
-  prints the counter on teardown under `HALO_MISTRAL_TIMING`.
+  logs the counter on teardown under `HALO_MISTRAL_TIMING`, through `halo::log::info` (2026-12-19: the counters moved from a raw write to the logging layer, so `tools/check_stderr_logging.sh` sees no new `stderr` reference).
 - One bounded pinned staging bank (16 blobs, 51.0 MiB per session) is allocated at session setup when the flag
   is on. Each scratch miss is staged once and DMA'd once on the copy stream. The init log line states the bank
   count, the chunk limit and the staging bytes.
