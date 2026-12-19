@@ -16,14 +16,19 @@ int vision(Context& context) {
 
     // ================================ THE PLE ================================
     //
-    // Layer 1 carries six `blk.1.ple_*` tensors and the model is wrong without the module.  Everything below is construction - the table
-    // is a mapping of the ORIGINAL second GGUF shard, the six weights are already loaded in the arena, and the
-    // three buffers are the only allocation.
+    // Layer 1's PLE module is optional in the pack.  When the pack carries no `per_layer_token_embd.weight` and no
+    // `blk.*.ple_*` tensors, `ple_optional` is set and the session's PleRun stays not ready, so every layer path
+    // skips the PLE add.  Otherwise the table is a mapping of the ORIGINAL second GGUF shard, the six weights are
+    // already loaded in the arena, and the three buffers are the only allocation.
     halo::kernels::PleTable ple_table;
     std::vector<float> ple_emb_host((size_t) halo::kernels::ple_n_embd());
     float* ple_emb_dev = nullptr;
     float* ple_scratch = nullptr;
-    {
+    if (context.ple_optional) {
+        halo::log::info("halo generate", "PLE off: %s has no per_layer_token_embd.weight and no blk.*.ple_* tensors",
+                        o.model.c_str());
+    }
+    if (!context.ple_optional) {
         halo::kernels::PleIoOptions pio;
         pio.mode = o.ple_io == "ram" ? halo::kernels::PleIo::Mmap : halo::kernels::PleIo::Direct;
         pio.lock = o.ple_io == "ram";
