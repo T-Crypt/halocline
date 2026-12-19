@@ -1,0 +1,4 @@
+# day0-mtp-generic: mtp_router.hpp, forward.cpp, load.cpp, CMake and test only; no CUDA source changed.
+# git diff --name-only origin/main -- '*.cu' '*.cuh' '*.ptx' -> empty
+# Flash-Next and A3B PTX therefore match origin/main; no SASS check on this host.
+# mtp_router_test exit 0; forward.cpp and load.cpp objects compile.
