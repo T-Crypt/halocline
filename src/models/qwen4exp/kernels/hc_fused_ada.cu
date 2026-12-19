@@ -1172,6 +1172,8 @@ void hc_fused_ada_init() { (void) dev_info(); }
 void hc_fused_ada_set_debug(unsigned long long* dbg) { g_dbg = dbg; }
 
 void hc_fused_ada_read(const HcFusedArgs& a, void* stream) {
+    // built at Flash-Next's widths (hc_fused_ada_supported); the 27B's draft read is a speed item (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("hc_fused_ada_read");
     const DevInfo& d = dev_info();
     if (!d.ok || a.T < 1 || a.T > MAXT || !a.R || !a.R_out || !a.w_norm || !a.w_down || !a.w_up || !a.lo || !a.rs ||
         !a.mixed || !a.xn || (a.w_inject && !a.inject_out) || (a.apply && (!a.bo_prev || !a.inj_prev)) ||

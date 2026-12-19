@@ -691,6 +691,8 @@ void fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     }
     // the 8-bit copies' read takes any width; the BF16 kernels below are built for Flash-Next's
     if (hc8_gr_read_multi(a, n_tok, active_n_embd(), HC, stream)) return;
+    // the 27B takes the 8-bit read only (docs/qwen4-27b.md: a tuned read at its widths is a speed item)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("fused_gr_read_multi (the BF16 gated-residual read)");
     if (active_n_embd() != N) {
         halo::log::error("halo", "fused_gr_read_multi: the BF16 read is built for n_embd %d; this pack's %d needs its "
                                  "8-bit gated-residual copies (the hc8 section)", N, active_n_embd());
@@ -720,6 +722,7 @@ void fused_gr_read(const FusedGrArgs& a, void* stream) {
         std::exit(1);
     }
     if (hc8_gr_read_multi(&a, 1, active_n_embd(), HC, stream)) return;
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("fused_gr_read (the BF16 gated-residual read)");
     if (active_n_embd() != N) {
         halo::log::error("halo", "fused_gr_read: the BF16 read is built for n_embd %d; this pack's %d needs its "
                                  "8-bit gated-residual copies (the hc8 section)", N, active_n_embd());
