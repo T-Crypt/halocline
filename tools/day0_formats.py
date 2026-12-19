@@ -157,6 +157,52 @@ def role(name: str, mtp_from: int | None = None) -> str | None:
     return None
 
 
+def _as_int(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def shape_values(kv: dict) -> dict:
+    """The shape keys of a GGUF header, named as tools/day0_config.py names them."""
+    from day0_config import ORDER  # deferred: day0_config imports read_header from this file
+    arch = kv.get("general.architecture")
+    prefix = f"{arch}." if isinstance(arch, str) else ""
+    values = {}
+    if not prefix:
+        return {key: None for key in ORDER}
+    for key in ORDER:
+        if key == "feed_forward_length":
+            raw = kv.get(prefix + "feed_forward_length", kv.get(prefix + "expert_feed_forward_length"))
+        elif key == "context_length":
+            raw = kv.get(prefix + "context_length")
+        else:
+            raw = kv.get(prefix + key)
+        values[key] = _as_int(raw)
+    return values
+
+
+def shape_report(kv: dict) -> dict:
+    """Which known shape the header matches, or its first refusing shape key against the closest shape."""
+    from day0_config import ORDER, SHAPES
+    values = shape_values(kv)
+    differs = {}
+    for name, shape in SHAPES.items():
+        bad = [(key, values.get(key), want) for key, want in shape.items() if values.get(key) != want]
+        if bad:
+            differs[name] = bad
+    matched = next((name for name in SHAPES if name not in differs), None)
+    first = None
+    if matched is None:
+        closest = min(differs, key=lambda name: len(differs[name]))
+        key, have, want = differs[closest][0]
+        first = {"shape": closest, "key": key, "have": have, "want": want}
+    return {"matched": matched, "differs": {k: [list(x) for x in v] for k, v in differs.items()}, "first": first}
+
+
 def check(paths: list[str]) -> dict:
     tb = tables()
     kv, tensors = {}, []
@@ -211,7 +257,7 @@ def check(paths: list[str]) -> dict:
     geo = {k.split(".", 1)[1]: v for k, v in kv.items() if k.startswith(arch + ".") and not isinstance(v, list)}
     return {"files": paths, "architecture": arch, "geometry": geo,
             "roles": {r: {tname(t): n for t, n in sorted(c.items())} for r, c in sorted(roles.items()) if c},
-            "findings": findings, "notes": notes}
+            "findings": findings, "notes": notes, "shape": shape_report(kv)}
 
 
 def main(argv: list[str]) -> int:
@@ -232,6 +278,13 @@ def main(argv: list[str]) -> int:
               f"experts {g.get('expert_count')} x n_ff {g.get('expert_feed_forward_length')} top-{g.get('expert_used_count')}")
         for r, types in rep["roles"].items():
             print(f"  {r:16} " + ", ".join(f"{t} x{n}" for t, n in types.items()))
+        sh = rep["shape"]
+        if sh["matched"] is not None:
+            print(f"shape: {sh['matched']} (all shape keys match)")
+        else:
+            first = sh["first"]
+            print("shape: none of the known shapes")
+            print(f"first refusing key ({first['shape']}): {first['key']} is {first['have']}, expected {first['want']}")
         for n in rep["notes"]:
             print("note: " + n)
         if rep["findings"]:
