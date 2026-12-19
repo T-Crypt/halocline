@@ -1,13 +1,14 @@
-// tests/platform/pin_room_test.cpp - the page-lock budget arithmetic and its log line (CPU, no GPU, no model).
+// tests/platform/pin_room_test.cpp - the mlock room arithmetic, CUDA pin budget and log line (CPU, no GPU).
 //
-// The pure part: RLIMIT_MEMLOCK's soft limit less a 1 GiB margin, capped by an optional second budget, less the
-// bytes already pinned.  Boundaries: unlimited/unknown limit and no budget keeps today's behavior (no cap); a
-// limit at or below the margin caps to zero; exactly the allowance and one byte more; a tiny limit; pinned past the
-// allowance; budget lower than the limit.  Also the terse text of the warning line and the live readers (getrlimit
-// wrapper agrees with RLIMIT_MEMLOCK; VmLck never exceeds an unlimited reading).
+// RLIMIT_MEMLOCK bounds mlock and mlock2 only.  The pure part is its soft limit less a 1 GiB margin, capped by an
+// optional explicit budget, less the bytes already locked: unlimited/unknown limit and no budget keeps no cap; a
+// limit at or below the margin caps to zero; exactly the allowance and one byte more; a tiny limit; locked past the
+// allowance; budget lower than the limit.  A low RLIMIT_MEMLOCK does not cap the CUDA pin budget or pin_budget_allows.
+// Also the terse warning text, the live readers and lock_resident_bounded on an 8 MiB limit.
 #include "halo/platform/memory.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include <sys/resource.h>
@@ -33,19 +34,18 @@ int main() {
     {
         const PinRoom r = pin_room(MemlockLimit{false, 0}, 3 * kGib);
         check(!r.capped && r.more == 0 && r.allowance == 0, "unknown/unlimited limit, no budget: no cap (as before)");
-        check(pin_limit_line(MemlockLimit{false, 0}, 3 * kGib) ==
-                  "page-lock limit none (RLIMIT_MEMLOCK unlimited), 3072 MiB pinned",
-              "unlimited line says no cap and the pinned figure");
+        check(pin_limit_line(MemlockLimit{false, 0}, 3 * kGib) == "RLIMIT_MEMLOCK unlimited, 3072 MiB locked",
+              "unlimited line says no cap and the locked figure");
     }
     {
         const PinRoom r = pin_room(MemlockLimit{false, 0}, 3 * kGib, 8 * kGib);
-        check(r.capped && r.allowance == 8 * kGib && r.more == 5 * kGib, "unlimited limit with a budget: budget less pinned");
+        check(r.capped && r.allowance == 8 * kGib && r.more == 5 * kGib, "unlimited limit with a budget: budget less locked");
     }
     {
         const uint64_t limit = 8 * kGib;
         const PinRoom r = pin_room(MemlockLimit{true, limit}, 1 * kGib);
         check(r.capped && r.allowance == limit - kPinLimitMargin && r.more == limit - kPinLimitMargin - kGib,
-              "8 GiB limit, 1 GiB pinned: margin applied, room is limit - margin - pinned");
+              "8 GiB limit, 1 GiB locked: margin applied, room is limit - margin - locked");
     }
     {
         const PinRoom r = pin_room(MemlockLimit{true, kPinLimitMargin}, 0);
@@ -58,9 +58,9 @@ int main() {
         const PinRoom at = pin_room(MemlockLimit{true, 8 * kGib}, allow);
         const PinRoom over = pin_room(MemlockLimit{true, 8 * kGib}, allow + 1);
         const PinRoom past = pin_room(MemlockLimit{true, 8 * kGib}, 100 * kGib);
-        check(at.more == 0, "pinned exactly the allowance: room 0");
-        check(over.more == 0 && over.allowance == allow, "pinned one byte over: room saturates at 0, allowance kept");
-        check(past.more == 0 && past.capped, "pinned far past the allowance: room 0, capped");
+        check(at.more == 0, "locked exactly the allowance: room 0");
+        check(over.more == 0 && over.allowance == allow, "locked one byte over: room saturates at 0, allowance kept");
+        check(past.more == 0 && past.capped, "locked far past the allowance: room 0, capped");
         const PinRoom one = pin_room(MemlockLimit{true, 8 * kGib}, allow - 1);
         check(one.more == 1, "one byte below the allowance: room 1");
     }
@@ -68,16 +68,16 @@ int main() {
         const PinRoom r = pin_room(MemlockLimit{true, 12 * kGib}, 2 * kGib, 3 * kGib);
         check(r.capped && r.allowance == 3 * kGib && r.more == 1 * kGib, "budget below limit - margin: budget caps");
         check(pin_limit_line(MemlockLimit{true, 12 * kGib}, 2 * kGib, 3 * kGib) ==
-                  "RLIMIT_MEMLOCK 12288 MiB, budget 3072 MiB, margin 1024 MiB, 2048 MiB pinned, 1024 MiB more may be pinned",
-              "text names limit, budget, margin, pinned and room");
+                  "RLIMIT_MEMLOCK 12288 MiB, budget 3072 MiB, margin 1024 MiB, 2048 MiB locked, 1024 MiB more may be mlocked",
+              "text names limit, budget, margin, locked bytes and room");
     }
     {
         const MemlockLimit l{true, 8 * kGib};
         check(pin_limit_line(l, 1 * kGib) ==
-                  "RLIMIT_MEMLOCK 8192 MiB, margin 1024 MiB, 1024 MiB pinned, 6144 MiB more may be pinned",
-              "text names RLIMIT_MEMLOCK, margin, pinned and room");
+                  "RLIMIT_MEMLOCK 8192 MiB, margin 1024 MiB, 1024 MiB locked, 6144 MiB more may be mlocked",
+              "text names RLIMIT_MEMLOCK, margin, locked bytes and room");
         check(pin_limit_line(MemlockLimit{true, 64 * kMib}, 0) ==
-                  "RLIMIT_MEMLOCK 64 MiB, margin 1024 MiB, 0 MiB pinned, 0 MiB more may be pinned",
+                  "RLIMIT_MEMLOCK 64 MiB, margin 1024 MiB, 0 MiB locked, 0 MiB more may be mlocked",
               "text for a tiny limit says zero room");
     }
     {
@@ -90,6 +90,42 @@ int main() {
         const uint64_t pinned = halo::platform::pinned_bytes_now();
         (void) pinned;
         check(true, "pinned_bytes_now() reads without failing");
+    }
+    {
+        // an 8 MiB RLIMIT_MEMLOCK bounds mlock only; the CUDA host-registration budget stays unbounded
+        struct rlimit old {};
+        const bool have = getrlimit(RLIMIT_MEMLOCK, &old) == 0;
+        const uint64_t low = 8 * kMib;
+        bool lowered = false;
+        if (have && (old.rlim_cur == RLIM_INFINITY || old.rlim_cur > low) &&
+            (old.rlim_max == RLIM_INFINITY || low <= old.rlim_max)) {
+            struct rlimit at = old;
+            at.rlim_cur = low;
+            lowered = setrlimit(RLIMIT_MEMLOCK, &at) == 0;
+        }
+        struct rlimit now {};
+        (void) getrlimit(RLIMIT_MEMLOCK, &now);
+        const bool at8 = have && now.rlim_cur == low;
+        const PinRoom low_room = pin_room(MemlockLimit{true, low}, 0);
+        check(low_room.capped && low_room.more == 0, "an 8 MiB limit leaves no mlock room under the 1 GiB margin");
+        uint64_t budget = 7;
+        std::string why = "old";
+        const bool budgeted = halo::platform::pin_budget(budget, why);
+        check(!budgeted, "RLIMIT_MEMLOCK does not cap the CUDA pin budget");
+        uint64_t room = 7;
+        why = "old";
+        check(halo::platform::pin_budget_allows(64 * kMib, room, why) && room == 0 && why.empty(),
+              "pin_budget_allows passes under an 8 MiB RLIMIT_MEMLOCK (the driver decides)");
+        if (at8) {
+            void* mem = std::malloc(64 * 1024);
+            const auto lr = mem != nullptr ? halo::platform::lock_resident_bounded(mem, 64 * 1024, "pin_room_test mlock")
+                                            : halo::platform::LockResult{};
+            check(mem != nullptr && !lr.ok && lr.locked_bytes == 0 &&
+                      lr.note.find("RLIMIT_MEMLOCK") != std::string::npos,
+                  "lock_resident_bounded caps mlock to zero on an 8 MiB limit and names RLIMIT_MEMLOCK");
+            std::free(mem);
+        }
+        if (lowered) (void) setrlimit(RLIMIT_MEMLOCK, &old);
     }
     {
         // the fallback decision and its warning text
