@@ -34,6 +34,10 @@ class Arch:
         """A quantized tensor the engine reads from the source bytes as they are."""
         return self.form_of(name) is None
 
+    def native_row(self, name: str, type_name: str) -> tuple[str, str, str]:
+        """The dense-index code bits, code bias and block elements for a native row."""
+        return "8", "0", "32"
+
     def license(self, kv: dict) -> dict:
         raise NotImplementedError
 

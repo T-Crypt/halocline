@@ -36,6 +36,58 @@ int main() {
         }
     }
 
+    // Ordinary pictures keep the sizes they had before the aspect-ratio bound (issue #60).
+    const Case grid[] = {
+        {32, 32, 96, 96},
+        {64, 48, 128, 96},
+        {100, 100, 96, 96},
+        {400, 400, 384, 384},
+        {500, 375, 512, 384},
+        {512, 512, 512, 512},
+        {640, 480, 640, 480},
+        {720, 1280, 704, 1280},
+        {752, 752, 768, 768},
+        {784, 784, 768, 768},
+        {800, 600, 800, 608},
+        {1024, 768, 1024, 768},
+        {1200, 1600, 1216, 1600},
+        {1280, 720, 1280, 704},
+        {1536, 2048, 1536, 2048},
+        {1600, 1200, 1600, 1216},
+        {1920, 1080, 1920, 1088},
+        {2048, 1536, 2048, 1536},
+        {2560, 1440, 2560, 1440},
+        {1440, 2560, 1440, 2560},
+        {3000, 2000, 2496, 1664},
+        {3840, 2160, 2720, 1536},
+        {4000, 3000, 2336, 1760},
+        {1000, 1000, 992, 992},
+    };
+    for (const Case& c : grid) {
+        const Size got = fit_size(c.w, c.h, g);
+        if (got.w != c.ow || got.h != c.oh) {
+            std::fprintf(stderr, "FAIL fit_size grid %dx%d: %dx%d, want %dx%d\n", c.w, c.h, got.w, got.h,
+                         c.ow, c.oh);
+            ++failures;
+        }
+    }
+
+    // Issue #60: an extreme aspect ratio must never produce more tokens than the ceiling.
+    const int f = g.patch * g.merge;
+    const Case extremes[] = {
+        {1, 10000, 0, 0}, {10000, 1, 0, 0}, {200000, 32, 0, 0}, {32, 200000, 0, 0},
+        {2000000, 17, 0, 0}, {17, 2000000, 0, 0},
+    };
+    for (const Case& c : extremes) {
+        const Size got = fit_size(c.w, c.h, g);
+        const int64_t tokens = (int64_t) (got.w / f) * (got.h / f);
+        if (got.w < 0 || got.h < 0 || tokens > g.max_tokens) {
+            std::fprintf(stderr, "FAIL fit_size extreme %dx%d: %dx%d = %lld tokens, ceiling %d (issue #60)\n",
+                         c.w, c.h, got.w, got.h, (long long) tokens, g.max_tokens);
+            ++failures;
+        }
+    }
+
     // a source that is neither constant nor separable, one side down and one up; one canvas row per line
     Image src{13, 7, std::vector<uint8_t>(13 * 7 * 3)};
     for (int y = 0; y < src.h; ++y)

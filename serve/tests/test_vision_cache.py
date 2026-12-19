@@ -1,4 +1,5 @@
 """The encoded-image cache on the sidecar and `--vision dynamic` paths."""
+import base64
 import hashlib
 import shutil
 import threading
@@ -225,6 +226,26 @@ class VisionCache(unittest.TestCase):
             self.assertEqual(v.pinned, {})
             self.assertLessEqual(len(v.cache), 64)
 
+
+    def test_recorded_rows_are_available_for_an_inline_picture(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"pixels"
+        data = "data:image/png;base64," + base64.b64encode(png).decode()
+        for v in self.each_path():
+            self.assertIsNone(v.recorded_image_rows(data))
+            self.assertTrue(self.readable(v, [png.decode("latin-1")]))
+            combined, counts = v.encode([png])
+            self.assertEqual(counts, [7])
+            self.assertEqual(v.recorded_image_rows(data), 7)
+            self.assertIsNone(v.recorded_image_rows("a.png"))
+            self.assertIsNone(v.recorded_image_rows("data:image/png;base64,AAAA"))
+
+    def test_recorded_rows_fall_back_when_normalize_raises(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"pixels"
+        data = "data:image/png;base64," + base64.b64encode(png).decode()
+        for v in self.each_path():
+            v.encode([png])
+            with mock.patch.object(v, "normalize", side_effect=RuntimeError("bad image")):
+                self.assertIsNone(v.recorded_image_rows(data))
 
     def test_a_failed_write_leaves_no_combined_file(self):
         for v in self.each_path():

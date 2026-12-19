@@ -904,9 +904,10 @@ def make_handler(target: Service | Router):
         def _count_chat_tokens(self, req):
             """Chat Completions' token count: the rendered, tokenized prompt, without running the model.
 
-            The same rule as `_count_tokens`: media is neither read nor encoded, so each image and video is priced at
-            the most its encoder can charge for one (Service.media_reserve), and a count costs no fetch and no encoder
-            run. Like that counter it refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and
+            The same rule as `_count_tokens`: media is neither read nor encoded, so an inline image already in the
+            encoder's cache is priced at its recorded rows and every other item at the most its encoder can charge
+            for one (Service.media_reserve), and a count costs no fetch and no encoder run. Like that counter it
+            refuses a bad body shape (`response_format`, the reasoning budget, `stop`) and
             not the generation's sampling, grammar or logprob options. `output_max` is the room the prompt leaves for
             the answer, the same arithmetic the completion's own overflow check applies."""
             messages, tools, kw, _ = self._openai_input(req)   # the head the completion parses; force is unused here
@@ -941,7 +942,8 @@ def make_handler(target: Service | Router):
 
         def _count_tokens(self, req):
             """Anthropic's token count: the rendered, tokenized prompt, without running the model. Media is priced as
-            in `_count_chat_tokens`: each image and video at the most its encoder can charge for one."""
+            in `_count_chat_tokens`: cached inline images at their recorded rows, everything else at the most its
+            encoder can charge for one."""
             messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
             tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
             stop_strings(req)                                 # same 400 as the request itself

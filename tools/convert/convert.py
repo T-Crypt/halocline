@@ -223,6 +223,29 @@ def source_tensors(model: S.SourceModel, own_sections=()):
     return kv, tensors
 
 
+EXPERT_META_KEYS = ("qwen4exp.expert_count", "qwen4exp.expert_used_count")
+
+
+def _is_zero(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0
+
+
+def normalize_expert_metadata(kv: dict, model: S.SourceModel) -> bool:
+    """Whether the source has routed experts; a dense source gets both expert metadata keys set to 0."""
+    has_experts = any(S.is_expert(name) for name in model.where)
+    if not has_experts:
+        for key in EXPERT_META_KEYS:
+            if key in kv and not _is_zero(kv[key]):
+                raise S.ConvertError(f"the model has no routed expert tensors, but {key} is {kv[key]!r}; "
+                                     "a dense pack needs 0")
+        for key in EXPERT_META_KEYS:
+            kv[key] = 0
+        return False
+    if "qwen4exp.expert_count" in kv and _is_zero(kv["qwen4exp.expert_count"]):
+        raise S.ConvertError("the source has routed expert tensors, but qwen4exp.expert_count is 0; they conflict")
+    return True
+
+
 # The PLE table reader (src/models/qwen4exp/kernels/ngram.cpp, PleFormat) takes these GGUF types for
 # per_layer_token_embd.weight. The GGUF path copies the table as stored, so a type outside this set is
 # written into the whole pack and only dies at serve time -- this check fails fast at convert time
@@ -230,11 +253,25 @@ def source_tensors(model: S.SourceModel, own_sections=()):
 PLE_READER_TYPES = ("IQ4_NL", "Q5_0", "Q8_0", "Q5_1", "BF16")
 
 
-def check_ple_type(tensors) -> None:
+PLE_WIDTH_KEY = "qwen4exp.embedding_length_per_layer_input"
+
+
+def check_ple_type(tensors, kv=None) -> None:
     for name, _src, _off, _size, t in tensors:
-        if name == "per_layer_token_embd.weight" and t.type_name not in PLE_READER_TYPES:
+        if name != "per_layer_token_embd.weight":
+            continue
+        if t.type_name not in PLE_READER_TYPES:
             die(f"per_layer_token_embd.weight is {t.type_name}, not {', '.join(PLE_READER_TYPES)}; "
                 f"the PLE table reader does not take it; convert the table to one of those types")
+        if kv is not None and PLE_WIDTH_KEY in kv:
+            width = kv[PLE_WIDTH_KEY]
+            if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+                die(f"{PLE_WIDTH_KEY} is {width!r}, not a positive integer")
+            if len(t.shape) != 2 or int(t.shape[0]) != width:
+                die(f"per_layer_token_embd.weight is {t.type_name} {[int(d) for d in t.shape]}, "
+                    f"but {PLE_WIDTH_KEY} is {width}; the PLE table row width must match")
+            if width % 32:
+                die(f"{PLE_WIDTH_KEY} is {width}, not a multiple of the PLE reader's 32-value block")
 
 
 # ------------------------------------------------------------------ the conversion
@@ -389,15 +426,15 @@ def convert(a) -> None:
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset())
         kv_patch = arch.unfuse(model, bool(a.mtp_source), bool(getattr(a, "drop_nextn", False)))
         kv, tensors = source_tensors(model, arch.own_sections)
-        check_ple_type(tensors)
         kv.update(kv_patch)
+        check_ple_type(tensors, kv)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
-        if not arch.side_sections:
-            arch.check(kv, own)
         for k, v in arch.sampling_kv.items():
             kv.setdefault(k, v)
+        has_experts = normalize_expert_metadata(kv, model)
+        arch.check(kv, own)
         dense = S.Dense(model, a.compat_bf16, arch)
-        experts = S.Experts(model)
+        experts = S.Experts(model) if has_experts else None
         mtp = S.Mtp(a.mtp_source, a.mtp_dense) if a.mtp_source else None
         n_vocab = len(kv.get("tokenizer.ggml.tokens") or []) or None
         draft_vocab = S.draft_vocab_bytes(a.draft_vocab, n_vocab) if a.draft_vocab else None
@@ -434,8 +471,9 @@ def convert(a) -> None:
                 job.file(f"tokenizer/{p.name}", p)
             job.chunks("dense", dense.chunks())
             job.bytes("dense.index", dense.index_text())
-            job.chunks("experts", experts.chunks(), experts.total)
-            job.bytes("experts.layout", experts.layout_text())
+            if experts is not None:
+                job.chunks("experts", experts.chunks(), experts.total)
+                job.bytes("experts.layout", experts.layout_text())
             t = time.time()
             offs = w.add_parts("gguf", [(src, off, size) for _, src, off, size, _ in tensors], TENSOR_ALIGN)
             job._report("gguf", w.entries[-1][2], time.time() - t)

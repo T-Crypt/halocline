@@ -79,6 +79,10 @@ format. The head kernels do: a Q6_K head and a Q8_0 head at width 5120.
    pass parity before the weights exist.
 6. **Release day:** `tools/day0_formats.py` on the GGUF headers, the real `config.json` against this table, convert,
    KLD against a BF16 base built the same day.
+   **Update 2026-12-18:** `tools/day0_config.py` is the config half of this step. It reads a release `config.json`
+   (and an optional GGUF header) and prints each shape key next to Flash-Next, A3B and the predicted 27B values,
+   names the matching shape or each differing key, and prints the architectures field, vocab size, rope settings
+   and `max_position_embeddings`. Its tests are in `tools/test_day0_config.py`.
 
 ## Quality on the dense path
 

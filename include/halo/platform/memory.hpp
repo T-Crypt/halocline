@@ -58,9 +58,40 @@ void free_region(void* mapping_base, uint64_t mapping_bytes);
 
 /// The most host memory the GPU may map page-locked before its shared-memory segment is full, when the OS limits it
 /// beneath the driver's own refusal (`why` names where the figure comes from); false when it does not, and the driver's
-/// refusal is the limit.
+/// refusal is the limit.  On Linux this is RLIMIT_MEMLOCK's soft limit less the margin and the bytes already pinned.
+/// Still open (audit change 3, later commits): the dense streamed KV, the dense token embedding and StagedCopy have no
+/// unpinned fallback when cudaHostAlloc fails; they fail with an error.
 bool pin_budget(uint64_t& limit, std::string& why, const char* luid = nullptr,
                 uint32_t node_mask = 0, bool shared_mapping = false);
+
+/// RLIMIT_MEMLOCK's soft limit, read now (uncached): `known` false when it is unlimited (RLIM_INFINITY) or cannot
+/// be read; `bytes` is the limit (which may be 0: no page may be locked).
+struct MemlockLimit {
+    bool known = false;
+    uint64_t bytes = 0;
+};
+MemlockLimit memlock_limit();
+/// Bytes this process has locked or registered now, read from /proc/self/status VmLck (0 when unreadable).  Both
+/// mlock and cudaHostRegister pages count against RLIMIT_MEMLOCK, so this is the "already pinned" figure.
+uint64_t pinned_bytes_now();
+/// Kept below RLIMIT_MEMLOCK: 1 GiB (the figure the E7 audit names).  The driver and CUDA runtime lock small host
+/// structures outside this budget and regions pinned before the budget was consulted are not counted here; the
+/// margin leaves room for them and makes a refusal predictable instead of an opaque cudaHostRegister error.
+inline constexpr uint64_t kPinLimitMargin = 1ull << 30;
+/// The room left to pin.  `limit` is RLIMIT_MEMLOCK's soft limit, `pinned` the bytes already locked or registered,
+/// `budget` an optional second cap in bytes (0: none, for example a driver's own figure).  `allowance` is the total
+/// permitted before `pinned`; `more` is what may still be pinned now (allowance saturating at `pinned`); `capped`
+/// false means no limit applies (unlimited or unknown limit and no budget), so `more` is 0 and the caller pins at
+/// will.  Pure arithmetic, covered by a CPU test.
+struct PinRoom {
+    uint64_t allowance = 0;
+    uint64_t more = 0;
+    bool capped = false;
+};
+PinRoom pin_room(const MemlockLimit& limit, uint64_t pinned, uint64_t budget = 0);
+/// One terse line for the log: the limit, the margin, the bytes already pinned and the room left, or that no cap
+/// applies.
+std::string pin_limit_line(const MemlockLimit& limit, uint64_t pinned, uint64_t budget = 0);
 
 // Portable registrations consume each WDDM adapter's non-local budget. Host VMM instead backs the CPU tier
 // without registering the same pages on every adapter; other platforms keep their existing allocation path.
