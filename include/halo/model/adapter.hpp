@@ -83,6 +83,8 @@ struct LoadRequest {
     bool vision_in_engine = false;    ///< --vision (not --vision-external): the image encoder runs in this process
     std::string expert_profile;       ///< the routing order of the experts (empty: the file's own order)
     int expert_cache = 0;             ///< VRAM expert slots over all layers (0 or -1: from the free memory)
+    bool prefetch_misses = false;     ///< --prefetch-misses: read ahead the mapped expert blobs a grouped MoE block
+                                      ///  copies and the VRAM cache does not hold (mistral5; a hint, nothing pinned)
     uint64_t resident_budget = 0;     ///< bytes the RAM tier may take (0: from the free memory)
     int pool_workers = 0;             ///< CPU pool workers (0: the machine's physical cores)
     kernels::cpu::PoolAffinity pool_affinity = kernels::cpu::PoolAffinity::All;

@@ -40,6 +40,9 @@ struct CommonOptions {
     /// Slots of VRAM-resident experts.  **0 = off, and off is the default.**  Switching the cache on moves work off the
     /// CPU pool (the model's hit kernel).
     int expert_cache = 0;
+    /// --prefetch-misses (mistral5 takes it): in a grouped MoE block, ask the OS to read ahead the mapped expert blobs
+    /// the block copies and the VRAM expert cache does not hold.  A hint only: no page is pinned, no order changes.
+    bool prefetch_misses = false;
     bool no_prompt_skip = false;  ///< --no-prompt-skip: every prompt row through every layer
     std::string kv;               ///< --kv: the KV storage, as each model names it (empty: the model's default)
     /// --rope-scaling, --rope-scale, --yarn-* ...: taken by the models that extend their context (halo/model/rope_flags.hpp)

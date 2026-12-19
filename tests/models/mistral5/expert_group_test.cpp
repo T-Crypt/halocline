@@ -1,12 +1,15 @@
 // tests/models/mistral5/expert_group_test.cpp - grouped MoE plan, fallback rule and combine order, host only.
 #include "models/mistral5/expert_group.hpp"
+#include "models/mistral5/prefetch_hint.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -208,6 +211,99 @@ int main() {
         const auto hot_chunks = chunk_expert_group_plan(sp, hot.data(), 8, 4, 1);
         check(hot_chunks.size() == 3 && hot_chunks[0].count == 4 && hot_chunks[2].count == 1,
               "one resident group splits by max entries");
+    }
+    // the read-ahead hint set one grouped block asks for with --prefetch-misses (host only): the plan's non-resident
+    // blobs, once each, bounded.  The OS call itself is platform::advise_willneed, which model.cpp reaches with these.
+    {
+        const int rows = 64, topk = 10, E = 48;
+        std::mt19937 rng(1234);
+        std::uniform_int_distribution<int> dist(0, E - 1);
+        std::vector<int32_t> ids((size_t) rows * topk);
+        for (int32_t& v : ids) v = dist(rng);
+        const ExpertGroupPlan p = build_expert_group_plan(ids.data(), rows, topk, E);
+        check(p.group_expert.size() > (size_t) 5, "the random block uses enough experts to reach a bound");
+        std::vector<uint8_t> resident((size_t) E, 0);
+        for (int e = 0; e < E; e += 4) resident[(size_t) e] = 1;   // a fixed mix of cache-held and streamed
+        std::vector<uint8_t> seen((size_t) E, 0);
+        std::vector<int32_t> hints;
+        std::vector<int32_t> want;
+        for (const int32_t e : p.group_expert)
+            if (!resident[(size_t) e]) want.push_back(e);
+        check(!want.empty() && want.size() < (size_t) kPrefetchHintBlobs, "this fixture stays inside the bound");
+
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints == want, "hints are the block's non-resident required experts, in the plan's group order");
+        std::vector<int32_t> again;
+        plan_grouped_prefetch(again, p, resident.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints == again, "the hint set is deterministic");
+        int dup = 0;
+        for (size_t i = 0; i < hints.size(); ++i)
+            for (size_t j = i + 1; j < hints.size(); ++j)
+                if (hints[i] == hints[j]) ++dup;
+        check(dup == 0, "no blob is named twice in one block, however many rows pick it");
+
+        // the bound keeps the leading blobs of that same order; 0 asks for nothing
+        std::vector<int32_t> capped;
+        for (const int32_t e : want) {
+            if ((int) capped.size() == 5) break;
+            capped.push_back(e);
+        }
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, 5);
+        check(hints == capped, "a bound keeps the first blobs of the same order");
+        check((int) hints.size() <= 5, "the hint count never passes its bound");
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, 0);
+        check(hints.empty(), "a bound of 0 names nothing");
+
+        // one blob every row picks is named once; the cache holding it names it never
+        std::vector<int32_t> solo((size_t) rows * topk, 7);
+        const ExpertGroupPlan sp = build_expert_group_plan(solo.data(), rows, topk, E);
+        std::vector<uint8_t> streamed((size_t) E, 0), held((size_t) E, 0);
+        held[7] = 1;
+        plan_grouped_prefetch(hints, sp, streamed.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints.size() == 1 && hints[0] == 7, "one blob all 640 selections use is named once");
+        plan_grouped_prefetch(hints, sp, held.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints.empty(), "a blob the expert cache holds is never named");
+
+        // the scratch is the helper's: marks the caller left there never hide a blob
+        std::fill(seen.begin(), seen.end(), (uint8_t) 1);
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, kPrefetchHintBlobs);
+        check(hints == want, "the helper clears its scratch, so a caller's old marks hide nothing");
+
+        // nothing the block computes with moves: the plan and the resident table come back as they went in
+        const ExpertGroupPlan before = p;
+        const std::vector<uint8_t> resident_before = resident;
+        plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, kPrefetchHintBlobs);
+        bool untouched = p.entries == before.entries && p.uses.size() == before.uses.size() &&
+                         p.group_expert == before.group_expert && p.group_offset == before.group_offset &&
+                         p.group_count == before.group_count && resident == resident_before;
+        for (size_t i = 0; i < p.uses.size() && untouched; ++i)
+            untouched = p.uses[i].expert == before.uses[i].expert && p.uses[i].row == before.uses[i].row &&
+                        p.uses[i].sel == before.uses[i].sel;
+        check(untouched, "the plan and the resident table are left exactly as they were");
+
+        // a bad geometry or an id outside the vocabulary is a named refusal, never a read past the expert array
+        bool threw = false;
+        try { plan_grouped_prefetch(hints, p, resident.data(), seen.data(), 0, kPrefetchHintBlobs); }
+        catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "a bad expert count is refused");
+        threw = false;
+        try { plan_grouped_prefetch(hints, p, nullptr, seen.data(), E, kPrefetchHintBlobs); }
+        catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "a missing resident table is refused");
+        threw = false;
+        try { plan_grouped_prefetch(hints, p, resident.data(), nullptr, E, kPrefetchHintBlobs); }
+        catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "a missing scratch table is refused");
+        threw = false;
+        try { plan_grouped_prefetch(hints, p, resident.data(), seen.data(), E, -1); }
+        catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "a negative bound is refused");
+        ExpertGroupPlan bad = p;
+        bad.group_expert[0] = E;
+        threw = false;
+        try { plan_grouped_prefetch(hints, bad, resident.data(), seen.data(), E, kPrefetchHintBlobs); }
+        catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "an expert id outside the range is refused");
     }
     if (failures != 0) return 1;
     std::printf("all expert group tests passed\n");

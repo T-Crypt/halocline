@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "prefetch_hint.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -873,9 +874,16 @@ struct Tok {
 
 class Session final : public model::ModelSession {
 public:
-    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+    Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8, bool prefetch_misses)
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8), prefetch_misses_(prefetch_misses) {
         draft_ = draft && m_->mtp_present;
+        // A hint can only reach pages the OS reads on a fault: the mapped view when the pack's experts are not
+        // page-locked by the driver.  Nothing here pins anything.
+        expert_map_hintable_ = m_->expert_map_raw != nullptr && !m_->experts_pinned;
+        // Reserve both hint arrays here so the grouped block never allocates on its first block.  plan_grouped_prefetch
+        // clears and refills out, so out grows only if it passes kPrefetchHintBlobs; the reserve holds the cap.
+        hint_experts_.reserve(kPrefetchHintBlobs);
+        hint_seen_.assign(kExperts, 0);
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
         const char* prof_all = std::getenv("HALO_MISTRAL_PROFILE_ALL");
@@ -1100,6 +1108,17 @@ public:
                                 slots_per_layer_, slots_per_layer_ * cache_layers_,
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
             }
+            if (prefetch_misses_ && slots_per_layer_ > 0 && expert_map_hintable_)
+                halo::log::info("halo mistral5",
+                                "--prefetch-misses: at most %d targeted read-ahead hints per grouped MoE block (%.1f "
+                                "MiB blobs, each named once per block); a hint, nothing pinned",
+                                kPrefetchHintBlobs, (double) kBlobBytes / 1048576.0);
+            if (prefetch_misses_ && slots_per_layer_ > 0 && !expert_map_hintable_)
+                halo::log::info("halo mistral5",
+                                "--prefetch-misses: the pack's experts are page-locked, so no hint is issued");
+            if (prefetch_misses_ && slots_per_layer_ <= 0)
+                halo::log::warn("halo mistral5",
+                                "--prefetch-misses: this session has no VRAM expert cache, so no grouped MoE block runs");
         }
         if (ok) {
             const size_t prefill_scratch = prefill_scratch_vram_bytes(prefill_rows_, max_ctx_, kv_fp8_, tc_enabled_);
@@ -1591,6 +1610,21 @@ private:
         add_expert_group_heat(plan, heat, kExperts);
         const std::vector<uint8_t> resident =
             select_resident_experts(plan, cached.data(), heat, kExperts, slots_per_layer_);
+
+        // --prefetch-misses (off by default): after this block's routing plan and before its first copy, ask the OS
+        // for the blobs the block reads from the mapped experts view.  The cache already holds the resident ones, and
+        // the ones it admits just below are copied at once, so only the streamed (non-resident) blobs gain from a
+        // hint issued here.  Each is named once per block, at most kPrefetchHintBlobs of them per block.  A hint
+        // changes no copy, no order and no result: the OS may skip it, and without it the pages still arrive - one
+        // fault at a time.  The mapping starts on a page boundary and kBlobBytes is 816 pages of 4 KiB, so on a 4 KiB
+        // base-page host every hint covers exactly one blob's pages.  advise_willneed rounds its range to whole pages
+        // and never passes the blob's end, so a hint stays inside the mapping on any host.  Nothing is pinned.
+        if (prefetch_misses_ && expert_map_hintable_) {
+            plan_grouped_prefetch(hint_experts_, plan, resident.data(), hint_seen_.data(), kExperts,
+                                  kPrefetchHintBlobs);
+            for (const int32_t e : hint_experts_)
+                halo::platform::advise_willneed(m_->expert_blob(layer, e), kBlobBytes);
+        }
 
         // Cache hit counters for this block (cache contents before this block's expert loads).
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
@@ -2180,6 +2214,12 @@ private:
     std::vector<int32_t> slot_expert_, expert_slot_;
     std::vector<uint64_t> slot_stamp_;
     std::vector<uint64_t> expert_heat_;
+    /// --prefetch-misses: the grouped block's mapped blobs to hint.  The constructor reserves the scratch to
+    /// kPrefetchHintBlobs, so a block allocates nothing.
+    bool prefetch_misses_ = false;       ///< the flag, off unless the start asked for it
+    bool expert_map_hintable_ = false;   ///< the experts section is a mapped view the driver does not hold pinned
+    std::vector<int32_t> hint_experts_;  ///< the experts the current block names, in the plan's group order
+    std::vector<uint8_t> hint_seen_;     ///< one byte per expert: named for the current block already
     uint64_t use_clock_ = 0;
     int64_t hits_ = 0, lookups_ = 0;
     bool profile_ = false, profile_all_blocks_ = false;
@@ -2304,9 +2344,9 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err) {
+                                                  bool kv_fp8, bool prefetch_misses, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8);
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, draft, kv_fp8, prefetch_misses);
     if (!s->init(err)) return nullptr;
     return s;
 }

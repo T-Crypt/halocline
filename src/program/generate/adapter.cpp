@@ -353,6 +353,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
             if (!key.empty() && halo::platform::file_size(prof, bytes) && bytes > 0) lreq.expert_profile = prof;
         }
         lreq.expert_cache = o.expert_cache;
+        lreq.prefetch_misses = o.prefetch_misses;
         lreq.resident_budget = o.resident_budget;
         lreq.pool_workers = o.pool_workers;
         lreq.pool_affinity = o.pool_affinity;
