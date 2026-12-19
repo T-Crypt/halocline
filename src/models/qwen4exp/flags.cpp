@@ -2,6 +2,7 @@
 #include "models/qwen4exp/adapter.hpp"
 
 #include "halo/core/diag.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/model/rope_flags.hpp"
@@ -68,7 +69,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
             const float v = std::strtof(args.peek(), &e);
             if (e != args.peek() && *e == '\0') {
                 args.take();
-                if (!(v > 0.0f && v <= 1.0f)) { halo::log::error("halo", "--relaxed-drafting: P must be in (0, 1]"); { code = 2; return true; } }
+                if (!(v > 0.0f && v <= 1.0f)) { halo::log::error("halo", "%s", halo::core::refuse_settings("--relaxed-drafting: P must be in (0, 1]").c_str()); { code = 2; return true; } }
                 o.relaxed_drafting = v;
             }
         }
@@ -80,7 +81,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
             const long v = std::strtol(args.peek(), &e, 10);
             if (e != args.peek() && *e == '\0') {
                 args.take();
-                if (v < 1 || v > 9) { halo::log::error("halo", "--route-tail-skip: R must be 1..9"); { code = 2; return true; } }
+                if (v < 1 || v > 9) { halo::log::error("halo", "%s", halo::core::refuse_settings("--route-tail-skip: R must be 1..9").c_str()); { code = 2; return true; } }
                 o.route_tail_skip = (int) v;
             }
         }
@@ -92,7 +93,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
             const float v = std::strtof(args.peek(), &e);
             if (e != args.peek() && *e == '\0') {
                 args.take();
-                if (!(v > 0.0f && v <= 16.0f)) { halo::log::error("halo", "--route-prior: LAMBDA must be in (0, 16]"); { code = 2; return true; } }
+                if (!(v > 0.0f && v <= 16.0f)) { halo::log::error("halo", "%s", halo::core::refuse_settings("--route-prior: LAMBDA must be in (0, 16]").c_str()); { code = 2; return true; } }
                 o.route_prior = v;
             }
         }
@@ -110,7 +111,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
             char* end = nullptr;
             const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
             if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
-                halo::log::error("halo", "--control-vector-scaled: expected FILE:SCALE, got '%s'", item.c_str());
+                halo::log::error("halo", "%s", halo::core::refuse_settings("--control-vector-scaled: expected FILE:SCALE, got '" + item + "'").c_str());
                 { code = 2; return true; }
             }
             o.cvec_files.push_back({item.substr(0, colon), sc});
@@ -124,13 +125,13 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         const std::string m = args.next("--cvec-mode");
         if (m == "project") o.cvec_mode = 0;
         else if (m == "add") o.cvec_mode = 1;
-        else { halo::log::error("halo", "--cvec-mode: add or project, got '%s'", m.c_str()); { code = 2; return true; } }
+        else { halo::log::error("halo", "%s", halo::core::refuse_settings("--cvec-mode: add or project, got '" + m + "'").c_str()); { code = 2; return true; } }
     }
     else if (a == "--cvec-dir") {
         const std::string d = args.next("--cvec-dir");
         if (d == "per-layer") o.cvec_single = -1;
         else if (d.rfind("single:", 0) == 0) o.cvec_single = std::atoi(d.c_str() + 7);
-        else { halo::log::error("halo", "--cvec-dir: per-layer or single:L, got '%s'", d.c_str()); { code = 2; return true; } }
+        else { halo::log::error("halo", "%s", halo::core::refuse_settings("--cvec-dir: per-layer or single:L, got '" + d + "'").c_str()); { code = 2; return true; } }
     }
     else if (a == "--adapt-swaps") o.adapt_swaps = std::atoi(args.next("--adapt-swaps"));
     else if (a == "--expert-profile-save") o.expert_profile_save = args.next("--expert-profile-save");
@@ -158,7 +159,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
             const std::string kv = list.substr(at, end - at);
             at = end + 1;
             const size_t eq = kv.find('=');
-            if (eq == std::string::npos || eq == 0) { halo::log::error("halo generate", "--exp needs NAME=VALUE"); { code = 2; return true; } }
+            if (eq == std::string::npos || eq == 0) { halo::log::error("halo generate", "%s", halo::core::refuse_settings("--exp needs NAME=VALUE").c_str()); { code = 2; return true; } }
             halo::core::diagnostics().exp[kv.substr(0, eq)] = std::atof(kv.c_str() + eq + 1);
         }
     }

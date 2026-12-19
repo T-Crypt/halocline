@@ -5,6 +5,7 @@
 #include "halo/core/diag.hpp"
 #include "halo/core/load_progress.hpp"
 #include "halo/core/model_file.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/model/rope_flags.hpp"
 #include "halo/program/options.hpp"
@@ -18,6 +19,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <map>
@@ -45,7 +47,7 @@ bool block_meta(const GgufFile& gg, dense::BlockDrafter& d, int H, std::string& 
         for (const MetaValue& x : t->items) d.target_layers.push_back((int) x.u);
     if (d.block < 2 || d.block > 8 || d.target_layers.empty() || u("conv_kernel") != 2 || d.n_kv <= 0 ||
         (d.head_dim != 128 && d.head_dim != 256) || d.top_k > 20 || H % d.conv_group) {
-        err = "qwen35: the pack's block drafter has a shape the engine does not run";
+        err = halo::core::refuse_settings("qwen35: the pack's block drafter has a shape the engine does not run");
         return false;
     }
     for (int l = 0; l < u("block_count"); ++l) d.layers.emplace_back();
@@ -134,13 +136,16 @@ public:
         const GgufFile gg(path);
         desc_ = describe_meta(gg);
         dense::Geometry g = geometry(gg, err);
-        if (!err.empty()) return false;
+        if (!err.empty()) {
+            err = halo::core::refuse_settings(err);
+            return false;
+        }
         // the rope scaling of the run (rope_flags.hpp): the model's own base and trained context, the pack's keys, the flags
         g.rope.scaling.freq_base = g.rope.theta;
         g.rope.scaling.orig_ctx = (double) (g.context_length > 0 ? g.context_length : 262144);
         if (!model::resolve_rope_scaling(req.rope, model::rope_keys(gg, "qwen35"), req.max_context, "halo qwen35", g.rope.scaling,
                                          err)) {
-            err = "qwen35: " + err;
+            err = halo::core::refuse_settings("qwen35: " + err);
             return false;
         }
         g.rope.theta = (float) g.rope.scaling.freq_base;
@@ -149,10 +154,10 @@ public:
                                     ? g.context_length
                                     : (int64_t) (g.rope.scaling.orig_ctx / g.rope.scaling.freq_scale());
         if (longest > 0 && req.max_context > longest) {
-            err = "qwen35: --max-context " + std::to_string((long long) req.max_context) + " is beyond the model's " +
+            err = halo::core::refuse_settings("qwen35: --max-context " + std::to_string((long long) req.max_context) + " is beyond the model's " +
                   std::to_string((long long) longest) +
                   (g.rope.scaling.type == kernels::RopeScalingType::None ? " (--rope-scaling yarn --rope-scale F extends it)"
-                                                                         : " with this rope scaling");
+                                                                         : " with this rope scaling"));
             return false;
         }
         for (const TensorInfo& t : gg.tensors()) tensors_[t.name] = t;
@@ -181,7 +186,7 @@ public:
         const auto te_it = tensors_.find("token_embd.weight");
         const int te_type = te_it == tensors_.end() ? kTypeBf16 : (int) te_it->second.type;
         if (!kernels::embed_type_supported(te_type)) {
-            err = std::string("qwen35: token_embd.weight is ") + ggml_type_name((uint32_t) te_type) + ", which the embedding kernel does not read";
+            err = halo::core::refuse_settings(std::string("qwen35: token_embd.weight is ") + ggml_type_name((uint32_t) te_type) + ", which the embedding kernel does not read");
             return false;
         }
         const TensorInfo* te = need(gg, "token_embd.weight", te_type, (int64_t) H * g.n_vocab, err);
@@ -210,17 +215,17 @@ public:
         // Opt-in: without the flag the drafter scores the full head exactly as before.
         if (!o.draft_vocab.empty()) {
             if (o.drafter != dense::Drafter::Mtp) {
-                err = "qwen35: --draft-vocab needs the pack's MTP drafter (--spec 2..16)";
+                err = halo::core::refuse_settings("qwen35: --draft-vocab needs the pack's MTP drafter (--spec 2..16)");
                 return false;
             }
             std::vector<int32_t> ids;
             if (!dense::read_draft_vocab(o.draft_vocab, g.n_vocab, ids, err)) {
-                err = "qwen35: " + err;
+                err = halo::core::refuse_settings("qwen35: " + err);
                 return false;
             }
             const uint64_t rows = dense::draft_head_bytes(w.head, (int64_t) ids.size());
             if (!dense::gather_draft_head(w.head, ids, nullptr, w.draft_head, w.draft_map, err)) {
-                err = "qwen35: " + err;
+                err = halo::core::refuse_settings("qwen35: " + err);
                 return false;
             }
             if (cudaDeviceSynchronize() != cudaSuccess) {
@@ -288,9 +293,9 @@ public:
                               (double) host_b / 1073741824.0);
         const uint64_t reserve = (uint64_t) std::max(req.vram_reserve_mib, 0) << 20;
         if (need_b + reserve + (512ull << 20) > free_b) {
-            err = "qwen35: " + std::to_string((long long) o.sessions) + " session(s) of " + std::to_string((long long) o.max_context) +
+            err = halo::core::refuse_settings("qwen35: " + std::to_string((long long) o.sessions) + " session(s) of " + std::to_string((long long) o.max_context) +
                   " cells need " + std::to_string((unsigned long long) (need_b >> 20)) + " MiB, " +
-                  std::to_string((unsigned long long) (free_b >> 20)) + " MiB are free; lower --max-context or --parallel";
+                  std::to_string((unsigned long long) (free_b >> 20)) + " MiB are free; lower --max-context or --parallel");
             return false;
         }
         model_ = dense::make_model(g, w, o, err);
@@ -383,12 +388,12 @@ private:
         (void) gg;
         auto it = tensors_.find(name);
         if (it == tensors_.end()) {
-            err = "qwen35: the pack has no " + name;
+            err = halo::core::refuse_settings("qwen35: the pack has no " + name);
             return nullptr;
         }
         const TensorInfo* t = &it->second;
         if ((int) t->type != type || (int64_t) t->elements() != elems) {
-            err = "qwen35: " + name + " is not the expected type and size";
+            err = halo::core::refuse_settings("qwen35: " + name + " is not the expected type and size");
             return nullptr;
         }
         return t;
@@ -419,7 +424,7 @@ private:
         const auto it = blocks_.find(dev);
         const uint64_t need = (bytes + 255) & ~(uint64_t) 255;
         if (it == blocks_.end() || it->second.used + need > it->second.size) {
-            err = "qwen35: " + name + " does not fit the weights' block on CUDA" + std::to_string(dev);
+            err = halo::core::refuse_settings("qwen35: " + name + " does not fit the weights' block on CUDA" + std::to_string(dev));
             return nullptr;
         }
         void* d = it->second.base + it->second.used;
@@ -480,7 +485,7 @@ private:
     // makes: 2 x 48 x 5,120 values a GDN layer, recorded in docs/roadmap.md (D2).
     const uint16_t* q8_pair_as_bf16(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err) {
         if (elems % 32 != 0) {
-            err = "qwen35: " + a + " is not whole Q8_0 blocks";
+            err = halo::core::refuse_settings("qwen35: " + a + " is not whole Q8_0 blocks");
             return nullptr;
         }
         const TensorInfo* ta = need(gg, a, kTypeQ8_0, elems, err);
@@ -541,19 +546,22 @@ private:
     bool linear(const GgufFile& gg, const std::string& base, int64_t rows, int64_t cols, dense::Linear& l, std::string& err) {
         auto it = tensors_.find(base + ".weight");
         if (it == tensors_.end()) {
-            err = "qwen35: the pack has no " + base + ".weight";
+            err = halo::core::refuse_settings("qwen35: the pack has no " + base + ".weight");
             return false;
         }
         const int type = (int) it->second.type;
-        if (err = linear_type_error(base, it->second.type, rows, cols); !err.empty()) return false;
+        if (err = linear_type_error(base, it->second.type, rows, cols); !err.empty()) {
+            err = halo::core::refuse_settings(err);
+            return false;
+        }
         if (gguf_block_values(it->second.type) && !prefill::mmq::fits(type, rows)) {
-            err = "qwen35: " + base + ".weight: MMQ has no " + ggml_type_name(it->second.type) + " tile for " + std::to_string(rows) +
-                  " rows on this card";
+            err = halo::core::refuse_settings("qwen35: " + base + ".weight: MMQ has no " + ggml_type_name(it->second.type) + " tile for " + std::to_string(rows) +
+                  " rows on this card");
             return false;
         }
         const TensorInfo* t = need(gg, base + ".weight", type, rows * cols, err);
         if (!t || (int64_t) t->shape[0] != cols) {
-            if (err.empty()) err = "qwen35: " + base + ".weight has the wrong shape";
+            if (err.empty()) err = halo::core::refuse_settings("qwen35: " + base + ".weight has the wrong shape");
             return false;
         }
         l.type = type;
@@ -594,7 +602,7 @@ private:
 class Adapter final : public model::ModelAdapter {
 public:
     const char* arch() const override { return "qwen35"; }
-    std::string validate(const GgufFile& g) const override { return validate_meta(g); }
+    std::string validate(const GgufFile& g) const override { return halo::core::refuse_settings(validate_meta(g)); }
     model::ModelDesc describe(const GgufFile& g) const override { return describe_meta(g); }
 
     model::Result load(const model::LoadRequest& req, std::unique_ptr<model::LoadedModel>& out) const override {
@@ -639,8 +647,10 @@ public:
         // not silently replaced); the context and the drafter's ring are defaults that a given flag keeps.
         if (o.long_context) {
             if (!o.kv.empty() && o.kv != "q4_0") {
-                halo::log::error("halo qwen35", "--long-context is the rotated 4-bit cache (--kv q4_0): drop --kv %s, or "
-                                 "drop --long-context to keep it", o.kv.c_str());
+                char why[256];
+                std::snprintf(why, sizeof why, "--long-context is the rotated 4-bit cache (--kv q4_0): drop --kv %s, or "
+                              "drop --long-context to keep it", o.kv.c_str());
+                halo::log::error("halo qwen35", "%s", halo::core::refuse_settings(why).c_str());
                 return 2;
             }
             o.kv = "q4_0";
@@ -650,23 +660,27 @@ public:
         }
         dense::KvFormat fmt = dense::KvFormat::Fp16;
         if (!kv_format(o.kv, fmt)) {
-            halo::log::error("halo qwen35", "--kv %s: fp16 (the default), int8, k8v4 or q4_0", o.kv.c_str());
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings("--kv " + o.kv + ": fp16 (the default), int8, k8v4 or q4_0").c_str());
             return 2;
         }
         // neither 4-bit form has a streamed layout: a cell's blocks are not a byte range that maps one-to-one onto
         // fp16's rows
         if ((fmt == dense::KvFormat::K8V4 || fmt == dense::KvFormat::Q4) && o.kv_resident > 0 && o.kv_resident < o.max_context) {
-            halo::log::error("halo qwen35", "--kv %s does not support --kv-resident streaming", o.kv.c_str());
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings("--kv " + o.kv + " does not support --kv-resident streaming").c_str());
             return 2;
         }
         if (const auto code = model::check_rope_flags(o.rope, "halo qwen35")) return code;
         if (o.kv_resident < 0) {
-            halo::log::error("halo qwen35", "--kv-resident %lld: cells per attention layer kept in VRAM, or 0 (all)",
-                               (long long) o.kv_resident);
+            char why[128];
+            std::snprintf(why, sizeof why, "--kv-resident %lld: cells per attention layer kept in VRAM, or 0 (all)",
+                          (long long) o.kv_resident);
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings(why).c_str());
             return 2;
         }
         if (o.spec_given && (o.spec < 0 || o.spec > 16)) {
-            halo::log::error("halo qwen35", "--spec %d: 0 (off) to 16", o.spec);
+            char why[64];
+            std::snprintf(why, sizeof why, "--spec %d: 0 (off) to 16", o.spec);
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings(why).c_str());
             return 2;
         }
         if (!o.spec_given) o.spec = has_drafter(o.model) ? kDefaultSpec : 0;
@@ -686,11 +700,11 @@ public:
                             kind != dense::Drafter::None ? (" --mtp-window " + std::to_string((long long) o.mtp_window)).c_str() : "");
         }
         if (const std::string why = dense::mtp_option_error(!o.mtp_kv.empty(), o.mtp_kv, o.mtp_window, kind); !why.empty()) {
-            halo::log::error("halo qwen35", "%s", why.c_str());
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings(why).c_str());
             return 2;
         }
         if (const std::string why = dense::draft_vocab_option_error(!o.draft_vocab.empty(), kind); !why.empty()) {
-            halo::log::error("halo qwen35", "%s", why.c_str());
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings(why).c_str());
             return 2;
         }
         if (o.spec >= 2 && !has_drafter(o.model)) {

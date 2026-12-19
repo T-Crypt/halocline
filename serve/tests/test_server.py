@@ -3567,6 +3567,15 @@ if fail.exists():                            # this start fails before READY (as
     sys.exit(1)
 ''' + FAKE_ENGINE.split("\n", 1)[1]
 
+FAKE_ENGINE_REFUSES = '''import pathlib, sys, time
+with open(sys.argv[sys.argv.index("--starts") + 1], "a") as f:
+    f.write("x")
+if pathlib.Path(sys.argv[sys.argv.index("--refuse") + 1]).exists():   # what was asked does not fit (SETTINGS_REFUSED_EXIT)
+    sys.stderr.write("halo generate: error: --max-context 1048576 needs 12000 MiB, 8000 MiB are free; lower --max-context\\n")
+    sys.stderr.flush()
+    sys.exit(78)
+''' + FAKE_ENGINE.split("\n", 1)[1]
+
 
 class RestartWindow(unittest.TestCase):
     """While the engine restarts it is not alive, and a request meeting max_context 0 gets a 503, not a 400."""
@@ -3638,6 +3647,37 @@ class RestartWindow(unittest.TestCase):
                     self.assertTrue(eng.alive())
                     self.assertEqual(eng.max_context, 4096)
                     self.assertFalse(eng.starting)
+                finally:
+                    gate.touch()
+                    eng.unload()
+
+    def test_a_start_refused_for_its_settings_is_not_retried(self):
+        """An engine that exits with SETTINGS_REFUSED_EXIT would refuse the same flags again: one start, reason once."""
+        reason = "--max-context 1048576 needs 12000 MiB, 8000 MiB are free; lower --max-context"
+        with tempfile.TemporaryDirectory() as d:
+            script, gate, refuse, starts, log = (Path(d) / n for n in
+                                                 ("fake_engine.py", "ready", "refuse", "starts", "engine.log"))
+            script.write_text(FAKE_ENGINE_REFUSES, encoding="utf-8")
+            real = subprocess.Popen
+            with mock.patch.object(subprocess, "Popen",
+                                   lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)), \
+                 mock.patch.object(ProcessEngine, "RESTART_RETRY_S", 0.0):
+                gate.touch()
+                eng = ProcessEngine("halo", ["--gate", str(gate), "--refuse", str(refuse), "--starts", str(starts)],
+                                    log=str(log))
+                try:
+                    svc = Service(eng, ByteTokenizer(), ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+                    refuse.touch()                        # every start from here refuses its settings
+                    eng.proc.kill()
+                    eng.proc.wait(10)
+                    out = io.StringIO()
+                    with self.assertRaises(EngineStartError) as cm, contextlib.redirect_stdout(out):
+                        svc.ensure_loaded()
+                    self.assertEqual(str(cm.exception), reason)
+                    self.assertEqual(starts.read_text(), "xx", "the refused start was retried")   # first start + one more
+                    self.assertEqual(out.getvalue().count(reason), 1, out.getvalue())
+                    self.assertNotIn("did not start", out.getvalue())
+                    self.assertFalse(eng.alive())
                 finally:
                     gate.touch()
                     eng.unload()

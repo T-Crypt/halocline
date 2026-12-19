@@ -1,5 +1,8 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+
+#include <cstdio>
 
 namespace halo::models::qwen4exp::generate {
 
@@ -159,16 +162,21 @@ int cache_size(Context& context) {
                     ? ", a smaller --vram-reserve-mib (" + std::to_string(o.vram_reserve_mib) + " now; " +
                           std::to_string(kSmallReserveMib) + " is enough on a small card)"
                     : std::string();
-            halo::log::error("halo generate", "no VRAM is left for the expert cache: it needs at least %lld slots "
-                                 "(%lld MiB), about %lld MiB more than this card has free. To make room: a smaller "
-                                 "--max-context (the session, mostly its KV cache, takes %lld MiB at %lld tokens), "
-                                 "--kv q4_0, a smaller draft vocabulary (the draft head takes "
-                                 "%lld MiB now)%s, images on the CPU, or close other programs that use the GPU%s",
-                         (long long) min_slots, (long long) ((min_slots * blob) >> 20), (long long) short_mib,
-                         (long long) session_mib, (long long) o.max_context, (long long) (mtp_bind >> 20),
-                         reserve_tip.c_str(),
-                         slot_kv_cuda0 == 0 ? "" : (", or fewer --parallel slots / no --slot-full-context (the slot sessions take " +
-                                                    std::to_string(slot_kv_cuda0 >> 20) + " MiB)").c_str());
+            const std::string slot_tip = slot_kv_cuda0 == 0 ? "" :
+                ", or fewer --parallel slots / no --slot-full-context (the slot sessions take " +
+                    std::to_string(slot_kv_cuda0 >> 20) + " MiB)";
+            char msg[1024];
+            std::snprintf(msg, sizeof msg,
+                          "no VRAM is left for the expert cache: it needs at least %lld slots "
+                          "(%lld MiB), about %lld MiB more than this card has free. To make room: a smaller "
+                          "--max-context (the session, mostly its KV cache, takes %lld MiB at %lld tokens), "
+                          "--kv q4_0, a smaller draft vocabulary (the draft head takes "
+                          "%lld MiB now)%s, images on the CPU, or close other programs that use the GPU%s",
+                          (long long) min_slots, (long long) ((min_slots * blob) >> 20), (long long) short_mib,
+                          (long long) session_mib, (long long) o.max_context, (long long) (mtp_bind >> 20),
+                          reserve_tip.c_str(), slot_tip.c_str());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings(msg).c_str());
+            return 1;
         }
     }
     // A native pack's blobs differ per layer, so with a profile its slots are sized per pair: the same VRAM holds more
