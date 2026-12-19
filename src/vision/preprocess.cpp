@@ -62,6 +62,13 @@ Size fit_size(int w, int h, const Geometry& g) {
         hb = ceil_f((double) h * beta);
         wb = ceil_f((double) w * beta);
     }
+    // Holding the short side at f can leave the long side past max_px (issue #60): clamp it to the ceiling.
+    if ((int64_t) hb * wb > max_px) {
+        if (wb >= hb)
+            wb = (int) std::max<int64_t>(f, (max_px / hb) / f * f);
+        else
+            hb = (int) std::max<int64_t>(f, (max_px / wb) / f * f);
+    }
     return {wb, hb};
 }
 
