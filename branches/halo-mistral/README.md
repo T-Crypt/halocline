@@ -42,7 +42,7 @@ values, layer math and layout corrections measured from the checkpoint.
 | `tools/convert/mistral5.py`, `tools/convert/test_mistral5.py` | checkpoint to `.halo` pack, with tests |
 | `tools/tokenizer.py`, `tools/test_tokenizer.py` | Python Tekken tokenizer and parity tests |
 | `CMakeLists.txt`, `cmake/models.cmake`, `tools/check_model_layering.py` | builds `mistral5` as part of `HALO_MODELS` |
-| `branches/halo-mistral/` | `PLAN.md`, this README, `examples/mistral5-text.json`, `evals/2026-12-17/` |
+| `branches/halo-mistral/` | `PLAN.md`, this README, `PREFETCH-EXPERTS.md`, `examples/mistral5-text.json`, `evals/2026-12-17/` |
 
 The shared engine changes stay narrow: a tokenizer pre-tokenizer, Tekken loading in the protocol, the model build entry
 and the layering check.

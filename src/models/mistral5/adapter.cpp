@@ -89,6 +89,8 @@ public:
             o.draft_vocab = args.next("--draft-vocab");
         } else if (a == "--kv") {
             o.kv = args.next("--kv");
+        } else if (a == "--prefetch-experts") {
+            o.prefetch_experts = true;
         } else {
             return false;
         }

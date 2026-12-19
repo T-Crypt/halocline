@@ -101,6 +101,7 @@ struct LoadRequest {
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)
     int64_t mtp_window = 0;           ///< --mtp-window: cells of context the dense drafter reads (0: every cell)
     std::string draft_vocab;          ///< --draft-vocab: the MTP drafter's token subset (empty: the full head)
+    bool prefetch_experts = false;    ///< --prefetch-experts: read the mapped experts in order in one background thread
 };
 
 struct DecodeRequest {

@@ -57,6 +57,8 @@ struct CommonOptions {
     /// --draft-vocab FILE: the dense MTP drafter scores a head over the token ids the file lists (tools/draft_vocab),
     /// instead of the full head.  The verify pass still scores every row, so the output does not change.
     std::string draft_vocab;
+    /// --prefetch-experts: read mapped experts sequentially during model load and inference.
+    bool prefetch_experts = false;
     /// The engine's expert profile for the model (--expert-profile, else data/profiles/<key>.prof, cli::profile_key),
     /// or the --expert-profile-save file a start places from; empty means none.  A profile decides residency by routing
     /// frequency instead of by first use.

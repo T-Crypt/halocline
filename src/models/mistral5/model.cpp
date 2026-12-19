@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "expert_prefetch.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -37,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <numeric>
 #include <stdexcept>
@@ -408,10 +410,15 @@ struct Model {
     int32_t* draft_map = nullptr;
     int64_t draft_rows = 0;
     std::unique_ptr<vision::Encoder> vision;
+    std::jthread prefetch_thread_;
     // MXFP8 trunk matrices: the handle returned by mat() is the E4M3 code pointer, mapped to its UE8M0 scales.
     mutable std::unordered_map<const uint16_t*, const uint8_t*> mx_scales;
 
     ~Model() {
+        if (prefetch_thread_.joinable()) {
+            prefetch_thread_.request_stop();
+            prefetch_thread_.join();
+        }
         if (draft_head != nullptr) cudaFree(draft_head);
         if (draft_map != nullptr) cudaFree(draft_map);
         if (expert_map_raw != nullptr) {
@@ -675,7 +682,7 @@ void load_mtp_weights(Model& m) {
 }
 
 
-std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
+std::shared_ptr<Model> build_model(const std::string& path, const model::LoadRequest& req, std::string& err) {
     auto m = std::make_shared<Model>();
     m->path = path;
     core::ModelFile mf;
@@ -707,6 +714,38 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
     if (m->experts_bytes < (uint64_t) kExpertLayers * kExperts * kBlobBytes) {
         err = "mistral5: the experts section is too short";
         return nullptr;
+    }
+    const char* pin_env = std::getenv("HALO_MISTRAL_PIN_EXPERTS");
+    const bool want_pin = pin_env != nullptr && std::strcmp(pin_env, "1") == 0;
+    if (req.prefetch_experts) {
+        if (want_pin) {
+            err = "mistral5: --prefetch-experts conflicts with expert pinning";
+            return nullptr;
+        }
+        const uint64_t span = uint64_t(req.draft ? kExpertLayers : kMoeLayers) * kExperts * kBlobBytes;
+        try {
+            std::ifstream file(path, std::ios::binary);
+            if (!file.is_open()) {
+                err = "mistral5: cannot open " + path + " for expert prefetch";
+                return nullptr;
+            }
+            if (!file.seekg(static_cast<std::streamoff>(es->offset))) {
+                err = "mistral5: cannot seek to the experts section for prefetch";
+                return nullptr;
+            }
+            std::vector<char> buffer(kPrefetchChunkBytes);
+            m->prefetch_thread_ = std::jthread(
+                [file = std::move(file), buffer = std::move(buffer), span](std::stop_token stop) mutable {
+                    const auto covered = prefetch_experts(stop, span, [&](uint64_t, size_t bytes) {
+                        return bool(file.read(buffer.data(), static_cast<std::streamsize>(bytes)));
+                    });
+                    if (!file) halo::log::warn("halo mistral5", "expert prefetch failed after %llu bytes",
+                                               (unsigned long long) covered);
+                });
+        } catch (const std::exception& e) {
+            err = std::string("mistral5: cannot start expert prefetch: ") + e.what();
+            return nullptr;
+        }
     }
     GgufFile gg(path);
     // MXFP8 trunk: type 44 .weight tensors carry a companion type 24 .qscale_weight UE8M0 tensor.
@@ -810,8 +849,6 @@ std::shared_ptr<Model> build_model(const std::string& path, std::string& err) {
         err = e.what();
         return nullptr;
     }
-    const char* pin_env = std::getenv("HALO_MISTRAL_PIN_EXPERTS");
-    const bool want_pin = pin_env != nullptr && std::strcmp(pin_env, "1") == 0;
     if (want_pin) {
         const auto t0 = std::chrono::steady_clock::now();
         halo::log::info("halo mistral5", "populating mapped experts for pinning");
@@ -2226,7 +2263,7 @@ model::ModelDesc describe_model() {
 }
 
 std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequest& req, std::string& err) {
-    auto m = build_model(path, err);
+    auto m = build_model(path, req, err);
     if (!m) return nullptr;
     if (req.max_context > 1048576) {
         err = "mistral5: --max-context is beyond the model's 1048576 cells";
