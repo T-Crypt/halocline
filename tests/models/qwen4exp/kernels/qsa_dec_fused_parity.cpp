@@ -3,6 +3,7 @@
 // for windows of 1..8 rows at every block phase; then a microbench of both forms.
 //   qsa_dec_fused_parity [iters]
 #include "halo/kernels/elementwise.hpp"
+#include "halo/kernels/f16_bits.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
 #include "halo/models/qwen4exp/kernels/native_qsa.hpp"
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -146,6 +148,7 @@ int main(int argc, char** argv) {
     // a sequence of windows of 1..8 rows from cell 0 (every block phase, the spare at cell 0)
     int64_t p = 0;
     int windows = 0;
+    bool injected = false;
     std::vector<int> ns = {1, 3, 2, 4, 1, 1, 5, 8, 7, 2, 6, 3, 1, 4, 8, 2, 2, 3};
     for (int rep = 0; rep < 40 && p + 8 < max_cells; ++rep) {
         for (int n : ns) {
@@ -161,6 +164,18 @@ int main(int argc, char** argv) {
             up(pos, hp);
             rnd(kcur0, (size_t) n * NKV * HD, 1.5f);
             rnd(vcur, (size_t) n * NKV * HD, (rep % 5 == 0) ? 1e-3f : 1.0f);
+            if (!injected && rep == 3) {   // extreme V groups: 1e30, inf, a lone NaN and an all-NaN group; both writers
+                                           // must clamp them identically and store finite scales
+                const float big = 1e30f, inf = std::numeric_limits<float>::infinity(),
+                            nan = std::numeric_limits<float>::quiet_NaN();
+                ck(cudaMemcpy((char*) vcur + 5 * 4, &big, 4, cudaMemcpyHostToDevice), "inject 1e30");
+                ck(cudaMemcpy((char*) vcur + (HD + 64 + 3) * 4, &inf, 4, cudaMemcpyHostToDevice), "inject inf");
+                ck(cudaMemcpy((char*) vcur + (HD + 2 * 64 + 5) * 4, &nan, 4, cudaMemcpyHostToDevice), "inject nan");
+                std::vector<float> nans(64, nan);
+                ck(cudaMemcpy((char*) vcur + (HD + 3 * 64) * 4, nans.data(), nans.size() * 4, cudaMemcpyHostToDevice),
+                   "inject nans");
+                injected = true;
+            }
             rnd(raw, (size_t) n * ID, 2.0f);
             rnd(qfull, (size_t) n * NH * 2 * HD, 1.2f);
             rnd(qidx0, (size_t) n * IQ * ID, 1.2f);
@@ -195,6 +210,16 @@ int main(int argc, char** argv) {
         cmp("v scales", ndiff(a16.data(), b16.data(), a16.size()));
         a16 = down(st[0].hks, rows * HD / 64); b16 = down(st[1].hks, rows * HD / 64);
         cmp("host k scales", ndiff(a16.data(), b16.data(), a16.size()));
+        a16 = down(st[0].hvs, rows * HD / 64); b16 = down(st[1].hvs, rows * HD / 64);
+        cmp("host v scales", ndiff(a16.data(), b16.data(), a16.size()));
+        long bad_scales = 0;
+        for (State& x : st) {
+            for (const uint16_t* pool : {x.ks, x.vs, x.hks, x.hvs}) {
+                const std::vector<uint16_t> scb = down(pool, rows * HD / 64);
+                for (uint16_t b : scb) bad_scales += std::isfinite(k::f32_from_f16(b)) ? 0 : 1;
+            }
+        }
+        if (bad_scales) { std::printf("  %ld stored scale(s) are not finite\n", bad_scales); ++g_fail; }
         auto af = down(st[0].pooled, (size_t) (max_cells / 4 + 2) * ID), bf = down(st[1].pooled, (size_t) (max_cells / 4 + 2) * ID);
         cmp("pooled", ndiff(af.data(), bf.data(), af.size()));
         af = down(st[0].tail, TS); bf = down(st[1].tail, TS);

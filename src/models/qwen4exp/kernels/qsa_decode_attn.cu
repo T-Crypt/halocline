@@ -48,7 +48,7 @@ __device__ __forceinline__ void load8_f16(const QsaAttnPools& p, bool value, lon
 __device__ __forceinline__ void load8_q8(const QsaAttnPools& p, bool value, long long row, int d0, float* out) {
     const int8_t* codes = (value ? p.v_q : p.k_q) + row * HD + d0;
     const uint16_t sbits = (value ? p.v_scale : p.k_scale)[row * (HD / KV_Q8_GROUP) + d0 / KV_Q8_GROUP];
-    const float sc = __half2float(__ushort_as_half(sbits));
+    const float sc = f16_finite_scale(sbits);   // a pre-clamp inf scale reads as 0, not as 0 * inf = NaN
     const uint2 raw = *reinterpret_cast<const uint2*>(codes);
 #pragma unroll
     for (int j = 0; j < 8; ++j) out[j] = (float) packed_s8(j < 4 ? raw.x : raw.y, j & 3) * sc;
@@ -58,7 +58,7 @@ __device__ __forceinline__ void load8_q4(const QsaAttnPools& p, bool value, long
     const int b = d0 / QK4_0;
     const int rem = d0 % QK4_0;
     const block_q4_0* blk = reinterpret_cast<const block_q4_0*>((value ? p.v_q4 : p.k_q4) + row * bytes_per_head) + b;
-    const float d = __half2float(__ushort_as_half(blk->d));
+    const float d = f16_finite_scale(blk->d);   // a pre-clamp inf or NaN scale reads as 0
     const int j = (rem == 0 || rem == 16) ? 0 : 8;
     const uint8_t* bytes = blk->qs + j;
     if (rem < 16) {
@@ -162,14 +162,14 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __rest
         if constexpr (KV_MODE == 0) {
             v = __half2float(__ushort_as_half(p.v_pool[srow[c] * HD + t]));
         } else if constexpr (KV_MODE == 1) {
-            const float sc = __half2float(__ushort_as_half(p.v_scale[srow[c] * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]));
+            const float sc = f16_finite_scale(p.v_scale[srow[c] * (HD / KV_Q8_GROUP) + t / KV_Q8_GROUP]);
             v = (float) p.v_q[srow[c] * HD + t] * sc;
         } else {   // modes 2 and 3: V is rotated Q4_0 (kv_q4.hpp); the caller rotates the output back
             constexpr int bytes_per_head = (HD / QK4_0) * sizeof(block_q4_0);
             const int b = t / QK4_0;
             const int rem = t % QK4_0;
             const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + srow[c] * bytes_per_head) + b;
-            const float d = __half2float(__ushort_as_half(blk->d));
+            const float d = f16_finite_scale(blk->d);
             const int j = rem < 16 ? rem : (rem - 16);
             const uint8_t byte = blk->qs[j];
             const int nibble = (rem < 16) ? ((byte & 0x0F) - 8) : ((byte >> 4) - 8);

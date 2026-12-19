@@ -93,4 +93,20 @@ F16_HD inline float f32_from_f16(uint16_t h) {
     return f;
 }
 
+/// True for every float except inf and NaN.
+F16_HD inline bool f32_is_finite(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return (u & 0x7F800000u) != 0x7F800000u;
+}
+
+/// A stored fp16 scale's bits, with inf and NaN (from an old or corrupt cache) replaced by zero: a zero code times
+/// a non-finite scale must read as zero, not as 0 * inf = NaN.
+F16_HD inline uint16_t f16_finite_bits(uint16_t h) {
+    return (h & 0x7C00u) == 0x7C00u ? (uint16_t) 0 : h;
+}
+
+/// A stored fp16 scale read as f32, with a non-finite encoding read as zero.
+F16_HD inline float f16_finite_scale(uint16_t h) { return f32_from_f16(f16_finite_bits(h)); }
+
 }  // namespace halo::kernels
