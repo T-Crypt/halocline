@@ -7,6 +7,7 @@
 #include "vision.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/conversation_cache.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
@@ -20,6 +21,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "parked_cells.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -1391,6 +1393,16 @@ public:
     }
     int64_t disk_min_tokens() const override { return 8192; }
 
+    // The committed sparse cells go with the conversation: eight layers of [K | V] BF16 rows at 256 a row and
+    // one indexer K row of 128 BF16, at the original capacity strides. Only the BF16 layout is advertised;
+    // --kv fp8 rows are quantized per row and the drafter's cells are not part of the first version, so both
+    // report no image and the conversation is read again.
+    size_t cells_bytes(int64_t positions) const override {
+        if (!parks_cells() || positions < 0) return 0;
+        return parked::cells_bytes(kSparseLayers, kSparseHeadDim, kIdxDim, positions);
+    }
+    bool parks_cells() const override { return !kv_fp8_ && !draft_; }
+
 private:
     static Result fail(const std::string& s) { return {model::Status::Error, s}; }
 
@@ -1427,6 +1439,72 @@ private:
             }
         }
         return ok;
+    }
+
+    // The committed sparse cells: one ConversationKv per sparse layer. Each holds `positions` rows of the
+    // layer's [K | V] block (2 * 256 BF16) in k and the indexer K rows (128 BF16) in k_scale, with the layout
+    // numbers parked_cells.hpp and branches/halo-mistral/PARKED-CELLS.md describe. The device rows are dense up
+    // to the committed prefix, so the copy is one D2H per layer and no host staging buffer is kept beyond it.
+    Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: the parked cells pass the context");
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell save sync failed");
+        kv.clear();
+        for (int si = 0; si < kSparseLayers; ++si) {
+            core::ConversationKv k;
+            k.format = parked::kFormat16Bit;
+            k.cells = positions;
+            k.heads = parked::kHeads;
+            k.head_dim = kSparseHeadDim;
+            k.page_size = parked::kPageSize;
+            k.idx_dim = kIdxDim;
+            const size_t kv_bytes = parked::kv_bytes(kSparseHeadDim, positions);
+            const size_t ik_bytes = parked::scale_bytes(kIdxDim, positions);
+            k.k.resize_for_overwrite(kv_bytes);
+            k.k_scale.resize_for_overwrite(ik_bytes);
+            const uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            const uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            bool ok = k.k.visit(0, kv_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) kc + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      }) &&
+                      k.k_scale.visit(0, ik_bytes, [&](uint8_t* p, size_t n, size_t at) {
+                          return cudaMemcpy(p, (const uint8_t*) ic + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+                      });
+            if (!ok) return fail("mistral5: reading the sparse cells back failed");
+            kv.push_back(std::move(k));
+        }
+        return {};
+    }
+
+    Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
+        if ((int) kv.size() != kSparseLayers)
+            return fail("mistral5: a parked conversation has other caches");
+        if (positions < 0 || positions > max_ctx_) return fail("mistral5: a parked conversation is longer than the context");
+        // Validate the whole image before any device write, so a partial restore never happens. parked_cells.hpp
+        // holds the rule the host test runs on the same fields.
+        for (const core::ConversationKv& k : kv) {
+            if (!parked::image_matches(k, kSparseHeadDim, kIdxDim, positions))
+                return fail("mistral5: a parked conversation has other caches");
+        }
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
+        const auto up = [&](void* dev, const core::ConversationBuffer& from, size_t bytes) {
+            return from.visit(0, bytes, [&](const uint8_t* p, size_t n, size_t at) {
+                return cudaMemcpy((uint8_t*) dev + at, p, n, cudaMemcpyHostToDevice) == cudaSuccess;
+            });
+        };
+        for (int si = 0; si < kSparseLayers; ++si) {
+            const core::ConversationKv& k = kv[si];
+            uint16_t* kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
+            uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+            const bool ok = up(kc, k.k, parked::kv_bytes(kSparseHeadDim, positions)) &&
+                            up(ic, k.k_scale, parked::scale_bytes(kIdxDim, positions));
+            if (!ok) return fail("mistral5: writing the sparse cells failed");
+        }
+        // The restored rows end at `positions`; the drafter tail starts over from there and no window stays.
+        pend_T_ = 0;
+        pend_pos_ = -1;
+        return {};
     }
 
     bool reset_state() {
