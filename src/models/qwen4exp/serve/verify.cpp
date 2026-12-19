@@ -78,6 +78,16 @@ int QfnRuntime::capture_windows() {
         halo::log::error("halo serve", "capturing the draft graphs failed: %s", err.c_str());
         return 1;
     }
+    // the post-capture VRAM recheck: free VRAM after every graph is captured (the verify windows, the slots' solo
+    // windows, the draft graphs), compared with the floor.  Logging only; the server and the operator read the line.
+    {
+        size_t free_b = 0, total_b = 0;
+        cudaMemGetInfo(&free_b, &total_b);
+        const halo::program::serve::VramVerdict vv = halo::program::serve::vram_verdict((int64_t) (free_b >> 20),
+                                                                                        halo::program::serve::vram_floor_mib());
+        if (vv.low) halo::log::warn("halo serve", "%s", vv.message.c_str());
+        else halo::log::info("halo serve", "%s", vv.message.c_str());
+    }
     ple_table.rearm_keepalive();   // a long load must not lapse the SSD keep-alive window before the first request
     // the tiers' placement at READY, which PROBE adapt puts back
     res_at_start = host_res;

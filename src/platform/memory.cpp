@@ -16,6 +16,7 @@
 #include <malloc.h>   // malloc_trim
 #include <linux/mman.h>   // MAP_HUGE_2MB
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
@@ -702,7 +703,69 @@ void free_region(void* p, uint64_t bytes) {
     munmap(p, bytes);
 }
 
-bool pin_budget(uint64_t&, std::string&, const char*, uint32_t, bool) { return false; }   // no OS-side budget below the driver's own limit
+MemlockLimit memlock_limit() {
+    struct rlimit rl {};
+    if (getrlimit(RLIMIT_MEMLOCK, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) return {};
+    return {true, (uint64_t) rl.rlim_cur};
+}
+
+uint64_t pinned_bytes_now() {
+    std::ifstream in("/proc/self/status");
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("VmLck:", 0) != 0) continue;
+        // "VmLck:   <n> kB"
+        const char* p = line.c_str() + 6;
+        while (*p == ' ' || *p == '\t') ++p;
+        char* end = nullptr;
+        const unsigned long long kb = std::strtoull(p, &end, 10);
+        if (end == p) return 0;
+        return (uint64_t) kb << 10;
+    }
+    return 0;
+}
+
+PinRoom pin_room(const MemlockLimit& limit, uint64_t pinned, uint64_t budget) {
+    PinRoom r;
+    uint64_t allowance = ~uint64_t(0);
+    bool capped = false;
+    if (limit.known) {
+        // the margin is kept free under the soft limit; a limit at or below it leaves nothing
+        allowance = limit.bytes > kPinLimitMargin ? limit.bytes - kPinLimitMargin : 0;
+        capped = true;
+    }
+    if (budget > 0 && budget < allowance) allowance = budget;
+    if (budget > 0) capped = true;
+    if (!capped) return r;
+    r.capped = true;
+    r.allowance = allowance;
+    r.more = allowance > pinned ? allowance - pinned : 0;
+    return r;
+}
+
+std::string pin_limit_line(const MemlockLimit& limit, uint64_t pinned, uint64_t budget) {
+    auto mib = [](uint64_t b) { return std::to_string((unsigned long long) (b >> 20)); };
+    const PinRoom r = pin_room(limit, pinned, budget);
+    if (!r.capped) return "page-lock limit none (RLIMIT_MEMLOCK unlimited), " + mib(pinned) + " MiB pinned";
+    std::string s = limit.known ? "RLIMIT_MEMLOCK " + mib(limit.bytes) + " MiB" : std::string("RLIMIT_MEMLOCK unlimited");
+    if (budget > 0) s += ", budget " + mib(budget) + " MiB";
+    s += ", margin " + mib(kPinLimitMargin) + " MiB, " + mib(pinned) + " MiB pinned, " + mib(r.more) +
+         " MiB more may be pinned";
+    return s;
+}
+
+bool pin_budget(uint64_t& limit, std::string& why, const char*, uint32_t, bool) {
+    const MemlockLimit ml = memlock_limit();
+    if (!ml.known) return false;   // unlimited or unreadable: the driver's refusal is the limit, as before
+    const uint64_t pinned = pinned_bytes_now();
+    const PinRoom r = pin_room(ml, pinned, 0);
+    limit = r.more;
+    why = pin_limit_line(ml, pinned, 0);
+    static std::atomic<bool> warned{false};
+    if (r.more == 0 || r.allowance < (1ull << 30))   // only noteworthy when the limit is what caps a real pin
+        if (!warned.exchange(true)) halo::log::warn("halo", "page-lock limit: %s (raise ulimit -l)", why.c_str());
+    return true;
+}
 
 void* alloc_region(uint64_t bytes, RegionBacking& got, std::string& note, const std::string& shared_file,
                    uint64_t shared_hash, void*& mapping_base, uint64_t& mapping_bytes) {
