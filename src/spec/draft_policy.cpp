@@ -105,14 +105,18 @@ double DraftPolicy::mtp_tokens(int t) const {
     return 1.0 + 0.7 * (t - 1);       // before any MTP window of this size: a typical acceptance
 }
 
-DraftPolicy::Pick DraftPolicy::choose(int t_mtp, int lookup_k, int match) const {
+DraftPolicy::Pick DraftPolicy::choose(int t_mtp, int lookup_k, int match, bool drawn) const {
     const int t = std::clamp(t_mtp, 1, max_t_);
     if (lookup_k <= 0) {
         Pick p;
         p.t = t;
         return p;
     }
-    return lookup_over(t, mtp_tokens(t) / cost_ms(t), lookup_k, match);
+    if (!drawn) return lookup_over(t, mtp_tokens(t) / cost_ms(t), lookup_k, match);
+    const int t0 = std::min(t, 2);   // drawn drafts: what draft 0's place reads (header)
+    Pick l = lookup_over(t0, mtp_tokens(t0) / cost_ms(t0), lookup_k, match);
+    if (!l.lookup) l.t = t;
+    return l;
 }
 
 DraftPolicy::Pick DraftPolicy::choose_window(const float* chance, int n, int lookup_k, int match) const {
