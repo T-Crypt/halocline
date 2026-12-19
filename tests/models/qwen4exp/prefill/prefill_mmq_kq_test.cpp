@@ -181,13 +181,17 @@ Routing sort_rows(const std::vector<int32_t>& ids, int E) {
     return r;
 }
 
+// Match identity_entries in layout.cpp. MMQ reads full tiles even for short experts.
+// Allow one row per token for the widest expert, plus one tile.
+int64_t ident_entries(int64_t rows) { return rows + rows / K + 128; }
+
 // MMQ, as expert_mmq.cpp runs a native layer: per group of 16 routed experts a gather, gate/up, SwiGLU (gate rows, then
 // up rows), q8_1 of H, down.  Dm [rows][N] in sorted-row order.
 struct MmqBufs {
     Dev xq, gu, h, hq, dm, ident, bounds, grp_gu, grp_d;
     MmqBufs(const Pair& p, int64_t rows, int E)
         : xq(mmq::q8_bytes(rows, N)), gu((size_t) rows * 1280 * 4), h((size_t) rows * FF * 4),
-          hq(mmq::q8_bytes(rows, FF)), dm((size_t) rows * N * 4), ident((size_t) rows * 4),
+          hq(mmq::q8_bytes(rows, FF)), dm((size_t) rows * N * 4), ident((size_t) ident_entries(rows) * 4),
           bounds((size_t) (2 * (E + E / GROUP + 2)) * 4), grp_gu(GROUP * mmq::matrix_bytes(p.gu, 1280, N) + 4096),
           grp_d(GROUP * mmq::matrix_bytes(p.d, N, FF) + 4096) {}
 };
@@ -207,7 +211,7 @@ void run_mmq(const Pair& p, const Geo& geo, mmq::Context& ctx, MmqBufs& b, const
         for (size_t i = 0; i <= GROUP; ++i)
             bh[n + 1 + g * (GROUP + 1) + i] = bh[std::min(n, g * GROUP + i)] - bh[g * GROUP];
     ck(cudaMemcpyAsync(b.bounds.p, bh.data(), bh.size() * 4, cudaMemcpyHostToDevice, s), "bounds");
-    mmq::iota(b.ident.as<int32_t>(), rows, s);
+    mmq::iota(b.ident.as<int32_t>(), ident_entries(rows), s);
     mmq::quantize(x_dev, src_dev, b.xq.p, (int) p.gu, N, N, rows, s);
     for (size_t j = 0; j < n; ++j) {
         const size_t q = j % GROUP;
@@ -544,6 +548,45 @@ void bench_pair(const Pair& p, cudaStream_t s) {
                     1000 * t_dir / E, t_f16 / t_mmq, fl / (t_mmq * 1e9), fl / (t_f16 * 1e9));
     }
 }
+
+void check_a3b_gather(cudaStream_t s) {
+    constexpr int width = 2048, inner = 512, ring = 32;
+    const size_t gate = ggml_row_size(GGML_TYPE_IQ4_XS, width) * inner, gu = 2 * gate;
+    const size_t down = ggml_row_size(GGML_TYPE_Q4_K, inner) * width;
+    const size_t bytes = GROUP * (gu + down), split = GROUP * gu;
+    Dev slots((ring + 8) * (gu + down)), single(bytes), grouped(bytes);
+    std::vector<uint8_t> expected(bytes), actual(bytes);
+    std::mt19937 rng(37);
+    int next = 0;
+    // Refill the ring across wraps, interleaving ahead slots in reverse order.
+    for (int n : {16, 16, 16, 16, 16, 7, 1, 11}) {
+        mmq::GatherGroup g;
+        g.first = n == 11 ? 3 : 0;
+        g.n = n;
+        std::fill(expected.begin(), expected.end(), 0xa5);
+        ck(cudaMemsetAsync(single.p, 0xa5, bytes, s), "single sentinel");
+        ck(cudaMemsetAsync(grouped.p, 0xa5, bytes, s), "group sentinel");
+        for (int q = g.first; q < g.n; ++q) {
+            const int slot = q == 1 ? ring + 7 : q == 4 ? ring + 1 : next++ % ring;
+            uint8_t* b = slots.as<uint8_t>() + slot * (gu + down);
+            g.blob[q] = b;
+            const size_t a = q * gu, d = split + q * down;
+            std::generate_n(expected.data() + a, gu, [&] { return (uint8_t) rng(); });
+            std::generate_n(expected.data() + d, down, [&] { return (uint8_t) rng(); });
+            ck(cudaMemcpyAsync(b, expected.data() + a, gu, cudaMemcpyHostToDevice, s), "stage gate/up");
+            ck(cudaMemcpyAsync(b + gu, expected.data() + d, down, cudaMemcpyHostToDevice, s), "stage down");
+            mmq::gather_native(b, b + gate, gate, b + gu, down, single.as<uint8_t>() + a, single.as<uint8_t>() + d, s);
+        }
+        if (!mmq::gather_native_group(g, gate, gate, gu, down, grouped.p, gu, grouped.as<uint8_t>() + split, down, s))
+            throw std::runtime_error("A3B grouped gather refused aligned blobs");
+        for (const Dev* dst : {&single, &grouped}) {
+            ck(cudaMemcpyAsync(actual.data(), dst->p, bytes, cudaMemcpyDeviceToHost, s), "gather download");
+            ck(cudaStreamSynchronize(s), "gather sync");
+            if (actual != expected) throw std::runtime_error(dst == &single ? "A3B single mismatch" : "A3B group mismatch");
+        }
+    }
+    std::printf("A3B grouped gather bit-identical\n");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -571,6 +614,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(std::string(p.name) + ": MMQ does not take this pair");
         cudaStream_t s = nullptr;
         ck(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking), "stream");
+        check_a3b_gather(s);
         if (ref)
             for (const Pair& p : pairs)
                 for (bool outliers : {false, true}) run_pair(p, outliers, s);

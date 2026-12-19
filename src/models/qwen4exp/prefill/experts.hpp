@@ -185,8 +185,8 @@ struct Prefill::Run::Chunk::Experts::Group {
     int32_t* ids_h = grp_mapped ? m.grp_host : m.ids_host.data();
     int32_t* slot_h = grp_mapped ? m.grp_host + m.grp_tk : m.slot_host.data();
     int32_t* src_h = grp_mapped ? m.grp_host + 2 * m.grp_tk : m.src_host.data();
-    const bool cpu_maybe = owner.cpu_pool_ != nullptr && !stream_all && m.src != nullptr && lay.native &&
-                           owner.stage_lb_ == 0;
+    const bool cpu_maybe = owner.cpu_pool_ != nullptr && m.cpu_share_now > 0.0 && !stream_all &&
+                           m.src != nullptr && lay.native && owner.stage_lb_ == 0;
     const bool pre_mmq = mmq_plan().any && mmq_plan().layer[(size_t) l];
     int64_t rows_local = T * K;
     std::vector<int32_t> order;
@@ -197,13 +197,10 @@ struct Prefill::Run::Chunk::Experts::Group {
     int stage_next = 0;
     std::vector<int> stage_of, job_of;
     Chunk::StagerDone stager_done{nullptr};
-    // In the streamed walk an MMQ group is gathered in ONE launch, after ONE wait on its last
-    // streamed copy (the copy stream is in order), and its ring slots are released by ONE event.  A
-    // wait and a record per expert would put a GPU bubble each on the compute stream.  The same bytes into the same group slots.  A ring
-    // entry the routing skipped inside an open group first gathers what the group holds so far
-    // (`flush`), so no more than a group's entries are ever held back from the issuer.
-    const bool group_gather = stream_all && use_mmq && lay.native &&
-                              MMQ_GROUP <= mmq::kGatherGroupMax;
+    // Both walks defer native MMQ copies to flush(). It waits on each staged slot, including
+    // out-of-order copies made ahead of routing, and releases them together after the gather.
+    static_assert(MMQ_GROUP <= mmq::kGatherGroupMax);
+    const bool group_gather = use_mmq && lay.native;
     mmq::GatherGroup gg;
     int gg_slots[MMQ_GROUP];
     int gg_nslots = 0;   // ring slots gathered by the next flush

@@ -86,7 +86,7 @@ bool Prefill::Run::Chunk::Experts::Group::walk() {
                 if (bd == nullptr) { err = "prefill: an expert is neither resident nor staged"; return false; }
                 if (!compute(j, bd, -1)) return false;
             } else {
-                cudaStreamWaitEvent(m.cs, m.copied[stage_of[j]], 0);
+                if (!group_gather) cudaStreamWaitEvent(m.cs, m.copied[stage_of[j]], 0);
                 if (!compute(j, m.stage_dev[stage_of[j]], stage_of[j])) return false;
             }
         }

@@ -60,7 +60,7 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
     const bool q8 = mmq::built() && mmq::fits(kQ8_0, Nn) && mmq::fits(kQ8_0, KV);
     const uint64_t per_row = 4 * (2 * Nn + 4 * HCN + LR + HC + Nn + 2 * KV + 1) + 2 * (Nn + 2 * HCN + LR + Nn) + 64 +
                              (q8 ? (uint64_t) mmq::q8_bytes(g.hc, Nn) + 4 * g.hc : 0);
-    int64_t B = std::min<int64_t>(n - r0, (int64_t) (m.region_bytes / per_row) & ~(int64_t) 63);
+    int64_t B = std::min<int64_t>(n - r0, (int64_t) (m.draft_budget / per_row) & ~(int64_t) 63);
     if (st.kv_mode == 2)   // a ring: one batch's cells must not share a slot (a batch can straddle one page more)
         B = std::min<int64_t>(B, ((st.n_slots - 1) * halo::kernels::qsa_real_shapes().page_size) & ~(int64_t) 63);
     if (B < 64) return false;
@@ -71,8 +71,10 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
     uint16_t* en16 = (uint16_t*) carve((size_t) B * Nn * 2);
     float* hn = (float*) carve((size_t) B * HCN * 4);
     float* h2 = (float*) carve((size_t) B * HCN * 4);
-    float* Rm = (float*) carve((size_t) B * HCN * 4);
-    float* gated = (float*) carve((size_t) B * HCN * 4);
+    // On m.cs the hidden projection consumes hn before broadcast, which consumes h2 before up_mix.
+    // Keep the unshared per_row above for batch selection.
+    float* Rm = hn;
+    float* gated = h2;
     uint16_t* hn16 = (uint16_t*) carve((size_t) B * HCN * 2);
     uint16_t* xn16 = (uint16_t*) carve((size_t) B * HCN * 2);
     float* lo = (float*) carve((size_t) B * LR * 4);
@@ -84,7 +86,7 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
     float* Vc = (float*) carve((size_t) B * KV * 4);
     int32_t* tok = (int32_t*) carve((size_t) B * 4);
     void* xq = q8 ? carve(mmq::q8_bytes(B * g.hc, Nn)) : nullptr;
-    int32_t* ident = q8 ? (int32_t*) carve((size_t) B * g.hc * 4) : nullptr;
+    int32_t* ident = q8 ? (int32_t*) carve(((size_t) B * g.hc + 128) * 4) : nullptr;   // last tile reads all ids
     int32_t* bnd = q8 ? (int32_t*) carve(16) : nullptr;
     if ((uint64_t) (q - m.region) > m.region_bytes) return false;
     if (!mtp.idle(err)) return false;   // the drafter's own stream (its graph uploads) before this writes its K/V

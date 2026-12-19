@@ -37,13 +37,16 @@ struct Alloc {
     }
 };
 
-constexpr int64_t GEMM_SCRATCH = 32ll << 20;        // FP16 elements for the largest dequantized dense weight
+// Keep the gated query, GDN QKV and PLE key whole. They bound all other projections on both supported shapes.
+inline int64_t gemm_scratch_elems(const core::ModelGeometry& g) {
+    return g.n_embd * std::max({2 * g.n_head * g.head_dim, g.ssm_conv_channels, g.hc_dim()});
+}
 constexpr size_t GEMM_WS = 32u << 20;               // cuBLAS workspace
 
 // Which layers' experts go through MMQ (both weight types covered; the Q2_0 pack always - its blob
 // is converted to GGUF Q2_0 blocks on the gather), whether any layer keeps the FP16 path (IQ1_M), and the largest
 // gate/up and down matrices a group buffer slot holds.
-constexpr int MMQ_GROUP = 16;                  // experts per MMQ launch (the gather is per expert, as blobs arrive)
+constexpr int MMQ_GROUP = 16;                  // experts per MMQ launch
 static_assert(STAGE >= 2 * MMQ_GROUP, "the staging ring holds two groups");
 // MMQ reads up to one 256-value tile past a matrix's last row when the row length is not a multiple of it (the down
 // product: 640 values).  Those bytes meet zero activations, which is harmless only if they decode to finite numbers -
@@ -60,21 +63,29 @@ struct MmqPlan {
 
 constexpr size_t al256(size_t v) { return (v + 255) & ~(size_t) 255; }
 
+// Dense projections finish before the MMQ gather on the compute stream. The last down product
+// finishes before the next dense projection. Neither path shares the cuBLAS workspace with these weights.
+struct WeightScratch {
+    uint16_t* dense;
+    uint8_t* gu;
+    uint8_t* down;
+};
+
+inline WeightScratch take_weights(Alloc& o, size_t elems, const MmqPlan& mp, bool& ok) {
+    const size_t offset = al256(MMQ_GROUP * mp.gu_max + MMQ_TAIL);
+    const size_t group = mp.any ? offset + MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES : 0;
+    auto* base = o.take<uint8_t>(std::max(elems * sizeof(uint16_t), group), ok);
+    return {reinterpret_cast<uint16_t*>(base), mp.any ? base : nullptr, mp.any && base ? base + offset : nullptr};
+}
 
 const MmqPlan& mmq_plan();
 float* grp_scales(uint8_t* grp_d);
-void take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
-                halo::kernels::KvHostPools& st, bool& ok);
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table);
 uint64_t gdn_qkv_bytes(size_t T);
 uint64_t gdn_set_bytes(size_t T);
 uint64_t hc_set_bytes(size_t T);
 uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_batch, int64_t attn_batch,
                        const halo::kernels::QsaShapes& s);
-uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused);
 bool fused_layout(size_t T, bool src);
-/// An NVFP4 pack's prompt experts take the MMQ path (int8 tiles from the pack's NVFP4 blocks, mmq_nvfp4.cu) for every
-/// chunk size: the FP4 block-scaled tensor-core path (sm_120a only) was removed with the other Blackwell-only code.
-size_t group_rows_cap(size_t T);
 
 }  // namespace halo::prefill::detail
