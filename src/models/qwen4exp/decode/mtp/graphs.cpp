@@ -62,6 +62,9 @@ bool MtpDrafter::record_round(int T, bool all_rows, std::string& err) {
         }
         mtp_stage(sg, ns, Rin_, window_R_, (int64_t) T * HCN, cs_);
     }
+    if (round_drawn_)   // the request's draw parameters for this round's steps
+        copy_i32_from_mapped((int32_t*) dpar_, (const int32_t*) m_dpar_,
+                             (int64_t) (sizeof(halo::kernels::DraftDrawParams) / 4), cs_);
     if (gstamp_ != nullptr) gpu_stamp(gstamp_, 0, cs_);
     par_ = true;
     kv_defer_ = true;
@@ -99,7 +102,7 @@ bool MtpDrafter::record_step(int j, bool copy_records, std::string& err) {
 }
 
 bool MtpDrafter::capture_round(int T, std::string& err) {
-    cudaGraphExec_t& exec = round_exec_[tier_][T];
+    cudaGraphExec_t& exec = round_slot(T);
     if (exec) return true;
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "mtp: begin capture"; return false; }
     const bool ok = record_round(T, false, err);
@@ -107,7 +110,7 @@ bool MtpDrafter::capture_round(int T, std::string& err) {
 }
 
 bool MtpDrafter::capture_step(int j, std::string& err) {
-    cudaGraphExec_t& exec = step_exec_[tier_][j];
+    cudaGraphExec_t& exec = step_slot(j);
     if (exec) return true;
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "mtp: begin capture"; return false; }
     const bool ok = record_step(j, true, err);

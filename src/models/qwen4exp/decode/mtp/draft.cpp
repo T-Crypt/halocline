@@ -37,8 +37,15 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
         tier_ = tier2_recent_ > 0 ? 1 : 0;
         if (tier2_recent_ > 0) --tier2_recent_;
     }
+    // a drawn round: its own graphs, and the request's next draw indices
+    round_drawn_ = draw_ && !in_seq_ && draw_head();
+    if (round_drawn_) {
+        h_dpar_->seed = draw_seed_;
+        h_dpar_->counter = draw_index_.round(kMtpChainMax);
+        h_dpar_->temperature = draw_temperature_;
+    }
     // the chain in one graph (falls back to the graphs below for good if it cannot be built)
-    const bool cond = !cond_off_ && max_steps > 1 && capture_cond(T, max_steps);
+    const bool cond = !cond_off_slot() && max_steps > 1 && capture_cond(T, max_steps);
     if (!cond) {
         if (!capture_round(T, err)) return false;
         for (int j = 1; j < max_steps; ++j)
@@ -83,7 +90,7 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
     int n = 0;
     if (max_steps > 0) {
         decode_gaps().mark(6);
-        const cudaGraphExec_t first = cond ? cond_exec_[tier_][T] : round_exec_[tier_][T];
+        const cudaGraphExec_t first = cond ? cond_slot(T) : round_slot(T);
         decode_events().record(DecodeEvents::kDraftPre, cs_);
         if (cudaGraphLaunch(first, cs_) != cudaSuccess) {
             err = std::string("mtp draft: ") + cudaGetErrorString(cudaGetLastError());
@@ -117,7 +124,7 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
         chain_steps_ = max_steps;
         for (int j = 1; j < max_steps && draft_keep(pr, j - 1, host_th); ++j) {
             if (!cond) {   // the conditional graph runs step j on the device by the same comparison
-                if (cudaGraphLaunch(step_exec_[tier_][j], cs_) != cudaSuccess) {
+                if (cudaGraphLaunch(step_slot(j), cs_) != cudaSuccess) {
                     err = std::string("mtp draft step: ") + cudaGetErrorString(cudaGetLastError());
                     return false;
                 }
@@ -165,6 +172,50 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
     ms_draft += ms_since(t0);
     ++rounds;
     return true;
+}
+
+bool MtpDrafter::draw_head() const {
+    return dvocab_ != nullptr && proxy_ != nullptr && (tier_ == 0 ? n_tier1_ : n_dvocab_) == n_tier1_ &&
+           diag_ == nullptr;
+}
+
+bool MtpDrafter::set_draw(bool on, float temperature, uint64_t seed, std::string& err) {
+    draw_ = false;
+    if (!on) return true;
+    const OnDevice on_device(device_);
+    // once: the list, the parameters and q per chain step, apart from the argmax buffers (each kept once made)
+    const size_t nq = (size_t) kMtpChainMax * halo::kernels::kDraftQ;
+    auto dev = [](auto** p, size_t bytes) { return *p != nullptr || cudaMalloc((void**) p, bytes) == cudaSuccess; };
+    auto host = [](auto** h, auto** m, size_t bytes) {
+        if (*h == nullptr && cudaHostAlloc((void**) h, bytes, cudaHostAllocMapped) != cudaSuccess) return false;
+        return cudaHostGetDevicePointer((void**) m, *h, 0) == cudaSuccess;
+    };
+    if (!dev(&list_rows_, 64 * 4) || !dev(&list_ex_, 64 * 4) || !dev(&list_n_, 4) ||
+        !dev(&dpar_, sizeof(halo::kernels::DraftDrawParams)) ||
+        !host(&h_dpar_, &m_dpar_, sizeof(halo::kernels::DraftDrawParams)) || !host(&h_qp_, &m_qp_, nq * 4) ||
+        !host(&h_qids_, &m_qids_, nq * 4)) {
+        err = "mtp: the drawn drafts' buffers do not fit";
+        return false;
+    }
+    draw_ = true;
+    draw_temperature_ = temperature;
+    draw_seed_ = seed;
+    draw_index_ = {};
+    return true;
+}
+
+void MtpDrafter::draft_q(int j, int32_t* ids, float* p) const {
+    using halo::kernels::kDraftQ;
+    if (round_drawn_ && j >= 0 && j < kMtpChainMax) {
+        for (int i = 0; i < kDraftQ; ++i) {
+            ids[i] = ((volatile const int32_t*) h_qids_)[(size_t) j * kDraftQ + i];
+            p[i] = ((volatile const float*) h_qp_)[(size_t) j * kDraftQ + i];
+        }
+        return;
+    }
+    for (int i = 0; i < kDraftQ; ++i) { ids[i] = -1; p[i] = 0.0f; }
+    ids[0] = j >= 0 && j < max_t_ ? ((volatile const int32_t*) h_out_)[j] : -1;
+    p[0] = 1.0f;
 }
 
 // The drafts the device made past the ones draft() waited for: its conditional graph runs the chain on while the host

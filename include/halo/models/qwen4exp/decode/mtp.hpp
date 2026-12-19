@@ -21,6 +21,7 @@
 #include "halo/models/qwen4exp/decode/layer.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/models/qwen4exp/decode/session.hpp"
+#include "halo/kernels/draft_draw.hpp"
 #include "halo/kernels/sampler.hpp"
 
 #include <cuda_runtime.h>
@@ -173,6 +174,18 @@ public:
     /// Called once by the next draft() right after its graphs are launched (the host's own work in their shadow).
     void set_launch_hook(std::function<void()> fn) { launch_hook_ = std::move(fn); }
 
+    /// DRAWN DRAFTS (speculative sampling; a sampled request without its own seed), for the solo rounds that follow.
+    /// On: a round whose draft head is the 2-bit proxy's (draw_head) draws each draft from q, the softmax at
+    /// `temperature` of the proxy's rescored rows (draft_draw.hpp), on its own graphs; another round keeps its argmax
+    /// drafts, whose q is the point mass.  `seed` keys the draft stream and the draw indices start over.  Off: the argmax
+    /// drafts on the graphs of before.  False (with `err`) when the buffers cannot be had.  The batch path (draft_seq)
+    /// never draws.
+    bool set_draw(bool on, float temperature, uint64_t seed, std::string& err);
+    bool draws() const { return draw_; }
+    /// After draft() / draft_more(): draft j's q, kDraftQ ids and weights (unused slots -1 and 0), the point mass on the
+    /// draft where its round drew none.
+    void draft_q(int j, int32_t* ids, float* p) const;
+
     double ms_draft = 0, ms_prefill = 0;
     int64_t rounds = 0;
 
@@ -258,6 +271,36 @@ private:
     int32_t* pf_dev_ = nullptr;   ///< a prompt's rows' token / step / position records, uploaded at once
     int64_t pf_cap_ = 0;          ///< its capacity in ints
     cudaGraphExec_t round_exec_[2][9] = {};   ///< [tier_]
+    // drawn drafts (set_draw): the request's switch and this round's (draw_head), the round's graphs for it (the argmax
+    // graphs above stay as they were), the proxy head's list, the draw parameters (mapped; the round copies them to the
+    // device), each chain step's q (mapped), and the request's draw indices
+    bool draw_ = false, round_drawn_ = false, in_seq_ = false;
+    float draw_temperature_ = 1.0f;
+    uint64_t draw_seed_ = 0;
+    halo::kernels::DraftDrawIndex draw_index_;
+    cudaGraphExec_t round_exec_d_[2][9] = {};
+    cudaGraphExec_t step_exec_d_[2][kMtpChainMax + 1] = {};
+    cudaGraphExec_t cond_exec_d_[2][9] = {};
+    int cond_steps_d_[2][9] = {};
+    bool cond_off_d_ = false;
+    int32_t* list_rows_ = nullptr;
+    float* list_ex_ = nullptr;
+    int32_t* list_n_ = nullptr;
+    halo::kernels::DraftDrawParams* dpar_ = nullptr;
+    halo::kernels::DraftDrawParams *h_dpar_ = nullptr, *m_dpar_ = nullptr;
+    int32_t *h_qids_ = nullptr, *m_qids_ = nullptr;
+    float *h_qp_ = nullptr, *m_qp_ = nullptr;
+    /// this round's draft head is the 2-bit proxy's (sub-vocabulary head, the base rows' tier, no logits diagnostic),
+    /// whose rescored rows q is made of
+    bool draw_head() const;
+    /// the graph slots of the round being launched: the drawn set while round_drawn_, else the argmax set
+    cudaGraphExec_t& round_slot(int T) { return round_drawn_ ? round_exec_d_[tier_][T] : round_exec_[tier_][T]; }
+    cudaGraphExec_t& step_slot(int j) { return round_drawn_ ? step_exec_d_[tier_][j] : step_exec_[tier_][j]; }
+    cudaGraphExec_t& cond_slot(int T) { return round_drawn_ ? cond_exec_d_[tier_][T] : cond_exec_[tier_][T]; }
+    int& cond_steps_slot(int T) { return round_drawn_ ? cond_steps_d_[tier_][T] : cond_steps_[tier_][T]; }
+    bool& cond_off_slot() { return round_drawn_ ? cond_off_d_ : cond_off_; }
+    /// the drawn head of record_forward: the proxy's list, then the draw for chain step chain_j_
+    bool record_drawn_head(int64_t nv, cudaStream_t cs);
 
     struct Tensor {
         std::string name, kind;

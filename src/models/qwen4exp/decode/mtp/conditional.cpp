@@ -25,8 +25,8 @@ bool MtpDrafter::prewarm(std::string& err) {
 }
 
 bool MtpDrafter::capture_cond(int T, int steps) {
-    cudaGraphExec_t& exec = cond_exec_[tier_][T];
-    if (exec && cond_steps_[tier_][T] == steps) return true;
+    cudaGraphExec_t& exec = cond_slot(T);
+    if (exec && cond_steps_slot(T) == steps) return true;
     if (exec) {
         cudaGraphExecDestroy(exec);
         exec = nullptr;
@@ -98,10 +98,10 @@ bool MtpDrafter::capture_cond(int T, int steps) {
                      cudaGetErrorString(e), err.empty() ? "" : ", ", err.c_str());
         if (exec) cudaGraphExecDestroy(exec);
         exec = nullptr;
-        cond_off_ = true;
+        cond_off_slot() = true;
         return false;
     }
-    cond_steps_[tier_][T] = steps;
+    cond_steps_slot(T) = steps;
     return true;
 }
 
