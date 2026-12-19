@@ -1,7 +1,8 @@
 // tests/models/qwen4exp/kernels/ple_win_parity.cpp - native_ple_window against the verify window's per-row chain (native_gr_post,
-// ple_block_projected, ple_history_advance, the history copy), bitwise, for windows of 1..7 rows; then both forms
-// captured as graphs and timed at T = 1..4.
+// ple_block_projected, ple_history_advance, the history copy), bitwise, for windows of 1..8 rows on both shapes.
+// Replay each segmented graph with different slot assignments and compare against separate solo windows.
 //   ple_win_parity [iters]
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "halo/models/qwen4exp/kernels/native_gr_postops.hpp"
 #include "halo/models/qwen4exp/kernels/native_ple_postops.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
@@ -11,6 +12,8 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -44,11 +47,13 @@ size_t ndiff(const std::vector<float>& a, const std::vector<float>& b) {
     for (size_t i = 0; i < a.size(); ++i) c += std::memcmp(&a[i], &b[i], 4) != 0;
     return c;
 }
-}  // namespace
 
-int main(int argc, char** argv) {
-    const int iters = argc > 1 ? std::atoi(argv[1]) : 500;
-    constexpr int N = k::NG_N_EMBD, H = k::NG_HC, D = k::NG_HC_DIM, HS = k::NG_HIST * k::NG_HC_DIM, MT = 8;
+int check_shape(k::Qwen4Shape shape, int iters) {
+    k::set_active_shape(shape);
+    const char* name = shape == k::Qwen4Shape::A3B ? "A3B" : "FlashNext";
+    constexpr int H = k::NG_HC, MT = k::kVerifyMaxT;
+    const int N = k::active_n_embd(), D = k::ple_hc_dim(), HS = k::NG_HIST * D;
+    std::printf("geometry: %s N=%d D=%d HS=%d\n", name, N, D, HS);
     std::mt19937 rng(23);
     std::normal_distribution<float> nd(0.f, 1.f);
     auto randv = [&](size_t n, float sc, float off) { std::vector<float> v(n); for (auto& x : v) x = off + sc * nd(rng); return v; };
@@ -118,139 +123,155 @@ int main(int argc, char** argv) {
                     break;
                 }
     }
-    // segments of different sequences (a batch window): each segment over its own history equals the window of that
-    // segment alone; every split of T rows, one-row segments included
-    {
-        const auto h_hists = randv((size_t) MT * HS, 1.0f, 0.0f);
-        float* hists = dalloc<float>((size_t) MT * HS);
-        float* hsnap = dalloc<float>((size_t) MT * HS);
-        k::SegRow* dseg = dalloc<k::SegRow>(MT);
-        for (int T = 1; T <= MT; ++T) {
-            for (int trial = 0; trial < 12; ++trial) {
-                std::vector<int> lens;
-                for (int left = T; left > 0;) {
-                    const int n = trial == 0 ? 1 : 1 + (int) (rng() % (unsigned) left);
-                    lens.push_back(n);
-                    left -= n;
-                }
-                std::vector<k::SegRow> tab((size_t) T);
-                for (size_t s2 = 0, r0 = 0; s2 < lens.size(); r0 += (size_t) lens[s2], ++s2)
-                    for (int j = 0; j < lens[s2]; ++j) {
-                        k::SegRow& e = tab[r0 + (size_t) j];
-                        std::memset(&e, 0, sizeof e);
-                        e.row0 = (int32_t) r0; e.j = j; e.n = lens[s2]; e.n_keep = lens[s2];
-                    }
-                std::vector<float> out[2][3];
-                for (int v = 0; v < 2; ++v) {
-                    ck(cudaDeviceSynchronize(), "sync");
-                    up(R, h_R); up(hists, h_hists); up(dseg, tab);
-                    ck(cudaMemsetAsync(hsnap, 0, (size_t) MT * HS * 4, st), "memset");
-                    ck(cudaStreamSynchronize(st), "sync");
-                    if (v == 0) {
-                        for (size_t s2 = 0, r0 = 0; s2 < lens.size(); r0 += (size_t) lens[s2], ++s2) {
-                            k::PleWindowArgs a;
-                            a.R = R + r0 * D; a.block_out = bo + r0 * N; a.inject = inj + r0 * H;
-                            a.key = key + r0 * D; a.value = val + r0 * N; a.history = hists + r0 * HS;
-                            a.hist_snap = hsnap + r0 * HS; a.scratch = win; a.T = lens[s2];
-                            k::native_ple_window(a, w, st);
-                        }
-                    } else {
-                        k::PleWindowArgs a;
-                        a.R = R; a.block_out = bo; a.inject = inj; a.key = key; a.value = val; a.history = hists;
-                        a.hist_snap = hsnap; a.scratch = win; a.T = T; a.segs = dseg;
-                        k::native_ple_window(a, w, st);
-                    }
-                    ck(cudaStreamSynchronize(st), "sync");
-                    out[v][0] = down(R, (size_t) T * D);
-                    // the histories held at each segment's first row
-                    std::vector<float> hh = down(hists, (size_t) T * HS), sn = down(hsnap, (size_t) T * HS), keep;
-                    for (size_t s2 = 0, r0 = 0; s2 < lens.size(); r0 += (size_t) lens[s2], ++s2)
-                        keep.insert(keep.end(), hh.begin() + (long) (r0 * HS), hh.begin() + (long) ((r0 + 1) * HS));
-                    out[v][1] = keep;
-                    out[v][2] = sn;
-                }
-                const size_t d0 = ndiff(out[0][0], out[1][0]), d1 = ndiff(out[0][1], out[1][1]), d2 = ndiff(out[0][2], out[1][2]);
-                if (d0 + d1 + d2 != 0 || trial == 0 || trial == 11) {
-                    std::printf("segments T=%d [", T);
-                    for (int n : lens) std::printf(" %d", n);
-                    std::printf(" ]  result %zu  history %zu  snapshots %zu  differing values%s\n", d0, d1, d2,
-                                d0 + d1 + d2 ? "  DIFF" : "");
-                }
-                fail += d0 + d1 + d2 != 0;
-            }
-        }
-    }
-    // microbench: each form captured once per T, replayed
+    auto capture = [&](auto launch) {
+        cudaGraph_t g;
+        cudaGraphExec_t ge;
+        ck(cudaStreamBeginCapture(st, cudaStreamCaptureModeThreadLocal), "capture");
+        launch();
+        ck(cudaStreamEndCapture(st, &g), "end capture");
+        ck(cudaGraphInstantiate(&ge, g, 0), "instantiate");
+        ck(cudaGraphDestroy(g), "destroy graph");
+        return ge;
+    };
+    auto time_us = [&](cudaGraphExec_t ge) {
+        cudaEvent_t e0, e1;
+        ck(cudaEventCreate(&e0), "create start"); ck(cudaEventCreate(&e1), "create end");
+        for (int i = 0; i < 20; ++i) ck(cudaGraphLaunch(ge, st), "warmup");
+        ck(cudaEventRecord(e0, st), "start");
+        for (int i = 0; i < iters; ++i) ck(cudaGraphLaunch(ge, st), "timed launch");
+        ck(cudaEventRecord(e1, st), "end");
+        ck(cudaEventSynchronize(e1), "bench");
+        float ms;
+        ck(cudaEventElapsedTime(&ms, e0, e1), "elapsed");
+        ck(cudaEventDestroy(e0), "destroy start"); ck(cudaEventDestroy(e1), "destroy end");
+        return 1000.0 * ms / iters;
+    };
     for (int T = 1; T <= 4; ++T) {
-        float ms[2];
+        double us[2];
         for (int v = 0; v < 2; ++v) {
             reset();
-            cudaGraph_t g;
-            cudaGraphExec_t ge;
-            ck(cudaStreamBeginCapture(st, cudaStreamCaptureModeThreadLocal), "capture");
-            if (v == 0) reference(T); else fused(T);
-            ck(cudaStreamEndCapture(st, &g), "end capture");
-            ck(cudaGraphInstantiate(&ge, g, 0), "instantiate");
-            for (int i = 0; i < 20; ++i) cudaGraphLaunch(ge, st);
-            cudaEvent_t e0, e1;
-            cudaEventCreate(&e0); cudaEventCreate(&e1);
-            cudaEventRecord(e0, st);
-            for (int i = 0; i < iters; ++i) cudaGraphLaunch(ge, st);
-            cudaEventRecord(e1, st);
-            ck(cudaEventSynchronize(e1), "bench");
-            cudaEventElapsedTime(&ms[v], e0, e1);
-            cudaGraphExecDestroy(ge); cudaGraphDestroy(g);
+            auto ge = capture([&] { if (v == 0) reference(T); else fused(T); });
+            us[v] = time_us(ge);
+            ck(cudaGraphExecDestroy(ge), "destroy solo");
         }
-        std::printf("bench: T=%d  per-row chain %.2f us  window %.2f us\n", T, 1000.0f * ms[0] / iters, 1000.0f * ms[1] / iters);
+        std::printf("bench: T=%d  per-row chain %.2f us  window %.2f us\n", T, us[0], us[1]);
     }
-    // microbench: an 8-row window split into segments, one segment-table call vs one call per segment
-    for (const std::vector<int>& lens : std::vector<std::vector<int>>{{1, 1, 1, 1, 1, 1, 1, 1}, {2, 2, 2, 2}, {4, 4}, {8}}) {
-        const int T = 8;
-        std::vector<k::SegRow> tab((size_t) T);
-        for (size_t s2 = 0, r0 = 0; s2 < lens.size(); r0 += (size_t) lens[s2], ++s2)
-            for (int j = 0; j < lens[s2]; ++j) {
-                k::SegRow& e = tab[r0 + (size_t) j];
-                std::memset(&e, 0, sizeof e);
-                e.row0 = (int32_t) r0; e.j = j; e.n = lens[s2]; e.n_keep = lens[s2];
-            }
-        k::SegRow* dseg = dalloc<k::SegRow>(T);
-        up(dseg, tab);
-        float* hists = dalloc<float>((size_t) T * HS);
-        float* hsnap = dalloc<float>((size_t) T * HS);
-        float ms[2];
-        for (int v = 0; v < 2; ++v) {
-            cudaGraph_t g;
-            cudaGraphExec_t ge;
-            ck(cudaStreamBeginCapture(st, cudaStreamCaptureModeThreadLocal), "capture");
-            if (v == 0) {
-                for (size_t s2 = 0, r0 = 0; s2 < lens.size(); r0 += (size_t) lens[s2], ++s2) {
-                    k::PleWindowArgs a;
-                    a.R = R + r0 * D; a.block_out = bo + r0 * N; a.inject = inj + r0 * H; a.key = key + r0 * D;
-                    a.value = val + r0 * N; a.history = hists + r0 * HS; a.hist_snap = hsnap + r0 * HS; a.scratch = win;
-                    a.T = lens[s2];
-                    k::native_ple_window(a, w, st);
-                }
-            } else {
-                k::PleWindowArgs a;
-                a.R = R; a.block_out = bo; a.inject = inj; a.key = key; a.value = val; a.history = hists;
-                a.hist_snap = hsnap; a.scratch = win; a.T = T; a.segs = dseg;
-                k::native_ple_window(a, w, st);
-            }
-            ck(cudaStreamEndCapture(st, &g), "end capture");
-            ck(cudaGraphInstantiate(&ge, g, 0), "instantiate");
-            for (int i = 0; i < 20; ++i) cudaGraphLaunch(ge, st);
-            cudaEvent_t e0, e1;
-            cudaEventCreate(&e0); cudaEventCreate(&e1);
-            cudaEventRecord(e0, st);
-            for (int i = 0; i < iters; ++i) cudaGraphLaunch(ge, st);
-            cudaEventRecord(e1, st);
-            ck(cudaEventSynchronize(e1), "bench");
-            cudaEventElapsedTime(&ms[v], e0, e1);
-            cudaGraphExecDestroy(ge); cudaGraphDestroy(g);
+
+    auto initial = randv((size_t) MT * HS, 1.0f, 0.0f);
+    float* persistent = dalloc<float>(initial.size());
+    float* solo_hist = dalloc<float>(initial.size());
+    float** slots = dalloc<float*>(MT);
+    k::SegRow* rows = dalloc<k::SegRow>(MT);
+    std::vector<float*> pointers(MT);
+    for (int i = 0; i < MT; ++i) pointers[i] = persistent + (size_t) i * HS;
+    up(slots, pointers);
+    auto segmented = [&](int T) {
+        k::PleWindowArgs a;
+        a.R = R; a.block_out = bo; a.inject = inj; a.key = key; a.value = val;
+        a.hist_snap = snap; a.scratch = win; a.T = T; a.segs = rows;
+        a.slot_history = slots;
+        k::native_ple_window(a, w, st);
+    };
+    auto separate = [&](const std::vector<k::SegRow>& table) {
+        for (const auto& e : table) {
+            if (e.j != 0) continue;
+            const size_t t = e.row0;
+            k::PleWindowArgs a;
+            a.R = R + t * D; a.block_out = bo + t * N; a.inject = inj + t * H;
+            a.key = key + t * D; a.value = val + t * N; a.history = solo_hist + (size_t) e.slot * HS;
+            a.hist_snap = snap + t * HS; a.scratch = win; a.T = e.n;
+            k::native_ple_window(a, w, st);
         }
-        std::printf("bench: 8 rows in %zu segments  per-segment calls %.2f us  one segment-table call %.2f us\n",
-                    lens.size(), 1000.0f * ms[0] / iters, 1000.0f * ms[1] / iters);
+    };
+    uint64_t digest = 14695981039346656037ull;
+    auto hash = [&](const std::vector<float>& values) {
+        for (const float& x : values) {
+            uint32_t word;
+            std::memcpy(&word, &x, sizeof word);
+            digest = (digest ^ word) * 1099511628211ull;
+        }
+    };
+    int trials = 0, zero = 0, partial = 0, full = 0;
+    for (int T = 1; T <= MT; ++T) {
+        auto graph = capture([&] { segmented(T); });
+        for (int trial = 0; trial < 12; ++trial) {
+            // At width eight, the first four splits also exercise the timed segment counts.
+            std::vector<k::SegRow> table;
+            int segments = 0;
+            for (int t = 0; t < T;) {
+                const int n = trial < 4 ? std::min(1 << trial, T - t) : 1 + (int) (rng() % (unsigned) (T - t));
+                const int slot = (5 + trial + 3 * segments) % MT;
+                for (int j = 0; j < n; ++j) table.push_back({nullptr, t, j, n, n, slot, 100 + j});
+                ++segments;
+                t += n;
+            }
+            std::rotate(initial.begin(), initial.begin() + 17, initial.end());
+            reset(); up(solo_hist, initial);
+            separate(table);
+            ck(cudaStreamSynchronize(st), "separate");
+            const auto expected_R = down(R, (size_t) T * D), expected_snap = down(snap, (size_t) T * HS);
+
+            reset(); up(persistent, initial); up(rows, table);
+            ck(cudaGraphLaunch(graph, st), "segmented");
+            ck(cudaStreamSynchronize(st), "before commit");
+            const auto result = down(R, expected_R.size()), snapshots = down(snap, expected_snap.size());
+            const size_t dr = ndiff(result, expected_R), ds = ndiff(snapshots, expected_snap);
+            const size_t before = ndiff(down(persistent, initial.size()), initial);
+
+            // Only now supply the accepted lengths. The reference uses the solo snapshot of each last kept row.
+            auto expected = initial;
+            for (auto& e : table) {
+                const int mode = (trial + e.row0) % 3;
+                e.n_keep = mode == 0 ? 0 : mode == 1 && e.n > 1 ? e.n - 1 : e.n;
+                if (e.j != 0) continue;
+                if (!e.n_keep) { ++zero; continue; }
+                if (e.n_keep == e.n) ++full; else ++partial;
+                std::copy_n(expected_snap.data() + (size_t) (e.row0 + e.n_keep - 1) * HS, HS,
+                            expected.data() + (size_t) e.slot * HS);
+            }
+            up(rows, table);
+            k::ple_hist_scatter(slots, snap, rows, HS, T, st);
+            ck(cudaStreamSynchronize(st), "commit");
+            const auto committed = down(persistent, initial.size());
+            const size_t after = ndiff(committed, expected);
+            hash(result); hash(snapshots); hash(committed);
+            ++trials;
+            if (dr + ds + before + after != 0) {
+                std::printf("segments T=%d trial=%d result %zu snapshots %zu before %zu after %zu  DIFF\n",
+                            T, trial, dr, ds, before, after);
+                ++fail;
+            }
+            if (T == 8 && trial < 4) {
+                for (auto& e : table) e.n_keep = e.n;
+                reset(); up(solo_hist, initial);
+                auto solo = capture([&] { separate(table); });
+                const double us = time_us(solo);
+                ck(cudaGraphExecDestroy(solo), "destroy separate");
+                reset(); up(persistent, initial); up(rows, table);
+                std::printf("bench: 8 rows in %d segments  per-segment calls %.3f us  one segment-table call %.3f us\n",
+                            segments, us, time_us(graph));
+            }
+        }
+        ck(cudaGraphExecDestroy(graph), "destroy segmented");
     }
+    fail += !zero || !partial || !full;
+    std::printf("segments %s trials=%d zero=%d partial=%d full=%d digest=%016llx\n", name, trials, zero, partial, full,
+                (unsigned long long) digest);
+    ck(cudaStreamDestroy(st), "destroy stream");
+    for (auto* p : {R, bo, inj, key, val, hist, snap, nk, nq, nc, win, persistent, solo_hist}) ck(cudaFree(p), "free");
+    ck(cudaFree(cw), "free taps"); ck(cudaFree(scratch), "free scratch");
+    ck(cudaFree(slots), "free slots"); ck(cudaFree(rows), "free rows");
+    return fail;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    const int iters = argc > 1 ? std::atoi(argv[1]) : 500;
+    if (iters <= 0) return 2;
+    const auto original = k::active_shape();
+    int fail = check_shape(k::Qwen4Shape::FlashNext, iters);
+    fail += check_shape(k::Qwen4Shape::A3B, iters);
+    k::set_active_shape(original);
     std::printf("%s\n", fail ? "PLE WINDOW PARITY FAILED" : "PLE WINDOW PARITY OK (bitwise)");
     return fail ? 1 : 0;
 }

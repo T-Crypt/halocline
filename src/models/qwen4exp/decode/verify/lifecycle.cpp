@@ -69,6 +69,9 @@ Verifier::~Verifier() {
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
     if (arena_b_) cudaFree(arena_b_);
+    if (prof_) cudaFree(prof_);
+    if (slot_off_d_) cudaFree(slot_off_d_);
+    if (skip_) cudaFree(skip_);
     if (logit_bias_device_) cudaFree(logit_bias_device_);
     if (row_bias_device_) cudaFree(row_bias_device_);
     if (lp_buf_) cudaFree(lp_buf_);
@@ -100,11 +103,12 @@ Verifier::~Verifier() {
     if (ev_ring_) cudaEventDestroy(ev_ring_);
     if (ev_ring_join_) cudaEventDestroy(ev_ring_join_);
     if (commit_done_) cudaEventDestroy(commit_done_);
+    if (fence_ev_) cudaEventDestroy(fence_ev_);
     if (ev_fork_) cudaEventDestroy(ev_fork_);
     if (ev_join_) cudaEventDestroy(ev_join_);
     if (arena_) cudaFree(arena_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_seq_, h_flag_, h_ymiss_, h_pend_,
-                     h_flagA_, h_plan_, h_flagB_, h_q_, h_qp_, h_top_, h_head_from_};
+                     h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_q_, h_qp_, h_top_, h_head_from_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
 }
@@ -234,22 +238,36 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
         xq_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes(max_in, (int) T));
         sh_xq_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes(max_in, (int) T));
-        mid_yq_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) ZV, (int) T));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
         gate_L_ = b.take<float>(nG * T * HV); beta_L_ = b.take<float>(nG * T * HV);
-        z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV);
-        qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
-        kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
-        idx_raw_L_ = b.take<float>(nQ * T * ID); qidx_ = b.take<float>(T * IQ * ID);
-        scores_ = b.take<float>(T * (uint64_t) max_blocks_); sel_ = b.take<int32_t>(T * (uint64_t) cap_);
-        attn_ = b.take<float>(T * NH * HD); attn32_ = b.take<float>(T * NH * HD);
-        attn_scratch_ = b.take<float>(T * (uint64_t) attn_scratch_floats_);
+        idx_raw_L_ = b.take<float>(nQ * T * ID);
         tail_snap_ = b.take<float>(nQ * TS);
         logits_ = b.take<float>(T * (uint64_t) g.n_expert); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
         shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); hit_out_ = b.take<float>(T * K * N);
-        hit_slot_ = b.take<int32_t>(T * K); hit_dst_ = b.take<int32_t>(T * K); hit_count_ = b.take<int32_t>(4);
         plan_ = b.take<int32_t>((uint64_t) plan_i32_ + 16);
-        staging_ = b.take<uint8_t>((uint64_t) kStagingBlobs * halo::kernels::cpu::expert_layout().max_blob);
+        // Each layer runs either GDN or QSA. Both finish before routing forks the expert copy.
+        // Start both layouts at the staging base. Commit inputs stay outside this space.
+        Bump gdn = b, qsa = b;
+        z_ = gdn.take<float>(T * ZV); y_ = gdn.take<float>(T * ZV);
+        mid_yq_ = gdn.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) ZV, (int) T));
+        // Top-k finishes before attention. The selected IDs survive every split KV pass.
+        scores_ = attn_scratch_ = qsa.take<float>(T * (uint64_t) std::max(max_blocks_, attn_scratch_floats_));
+        qfull_ = qsa.take<float>(T * NH * 2 * HD); qcur_ = qsa.take<float>(T * NH * HD);
+        kcur_ = qsa.take<float>(T * NKV * HD); vcur_ = qsa.take<float>(T * NKV * HD);
+        qidx_ = qsa.take<float>(T * IQ * ID); sel_ = qsa.take<int32_t>(T * (uint64_t) cap_);
+        attn_ = qsa.take<float>(T * NH * HD); attn32_ = qsa.take<float>(T * NH * HD);
+        const uint64_t stage_bytes = kStagingBlobs * halo::kernels::cpu::expert_layout().max_blob;
+        const uint64_t logit_count = T * (uint64_t) n_vocab_;
+        // A proxy can skip scoring and leave its logits untouched, so keep those separate.
+        const bool proxy = head_ != nullptr && head_->vproxy() != nullptr;
+        // PLE uses staging for key projection, then for the gated and normalized rows.
+        const uint64_t ple_q8_bytes = halo::kernels::native_q8_1_bytes((int) N, (int) T);
+        const uint64_t ple_bytes = 2 * T * HC * N * sizeof(float);
+        staging_ = b.take<uint8_t>(std::max({qsa.used - b.used, gdn.used - b.used, stage_bytes, ple_q8_bytes, ple_bytes,
+                                             proxy ? 0 : logit_count * sizeof(float)}));
+        ple_q8_ = staging_;
+        ple_win_ = reinterpret_cast<float*>(staging_);
+        head_logits_ = proxy ? b.take<float>(logit_count) : reinterpret_cast<float*>(staging_);
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
         hit_scratch_ = b.take<uint8_t>(std::max<uint64_t>(
@@ -258,8 +276,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         head_mixed_ = b.take<float>(T * N); head_inj_ = b.take<float>(HC);
         sh_gate_ = b.take<float>(T * (uint64_t) g.n_ff);
         sh_up_ = b.take<float>(T * (uint64_t) g.n_ff); sh_g_ = b.take<float>(T + 4);
-        head_logits_ = b.take<float>(T * (uint64_t) n_vocab_);
-        if (head_ != nullptr && head_->vproxy() != nullptr) {
+        if (proxy) {
             vhead_scratch_ = b.take<uint8_t>(halo::kernels::q6k_vhead_scratch_bytes());
             head_from_d_ = b.take<int32_t>(4);
         }
@@ -268,9 +285,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             head_keep_d_ = b.take<int32_t>(1);
         }
         hist_snap_ = b.take<float>(T * HS);
-        ple_win_ = b.take<float>(2 * T * HC * N);
         ple_key_ = b.take<float>(T * HC * N); ple_val_ = b.take<float>(T * N);
-        ple_q8_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) N, (int) T));
     };
     Bump count;
     carve(count);

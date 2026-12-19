@@ -69,13 +69,13 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
                     cudaEventRecord(v_.ev_fork_, cs);
                     cudaStreamWaitEvent(pside, v_.ev_fork_, 0);
                     bf16_gemv_fp32_mmvf_multi(v_.ple_, N, ss.ple.w.value_bf16,
-                                              v_.z_, N, N, N, n, pside);
+                                              v_.ple_val_, N, N, N, n, pside);
                     cudaEventRecord(v_.ev_join_, pside);
                 }
                 ple_key_rows(v_.ple_, n, ss.ple.w, v_.xn_, v_.ple_q8_, cs);
                 if (ple_fork) cudaStreamWaitEvent(cs, v_.ev_join_, 0);
                 else bf16_gemv_fp32_mmvf_multi(v_.ple_, N, ss.ple.w.value_bf16,
-                                               v_.z_, N, N, N, n, cs);
+                                               v_.ple_val_, N, N, N, n, cs);
             } catch (const std::exception& e) {
                 err = std::string("verify PLE multi: ") + e.what();
                 return false;
@@ -84,8 +84,13 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         PleWindowArgs pa;
         pa.R = Rt(0); pa.block_out = v_.bo_; pa.inject = v_.inj2_;
         pa.key = ple_side ? v_.ple_key_ : v_.xn_;
-        pa.value = ple_side ? v_.ple_val_ : v_.z_;
-        pa.history = v_.batch_rec_ ? v_.ple_work_ : ss.ple.hist; pa.segs = v_.batch_rec_ ? v_.segb_ : nullptr;
+        pa.value = v_.ple_val_;
+        if (v_.batch_rec_) {
+            pa.segs = v_.segb_;
+            pa.slot_history = v_.d_ple_slots_;
+        } else {
+            pa.history = ss.ple.hist;
+        }
         pa.hist_snap = v_.hist_snap_; pa.scratch = v_.ple_win_; pa.T = n;
         try {
             native_ple_window(pa, ss.ple.w, cs);

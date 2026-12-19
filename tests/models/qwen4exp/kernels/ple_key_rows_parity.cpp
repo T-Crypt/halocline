@@ -94,6 +94,10 @@ int main(int argc, char** argv) {
     void* q8 = dalloc<uint8_t>(k::native_q8_1_bytes(N, MT));
     void* q8one = dalloc<uint8_t>(k::native_q8_1_bytes(N));
     k::SegRow* dseg = dalloc<k::SegRow>(MT);
+    float** slots = dalloc<float*>(MT);
+    std::vector<float*> pointers(MT);
+    for (int i = 0; i < MT; ++i) pointers[i] = hist + (size_t) i * HS;
+    up(slots, pointers);
     up(kb, h_kb); up(vb, h_vb); up(cw, conv); up(k8, h_k8); up(k2, h_k2); up(bo, h_bo); up(inj, h_inj); up(emb, h_emb);
     up(nk, h_nk); up(nq, h_nq); up(nc, h_nc);
     void* scratch = nullptr;
@@ -201,9 +205,12 @@ int main(int argc, char** argv) {
             k::ple_key_rows(emb, T, w, key, q8, st);
             k::bf16_gemv_fp32_mmvf_multi(emb, N, vb, val, N, N, N, T, st);
             k::PleWindowArgs a;
-            a.R = R; a.block_out = bo; a.inject = inj; a.key = key; a.value = val; a.history = hist; a.hist_snap = snap;
+            a.R = R; a.block_out = bo; a.inject = inj; a.key = key; a.value = val; a.hist_snap = snap;
+            if (segs) a.slot_history = slots;
+            else a.history = hist;
             a.scratch = win; a.T = T; a.segs = segs;
             k::native_ple_window(a, w, st);
+            if (segs) k::ple_hist_scatter(slots, snap, segs, HS, T, st);
         };
         auto reset = [&] {
             ck(cudaDeviceSynchronize(), "sync");
@@ -225,7 +232,7 @@ int main(int argc, char** argv) {
                     for (int j = 0; j < lens[s2]; ++j) {
                         k::SegRow& e = tab[r0 + (size_t) j];
                         std::memset(&e, 0, sizeof e);
-                        e.row0 = (int32_t) r0; e.j = j; e.n = lens[s2]; e.n_keep = lens[s2];
+                        e.row0 = (int32_t) r0; e.j = j; e.n = lens[s2]; e.n_keep = lens[s2]; e.slot = e.row0;
                     }
                 up(dseg, tab);
                 std::vector<float> out[2][3];
@@ -281,6 +288,7 @@ int main(int argc, char** argv) {
                         1000.0f * ms[0] / iters, 1000.0f * ms[1] / iters);
         }
     }
+    ck(cudaFree(slots), "free slots");
     std::printf("%s\n", fail ? "PLE KEY ROWS PARITY FAILED" : "PLE KEY ROWS PARITY OK (bitwise)");
     return fail ? 1 : 0;
 }
