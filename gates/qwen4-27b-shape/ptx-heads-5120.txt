@@ -1,0 +1,42 @@
+# Step 3 (d), the heads at n_in 5120 (docs/qwen4-27b.md): q6k_head.cu, q80_vhead.cu, q80_proxy.cu and q5k_head.cu
+# (which includes the changed head_proxy.cuh) against main 1d44365, per PTX function, 2026-12-18.  Method as in
+# ptx-qsa-g6.txt, with one more path-derived name normalized (__local_depot<function index>).  The Q6_K exact head and
+# its fused argmax are bodies templated on the blocks per row; the Flash-Next kernels keep their names and shared
+# arrays and the 5120 kernels are new.  The Q8_0 heads take a third row width (160 blocks); their screen keeps its
+# static shared arrays at 80 and 64 blocks and uses dynamic shared memory at 160.  No cuobjdump on this host: SASS not
+# compared.
+src/models/qwen4exp/kernels/q6k_head.cu: 22 identical, 0 differ, 0 gone, 9 new
+  new _ZN4halo7kernels44ANON25q6k_head_top1_wide_kernelEPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfiPKiPiS8_S8_Pj
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi1EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi2EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi3EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi4EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi5EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi6EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi7EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels44ANON20q6k_head_wide_kernelILi8EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+src/models/qwen4exp/kernels/q80_vhead.cu: 47 identical, 0 differ, 0 gone, 18 new
+  new _ZN4halo7kernels45ANON16q80p_pack_kernelILi160EEEvPh
+  new _ZN4halo7kernels45ANON18q80p_unpack_kernelILi160EEEvPh
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi8ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi1ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi1ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi2ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi2ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi3ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi3ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi4ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi4ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi5ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi5ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi6ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi6ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi7ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+  new _ZN4halo7kernels45ANON18q80p_screen_kernelILi7ELi160EEEvPKhPKNS1_8Q81BlockEPfiiPKiPNS1_8VScratchEPjPKj
+  new _ZN4halo7kernels45ANON16q80p_rows_kernelILi8ELi160EEEvPKhPKNS1_8Q81BlockEPfiiiPKiPKNS1_8VScratchE
+src/models/qwen4exp/kernels/q80_proxy.cu: 8 identical, 0 differ, 0 gone, 4 new
+  new _ZN4halo7kernels2px45ANON12score_kernelILi80EEEvPK5uint4PKjPKNS2_3X81EiPKiP6float2SF_
+  new _ZN4halo7kernels45ANON15q80_rows_kernelILi160EEEvPKhPKiPKNS1_8Q81BlockEPfi
+  new _ZN4halo7kernels45ANON21q80_proxy_pack_kernelILi160EEEvPKhllP5uint4PtPKi
+  new _ZN4halo7kernels45ANON22q80_proxy_final_kernelILi160EEEvPKhPKNS1_8Q81BlockEiPKiPK6float2SC_PiPfi
+src/models/qwen4exp/kernels/q5k_head.cu: 21 identical, 0 differ, 0 gone, 0 new

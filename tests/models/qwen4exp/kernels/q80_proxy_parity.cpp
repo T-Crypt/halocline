@@ -49,7 +49,7 @@ void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
 constexpr int blk = 34;
-int n_in = 2560, bpr = n_in / 32;   // --a3b: 2048, 64
+int n_in = 2560, bpr = n_in / 32;   // --a3b: 2048, 64; --q27: 5120, 160
 size_t rb = (size_t) bpr * blk;   // bytes per row
 
 // row r of a Q8_0 head, dequantized
@@ -78,7 +78,11 @@ void dequant_x(const std::vector<uint8_t>& hx, std::vector<double>& out) {
 
 int main(int argc, char** argv) {
     // --a3b (last): the Qwen4-35B-A3B head's rows (n_in 2048, 64 blocks)
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     if (argc > 1 && std::string(argv[argc - 1]) == "--a3b") { n_in = 2048; bpr = 64; rb = (size_t) bpr * blk; --argc; }
+    // --q27 (last): the Qwen4-27B head's rows as predicted (n_in 5120, 160 blocks; docs/qwen4-27b.md)
+    else if (argc > 1 && std::string(argv[argc - 1]) == "--q27") { n_in = 5120; bpr = 160; rb = (size_t) bpr * blk; --argc; }
     std::printf("q80_proxy_parity: n_in %d\n", n_in);
     const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
     const int trials = argc > 2 ? std::atoi(argv[2]) : 400;
@@ -173,7 +177,7 @@ int main(int argc, char** argv) {
     }
     // 2. the 2-bit copy through the map against the copy from the gathered rows (rows without a token excepted)
     void *pa = nullptr, *pb = nullptr, *scratch = nullptr;
-    const size_t pbytes = k::q5k_proxy_bytes(nsub), sbytes = k::q5k_proxy_scratch_bytes(nsub);
+    const size_t pbytes = k::q80_proxy_bytes(nsub, n_in), sbytes = k::q5k_proxy_scratch_bytes(nsub);
     ck(cudaMalloc(&pa, pbytes), "pa");
     ck(cudaMalloc(&pb, pbytes), "pb");
     ck(cudaMalloc(&scratch, sbytes), "scratch");

@@ -40,7 +40,7 @@ void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
 constexpr int kBlk = 34, kMaxT = 8;
-int kNin = 2560, kBpr = 80;   // --a3b: 2048, 64
+int kNin = 2560, kBpr = 80;   // --a3b: 2048, 64; --q27: 5120, 160
 size_t kRb = (size_t) kBpr * kBlk;
 
 // ggml's Q8_0 rounding of one row
@@ -79,7 +79,11 @@ bool same_bits(float a, float b) { return std::memcmp(&a, &b, 4) == 0; }
 
 int main(int argc, char** argv) {
     // --a3b (last): the Qwen4-35B-A3B head's rows (n_in 2048, 64 blocks)
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     if (argc > 1 && std::string(argv[argc - 1]) == "--a3b") { kNin = 2048; kBpr = 64; kRb = (size_t) kBpr * kBlk; --argc; }
+    // --q27 (last): the Qwen4-27B head's rows as predicted (n_in 5120, 160 blocks; docs/qwen4-27b.md)
+    else if (argc > 1 && std::string(argv[argc - 1]) == "--q27") { kNin = 5120; kBpr = 160; kRb = (size_t) kBpr * kBlk; --argc; }
     std::printf("q80_vhead_parity: n_in %d\n", kNin);
     const int rows = argc > 1 ? std::atoi(argv[1]) : 248320;
     const int iters = argc > 2 ? std::atoi(argv[2]) : 5;
