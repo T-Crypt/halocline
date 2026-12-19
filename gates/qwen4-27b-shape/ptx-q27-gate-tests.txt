@@ -1,0 +1,3 @@
+# Q27 gate tests and test-only HALO_Q27_GATE_BUILD option: CMake, meta.hpp and tests only; no .cu/.cuh changed.
+# git diff --name-only f30f91c -- '*.cu' '*.cuh' -> empty
+# Flash-Next and A3B PTX therefore match f30f91c; no SASS check on this host.

@@ -14,6 +14,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(BUILD_TESTING "Build the tests and parity programs" OFF)
+# test-only: let the pack check accept the Qwen4-27B shape so the gate tests can load a synthetic 27B pack.
+option(HALO_Q27_GATE_BUILD "test-only: accept the Qwen4-27B shape (gate run on a card)" OFF)
+if(HALO_Q27_GATE_BUILD)
+  add_compile_definitions(HALO_Q27_GATE_BUILD=1)
+endif()
 # Covers the project's own C++ and CUDA sources only; off by default so a newer compiler's new warning cannot break a user build.
 option(WERROR "Treat compiler warnings as errors" OFF)
 # HALO_PORTABLE: no absolute path of this machine is compiled in (a release archive). Off, a binary run from the build
@@ -233,6 +238,11 @@ if(BUILD_TESTING)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(adapter_registry_test PRIVATE model)
   halo_cpu_test(NAME adapter_registry_test COMMAND adapter_registry_test)
+  # normal builds refuse the Qwen4-27B shape by name; HALO_Q27_GATE_BUILD=ON accepts it for a card gate run
+  add_executable(q27_gate_test tests/model/q27_gate_test.cpp)
+  target_include_directories(q27_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(q27_gate_test PRIVATE platform)
+  halo_cpu_test(NAME q27_gate_test COMMAND q27_gate_test)
   # a start refused for its settings exits with the distinct code, over a real CPU-only refusal path
   add_executable(start_refusal_test tests/program/start_refusal_test.cpp)
   target_include_directories(start_refusal_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -321,6 +331,28 @@ if(BUILD_TESTING)
   target_link_libraries(qsa_prompt_attn_parity PRIVATE model_qwen4exp_kernels CUDA::cudart)
   halo_gpu_test(NAME qsa_prompt_attn_parity COMMAND qsa_prompt_attn_parity 32768 2048 1)
   set_tests_properties(qsa_prompt_attn_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  # the Q27 gate parity tests: PLE post-ops at 5120 (320-wide PLE head), dense FFN at 17,408, one prefill QSA
+  # layer (24 query / 4 KV heads, group 6), and the dense MTP draft step, each against a float64 CPU reference.
+  add_executable(q27_ple_postops_parity tests/models/qwen4exp/kernels/q27_ple_postops_parity.cpp)
+  target_include_directories(q27_ple_postops_parity PRIVATE ${_gpu_include_directories})
+  target_link_libraries(q27_ple_postops_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME q27_ple_postops_parity COMMAND q27_ple_postops_parity)
+  set_tests_properties(q27_ple_postops_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  add_executable(q27_dense_ffn_parity tests/models/qwen4exp/kernels/q27_dense_ffn_parity.cpp)
+  target_include_directories(q27_dense_ffn_parity PRIVATE ${_gpu_include_directories})
+  target_link_libraries(q27_dense_ffn_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME q27_dense_ffn_parity COMMAND q27_dense_ffn_parity)
+  set_tests_properties(q27_dense_ffn_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+  add_executable(q27_prefill_qsa_parity tests/models/qwen4exp/kernels/q27_prefill_qsa_parity.cpp)
+  target_include_directories(q27_prefill_qsa_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+  target_link_libraries(q27_prefill_qsa_parity PRIVATE model_qwen4exp_prefill model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME q27_prefill_qsa_parity COMMAND q27_prefill_qsa_parity)
+  set_tests_properties(q27_prefill_qsa_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+  add_executable(q27_dense_mtp_step_parity tests/models/qwen4exp/kernels/q27_dense_mtp_step_parity.cpp)
+  target_include_directories(q27_dense_mtp_step_parity PRIVATE ${_gpu_include_directories})
+  target_link_libraries(q27_dense_mtp_step_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME q27_dense_mtp_step_parity COMMAND q27_dense_mtp_step_parity)
+  set_tests_properties(q27_dense_mtp_step_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
 endif()
 # the top-k's active-block bound against
 # the capacity rule, selected ids bitwise

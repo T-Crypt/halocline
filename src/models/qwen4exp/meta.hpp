@@ -115,7 +115,13 @@ inline bool is_dense_shape(const core::ModelGeometry& g) { return g.n_expert == 
 
 /// Whether every path runs the 27B shape.  False until the kernels at 5120 (port plan step 3) and the dense FFN in
 /// place of the routed experts exist, so a 27B pack is refused by name when it is opened, before any weight moves.
+/// The test-only CMake option HALO_Q27_GATE_BUILD (default OFF) sets it true for a card gate run on a synthetic pack;
+/// it is not an environment switch.
+#ifdef HALO_Q27_GATE_BUILD
+inline constexpr bool k27BKernelsReady = true;
+#else
 inline constexpr bool k27BKernelsReady = false;
+#endif
 
 // Every dimension of `g` that differs from the shape `k`; a pruned pack may carry fewer experts than `k` holds, and a
 // shape without routed experts takes none.

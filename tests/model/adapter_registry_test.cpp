@@ -149,9 +149,14 @@ int main() {
         check(models::qwen4exp::shape_of(g, shape) && shape == kernels::Qwen4Shape::Q27,
               "the 27B pack is recognised as the Q27 shape");
         const std::string e = model::check_architecture(q27);
-        static_assert(!models::qwen4exp::k27BKernelsReady, "the 27B refusal below is the state until its kernels exist");
+#ifdef HALO_Q27_GATE_BUILD
+        static_assert(models::qwen4exp::k27BKernelsReady, "HALO_Q27_GATE_BUILD must enable the 27B shape");
+        check(e.empty(), "the 27B shape is accepted when HALO_Q27_GATE_BUILD is on");
+#else
+        static_assert(!models::qwen4exp::k27BKernelsReady, "a normal build keeps k27BKernelsReady false");
         check(e.find("Qwen4-27B shape, whose kernels are not finished yet") != std::string::npos,
-              "the 27B shape is refused by name while k27BKernelsReady is false");
+              "the 27B shape is refused by name in a normal build");
+#endif
         const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(q27);
         check(d.n_layers == 64 && d.n_embd == 5120 && d.n_expert == 0 && d.n_expert_used == 0 && d.n_ff_exp == 0 &&
                   d.n_vocab == 248320,
