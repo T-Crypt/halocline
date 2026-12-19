@@ -16,8 +16,12 @@
 //        the drafter's best window) misses it; the drawn glue (no first-token test, choose_window(..., drawn)) keeps it;
 //   2. a seeded run of 200000 sequences per rule: the chi-square against the exact law fails the old rules and passes
 //      the drawn ones;
-//   3. argmax drafts keep the law under the old rule (their chances are a function of the context).
+//   3. argmax drafts keep the law under the old rule (their chances are a function of the context);
+//   4. the drawn gate matches the session's actual drawing (the dense block drafter on a narrow list, not an MTP
+//      drafter or a wide list), and the solo/batch window and lookup helpers keep the argmax glue when it is off.
+#include "halo/kernels/sampler.hpp"
 #include "halo/spec/draft_policy.hpp"
+#include "program/serve/draw_window.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -316,6 +320,54 @@ int main() {
         char what[160];
         std::snprintf(what, sizeof what, "%s: %s", c.name, c.exact ? "passes the chi-square" : "fails the chi-square");
         check(c.exact ? x < lim4 : x > lim6, what);
+    }
+    std::printf("drawn gate and lookup wiring\n");
+    {
+        using halo::kernels::SamplerParams;
+        auto sp = [](bool greedy, float temp, bool draw, int top_k) {
+            SamplerParams p;
+            p.greedy = greedy;
+            p.temperature = temp;
+            p.draw_drafts = draw;
+            p.top_k = top_k;
+            return p;
+        };
+        const int vocab = 248320;
+        const SamplerParams narrow = sp(false, 0.8f, true, 20);
+        check(halo::kernels::may_draw_drafts(narrow, true, vocab), "block drafter, narrow list, sampled unseeded: drawn");
+        check(!halo::kernels::may_draw_drafts(narrow, false, vocab), "MTP drafter: drafts stay argmax, not drawn");
+        check(!halo::kernels::may_draw_drafts(sp(true, 0.8f, true, 20), true, vocab), "greedy: not drawn");
+        check(!halo::kernels::may_draw_drafts(sp(false, 0.0f, true, 20), true, vocab), "temperature 0: not drawn");
+        check(!halo::kernels::may_draw_drafts(sp(false, 0.8f, false, 20), true, vocab), "seeded request: not drawn");
+        check(halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 64), true, vocab), "top_k 64: narrow list, drawn");
+        check(!halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 65), true, vocab), "top_k 65: wide list, not drawn");
+        check(!halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 0), true, vocab),
+              "top_k 0 over 248320 tokens: wide list, not drawn");
+        check(halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 0), true, 64),
+              "top_k 0 over a 64-token vocabulary: narrow, drawn");
+        check(!halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 300000), true, vocab),
+              "top_k past the vocabulary: wide list, not drawn");
+
+        float conf[kN] = {0.8f, 0.7f, 0.5f};
+        const bool drawn = halo::kernels::may_draw_drafts(narrow, true, vocab);
+        const bool wide = halo::kernels::may_draw_drafts(sp(false, 0.8f, true, 65), true, vocab);
+        check(halo::program::serve::window_for_drafts(pol, conf, kN, drawn) == pol.window(conf, kN, true),
+              "window: a drawn block window takes the drawn policy rule");
+        check(halo::program::serve::window_for_drafts(pol, conf, kN, wide) == pol.window(conf, kN, false),
+              "window: a wide list keeps the argmax policy rule");
+        check(halo::program::serve::lookup_allowed(4, kN, drawn, 9, 8), "drawn: lookup skips the first-token test");
+        check(!halo::program::serve::lookup_allowed(4, kN, wide, 9, 8), "wide list: lookup keeps the first-token test");
+        check(halo::program::serve::lookup_allowed(4, kN, wide, 8, 8),
+              "wide list: a matching first token allows the lookup");
+        check(halo::program::serve::lookup_allowed(4, 0, wide, 9, 8),
+              "no drafter draft: lookup allowed on the argmax rule");
+        check(!halo::program::serve::lookup_allowed(0, kN, drawn, 9, 8), "no proposal: lookup not allowed");
+        const auto allowed = halo::program::serve::lookup_choice(pol, conf, kN, 4, kMatch, drawn, 9, 8);
+        const auto want = pol.choose_window(conf, kN, 4, kMatch, true);
+        check(allowed.lookup == want.lookup && (!want.lookup || allowed.t == want.t),
+              "lookup_choice: a drawn lookup runs choose_window(drawn)");
+        check(!halo::program::serve::lookup_choice(pol, conf, kN, 4, kMatch, wide, 9, 8).lookup,
+              "lookup_choice: a mismatched proposal is refused on the argmax rule");
     }
     std::printf("%s\n", g_fail == 0 ? "PASS" : "FAIL");
     return g_fail == 0 ? 0 : 1;

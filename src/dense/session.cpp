@@ -252,6 +252,7 @@ public:
     }
 
     bool copy_drafts() const override { return max_window() > 1; }
+    bool block_drafter() const override { return block_; }
 
     // The block drafter's width for n drafts: its own block, or wider (up to the window) right after a window that kept
     // most of a block, so a run of accepted drafts can grow past the block; the policy reads each draft's confidence.
@@ -918,7 +919,7 @@ private:
         // the model's, and a drafter that spreads its guesses like the model keeps more of them than its best guesses would.
         // Greedy requests, the wide lists and a request with its own seed keep the drafter's best candidates and the
         // plain draws.
-        st_.dtemp = block_ && sampled && narrow && sampling_.draw_drafts ? sampling_.temperature : 0.0f;
+        st_.dtemp = kernels::may_draw_drafts(sampling_, block_, g_.n_vocab) ? sampling_.temperature : 0.0f;
         st_.dseed = sampling_.seed;
         if (r.drawn_drafts && st_.dtemp > 0.0f && r.n_tokens > 1) {
             sampling_.drafts = st_.dids;
