@@ -191,20 +191,39 @@ inline std::string validate_optional_keys(const GgufFile& f, const core::ModelGe
             return e;
     }
     if (std::string e = boolean("qwen4exp.hyper_connection.single_pass", false); !e.empty()) return e;
+    // A source GGUF counts its MTP drafter layer in block_count and appends it to the per-layer arrays; the converter
+    // lowers block_count to the main layers and leaves nextn_predict_layers and those arrays as the source wrote them.
+    // The build's one drafter layer is QSA (dense attention over its window), so its entries are the QSA pattern.
+    const int64_t n_layers = std::max<int64_t>(g.n_layers, 0);
+    int64_t nextn = 0;
+    if (const MetaValue* v = f.get("qwen4exp.nextn_predict_layers"); v != nullptr) {
+        if (!v->is_num() || v->type == MetaType::F32 || v->type == MetaType::F64 || v->type == MetaType::BOOL ||
+            (int64_t) v->u < 0 || (int64_t) v->u > 1)
+            return fail("qwen4exp.nextn_predict_layers",
+                        v->is_num() ? std::to_string((int64_t) v->num()) : "not a number", "0 or 1 drafter layer");
+        nextn = (int64_t) v->u;
+    }
+    const uint64_t n_main = (uint64_t) n_layers;
+    auto layer_array = [&](const MetaValue* v) {
+        return v->type == MetaType::ARRAY && v->count <= v->items.size() &&
+               (v->count == n_main || (nextn > 0 && v->count == n_main + (uint64_t) nextn));
+    };
     // per-layer lists must match the one attention interval the pack states
     const int64_t interval = g.qsa_interval > 0 ? g.qsa_interval : 4;
+    auto is_qsa_layer = [&](uint64_t i) {
+        if (i >= n_main) return true;   // the MTP drafter layer
+        return interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0;
+    };
     if (const MetaValue* v = f.get("qwen4exp.attention.types"); v != nullptr) {
         auto bad = [&](const std::string& have) { return fail("qwen4exp.attention.types", have, "0 or the QSA layer pattern"); };
         if (v->is_num()) {
             if ((int64_t) v->u != 0) return bad(std::to_string((int64_t) v->u));
-        } else if (v->type == MetaType::ARRAY && v->count == (uint64_t) std::max<int64_t>(g.n_layers, 0) &&
-                   v->count <= v->items.size()) {
+        } else if (layer_array(v)) {
             bool zero = true, qsa = true;
             for (uint64_t i = 0; i < v->count; ++i) {
                 const uint64_t x = v->items[(size_t) i].u;
                 zero = zero && x == 0;
-                const bool want = interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0;
-                qsa = qsa && ((x != 0) == want);
+                qsa = qsa && ((x != 0) == is_qsa_layer(i));
             }
             if (!zero && !qsa) return bad("an array that is neither all zero nor the QSA layer pattern");
         } else {
@@ -213,31 +232,32 @@ inline std::string validate_optional_keys(const GgufFile& f, const core::ModelGe
     }
     if (const MetaValue* v = f.get("qwen4exp.attention.indexer.source_layers"); v != nullptr) {
         if (v->type != MetaType::ARRAY) return fail("qwen4exp.attention.indexer.source_layers", "not an array", "QSA layers or all layers");
-        bool all = v->count == (uint64_t) std::max<int64_t>(g.n_layers, 0) && v->count <= v->items.size();
-        bool qsa = all;
         if (v->count == 0) return {};   // no shared indexer layers: every QSA layer owns its keys
+        bool all = layer_array(v);
+        bool qsa = all;
         for (uint64_t i = 0; i < v->count && all; ++i) {
             const uint64_t x = v->items[(size_t) i].u;
-            const bool is_qsa = interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0;
             all = all && x == i;
-            qsa = qsa && x == i && is_qsa;
+            qsa = qsa && x == i && is_qsa_layer(i);
         }
         if (!qsa && !all) return fail("qwen4exp.attention.indexer.source_layers", "not this model's own layer list", "QSA layers or all layers");
     }
+    // the compress ratio is the indexer's pooling width (`idx_block`), not the QSA layer interval: both are 4 today.
     if (const MetaValue* v = f.get("qwen4exp.attention.compress_ratios"); v != nullptr) {
-        if (v->type != MetaType::ARRAY || v->count != (uint64_t) std::max<int64_t>(g.n_layers, 0) || v->count > v->items.size())
-            return fail("qwen4exp.attention.compress_ratios", "not a block_count array", "4 on QSA layers and 0 on GDN layers");
+        if (!layer_array(v))
+            return fail("qwen4exp.attention.compress_ratios", "not a block_count array",
+                        std::to_string(block) + " on QSA layers and 0 on GDN layers");
         for (uint64_t i = 0; i < v->count; ++i) {
-            const uint64_t want = interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0 ? (uint64_t) interval : 0;
+            const uint64_t want = is_qsa_layer(i) ? (uint64_t) block : 0;
             if (v->items[(size_t) i].u != want)
                 return fail("qwen4exp.attention.compress_ratios", "entry " + std::to_string(i), std::to_string(want));
         }
     }
     if (const MetaValue* v = f.get("qwen4exp.attention.recurrent_layers"); v != nullptr) {
-        if (v->type != MetaType::ARRAY || v->count != (uint64_t) std::max<int64_t>(g.n_layers, 0) || v->count > v->items.size())
+        if (!layer_array(v))
             return fail("qwen4exp.attention.recurrent_layers", "not a block_count array", "true on GDN layers and false on QSA layers");
         for (uint64_t i = 0; i < v->count; ++i) {
-            const bool want = !(interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0);
+            const bool want = !is_qsa_layer(i);
             if ((v->items[(size_t) i].u != 0) != want)
                 return fail("qwen4exp.attention.recurrent_layers", "entry " + std::to_string(i), want ? "true" : "false");
         }

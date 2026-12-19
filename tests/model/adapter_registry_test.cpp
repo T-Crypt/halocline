@@ -202,6 +202,56 @@ int main() {
         const std::string e = model::check_architecture(GgufFile((dir / "opt.gguf").string()));
         check(e.empty(), "the compiled optional-key values are accepted");
     }
+    {
+        // the real A3B pack's optional keys: block_count 40 plus its MTP drafter layer (nextn_predict_layers 1)
+        // in the two per-layer arrays; the drafter layer is QSA (compress ratio 4, not recurrent)
+        auto arr_u64 = [](const std::string& k, const std::vector<uint64_t>& v) {
+            Kv x;
+            x.key = k;
+            x.type = 9;
+            x.elem = 10;
+            x.arr = v;
+            return x;
+        };
+        auto a3b_pack = qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 256);
+        std::vector<uint64_t> ratios, rec;
+        for (int i = 0; i < 40; ++i) {
+            const bool qsa = i % 4 == 3;
+            ratios.push_back(qsa ? 4 : 0);
+            rec.push_back(qsa ? 0 : 1);
+        }
+        ratios.push_back(4);
+        rec.push_back(0);
+        a3b_pack.push_back(u32("qwen4exp.nextn_predict_layers", 1));
+        a3b_pack.push_back(u32("qwen4exp.attention.indexer.top_k", 2048));
+        a3b_pack.push_back(arr_u32("qwen4exp.attention.compress_ratios", ratios));
+        a3b_pack.push_back(arr_bool("qwen4exp.attention.recurrent_layers", rec));
+        a3b_pack.push_back(arr_u32("qwen4exp.ple.layers", {1}));
+        a3b_pack.push_back(u32("qwen4exp.ple.ngram_size", 3));
+        a3b_pack.push_back(u32("qwen4exp.ple.heads_per_ngram", 8));
+        a3b_pack.push_back(u32("qwen4exp.ple.conv_kernel", 4));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.layer_multipliers", {23703573157769ull, 20109073645365ull, 8052911324071ull}));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.head_vocab_sizes",
+                                   {10000019, 10000079, 10000103, 10000121, 10000139, 10000141, 10000169, 10000189,
+                                    10000223, 10000229, 10000247, 10000253, 10000261, 10000271, 10000303, 10000339}));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.head_offsets",
+                                   {0, 10000019, 20000098, 30000201, 40000322, 50000461, 60000602, 70000771,
+                                    80000960, 90001183, 100001412, 110001659, 120001912, 130002173, 140002444,
+                                    150002747}));
+        write(dir / "opt.gguf", a3b_pack, {});
+        check(model::check_architecture(GgufFile((dir / "opt.gguf").string())).empty(),
+              "the real A3B key layout with its MTP layer is accepted");
+        auto bad_ratio = a3b_pack;
+        for (Kv& k : bad_ratio)
+            if (k.key == "qwen4exp.attention.compress_ratios") k.arr[40] = 0;
+        check(refused(bad_ratio, "qwen4exp.attention.compress_ratios"),
+              "an MTP compress ratio that is not the indexer ratio is refused by key");
+        auto bad_rec = a3b_pack;
+        for (Kv& k : bad_rec)
+            if (k.key == "qwen4exp.attention.recurrent_layers") k.arr[40] = 1;
+        check(refused(bad_rec, "qwen4exp.attention.recurrent_layers"),
+              "a recurrent MTP layer in recurrent_layers is refused by key");
+    }
 
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;
