@@ -1108,18 +1108,26 @@ class Service:
 
         A count sees the marker the template leaves in the text, while the prompt the engine runs holds the media's
         rows: `_expand_images` replaces an image's one pad with the rows `fit_size` scales the picture into, and a
-        video's marker becomes each group's time, its start and end, and that group's pads. Each item is therefore
-        priced at the ceiling its encoder states, the only figure the server has and keeps no copy of. It is what the
-        encode aims at, not a bound it cannot pass: `fit_size` clamps a short side up after scaling, so a picture of
-        extreme aspect ends with more rows than it was given (issue #60). The counted `output_max` is the room that
-        ceiling leaves, which is what a refusal is decided on rather than a promise about every picture. The ceilings
-        are the encoder's own (`Vision.media_caps`), because it can be started with a larger picture ceiling than the
-        default; a text request never asks, and never needs to."""
+        video's marker becomes each group's time, its start and end, and that group's pads. An inline image already
+        encoded and in its encoder's cache is priced at the rows the encoder recorded for it (issue #70); every
+        other item is priced at the ceiling its encoder states, the only figure the server has and keeps no copy of.
+        Each ceiling is the volume its encoder aims an encode at. The counted `output_max` is the room that ceiling
+        or those rows leave, which is what a refusal is decided on rather than a promise about every picture. The
+        ceilings are the encoder's own (`Vision.media_caps`), because it can be started with a larger picture ceiling
+        than the default; a text request never asks, and never needs to."""
         items = media_of(messages)
         if not items:
             return 0                                    # a text request prices without ever asking the encoder
         picture, _ = self.vision.media_caps()
-        return sum(self.video_reserve() if item["type"] == "video" else picture - 1 for item in items)
+        recorded = getattr(self.vision, "recorded_image_rows", None)
+        reserve = 0
+        for item in items:
+            if item["type"] == "video":
+                reserve += self.video_reserve()
+                continue
+            rows = recorded(item.get("source")) if recorded is not None else None
+            reserve += (rows if rows is not None else picture) - 1
+        return reserve
 
     def video_reserve(self) -> int:
         """The most one video can add to a counted prompt: its rows, which the max_tokens the server gives the
