@@ -297,6 +297,118 @@ __global__ void store_ik_kernel(uint16_t* __restrict__ kc, int pos, const float*
     kc[(size_t) pos * head_dim + i] = f_to_bf(k[i]);
 }
 
+// ---- batched MTP history rows (branches/halo-mistral/MTP-HISTORY.md)
+// One block per row: gather T token rows and normalize both halves into the concatenated cat buffer.
+__global__ void embed_rmsnorm2_kernel(const uint16_t* __restrict__ table, const int32_t* __restrict__ tokens,
+                                      const float* __restrict__ hidden, int H, float eps,
+                                      const uint16_t* __restrict__ w_e, const uint16_t* __restrict__ w_h,
+                                      float* __restrict__ cat) {
+    const int row = (int) blockIdx.y;
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= H) return;
+    const float ev = bf_to_f(table[(size_t) tokens[row] * H + i]);
+    cat[(size_t) row * 2 * H + i] = ev;
+    cat[(size_t) row * 2 * H + H + i] = hidden[(size_t) row * H + i];
+    __shared__ float red[16];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    float sq_e = ev * ev, sq_h = cat[(size_t) row * 2 * H + H + i] * cat[(size_t) row * 2 * H + H + i];
+    sq_e = warp_sum(sq_e);
+    sq_h = warp_sum(sq_h);
+    if (lane == 0) { red[warp] = sq_e; red[8 + warp] = sq_h; }
+    __syncthreads();
+    if (tid == 0) {
+        float se = 0.f, sh = 0.f;
+        for (int j = 0; j < nt / 32; ++j) { se += red[j]; sh += red[8 + j]; }
+        red[0] = rsqrtf(se / (float) H + eps);
+        red[8] = rsqrtf(sh / (float) H + eps);
+    }
+    __syncthreads();
+    cat[(size_t) row * 2 * H + i] = ev * red[0] * bf_to_f(w_e[i]);
+    cat[(size_t) row * 2 * H + H + i] *= red[8] * bf_to_f(w_h[i]);
+}
+
+// One block per row: RMSNorm over one row of an n-row input into the matching output row.
+__global__ void rmsnorm_rows_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, int n, float eps,
+                                    float* __restrict__ out) {
+    const int row = (int) blockIdx.x;
+    __shared__ float red[8];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const float* xr = x + (size_t) row * n;
+    float sq = 0.f;
+    for (int i = tid; i < n; i += nt) sq += xr[i] * xr[i];
+    sq = warp_sum(sq);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / (float) n + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+    for (int i = tid; i < n; i += nt) out[(size_t) row * n + i] = xr[i] * inv * bf_to_f(w[i]);
+}
+
+// One block per row: LayerNorm over one row of an n-row input into the matching output row.
+__global__ void layernorm_rows_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w,
+                                      const uint16_t* __restrict__ b, int n, float eps, float* __restrict__ out) {
+    const int row = (int) blockIdx.x;
+    __shared__ float red[8];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const float* xr = x + (size_t) row * n;
+    float sum = 0.f;
+    for (int i = tid; i < n; i += nt) sum += xr[i];
+    sum = warp_sum(sum);
+    if (lane == 0) red[warp] = sum;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = s / (float) n;
+    }
+    __syncthreads();
+    const float mean = red[0];
+    float var = 0.f;
+    for (int i = tid; i < n; i += nt) {
+        const float d = xr[i] - mean;
+        var += d * d;
+    }
+    var = warp_sum(var);
+    if (lane == 0) red[warp] = var;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / (float) n + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+    for (int i = tid; i < n; i += nt) {
+        const float v = (xr[i] - mean) * inv * bf_to_f(w[i]);
+        out[(size_t) row * n + i] = b != nullptr ? v + bf_to_f(b[i]) : v;
+    }
+}
+
+// Rows at consecutive cache positions p0, p0+1, ...; the draft-history K/V stores preserve the cell order.
+__global__ void store_sparse_kv_rows_kernel(uint16_t* __restrict__ kc, uint16_t* __restrict__ vc, int p0,
+                                            const float* __restrict__ k, const float* __restrict__ v, int head_dim) {
+    const int row = (int) blockIdx.y;
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= head_dim) return;
+    const size_t pos = (size_t) (p0 + row);
+    kc[pos * head_dim + i] = f_to_bf(k[(size_t) row * head_dim + i]);
+    vc[pos * head_dim + i] = f_to_bf(v[(size_t) row * head_dim + i]);
+}
+__global__ void store_ik_rows_kernel(uint16_t* __restrict__ kc, int p0, const float* __restrict__ k, int head_dim) {
+    const int row = (int) blockIdx.y;
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= head_dim) return;
+    kc[(size_t) (p0 + row) * head_dim + i] = f_to_bf(k[(size_t) row * head_dim + i]);
+}
+
 // ---- sparse MQA attention
 __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* __restrict__ kc,
                                    const uint16_t* __restrict__ vc, const int32_t* __restrict__ idx, int kk, int heads,
@@ -456,6 +568,39 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
     const int threads = 256, blocks = (head_dim + threads - 1) / threads;
     store_ik_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(k_cache, pos, k, head_dim);
     check("store_indexer_k");
+}
+void embed_rmsnorm2_rows(const uint16_t* table, const int32_t* tokens, const float* hidden, int H, int rows, float eps,
+                         const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream) {
+    const int threads = 256, bx = (H + threads - 1) / threads;
+    dim3 grid((unsigned) bx, (unsigned) rows);
+    embed_rmsnorm2_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(table, tokens, hidden, H, eps, w_e, w_h, cat);
+    check("embed_rmsnorm2_rows");
+}
+
+void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream) {
+    rmsnorm_rows_kernel<<<rows, 256, 0, (cudaStream_t) stream>>>(x, w, n, eps, out);
+    check("rmsnorm_rows");
+}
+
+void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
+                    void* stream) {
+    layernorm_rows_kernel<<<rows, 256, 0, (cudaStream_t) stream>>>(x, w, b, n, eps, out);
+    check("layernorm_rows");
+}
+
+void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
+                          int rows, void* stream) {
+    const int threads = 256, bx = (head_dim + threads - 1) / threads;
+    dim3 grid((unsigned) bx, (unsigned) rows);
+    store_sparse_kv_rows_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(k_cache, v_cache, p0, k, v, head_dim);
+    check("store_sparse_kv_rows");
+}
+
+void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_dim, int rows, void* stream) {
+    const int threads = 256, bx = (head_dim + threads - 1) / threads;
+    dim3 grid((unsigned) bx, (unsigned) rows);
+    store_ik_rows_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(k_cache, p0, k, head_dim);
+    check("store_indexer_k_rows");
 }
 
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,

@@ -58,6 +58,18 @@ void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_bas
 
 // Store one sparse layer's KV row and one indexer K row.
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream);
+
+// Batched MTP history rows (branches/halo-mistral/MTP-HISTORY.md): tokens are host ids staged by the caller,
+// hidden is [rows][H] device, cat is [rows][2H] device, and the K/V stores write rows at consecutive
+// positions p0, p0+1, ... The projections run through bf16_proj_rows in the caller, not proj().
+void embed_rmsnorm2_rows(const uint16_t* table, const int32_t* tokens, const float* hidden, int H, int rows, float eps,
+                         const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
+void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream);
+void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
+                    void* stream);
+void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
+                          int rows, void* stream);
+void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_dim, int rows, void* stream);
 void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
 
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
