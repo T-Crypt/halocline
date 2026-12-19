@@ -1,5 +1,6 @@
 // The whole start of a Flash-Next engine, in order: its stack frames hold the resources while the server runs.
 #include "halo/core/shipped_profiles.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "halo/platform/file.hpp"
 #include "halo/program/host_rates.hpp"
@@ -27,7 +28,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         o.native_shards = {o.model};
         if (srcs.dense.empty() || srcs.dense_index.empty() || srcs.experts.empty() || srcs.experts_layout.empty() ||
             srcs.hc8.empty()) {
-            return fatal_start_error(o.model + " lacks the dense, dense.index, experts, experts.layout or hc8 section");
+            return fatal_start_error(halo::core::refuse_settings(o.model + " lacks the dense, dense.index, experts, experts.layout or hc8 section"));
         }
         if (!srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty()) o.mtp = o.model;
         // the expert profile: the one --expert-profile names, else the engine's for this model when it has one
@@ -62,7 +63,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     const halo::core::PackFiles pack_files = halo::core::PackFiles::from(srcs);
     const halo::core::ExpertFiles expert_files = halo::core::ExpertFiles::from(srcs);
     if (o.serve && o.conversation_cache_disk_mib > 0 && o.conversation_cache_dir.empty()) {
-        halo::log::error("halo", "--conversation-cache-disk-mib needs --conversation-cache-dir");
+        halo::log::error("halo", "%s", halo::core::refuse_settings("--conversation-cache-disk-mib needs --conversation-cache-dir").c_str());
         return 2;
     }
     if (o.serve && o.conversation_cache_mib > 0 && (o.prompt_cache == 0 || o.conversation_cache_slots == 0))
@@ -83,11 +84,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         try {
             const halo::GgufModel model(o.native_shards);
             if (model.find("per_layer_token_embd.weight") == nullptr) {
-                halo::log::error("halo generate", "%s has no per_layer_token_embd.weight", o.model.c_str());
+                halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + " has no per_layer_token_embd.weight").c_str());
                 return 2;
             }
         } catch (const std::exception& e) {
-            halo::log::error("halo generate", "%s: %s", o.model.c_str(), e.what());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + ": " + e.what()).c_str());
             return 2;
         }
     }
@@ -115,14 +116,14 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         {
             halo::GgufFile meta_shard(o.model);   // register_gguf_view answers with meta.gguf_kv
             const std::string ge = read_geometry(meta_shard, g0);
-            if (!ge.empty()) return fatal_start_error(ge);
+            if (!ge.empty()) return fatal_start_error(halo::core::refuse_settings(ge));
         }
         std::vector<uint8_t> text;
         bool layout_ok = halo::core::read_range(srcs.experts_layout, text, err) &&
                          halo::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), g0.n_layers,
                                                                        g0.n_expert, err, g0.n_embd, g0.n_ff);
         if (!layout_ok) {
-            return fatal_start_error(err);
+            return fatal_start_error(halo::core::refuse_settings(err));
         }
         // Every layer's formats must have GPU expert kernels and a prompt-path dequantizer, checked here, before
         // anything is allocated: an unsupported type would otherwise fail from inside the first verify window or leave
@@ -138,7 +139,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                               f.up_type != f.gu_type ? "+" : "",
                               f.up_type != f.gu_type ? halo::ggml_type_name((uint32_t) f.up_type) : "",
                               halo::ggml_type_name((uint32_t) f.d_type), f.gu_type, f.up_type, f.d_type);
-                return fatal_start_error(msg);
+                return fatal_start_error(halo::core::refuse_settings(msg));
             }
             // Q6_K experts run on the fast kernels only (decode-once grouped / device-planned tail, MMQ prefill, CPU
             // dot): a pair or shape outside them is refused rather than routed to a general path.
@@ -150,7 +151,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                                                "for the covered pairs and shapes",
                               (long long) l, halo::ggml_type_name((uint32_t) f.gu_type),
                               halo::ggml_type_name((uint32_t) f.d_type));
-                return fatal_start_error(msg);
+                return fatal_start_error(halo::core::refuse_settings(msg));
             }
         }
         // one line per run of layers with the same formats: the kernels each decode and prefill path uses

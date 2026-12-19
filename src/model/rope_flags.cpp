@@ -2,6 +2,7 @@
 #include "halo/model/rope_flags.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 
@@ -41,27 +42,31 @@ std::string rope_flag_words(const RopeFlags& r) {
 // start here rather than becoming a NaN angle in a rotation.
 std::optional<int> check_rope_flags(const RopeFlags& r, const char* area) {
     if (!r.type.empty() && r.type != "none" && r.type != "linear" && r.type != "yarn") {
-        halo::log::error(area, "--rope-scaling must be none, linear or yarn (got '%s')", r.type.c_str());
+        halo::log::error(area, "%s", halo::core::refuse_settings(std::string("--rope-scaling must be none, linear or yarn (got '") + r.type + "')").c_str());
         return 2;
     }
     // every knob FINITE first: `atof("nan")` is NaN, and a NaN passes every range comparison below
     for (const double v : {r.scale, r.freq_base, r.freq_scale, r.orig_ctx, r.ext_factor, r.attn_factor, r.beta_fast, r.beta_slow})
         if (!std::isfinite(v)) {
-            halo::log::error(area, "a rope scaling knob is not a finite number (%g)", v);
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "a rope scaling knob is not a finite number (%g)", v);
+            halo::log::error(area, "%s", halo::core::refuse_settings(buf).c_str());
             return 2;
         }
     // 0 is the absent default; an explicit factor must extend, not shrink
     if (r.scale != 0 && r.scale < 1.0) {
-        halo::log::error(area, "--rope-scale %g must be >= 1 (it extends the context, not shrinks it)", r.scale);
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "--rope-scale %g must be >= 1 (it extends the context, not shrinks it)", r.scale);
+        halo::log::error(area, "%s", halo::core::refuse_settings(buf).c_str());
         return 2;
     }
     if (r.freq_base != 0 && r.freq_base <= 1.0) {
-        halo::log::error(area, "--rope-freq-base must be a base above 1 (0 = the model's)");
+        halo::log::error(area, "%s", halo::core::refuse_settings("--rope-freq-base must be a base above 1 (0 = the model's)").c_str());
         return 2;
     }
     if (r.freq_scale < 0 || r.orig_ctx < 0 || r.ext_factor < -1.0 || r.attn_factor <= 0 || r.beta_fast <= 0 || r.beta_slow <= 0) {
-        halo::log::error(area, "invalid rope scaling knob (see usage: --yarn-ext-factor <0 = auto, "
-                                 "--yarn-orig-ctx 0 = default, the rest positive)");
+        halo::log::error(area, "%s", halo::core::refuse_settings("invalid rope scaling knob (see usage: --yarn-ext-factor <0 = auto, "
+                                 "--yarn-orig-ctx 0 = default, the rest positive)").c_str());
         return 2;
     }
     return std::nullopt;
@@ -87,7 +92,7 @@ bool resolve_rope_scaling(const RopeFlags& f, const RopeKeys& k, int64_t max_con
         if (k.type == "linear") c.type = RST::Linear;
         else if (k.type == "yarn") c.type = RST::YaRN;
         else if (k.type != "none") {
-            err = "the model file carries rope.scaling.type '" + k.type + "' - none, linear or yarn only";
+            err = halo::core::refuse_settings("the model file carries rope.scaling.type '" + k.type + "' - none, linear or yarn only");
             return false;
         }
     }
@@ -121,7 +126,7 @@ bool resolve_rope_scaling(const RopeFlags& f, const RopeKeys& k, int64_t max_con
         std::snprintf(buf, sizeof buf, "invalid rope scaling configuration: %s (type %s, factor %g, freq_scale %g, base %g, "
                       "original context %g)", why, c.type == RST::YaRN ? "yarn" : c.type == RST::Linear ? "linear" : "none",
                       c.factor, c.freq_scale(), c.freq_base, c.orig_ctx);
-        err = buf;
+        err = halo::core::refuse_settings(buf);
         return false;
     }
     out = c;

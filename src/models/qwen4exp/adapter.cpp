@@ -5,6 +5,7 @@
 
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/kernels/dec_moe.hpp"
 #include "unicode_flags.hpp"
@@ -26,7 +27,7 @@ public:
         core::ModelGeometry geom;
         if (read_geometry(g, geom).empty())
             name_ = is_a3b_shape(geom) ? "Qwen4-35B-A3B" : "Qwen3.8-Flash-Next";
-        return validate_meta(g);
+        return halo::core::refuse_settings(validate_meta(g));
     }
 
     model::ModelDesc describe(const GgufFile& g) const override { return describe_meta(g); }

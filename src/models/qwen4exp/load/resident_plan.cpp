@@ -1,5 +1,6 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "halo/core/checkpoint_transfer.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "context.hpp"
 
 namespace halo::models::qwen4exp::generate {
@@ -90,7 +91,7 @@ int resident_plan(Context& context) {
             };
             ok = reserve(ss);
         }
-        if (!ok) return fatal_start_error("out of host memory for the prompt path's and the checkpoints' buffers");
+        if (!ok) return fatal_start_error(halo::core::refuse_settings("out of host memory for the prompt path's and the checkpoints' buffers"));
     }
     // the GPU cache's last slots are lent to the prompt path (and the elastic KV): their experts are kept in RAM too
     int64_t lend_from = -1;
