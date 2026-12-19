@@ -20,6 +20,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -118,6 +119,58 @@ private:
 
 /// The 64-bit hash the store's identity and file checks use (XXH64's rounds).
 uint64_t conversation_store_hash(const void* data, size_t n, uint64_t seed);
+
+namespace conversation_store_format {
+
+/// One section record of a file's table.
+struct Section {
+    uint32_t kind, index;
+    uint64_t offset, bytes, first_hash;
+    int64_t meta[8];
+};
+
+/// One section to write and where its bytes come from.
+struct Src {
+    Section s{};
+    std::function<void(uint64_t, uint8_t*, uint64_t)> copy;            // (offset, destination, count)
+    std::function<const uint8_t*(uint64_t, uint64_t)> view;            // the bytes in place when contiguous, or null
+};
+using Srcs = std::vector<Src>;
+
+/// Numbers the block hashes of `srcs` and returns their count.
+uint64_t number_blocks(Srcs& srcs);
+/// The block hashes of `srcs` (numbered): read in place where the source is contiguous, else copied to `stage`.
+void hash_srcs(const Srcs& srcs, uint8_t* stage, std::vector<uint64_t>& hashes);
+
+// Streaming XXH64 hasher matching conversation_store_hash() at every byte boundary.
+// digest() is non-destructive, so repeated update() + digest() hashes growing prefixes in linear time.
+class Xxh64Stream {
+public:
+    explicit Xxh64Stream(uint64_t seed) noexcept { reset(seed); }
+
+    void reset(uint64_t seed) noexcept;
+    void update(const void* data, size_t n) noexcept;
+    uint64_t digest() const noexcept;
+
+private:
+    uint64_t total_len_ = 0;
+    uint64_t seed_ = 0;
+    uint64_t v1_ = 0;
+    uint64_t v2_ = 0;
+    uint64_t v3_ = 0;
+    uint64_t v4_ = 0;
+    uint8_t buf_[32]{};
+    uint32_t buf_len_ = 0;
+};
+
+/// The prefix key of `n` tokens whose id bytes hash to `ids_hash`, with the pictures below `n`.
+uint64_t key_from_ids_hash(uint64_t ids_hash, size_t n, const std::vector<ConversationImageKey>& imgs);
+/// The key of a token prefix: its ids and pictures under the control-vector state `cvec`.
+uint64_t key_of(const int32_t* ids, size_t n, const std::vector<ConversationImageKey>& imgs, bool cvec);
+uint64_t key_of(const std::vector<int32_t>& ids, const std::vector<ConversationImageKey>& imgs, bool cvec);
+
+}  // namespace conversation_store_format
+
 /// `seed` hashed on with a file's size and samples of its bytes: what names the model file in a store's identity.
 uint64_t conversation_store_hash_file(const std::string& path, uint64_t seed);
 

@@ -1,6 +1,7 @@
 #include "gpu.hpp"
 
 #include "halo/build_archs.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/program/options.hpp"
 
@@ -19,7 +20,7 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
             bad.error = gerr;
             std::printf("%s\n", bp::gpu_plan_json({}, bad).c_str());
         } else {
-            halo::log::error("halo", "%s", gerr.c_str());
+            halo::log::error("halo", "%s", halo::core::refuse_settings(gerr).c_str());
         }
         return 2;
     }
@@ -33,11 +34,16 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
                                              o.model_name, lossy).c_str());
         return choice.error.empty() ? 0 : 2;
     }
-    if (!choice.error.empty()) { halo::log::error("halo", "%s", choice.error.c_str()); return 2; }
+    if (!choice.error.empty()) {
+        halo::log::error("halo", "%s", halo::core::refuse_settings(choice.error).c_str());
+        return 2;
+    }
     // Halocline runs on exactly one card (operator, 2026-11-16: one GPU, high bandwidth, sm_89 only).
     if (choice.cards.size() != 1) {
-        halo::log::error("halo", "gpu %s: Halocline runs on exactly one GPU; %zu were chosen",
-                           o.gpu.empty() ? "0" : o.gpu.c_str(), choice.cards.size());
+        char why[160];
+        std::snprintf(why, sizeof why, "gpu %s: Halocline runs on exactly one GPU; %zu were chosen",
+                      o.gpu.empty() ? "0" : o.gpu.c_str(), choice.cards.size());
+        halo::log::error("halo", "%s", halo::core::refuse_settings(why).c_str());
         return 2;
     }
     for (const std::string& s : choice.notes) halo::log::info("halo", "%s", s.c_str());
@@ -59,9 +65,11 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
         }
         if (!halo::build_has_arch(major, minor)) {
             const int i = choice.cards[(size_t) d];
-            halo::log::error("halo", "gpu: %s is sm_%d%d and this build has device code for %s only; Halocline runs "
-                                         "on compute capability 8.9 (sm_89) alone",
-                               bp::gpu_label(visible, i).c_str(), major, minor, halo::build_archs());
+            char why[256];
+            std::snprintf(why, sizeof why, "gpu: %s is sm_%d%d and this build has device code for %s only; Halocline runs "
+                          "on compute capability 8.9 (sm_89) alone", bp::gpu_label(visible, i).c_str(), major, minor,
+                          halo::build_archs());
+            halo::log::error("halo", "%s", halo::core::refuse_settings(why).c_str());
             return 2;
         }
     }
