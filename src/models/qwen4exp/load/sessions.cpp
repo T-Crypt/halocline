@@ -175,14 +175,18 @@ int sessions(Context& context) {
         if (!o.mtp.empty()) mtp.set_prompt_len((int64_t) o.tokens.size());
         if (o.batch > 0) mtp.set_stores(o.batch, slot_cap);   // a draft K/V per batch slot
         // The draft layer is one canonical MTP head at the target's widths (A3B: 2048 hidden, FF 512, 256 experts;
-        // Flash-Next: 2560/640/512). Its expert count comes from the section's own size, so a pruned target does not
-        // shrink the drafter. `static`: MtpDrafter keeps a reference, and this object outlives this call.
+        // Flash-Next: 2560/640/512; the dense 27B: 5120/17408 with a dense FFN, no experts).  A sparse target's
+        // expert count comes from the section's own size, so a pruned target does not shrink the drafter; the dense
+        // one keeps n_expert 0.  `static`: MtpDrafter keeps a reference, and this object outlives this call.
         static halo::core::ModelGeometry draft_geometry;
         draft_geometry = g;
-        const uint64_t draft_blob = halo::kernels::cpu::mtp_blob_bytes(g.n_embd, g.n_ff);
-        if (draft_blob > 0 && srcs.mtp_experts.size() % draft_blob == 0) {
-            const uint64_t n = srcs.mtp_experts.size() / draft_blob;
-            if (n >= 1 && n <= 4096) draft_geometry.n_expert = (int64_t) n;
+        uint64_t draft_blob = 0;
+        if (g.n_expert > 0) {
+            draft_blob = halo::kernels::cpu::mtp_blob_bytes(g.n_embd, g.n_ff);
+            if (draft_blob > 0 && srcs.mtp_experts.size() % draft_blob == 0) {
+                const uint64_t n = srcs.mtp_experts.size() / draft_blob;
+                if (n >= 1 && n <= 4096) draft_geometry.n_expert = (int64_t) n;
+            }
         }
         halo::log::info("halo mtp", "draft geometry: n_embd %lld, n_ff %lld, %lld experts, %lld heads, blob %llu",
                         (long long) draft_geometry.n_embd, (long long) draft_geometry.n_ff,

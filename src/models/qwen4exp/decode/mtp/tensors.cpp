@@ -39,11 +39,66 @@ bool MtpDrafter::is_hc8_matrix(const Tensor& t) {
            t.name.find("input_mix_weight_") != std::string::npos && (uint64_t) t.rows * (uint64_t) t.cols * 2 == t.bytes;
 }
 
+bool MtpDrafter::dense_tensors_ok(const std::vector<Tensor>& tensors, const ModelGeometry& g,
+                                  const char*& gate, const char*& up, const char*& down, std::string& err) {
+    const int64_t N = g.n_embd, QD = g.n_head * g.head_dim, KV = g.n_head_kv * g.head_dim, FF = g.n_ff;
+    auto find = [&](const char* name, int64_t values, const char* what) -> bool {
+        for (const Tensor& t : tensors) {
+            if (t.name != name) continue;
+            if (t.kind != "q8_0") {
+                err = std::string("mtp: ") + name + " is " + t.kind + ", not q8_0";
+                return false;
+            }
+            if (t.rows <= 0 || t.cols <= 0 || t.rows * t.cols != values) {
+                err = std::string("mtp: ") + name + " has shape " + std::to_string(t.rows) + " x " +
+                      std::to_string(t.cols) + ", not the dense drafter's " + what + " (" +
+                      std::to_string(values) + " values)";
+                return false;
+            }
+            return true;
+        }
+        err = std::string("mtp: ") + name + " is missing (q8_0)";
+        return false;
+    };
+    if (!find("fc_embedding.weight", N * N, "fc_embedding")) return false;
+    if (!find("fc_hidden.weight", N * N, "fc_hidden")) return false;
+    if (!find("self_attn.q_proj.weight", 2 * N * QD, "q_proj")) return false;
+    if (!find("self_attn.k_proj.weight", N * KV, "k_proj")) return false;
+    if (!find("self_attn.v_proj.weight", N * KV, "v_proj")) return false;
+    if (!find("self_attn.o_proj.weight", N * QD, "o_proj")) return false;
+    static const char* const sets[2][3] = {
+        {"ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"},
+        {"mlp.gate_proj.weight", "mlp.up_proj.weight", "mlp.down_proj.weight"},
+    };
+    int set = -1;
+    for (int s = 0; s < 2 && set < 0; ++s)
+        for (int i = 0; i < 3 && set < 0; ++i)
+            for (const Tensor& t : tensors)
+                if (t.name == sets[s][i]) { set = s; break; }
+    if (set < 0) {
+        err = "mtp: the dense drafter needs ffn_gate.weight, ffn_up.weight and ffn_down.weight (q8_0)";
+        return false;
+    }
+    if (!find(sets[set][0], N * FF, "ffn_gate")) return false;
+    if (!find(sets[set][1], N * FF, "ffn_up")) return false;
+    if (!find(sets[set][2], N * FF, "ffn_down")) return false;
+    gate = sets[set][0]; up = sets[set][1]; down = sets[set][2];
+    return true;
+}
+
 bool MtpDrafter::plan_bytes(const MtpFiles& files, const ModelGeometry& g, uint64_t& out, std::string& err) {
+    const bool dense_pack = g.n_expert == 0;
+    std::vector<Tensor> tensors;
+    if (dense_pack || halo::kernels::hc8_only()) {
+        if (files.dense.empty()) { err = "mtp: the dense section is missing"; return false; }
+        if (!parse_index(files.index, tensors, err)) return false;
+    }
+    if (dense_pack) {
+        const char *gate = nullptr, *up = nullptr, *down = nullptr;
+        if (!dense_tensors_ok(tensors, g, gate, up, down, err)) return false;
+    }
     uint64_t dense = files.dense.size();
     if (halo::kernels::hc8_only()) {   // the dense blob without the matrices that are held as 8-bit copies only
-        std::vector<Tensor> tensors;
-        if (!parse_index(files.index, tensors, err)) return false;
         uint64_t kept = 0;
         for (const Tensor& t : tensors) {
             if (is_hc8_matrix(t)) continue;

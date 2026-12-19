@@ -2,11 +2,15 @@
 // engine form, a missing tensor and a tensor of the wrong layer family each fail with a message naming it.  A dense
 // geometry (no routed experts, the 27B's widths) takes ffn_gate / ffn_up / ffn_down and no router or shared expert.
 #include "halo/models/qwen4exp/decode/layout.hpp"
+#include "halo/models/qwen4exp/decode/mtp.hpp"
 #include "halo/models/qwen4exp/prefill/kernels.hpp"
 #include "models/qwen4exp/prefill/layout.hpp"
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace halo::core {
 
@@ -167,6 +171,58 @@ int main() {
         const uint64_t two = halo::prefill::detail::qsa_set_bytes(16, 256, 16, 256, 32, s);
         const uint64_t want = 2ull * 16 * (4 - 2) * 256 * 4;
         check(four > two && four - two == want, "qsa_set_bytes does not size Kc/Vc for 4 KV heads");
+    }
+    // The dense drafter's CPU file check: a dense MTP index carries ffn_gate/up/down at N x n_ff (or the HF
+    // mlp.gate_proj/up_proj/down_proj names), with no experts section; plan_bytes rejects a missing or wrong FFN.
+    {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "layout_check_mtp_dense";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path dense_path = dir / "dense.bin", index_path = dir / "dense.index";
+        {
+            std::ofstream f(dense_path, std::ios::binary);
+            std::string zeros(4096, '\0');
+            f.write(zeros.data(), (std::streamsize) zeros.size());
+        }
+        const std::string base =
+            "fc_embedding.weight q8_0 5120 5120 0 4096\n"
+            "fc_hidden.weight q8_0 5120 5120 0 0\n"
+            "self_attn.q_proj.weight q8_0 12288 5120 0 0\n"
+            "self_attn.k_proj.weight q8_0 1024 5120 0 0\n"
+            "self_attn.v_proj.weight q8_0 1024 5120 0 0\n"
+            "self_attn.o_proj.weight q8_0 5120 6144 0 0\n";
+        const std::string dense_ffn =
+            "ffn_gate.weight q8_0 17408 5120 0 0\n"
+            "ffn_up.weight q8_0 17408 5120 0 0\n"
+            "ffn_down.weight q8_0 5120 17408 0 0\n";
+        auto try_plan = [&](const std::string& index, uint64_t& out, std::string& err) {
+            std::ofstream f(index_path, std::ios::binary | std::ios::trunc);
+            f << index;
+            f.close();
+            halo::core::MtpFiles files;
+            files.dense = halo::core::FileRange(dense_path.string());
+            files.index = halo::core::FileRange(index_path.string());
+            return halo::core::MtpDrafter::plan_bytes(files, q27, out, err);
+        };
+        uint64_t bytes = 0;
+        std::string mtp_err;
+        check(try_plan(base + dense_ffn, bytes, mtp_err) && bytes == 4096,
+              "a dense drafter index passed plan_bytes with the wrong size");
+        const std::string hf =
+            "mlp.gate_proj.weight q8_0 17408 5120 0 0\n"
+            "mlp.up_proj.weight q8_0 17408 5120 0 0\n"
+            "mlp.down_proj.weight q8_0 5120 17408 0 0\n";
+        check(try_plan(base + hf, bytes, mtp_err) && bytes == 4096,
+              "the HF dense FFN names passed plan_bytes without the dense size");
+        check(!try_plan(base + "ffn_gate.weight q8_0 17408 5120 0 0\nffn_up.weight q8_0 17408 5120 0 0\n",
+                        bytes, mtp_err) && mtp_err.find("ffn_down.weight") != std::string::npos,
+              "a dense drafter without ffn_down passed plan_bytes");
+        std::string wrong = base + dense_ffn;
+        const std::string upname = "ffn_up.weight q8_0 17408 5120 0 0";
+        wrong.replace(wrong.find(upname), upname.size(), "ffn_up.weight q8_0 17407 5120 0 0");
+        check(!try_plan(wrong, bytes, mtp_err) && mtp_err.find("ffn_up.weight") != std::string::npos,
+              "a dense drafter with a wrong FFN width passed plan_bytes");
+        std::filesystem::remove_all(dir, ec);
     }
     std::puts("layout_check_test: passed");
 }

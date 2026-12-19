@@ -45,7 +45,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             return fatal_start_error(o.model + (dense ? " lacks the dense, dense.index or hc8 section"
                                                       : " lacks the dense, dense.index, experts, experts.layout or hc8 section"));
         }
-        if (!srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty()) o.mtp = o.model;
+        // a sparse pack's drafter is mtp/dense + index + experts; a dense pack's has no experts section
+        if (!srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() &&
+            (dense || !srcs.mtp_experts.empty())) o.mtp = o.model;
         // the expert profile: the one --expert-profile names, else the engine's for this model when it has one.  A
         // pack without routed experts has no expert tier and skips every profile.
         if (dense) {
