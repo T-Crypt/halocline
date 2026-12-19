@@ -87,3 +87,17 @@ and line on main (`4fc58b4`).
 6. **Dense reserve cleanup**: replace the double 512 MiB terms and 0 default with a stated rule in the same table as
    change 2, and count dense lazy graphs/buffers in the late-bytes function. *CPU-only testable*; no allocation change
    without measurement (*GPU-needed*).
+
+## Change 4 landed (2026-12-18)
+
+The unpinned fallback of ordered change 4 is in place. `pin_verdict` (`include/halo/platform/memory.hpp`) decides
+Pinned, Sliced or Pageable from the bytes requested, the bytes registered, the page-lock budget's room and the reason,
+and builds one terse warning line with the buffer's name and the `pageable fallback` marker. `StagedCopy` uses pageable
+staging buffers with synchronous copies when the pin budget or `cudaHostAlloc` refuses. The dense token embedding and
+the dense streamed K/V are read directly by kernels (`iq_embed_rows` and the `KvFar` pointers in `gqa_decode_attn` and
+`attn_qk_prepare`), so a pageable host buffer has no device address for them: both fall back to VRAM instead, the
+embedding as `NativeEmbed` already does on qwen4exp, and the streamed far cells with `KvFar::device` set so staging
+copies are skipped. The pinned path is unchanged when registration succeeds; because the page-lock budget is consulted
+first, a host whose `RLIMIT_MEMLOCK` is below the 1 GiB margin takes the fallback. Still open: checkpoint registration
+(`kCheckpointPin`, `src/core/checkpoint_transfer.cpp`) has no fallback, and none of the fallback paths is measured on
+the card; the dense K/V fallback costs its far bytes in VRAM and fails to start when VRAM is short.

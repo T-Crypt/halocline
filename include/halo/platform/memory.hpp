@@ -92,6 +92,33 @@ PinRoom pin_room(const MemlockLimit& limit, uint64_t pinned, uint64_t budget = 0
 /// One terse line for the log: the limit, the margin, the bytes already pinned and the room left, or that no cap
 /// applies.
 std::string pin_limit_line(const MemlockLimit& limit, uint64_t pinned, uint64_t budget = 0);
+/// Whether the page-lock budget allows one whole buffer of `bytes` to be pinned now: true when no budget is known or
+/// `bytes` fits the remaining room; false with `room` (what remains, 0 when none) and `why` the budget's line.
+inline bool pin_budget_allows(uint64_t bytes, uint64_t& room, std::string& why) {
+    room = 0;
+    why.clear();
+    uint64_t limit = 0;
+    std::string note;
+    if (!pin_budget(limit, note)) return true;
+    room = limit;
+    if (limit >= bytes) return true;
+    why = std::move(note);
+    return false;
+}
+
+/// How one buffer's memory ended up backed after its pin attempt.
+enum class PinBacking { Pinned, Sliced, Pageable };
+struct PinVerdict {
+    PinBacking backing = PinBacking::Pageable;
+    std::string line;   ///< one terse warning line for Sliced and Pageable; empty for Pinned
+};
+/// Pure decision for a buffer after asking for a pin.  `buffer` names it; `requested` bytes; `registered` bytes the
+/// pin actually placed (0 when the attempt was skipped or refused); `room` bytes the page-lock budget allowed then
+/// (0: nothing); `reason` why nothing or not all was pinned.  Pinned: the whole buffer registered (no line, so the
+/// pinned path logs exactly as before).  Sliced: a partial registration is kept.  Pageable: the fallback, its line
+/// carries the buffer's name, the bytes, the room, the reason and the "pageable fallback" marker.  CPU-tested.
+PinVerdict pin_verdict(const std::string& buffer, uint64_t requested, uint64_t registered, uint64_t room,
+                       const std::string& reason);
 
 // Portable registrations consume each WDDM adapter's non-local budget. Host VMM instead backs the CPU tier
 // without registering the same pages on every adapter; other platforms keep their existing allocation path.

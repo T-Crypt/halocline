@@ -754,6 +754,25 @@ std::string pin_limit_line(const MemlockLimit& limit, uint64_t pinned, uint64_t 
     return s;
 }
 
+PinVerdict pin_verdict(const std::string& buffer, uint64_t requested, uint64_t registered, uint64_t room,
+                       const std::string& reason) {
+    auto mib = [](uint64_t b) { return std::to_string((unsigned long long) (b >> 20)); };
+    PinVerdict v;
+    if (requested > 0 && registered >= requested) {
+        v.backing = PinBacking::Pinned;
+        return v;
+    }
+    const std::string why = reason.empty() ? std::string("pin refused") : reason;
+    if (registered > 0) {
+        v.backing = PinBacking::Sliced;
+        v.line = buffer + ": sliced pin " + mib(registered) + " of " + mib(requested) + " MiB (" + why + ")";
+        return v;
+    }
+    v.backing = PinBacking::Pageable;
+    v.line = buffer + ": pageable fallback, " + mib(requested) + " MiB not pinned (room " + mib(room) + " MiB: " + why + ")";
+    return v;
+}
+
 bool pin_budget(uint64_t& limit, std::string& why, const char*, uint32_t, bool) {
     const MemlockLimit ml = memlock_limit();
     if (!ml.known) return false;   // unlimited or unreadable: the driver's refusal is the limit, as before

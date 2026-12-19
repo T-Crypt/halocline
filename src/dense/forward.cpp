@@ -443,7 +443,7 @@ void stage_rows(Model& m, const kernels::KvFar& far_kv, int64_t r0, int64_t r1, 
 
 // the far cells below `pos` (earlier chunks') to the stage on the stage stream, after what s has queued
 void stage_prefetch(Model& m, const kernels::KvFar& far_kv, int64_t pos, cudaStream_t s) {
-    if (pos <= far_kv.at) return;
+    if (far_kv.device || pos <= far_kv.at) return;   // device-resident far cells need no staging copy
     cudaEventRecord(m.stage_free, s);
     cudaStreamWaitEvent(m.stage_side, m.stage_free, 0);
     stage_rows(m, far_kv, 0, pos - far_kv.at, m.stage_side);
@@ -453,7 +453,7 @@ void stage_prefetch(Model& m, const kernels::KvFar& far_kv, int64_t pos, cudaStr
 // the cells a chunk at pos.. of T rows reads: `far` itself when they are all on the card, else the stage, completed with
 // the chunk's own far cells (after its cache write) once the prefetch is in
 kernels::KvFar stage_far(Model& m, const kernels::KvFar& far_kv, int64_t pos, int T, cudaStream_t s) {
-    if (pos + T <= far_kv.at) return far_kv;
+    if (far_kv.device || pos + T <= far_kv.at) return far_kv;
     if (pos > far_kv.at) cudaStreamWaitEvent(s, m.stage_ready, 0);
     stage_rows(m, far_kv, std::max<int64_t>(0, pos - far_kv.at), pos + T - far_kv.at, s);
     return m.stage;

@@ -91,6 +91,30 @@ int main() {
         (void) pinned;
         check(true, "pinned_bytes_now() reads without failing");
     }
+    {
+        // the fallback decision and its warning text
+        using halo::platform::PinBacking;
+        const uint64_t mib1024 = 1024 * kMib, mib256 = 256 * kMib;
+        const auto pinned = halo::platform::pin_verdict("token embedding", mib1024, mib1024, mib1024, "");
+        check(pinned.backing == PinBacking::Pinned && pinned.line.empty(),
+              "the whole buffer registered: pinned, no warning line");
+        const auto sliced = halo::platform::pin_verdict("streamed K/V", mib1024, mib256, mib256, "driver refused");
+        check(sliced.backing == PinBacking::Sliced &&
+                  sliced.line == "streamed K/V: sliced pin 256 of 1024 MiB (driver refused)",
+              "a partial registration is sliced and names the bytes");
+        const auto page = halo::platform::pin_verdict("token embedding", mib1024, 0, 0, "page-lock budget allows 0 MiB");
+        check(page.backing == PinBacking::Pageable &&
+                  page.line == "token embedding: pageable fallback, 1024 MiB not pinned (room 0 MiB: page-lock budget allows 0 MiB)",
+              "nothing registered: pageable fallback with the marker, bytes, room and reason");
+        check(page.line.find("pageable fallback") != std::string::npos && page.line.find("token embedding") != std::string::npos,
+              "pageable warning names the buffer and carries the marker");
+        const auto refused = halo::platform::pin_verdict("staged copy buffers", 64 * kMib, 0, 0, "");
+        check(refused.backing == PinBacking::Pageable &&
+                  refused.line == "staged copy buffers: pageable fallback, 64 MiB not pinned (room 0 MiB: pin refused)",
+              "an empty reason reads pin refused");
+        const auto exact = halo::platform::pin_verdict("staged copy buffers", 64 * kMib, 64 * kMib, 0, "ignored");
+        check(exact.backing == PinBacking::Pinned && exact.line.empty(), "registered == requested is pinned even with room 0");
+    }
     std::printf("%s\n", g_fail == 0 ? "PASS" : "FAIL");
     return g_fail == 0 ? 0 : 1;
 }
