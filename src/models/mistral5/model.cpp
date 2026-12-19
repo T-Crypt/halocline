@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "graph_plan.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -883,6 +884,9 @@ public:
         if (profile_) halo::log::info("halo mistral5", "profiling enabled (HALO_MISTRAL_PROFILE); each block syncs for event timing");
     }
     ~Session() override {
+        // Graph execs first: they bake pointers into every owned buffer. Then the buffers, then the stream, so
+        // no queued kernel can reference a freed buffer (branches/halo-mistral/GDP-GRAPH.md).
+        disable_graphs();
         if (profile_) {
             profiler_.print_summary();
             profiler_.shutdown();
@@ -904,9 +908,9 @@ public:
             tc_bf16_flag_set_ = false;
         }
         if (router_event_) cudaEventDestroy(router_event_);
-        if (stream_) cudaStreamDestroy(stream_);
         for (void* p : owned_) cudaFree(p);
         for (void* p : pinned_) cudaFreeHost(p);
+        if (stream_) cudaStreamDestroy(stream_);
     }
 
     bool init(std::string& err) {
@@ -1147,7 +1151,7 @@ public:
             if (!state_to_slot(0)) return fail("mistral5: saving the state before the verify window failed");
             state_capture_T_ = T;
         }
-        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture)) return fail("mistral5: forward failed");
+        if (!forward_rows(r.tokens, r.pos, T, true, draft_, capture, nullptr, true)) return fail("mistral5: forward failed");
         hk::SamplerParams sp{};
         sp.greedy = true;
         if (r.sampling != nullptr) sp = *r.sampling;
@@ -1851,8 +1855,16 @@ private:
         return true;
     }
 
+    // Destroys every captured graph exec and disables graphs for the rest of the session. Called before the
+    // owned buffers are freed (the graphs bake those pointers) and after any capture or launch failure.
+    void disable_graphs() {
+        for (auto& kv : graphs_) cudaGraphExecDestroy(kv.second);
+        graphs_.clear();
+        graph_poisoned_ = true;
+    }
+
     bool forward_rows(const int32_t* tokens, int64_t pos, int T, bool need_logits, bool need_hidden, bool save_state_rows,
-                      const float* embed_override = nullptr) {
+                      const float* embed_override = nullptr, bool is_decode = false) {
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
@@ -1906,6 +1918,12 @@ private:
                 float* qhist = hist_base;
                 float* khist = hist_base + 3 * 3072;
                 float* vhist = hist_base + 3 * 3072 + 3 * 9216;
+                // The launch sequence in one lambda so capture records exactly what the direct path runs
+                // (branches/halo-mistral/GDP-GRAPH.md). The per-row-argument audit (see the doc): for a
+                // single-row decode-window call every argument here is fixed for the session - fixed buffers,
+                // the layer's fixed state/history/weight addresses, t = 0, and no settle copies (T - 1 == 0).
+                // Nothing varies with the row position, so the capture stays valid for the session lifetime.
+                auto gdp_seq = [&]() -> bool {
                 pbegin(kProfProj, kProfBucketGdp);
                 proj(b.gdp_wq, norm_, qraw_, kH, 3072, T);
                 proj(b.gdp_wk, norm_, kraw_, kH, 9216, T);
@@ -1942,6 +1960,54 @@ private:
                 pbegin(kProfProj, kProfBucketGdp);
                 proj(b.gdp_wo, gdp_gated_, update_, 1536, kH, T);
                 pend();
+                return true;
+                };
+                if (!is_decode || T != 1 || graph_poisoned_) {
+                    if (!gdp_seq()) return false;
+                } else {
+                    const uint64_t gkey = graph_plan_key(b.gdp_index, kv_fp8_, tc_enabled_);
+                    switch (graph_plan_decision(is_decode, T, need_logits, profile_, need_hidden, save_state_rows,
+                                                graphs_.count(gkey) != 0, graph_poisoned_)) {
+                    case GraphPlan::kSkip:
+                        if (!gdp_seq()) return false;
+                        break;
+                    case GraphPlan::kReplay:
+                        // A failed graph launch is never re-run as a direct sequence (design rule: state
+                        // updates execute exactly once).
+                        if (cudaGraphLaunch(graphs_[gkey], (cudaStream_t) stream_) != cudaSuccess) {
+                            disable_graphs();
+                            return false;
+                        }
+                        break;
+                    case GraphPlan::kCapture: {
+                        cudaGraph_t g = nullptr;
+                        cudaGraphExec_t ex = nullptr;
+                        bool ok = cudaStreamBeginCapture(stream_, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+                        if (ok) {
+                            ok = gdp_seq();
+                            if (ok) ok = cudaStreamEndCapture(stream_, &g) == cudaSuccess && g != nullptr;
+                        }
+                        if (ok) ok = cudaGraphInstantiateWithFlags(&ex, g, 0) == cudaSuccess && ex != nullptr;
+                        if (g) cudaGraphDestroy(g);
+                        if (!ok) {
+                            halo::log::error("halo mistral5", "gdp graph capture failed (layer %d); graphs disabled",
+                                             b.gdp_index);
+                            disable_graphs();
+                            return false;  // the enqueue state is unknown; fail the row instead of re-running
+                        }
+                        graphs_.emplace(gkey, ex);
+                        ++graph_captures_;
+                        halo::log::info("halo mistral5",
+                                        "gdp graph capture %d: layer %d kv_fp8=%d tc=%d",
+                                        graph_captures_, b.gdp_index, kv_fp8_ ? 1 : 0, tc_enabled_ ? 1 : 0);
+                        if (cudaGraphLaunch(ex, (cudaStream_t) stream_) != cudaSuccess) {
+                            disable_graphs();
+                            return false;
+                        }
+                        break;
+                    }
+                    }
+                }
             } else {
                 const int si = b.sparse_index;
                 uint16_t* kc = nullptr;
@@ -2128,6 +2194,9 @@ private:
     int32_t* group_rows_dev_ = nullptr;
     int32_t* group_entries_dev_ = nullptr;
     uint64_t* group_blob_dev_ = nullptr;
+    std::unordered_map<uint64_t, cudaGraphExec_t> graphs_;  // single-row GDP mixer captures, keyed by graph_plan_key
+    int graph_captures_ = 0;                                // logged once per capture
+    bool graph_poisoned_ = false;                           // a capture or launch failure disabled graphs
     int32_t* group_rows_host_ = nullptr;
     int32_t* group_entries_host_ = nullptr;
     uint64_t* group_blob_host_ = nullptr;
