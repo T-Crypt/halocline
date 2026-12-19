@@ -42,8 +42,7 @@ void prepare_gates(const uint16_t* read_logit, const uint16_t* write_logit, cons
 }
 
 // Block reduction of the squared sum, the kernel's map i = tid + 256 * q, 8 warps, ascending combine.
-// The warp tree is the shfl_down butterfly: each step adds lane+off into lane, offsets 16..1, the
-// order CUDA lowers that tree to at blockDim 256, so the host mirror matches the kernel per step.
+// The warp tree is the shfl_down butterfly: each step adds lane+off into lane, offsets 16..1.
 float block_sq_sum(const float* buf, int H) {
     float red[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int warp = 0; warp < 8; ++warp) {
