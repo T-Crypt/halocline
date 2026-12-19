@@ -61,7 +61,8 @@ void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float*
 void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
 
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
-// idx: [k] selected positions, out: [heads][head_dim].
+// idx: [k] selected positions, out: [heads][head_dim]. idx == nullptr visits positions 0..k-1 contiguously
+// instead of an index table (the short-prefix bypass, sparse_bypass.hpp).
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
 

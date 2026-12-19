@@ -297,7 +297,8 @@ __global__ void store_ik_kernel(uint16_t* __restrict__ kc, int pos, const float*
     kc[(size_t) pos * head_dim + i] = f_to_bf(k[i]);
 }
 
-// ---- sparse MQA attention
+// ---- sparse MQA attention. idx holds the k selected positions; idx == nullptr visits positions 0..kk-1
+// contiguously instead (the short-prefix bypass: the selection would have selected exactly those).
 __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* __restrict__ kc,
                                    const uint16_t* __restrict__ vc, const int32_t* __restrict__ idx, int kk, int heads,
                                    int head_dim, float scale, float* __restrict__ out) {
@@ -314,7 +315,7 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
     __syncthreads();
 
     for (int j = tid; j < kk; j += 256) {
-        const int p = idx[j];
+        const int p = idx != nullptr ? idx[j] : j;
         const uint16_t* row = kc + (size_t) p * head_dim;
         float dot = 0.f;
         for (int d = 0; d < head_dim; ++d) dot += sq[d] * bf_to_f(row[d]);
@@ -355,7 +356,7 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
 
     float acc = 0.f;
     for (int j = 0; j < kk; ++j) {
-        const int p = idx[j];
+        const int p = idx != nullptr ? idx[j] : j;
         acc += probs[j] * bf_to_f(vc[(size_t) p * head_dim + tid]);
     }
     out[h * head_dim + tid] = acc;

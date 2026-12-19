@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "sparse_bypass.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -977,6 +978,23 @@ public:
                 }
             }
         }
+        {
+            const char* force_env = std::getenv("HALO_MISTRAL5_FORCE");
+            const SparseForceMode parsed_force = parse_sparse_force(force_env);
+            if (parsed_force == SparseForceMode::Invalid) {
+                halo::log::warn("halo mistral5", "HALO_MISTRAL5_FORCE=%s ignored (want full or bypass)", force_env);
+                sparse_force_ = SparseForceMode::Auto;
+            } else if (parsed_force == SparseForceMode::Bypass && kv_fp8_) {
+                halo::log::warn("halo mistral5", "HALO_MISTRAL5_FORCE=bypass is BF16 caches only: selection stays on for --kv fp8");
+                sparse_force_ = SparseForceMode::Full;
+            } else {
+                sparse_force_ = parsed_force;
+            }
+            if (sparse_force_ == SparseForceMode::Full)
+                halo::log::info("halo mistral5", "HALO_MISTRAL5_FORCE=full: indexer selection on every window");
+            if (sparse_force_ == SparseForceMode::Bypass)
+                halo::log::info("halo mistral5", "HALO_MISTRAL5_FORCE=bypass: contiguous sparse attention on every window (test mode)");
+        }
         const size_t kv_per_layer = (size_t) max_ctx_ * kSparseHeadDim * 2;
         auto alloc = [&](size_t bytes, void** out) -> bool {
             if (cudaMalloc(out, bytes) != cudaSuccess) {
@@ -1856,6 +1874,12 @@ private:
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
+        // While the window's largest causal context fits the top-k row count, selection would select every
+        // cached position and only reorder them: skip the score and top-k kernels and read the cache
+        // contiguously. BF16 caches only; FP8 keeps selection. Key projections and all cache writes stay on.
+        const bool skip_selection = !kv_fp8_ && (sparse_force_ == SparseForceMode::Bypass ||
+                                                 (sparse_force_ == SparseForceMode::Auto &&
+                                                  skip_sparse_selection(pos, T, kSparseTopK)));
         const auto prof_wall0 = std::chrono::steady_clock::now();
         if (profile_) profiler_.begin_block();
         pbegin(kProfWide, kProfBucketCommon);
@@ -1996,34 +2020,46 @@ private:
                 }
                 pend();
                 // Score/top-k in chunks of kScoreRows against the row's own causal cache length; attention is per row.
-                for (int r0 = 0; r0 < T; r0 += kScoreRows) {
-                    const int C = std::min(kScoreRows, T - r0);
-                    pbegin(kProfIndexer, kProfBucketSparse);
-                    for (int c = 0; c < C; ++c) {
-                        const int t = r0 + c;
-                        if (kv_fp8_)
-                            indexer_scores_fp8(idx_q8_ + (size_t) t * 512, idx_w8_ + (size_t) t * 4, ik8,
+                if (skip_selection) {
+                    // No index table: the kernel visits positions 0..nk-1 in order, the same set the
+                    // selection would have selected.
+                    pbegin(kProfSparseAttn, kProfBucketSparse);
+                    for (int t = 0; t < T; ++t) {
+                        const int nk = std::min(kSparseTopK, (int) pos + t + 1);
+                        sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, nullptr, nk, kSparseHeads, kSparseHeadDim,
+                                    1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                    }
+                    pend();
+                } else {
+                    for (int r0 = 0; r0 < T; r0 += kScoreRows) {
+                        const int C = std::min(kScoreRows, T - r0);
+                        pbegin(kProfIndexer, kProfBucketSparse);
+                        for (int c = 0; c < C; ++c) {
+                            const int t = r0 + c;
+                            if (kv_fp8_)
+                                indexer_scores_fp8(idx_q8_ + (size_t) t * 512, idx_w8_ + (size_t) t * 4, ik8,
+                                                   (int) (pos + t) + 1, kIdxHeads, kIdxDim,
+                                                   scores_ + (size_t) c * max_ctx_, stream_);
+                            else
+                                indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc,
                                                (int) (pos + t) + 1, kIdxHeads, kIdxDim,
                                                scores_ + (size_t) c * max_ctx_, stream_);
-                        else
-                            indexer_scores(idx_q_ + (size_t) t * 512, idx_w_ + (size_t) t * 4, kIdxScale, ikc,
-                                           (int) (pos + t) + 1, kIdxHeads, kIdxDim,
-                                           scores_ + (size_t) c * max_ctx_, stream_);
+                        }
+                        indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
+                        pend();
+                        pbegin(kProfSparseAttn, kProfBucketSparse);
+                        for (int c = 0; c < C; ++c) {
+                            const int t = r0 + c;
+                            const int nk = std::min(kSparseTopK, (int) pos + t + 1);
+                            if (kv_fp8_)
+                                sparse_attn_fp8(sa_q_ + (size_t) t * 4096, kv8, idx_dev_ + (size_t) c * kSparseTopK, nk,
+                                                kSparseHeads, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                            else
+                                sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) c * kSparseTopK, nk,
+                                            kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                        }
+                        pend();
                     }
-                    indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
-                    pend();
-                    pbegin(kProfSparseAttn, kProfBucketSparse);
-                    for (int c = 0; c < C; ++c) {
-                        const int t = r0 + c;
-                        const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                        if (kv_fp8_)
-                            sparse_attn_fp8(sa_q_ + (size_t) t * 4096, kv8, idx_dev_ + (size_t) c * kSparseTopK, nk,
-                                            kSparseHeads, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
-                        else
-                            sparse_attn(sa_q_ + (size_t) t * 4096, kc, vc, idx_dev_ + (size_t) c * kSparseTopK, nk,
-                                        kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
-                    }
-                    pend();
                 }
                 pbegin(kProfProj, kProfBucketSparse);
                 proj(b.sa_wo, sa_attn_, update_, 4096, kH, T);
@@ -2155,6 +2191,7 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    SparseForceMode sparse_force_ = SparseForceMode::Auto;
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
     cublasHandle_t tc_handle_ = nullptr;
