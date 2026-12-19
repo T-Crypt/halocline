@@ -36,6 +36,11 @@ namespace {
 
 int g_fail = 0;
 
+void step(const char* what) {
+    std::printf("step: %s\n", what);
+    std::fflush(stdout);
+}
+
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) {
         std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e));
@@ -126,7 +131,7 @@ std::vector<double> cpu_attn(const std::vector<float>& qrow, const std::vector<u
     return out;
 }
 
-void chain_case(const k::QsaShapes& base_s, int64_t top_k) {
+void chain_case(const k::QsaShapes& base_s, int64_t top_k, cudaStream_t cs) {
     k::QsaShapes s = base_s;
     s.idx_top_k = top_k;
     constexpr int H = 16, D = 256;
@@ -187,15 +192,22 @@ void chain_case(const k::QsaShapes& base_s, int64_t top_k) {
     float *kcur_nr = dalloc<float>(kcur_h.size()), *qcur_nr = dalloc<float>(qfull_h.size() / 2);
     float* qidx_nr = dalloc<float>(qraw_h.size());
     ck(cudaMemcpy(kcur_nr, kcur, kcur_h.size() * 4, cudaMemcpyDeviceToDevice), "cpy k");
-    k::native_qsa_rms_norm_weighted(kcur_nr, knorm, kcur_nr, HD, (int) (N * NKV), EPS, nullptr);
-    k::native_rope_apply(kcur_nr, kcur_nr, (int) (N * NKV), HD, (int) s.n_rot, scaling, pos_k, nullptr);
+    step("chain K rms norm");
+    k::native_qsa_rms_norm_weighted(kcur_nr, knorm, kcur_nr, HD, (int) (N * NKV), EPS, cs);
+    step("chain K rope");
+    k::native_rope_apply(kcur_nr, kcur_nr, (int) (N * NKV), HD, (int) s.n_rot, scaling, pos_k, cs);
+    step("chain Q split");
     ck(cudaMemcpy2DAsync(qcur_nr, (size_t) HD * 4, qfull, (size_t) HD * 2 * 4, (size_t) HD * 4,
-                         (size_t) (N * NH), cudaMemcpyDeviceToDevice, nullptr), "split q");
-    k::native_qsa_rms_norm_weighted(qcur_nr, qnorm, qcur_nr, HD, (int) (N * NH), EPS, nullptr);
-    k::native_rope_apply(qcur_nr, qcur_nr, (int) (N * NH), HD, (int) s.n_rot, scaling, pos_q, nullptr);
+                         (size_t) (N * NH), cudaMemcpyDeviceToDevice, cs), "split q");
+    step("chain Q rms norm");
+    k::native_qsa_rms_norm_weighted(qcur_nr, qnorm, qcur_nr, HD, (int) (N * NH), EPS, cs);
+    step("chain Q rope");
+    k::native_rope_apply(qcur_nr, qcur_nr, (int) (N * NH), HD, (int) s.n_rot, scaling, pos_q, cs);
     ck(cudaMemcpy(qidx_nr, qraw, qraw_h.size() * 4, cudaMemcpyDeviceToDevice), "cpy qi");
-    k::native_qsa_rms_norm_weighted(qidx_nr, iqnorm, qidx_nr, D, (int) (N * H), EPS, nullptr);
-    k::native_rope_apply(qidx_nr, qidx_nr, (int) (N * H), D, (int) s.n_rot, scaling, pos_i, nullptr);
+    step("chain indexer Q rms norm");
+    k::native_qsa_rms_norm_weighted(qidx_nr, iqnorm, qidx_nr, D, (int) (N * H), EPS, cs);
+    step("chain indexer Q rope");
+    k::native_rope_apply(qidx_nr, qidx_nr, (int) (N * H), D, (int) s.n_rot, scaling, pos_i, cs);
 
     // ---- decode chain: token by token, the layer.cpp kernel order
     Fp16State dS = make_fp16_state(s, max_cells);
@@ -209,15 +221,26 @@ void chain_case(const k::QsaShapes& base_s, int64_t top_k) {
     pools_d.k_pool = dS.kp; pools_d.v_pool = dS.vp; pools_d.page_table = dS.table;
     for (int64_t t = 0; t < N; ++t) {
         const k::QsaIndexerBuffers ib{dS.tail, dS.dead, dS.pooled, dS.bpos};
+        char label[128];
+        std::snprintf(label, sizeof label, "decode t=%lld native_qsa_indexer_append", (long long) t);
+        step(label);
         k::native_qsa_indexer_append(raw + t * D, steps + t * k::kStepCount + k::kStepPos, 0, gamma, EPS, ib, s,
-                                     max_cells, scaling, nullptr);
+                                     max_cells, scaling, cs);
+        std::snprintf(label, sizeof label, "decode t=%lld kv_append_step", (long long) t);
+        step(label);
         k::kv_append_step(dS.kp, dS.vp, dS.table, steps + t * k::kStepCount, kcur_nr + t * NKV * HD,
-                          vcur + t * NKV * HD, s, nullptr);
+                          vcur + t * NKV * HD, s, cs);
+        std::snprintf(label, sizeof label, "decode t=%lld qsa_block_scores", (long long) t);
+        step(label);
         k::qsa_block_scores(dS.pooled, dS.dead, qidx_nr + t * H * D, steps + t * k::kStepCount, 1, max_blocks, s,
-                            score1, nullptr, -1, false);
-        k::qsa_block_topk(score1, steps + t * k::kStepCount, 1, max_blocks, cap, s, ids_d + t * cap, nullptr);
+                            score1, cs, -1, false);
+        std::snprintf(label, sizeof label, "decode t=%lld qsa_block_topk", (long long) t);
+        step(label);
+        k::qsa_block_topk(score1, steps + t * k::kStepCount, 1, max_blocks, cap, s, ids_d + t * cap, cs);
+        std::snprintf(label, sizeof label, "decode t=%lld qsa_decode_attn_step", (long long) t);
+        step(label);
         k::qsa_decode_attn_step(qcur_nr + t * NH * HD, pools_d, ids_d + t * cap, steps + t * k::kStepCount, cap, s,
-                                scratch, attn_d + t * NH * HD, nullptr);
+                                scratch, attn_d + t * NH * HD, cs);
     }
     ck(cudaDeviceSynchronize(), "sync decode");
 
@@ -226,28 +249,38 @@ void chain_case(const k::QsaShapes& base_s, int64_t top_k) {
     up(qS.table, table_h);
     {
         const k::QsaIndexerBuffers ib{qS.tail, qS.dead, qS.pooled, qS.bpos};
-        k::native_qsa_indexer_append_batch(raw, N, 0, 0, gamma, EPS, ib, s, max_cells, scaling, nullptr);
+        step("prefill native_qsa_indexer_append_batch");
+        k::native_qsa_indexer_append_batch(raw, N, 0, 0, gamma, EPS, ib, s, max_cells, scaling, cs);
     }
-    for (int64_t t = 0; t < N; ++t)
+    for (int64_t t = 0; t < N; ++t) {
+        char label[128];
+        std::snprintf(label, sizeof label, "prefill t=%lld kv_append_step", (long long) t);
+        step(label);
         k::kv_append_step(qS.kp, qS.vp, qS.table, steps + t * k::kStepCount, kcur_nr + t * NKV * HD,
-                          vcur + t * NKV * HD, s, nullptr);
+                          vcur + t * NKV * HD, s, cs);
+    }
     float* scores_p = dalloc<float>((size_t) N * max_blocks);
     int32_t* ids_p = dalloc<int32_t>((size_t) N * cap);
     float* attn_prompt = dalloc<float>((size_t) N * NH * HD);
     float* attn_fallback = dalloc<float>((size_t) N * NH * HD);
-    const bool tc = k::qsa_block_scores_tc(qS.pooled, qS.dead, qidx_nr, steps, N, max_blocks, s, scores_p, nullptr, -1);
+    step("prefill qsa_block_scores_tc 16x256");
+    const bool tc = k::qsa_block_scores_tc(qS.pooled, qS.dead, qidx_nr, steps, N, max_blocks, s, scores_p, cs, -1);
     expect(!tc, "prefill 16x256 tensor-core scorer falls back to the warp scorer");
-    k::qsa_block_scores(qS.pooled, qS.dead, qidx_nr, steps, N, max_blocks, s, scores_p, nullptr, -1, false);
-    k::qsa_block_topk(scores_p, steps, N, max_blocks, cap, s, ids_p, nullptr);
+    step("prefill qsa_block_scores 16x256");
+    k::qsa_block_scores(qS.pooled, qS.dead, qidx_nr, steps, N, max_blocks, s, scores_p, cs, -1, false);
+    step("prefill qsa_block_topk 16x256");
+    k::qsa_block_topk(scores_p, steps, N, max_blocks, cap, s, ids_p, cs);
+    step("prefill qsa_prompt_attn_batch");
     const bool prompt = k::qsa_prompt_attn_batch(qcur_nr, [&] {
         k::QsaAttnPools p;
         p.k_pool = qS.kp; p.v_pool = qS.vp; p.page_table = qS.table;
         return p;
-    }(), ids_p, steps, cap, s, attn_prompt, N, nullptr);
+    }(), ids_p, steps, cap, s, attn_prompt, N, cs);
     expect(prompt, "prefill 16x256 prompt attention takes the tensor-core path");
     k::QsaAttnPools pools_q;
     pools_q.k_pool = qS.kp; pools_q.v_pool = qS.vp; pools_q.page_table = qS.table;
-    k::qsa_decode_attn_batch(qcur_nr, pools_q, ids_p, steps, cap, s, scratch, attn_fallback, N, nullptr);
+    step("prefill qsa_decode_attn_batch");
+    k::qsa_decode_attn_batch(qcur_nr, pools_q, ids_p, steps, cap, s, scratch, attn_fallback, N, cs);
     ck(cudaDeviceSynchronize(), "sync prefill");
 
     // ---- states: the batch append leaves the same indexer state as token appends
@@ -327,7 +360,7 @@ void chain_case(const k::QsaShapes& base_s, int64_t top_k) {
     }
 }
 
-void fused_post_case(const k::QsaShapes& base_s) {
+void fused_post_case(const k::QsaShapes& base_s, cudaStream_t cs) {
     k::QsaShapes s = base_s;
     constexpr int H = 16, D = 256;
     const int NH = (int) s.n_head, NKV = (int) s.n_head_kv, HD = (int) s.head_dim, P = (int) s.page_size;
@@ -396,29 +429,47 @@ void fused_post_case(const k::QsaShapes& base_s) {
     kp.k_q = F.kq; kp.v_q = F.vq; kp.k_scale = F.ks; kp.v_scale = F.vs; kp.page_table = table;
     kp.host.k_q = nullptr; kp.idx_raw = raw; kp.idx_k_norm = g; kp.tail = F.tail; kp.dead = F.dead;
     kp.pooled = F.pooled; kp.block_pos = F.bpos; kp.tail_snap = F.snap; kp.max_cells = max_cells; kp.eps = EPS;
-    k::qsa_dec_kv_post(kp, n, s, scaling, nullptr);
+    step("fused qsa_dec_kv_post 16x256");
+    k::qsa_dec_kv_post(kp, n, s, scaling, cs);
     k::QsaDecQPost qp;
     qp.q_full = qfull; qp.qcur = qcurF; qp.pos_q = pq; qp.q_norm = qn; qp.q_idx = qidxF; qp.pos_i = pi;
     qp.idx_q_norm = iqn; qp.eps = EPS;
-    k::qsa_dec_q_post(qp, n, s, scaling, nullptr);
+    step("fused qsa_dec_q_post 16x256");
+    k::qsa_dec_q_post(qp, n, s, scaling, cs);
 
     // separate kernels of the verify path
-    k::copy_from_mapped(S.snap, S.tail, TS, nullptr);
-    k::native_qsa_rms_norm_weighted(kcurS, kn, kcurS, HD, n * NKV, EPS, nullptr);
-    k::native_rope_apply(kcurS, kcurS, n * NKV, HD, (int) s.n_rot, scaling, pk, nullptr);
-    for (int t = 0; t < n; ++t)
+    step("fused separate copy_from_mapped");
+    k::copy_from_mapped(S.snap, S.tail, TS, cs);
+    step("fused separate K rms norm");
+    k::native_qsa_rms_norm_weighted(kcurS, kn, kcurS, HD, n * NKV, EPS, cs);
+    step("fused separate K rope");
+    k::native_rope_apply(kcurS, kcurS, n * NKV, HD, (int) s.n_rot, scaling, pk, cs);
+    for (int t = 0; t < n; ++t) {
+        char label[128];
+        std::snprintf(label, sizeof label, "fused separate kv_append_q8_step token %d", t);
+        step(label);
         k::kv_append_q8_step(S.kq, S.vq, S.ks, S.vs, table, steps + t * k::kStepCount,
-                             kcurS + t * NKV * HD, vcur + t * NKV * HD, s, nullptr, nullptr);
+                             kcurS + t * NKV * HD, vcur + t * NKV * HD, s, cs, nullptr);
+    }
     const k::QsaIndexerBuffers ib{S.tail, S.dead, S.pooled, S.bpos};
-    for (int t = 0; t < n; ++t)
+    for (int t = 0; t < n; ++t) {
+        char label[128];
+        std::snprintf(label, sizeof label, "fused separate native_qsa_indexer_append token %d", t);
+        step(label);
         k::native_qsa_indexer_append(raw + t * D, steps + t * k::kStepCount + k::kStepPos, 0, g, EPS, ib, s, max_cells,
-                                     scaling, nullptr);
+                                     scaling, cs);
+    }
+    step("fused separate Q split");
     ck(cudaMemcpy2DAsync(qcurS, (size_t) HD * 4, qfull, (size_t) HD * 2 * 4, (size_t) HD * 4, (size_t) (n * NH),
-                         cudaMemcpyDeviceToDevice, nullptr), "split");
-    k::native_qsa_rms_norm_weighted(qcurS, qn, qcurS, HD, n * NH, EPS, nullptr);
-    k::native_rope_apply(qcurS, qcurS, n * NH, HD, (int) s.n_rot, scaling, pq, nullptr);
-    k::native_qsa_rms_norm_weighted(qidxS, iqn, qidxS, D, n * H, EPS, nullptr);
-    k::native_rope_apply(qidxS, qidxS, n * H, D, (int) s.n_rot, scaling, pi, nullptr);
+                         cudaMemcpyDeviceToDevice, cs), "split");
+    step("fused separate Q rms norm");
+    k::native_qsa_rms_norm_weighted(qcurS, qn, qcurS, HD, n * NH, EPS, cs);
+    step("fused separate Q rope");
+    k::native_rope_apply(qcurS, qcurS, n * NH, HD, (int) s.n_rot, scaling, pq, cs);
+    step("fused separate indexer Q rms norm");
+    k::native_qsa_rms_norm_weighted(qidxS, iqn, qidxS, D, n * H, EPS, cs);
+    step("fused separate indexer Q rope");
+    k::native_rope_apply(qidxS, qidxS, n * H, D, (int) s.n_rot, scaling, pi, cs);
     ck(cudaDeviceSynchronize(), "sync fused");
     const bool ok = [&] {
         const size_t pn = (size_t) max_blocks * D;
@@ -450,7 +501,8 @@ void fused_post_case(const k::QsaShapes& base_s) {
     k::QsaDecKvPost ks;
     ks.kcur = kcurT; ks.vcur = vcur; ks.pos_k = pk; ks.pos_stride = NKV; ks.k_norm = kn; ks.steps = steps;
     ks.idx_raw = raw; ks.idx_k_norm = g; ks.tail_snap = T.snap; ks.max_cells = max_cells; ks.eps = EPS;
-    k::qsa_dec_kv_post_seg(ks, tab, n, s, scaling, nullptr);
+    step("fused qsa_dec_kv_post_seg 16x256");
+    k::qsa_dec_kv_post_seg(ks, tab, n, s, scaling, cs);
     ck(cudaDeviceSynchronize(), "sync seg");
     const size_t pn = (size_t) max_blocks * D;
     expect(down(T.kq, rows * HD) == down(F.kq, rows * HD) && down(T.pooled, pn) == down(F.pooled, pn) &&
@@ -466,12 +518,15 @@ int main() {
         std::printf("qsa_16x256_chain_parity: no CUDA device\n");
         return 77;
     }
+    cudaStream_t cs = nullptr;
+    ck(cudaStreamCreate(&cs), "stream");
     k::QsaShapes s = k::qsa_real_shapes();
     s.idx_n_head = 16;
     s.idx_dim = 256;
-    chain_case(s, 2048);
-    chain_case(s, 8);
-    fused_post_case(s);
+    chain_case(s, 2048, cs);
+    chain_case(s, 8, cs);
+    fused_post_case(s, cs);
+    cudaStreamDestroy(cs);
     std::printf("qsa_16x256_chain_parity: %s\n", g_fail ? "FAIL" : "OK");
     return g_fail ? 1 : 0;
 }

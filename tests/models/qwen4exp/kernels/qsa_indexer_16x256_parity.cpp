@@ -27,6 +27,11 @@ namespace {
 
 int g_fail = 0;
 
+void step(const char* what) {
+    std::printf("step: %s\n", what);
+    std::fflush(stdout);
+}
+
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) {
         std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e));
@@ -64,6 +69,8 @@ int main() {
         std::printf("qsa_indexer_16x256_parity: no CUDA device\n");
         return 77;
     }
+    cudaStream_t st = nullptr;
+    ck(cudaStreamCreate(&st), "stream");
     constexpr int H = 16, D = 256, R = 4;
     k::QsaShapes s = k::qsa_real_shapes();
     s.idx_n_head = H;
@@ -95,8 +102,9 @@ int main() {
         float* d_scores = dalloc<float>((size_t) nq * max_blocks);
         up(d_pooled, pooled); up(d_dead, dead); up(d_pooled2, pooled2); up(d_dead2, dead2);
         up(d_q, q); up(d_steps, steps);
-        ck(cudaMemset(d_scores, 0, (size_t) nq * max_blocks * 4), "z");
-        k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, d_scores, nullptr, -1, false);
+        ck(cudaMemsetAsync(d_scores, 0, (size_t) nq * max_blocks * 4, st), "z");
+        step("qsa_block_scores 16x256");
+        k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, d_scores, st, -1, false);
         ck(cudaDeviceSynchronize(), "sync");
         const auto got = down(d_scores, (size_t) nq * max_blocks);
         double max_abs = 0.0, max_rel = 0.0;
@@ -114,7 +122,8 @@ int main() {
         expect(max_rel < 1e-5, "16x256 block scores match the CPU double reference");
 
         // tensor-core path refuses the shape, so prefill uses the warp kernel
-        const bool tc = k::qsa_block_scores_tc(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, d_scores, nullptr, -1);
+        step("qsa_block_scores_tc 16x256");
+        const bool tc = k::qsa_block_scores_tc(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, d_scores, st, -1);
         expect(!tc, "16x256 tensor-core scorer returns false (warp kernel path)");
 
         // segment kernel: two slots, row 2 on slot 1's keys
@@ -134,7 +143,8 @@ int main() {
         up(d_rows, rows); up(d_segs, segs);
         k::QsaSegTable tab{d_slots, d_rows, d_segs, 3, 3};
         float* d_seg_scores = dalloc<float>((size_t) nq * max_blocks);
-        k::qsa_block_scores_seg(tab, d_q, d_steps, nq, max_blocks, s, d_seg_scores, nullptr, false);
+        step("qsa_block_scores_seg 16x256");
+        k::qsa_block_scores_seg(tab, d_q, d_steps, nq, max_blocks, s, d_seg_scores, st, false);
         ck(cudaDeviceSynchronize(), "sync");
         const auto got_seg = down(d_seg_scores, (size_t) nq * max_blocks);
         bool seg_same = true;
@@ -142,9 +152,12 @@ int main() {
             const float* p = rows[i].slot == 0 ? d_pooled : d_pooled2;
             const float* dd = rows[i].slot == 0 ? d_dead : d_dead2;
             float* one = dalloc<float>((size_t) max_blocks);
-            ck(cudaMemset(one, 0, (size_t) max_blocks * 4), "z");
+            ck(cudaMemsetAsync(one, 0, (size_t) max_blocks * 4, st), "z");
+            char label[96];
+            std::snprintf(label, sizeof label, "qsa_block_scores seg row %d", i);
+            step(label);
             k::qsa_block_scores(p, dd, d_q + (size_t) i * H * D, d_steps + (size_t) i * k::kStepCount, 1, max_blocks,
-                                s, one, nullptr, -1, false);
+                                s, one, st, -1, false);
             ck(cudaDeviceSynchronize(), "sync");
             const auto ref = down(one, (size_t) max_blocks);
             seg_same = std::memcmp(ref.data(), got_seg.data() + (size_t) i * max_blocks,
@@ -174,11 +187,15 @@ int main() {
         k::QsaIndexerBuffers bb{b.tail, b.dead, b.pooled, b.bpos};
         for (int t = 0; t < ntok; ++t) {
             const int32_t pos = t;
+            char label[96];
+            std::snprintf(label, sizeof label, "native_qsa_indexer_append token %d", t);
+            step(label);
             ck(cudaMemcpy(d_pos, &pos, 4, cudaMemcpyHostToDevice), "pos");
             k::native_qsa_indexer_append(d_raw + (size_t) t * D, d_pos, 0, d_gamma, 1e-6f, ba, s, max_cells, scaling,
-                                         nullptr);
+                                         st);
         }
-        k::native_qsa_indexer_append_batch(d_raw, ntok, 0, 0, d_gamma, 1e-6f, bb, s, max_cells, scaling, nullptr);
+        step("native_qsa_indexer_append_batch 16x256");
+        k::native_qsa_indexer_append_batch(d_raw, ntok, 0, 0, d_gamma, 1e-6f, bb, s, max_cells, scaling, st);
         ck(cudaDeviceSynchronize(), "sync");
         const auto ta = down(a.tail, (size_t) (R - 1) * D), tb = down(b.tail, (size_t) (R - 1) * D);
         const auto da = down(a.dead, D), db = down(b.dead, D);
@@ -186,6 +203,7 @@ int main() {
         const auto posa = down(a.bpos, 1), posb = down(b.bpos, 1);
         const bool same = ta == tb && da == db && pa == pb && posa == posb;
         expect(same, "16x256 append batch is bitwise the per-token append");
+        step("qsa_dec_fused_supported 16x256");
         expect(k::qsa_dec_fused_supported(s), "qsa_dec_fused_supported accepts 16x256");
     }
 
@@ -219,10 +237,15 @@ int main() {
                 if (nkv[i] % R != 0) scores[(size_t) i * max_blocks + n_bid] += 1e9f;
             }
             up(d_scores, scores);
-            ck(cudaMemset(d_ids, 0xff, (size_t) nq * cap * 4), "m");
-            ck(cudaMemset(d_ref, 0xff, (size_t) nq * cap * 4), "m");
-            k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, d_ids, nullptr);
-            k::qsa_block_topk_ref(d_scores, d_steps, nq, max_blocks, cap, s, d_ref, nullptr);
+            ck(cudaMemsetAsync(d_ids, 0xff, (size_t) nq * cap * 4, st), "m");
+            ck(cudaMemsetAsync(d_ref, 0xff, (size_t) nq * cap * 4, st), "m");
+            char label[96];
+            std::snprintf(label, sizeof label, "qsa_block_topk %s", names[pat]);
+            step(label);
+            k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, d_ids, st);
+            std::snprintf(label, sizeof label, "qsa_block_topk_ref %s", names[pat]);
+            step(label);
+            k::qsa_block_topk_ref(d_scores, d_steps, nq, max_blocks, cap, s, d_ref, st);
             ck(cudaDeviceSynchronize(), "sync");
             const auto got = down(d_ids, (size_t) nq * cap);
             const auto ref = down(d_ref, (size_t) nq * cap);
@@ -238,12 +261,13 @@ int main() {
                 cpu_same = cpu_same && want.size() == (size_t) w &&
                            std::memcmp(want.data(), got.data() + (size_t) i * cap, (size_t) w * sizeof(int32_t)) == 0;
             }
-            char label[96];
-            std::snprintf(label, sizeof label, "top-k 16x256 %s: reference and CPU double selection", names[pat]);
-            expect(same && cpu_same, label);
+            char result_label[96];
+            std::snprintf(result_label, sizeof result_label, "top-k 16x256 %s: reference and CPU double selection", names[pat]);
+            expect(same && cpu_same, result_label);
         }
     }
 
+    cudaStreamDestroy(st);
     std::printf("qsa_indexer_16x256_parity: %s\n", g_fail ? "FAIL" : "OK");
     return g_fail ? 1 : 0;
 }
