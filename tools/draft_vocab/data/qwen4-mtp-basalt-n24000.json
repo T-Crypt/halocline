@@ -1,0 +1,13 @@
+{
+ "format": "int32 little-endian, strictly ascending token ids (tools/draft_vocab)",
+ "n": 24000,
+ "file_bytes": 96000,
+ "date": "2026-12-19T06:30:43Z",
+ "source_file": "/home/tcrypt/projects/basalt-up/data/draft-vocab/qwen4-mtp.txt",
+ "source_repo": "https://github.com/jesdga95/basalt",
+ "basalt_commit": "b41a7afa6e75eb62e0d705772648904dd6754cf4",
+ "source_sha256": "9a9b3b442b5019a22b8bc00c94fe7b77752af9fc5ec8917a5ddd7aa7a438033c",
+ "sha256": "30f10720df944a7ab3d9ec924788bafc78053cac9e7c77620d090a9fa71e911e",
+ "license": "MIT",
+ "note": "Basalt's Qwen4-MoE MTP draft-vocabulary ranking (24000 base token ids in id order, n_vocab 248320), converted from source_file; this is Basalt's list, not a re-run of tools/draft_vocab/make_draft_vocab.py."
+}
