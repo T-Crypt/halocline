@@ -24,11 +24,16 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <new>
+#include <system_error>
+#include <thread>
 
 namespace halo::core {
+using namespace conversation_store_format;
 
 // one aligned buffer, freed on scope exit
 struct ConversationStoreBuffer {
@@ -78,24 +83,91 @@ struct Header {
     uint64_t table_hash, hashes_hash, header_hash;
 };
 static_assert(sizeof(Header) <= kAlign, "the header fits its block");
-
-struct Section {
-    uint32_t kind, index;
-    uint64_t offset, bytes, first_hash;
-    int64_t meta[8];
-};
 static_assert(sizeof(Section) == 96, "a fixed section record");
 
 uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 uint64_t blocks_of(uint64_t bytes) { return (bytes + kBlock - 1) / kBlock; }
 
-constexpr uint64_t P1 = 11400714785074694791ull, P2 = 14029467366897019727ull, P3 = 1609587929392839161ull,
-                   P4 = 9650029242287828579ull, P5 = 2870177450012600261ull;
-inline uint64_t rotl(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
-inline uint64_t round1(uint64_t acc, uint64_t in) { return rotl(acc + in * P2, 31) * P1; }
-inline uint64_t merge(uint64_t acc, uint64_t v) { return (acc ^ round1(0, v)) * P1 + P4; }
-inline uint64_t load64(const uint8_t* p) { uint64_t v; std::memcpy(&v, p, 8); return v; }
-inline uint32_t load32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+constexpr uint64_t P1 = 11400714785074694791ull;
+constexpr uint64_t P2 = 14029467366897019727ull;
+constexpr uint64_t P3 = 1609587929392839161ull;
+constexpr uint64_t P4 = 9650029242287828579ull;
+constexpr uint64_t P5 = 2870177450012600261ull;
+
+inline uint64_t load64(const uint8_t* p) noexcept {
+    uint64_t v;
+    std::memcpy(&v, p, sizeof v);
+    return v;
+}
+inline uint32_t load32(const uint8_t* p) noexcept {
+    uint32_t v;
+    std::memcpy(&v, p, sizeof v);
+    return v;
+}
+inline uint64_t round1(uint64_t acc, uint64_t in) noexcept {
+    return std::rotl(acc + in * P2, 31) * P1;
+}
+inline uint64_t merge(uint64_t acc, uint64_t v) noexcept {
+    return (acc ^ round1(0, v)) * P1 + P4;
+}
+inline uint64_t finalize(uint64_t h, const uint8_t* p, size_t rem) noexcept {
+    while (rem >= 8) {
+        h = std::rotl(h ^ round1(0, load64(p)), 27) * P1 + P4;
+        p += 8;
+        rem -= 8;
+    }
+    if (rem >= 4) {
+        h = std::rotl(h ^ static_cast<uint64_t>(load32(p)) * P1, 23) * P2 + P3;
+        p += 4;
+        rem -= 4;
+    }
+    while (rem > 0) {
+        h = std::rotl(h ^ static_cast<uint64_t>(*p) * P5, 11) * P1;
+        ++p;
+        --rem;
+    }
+    h ^= h >> 33;
+    h *= P2;
+    h ^= h >> 29;
+    h *= P3;
+    h ^= h >> 32;
+    return h;
+}
+
+// Consumes full 32-byte XXH64 stripes (2x unrolled for 64-byte iterations), advancing `p` and `rem`.
+inline const uint8_t* consume_stripes(const uint8_t* p, size_t& rem,
+                                      uint64_t& a, uint64_t& b, uint64_t& c, uint64_t& d) noexcept {
+    uint64_t v1 = a, v2 = b, v3 = c, v4 = d;
+    const uint8_t* const end = p + rem;
+    if (rem >= 64) {
+        const uint8_t* const limit64 = end - 64;
+        do {
+            v1 = round1(v1, load64(p));
+            v2 = round1(v2, load64(p + 8));
+            v3 = round1(v3, load64(p + 16));
+            v4 = round1(v4, load64(p + 24));
+            v1 = round1(v1, load64(p + 32));
+            v2 = round1(v2, load64(p + 40));
+            v3 = round1(v3, load64(p + 48));
+            v4 = round1(v4, load64(p + 56));
+            p += 64;
+        } while (p <= limit64);
+        rem = static_cast<size_t>(end - p);
+    }
+    if (rem >= 32) {
+        v1 = round1(v1, load64(p));
+        v2 = round1(v2, load64(p + 8));
+        v3 = round1(v3, load64(p + 16));
+        v4 = round1(v4, load64(p + 24));
+        p += 32;
+        rem -= 32;
+    }
+    a = v1;
+    b = v2;
+    c = v3;
+    d = v4;
+    return p;
+}
 
 std::string hex16(uint64_t v) {
     char b[17];
@@ -122,20 +194,6 @@ struct ReadFd {
     ReadFd& operator=(const ReadFd&) = delete;
 };
 
-uint64_t key_of(const int32_t* ids, size_t n, const std::vector<ConversationImageKey>& imgs, bool cvec) {
-    uint64_t h = conversation_store_hash(ids, n * sizeof(int32_t), cvec ? 1 : 2);
-    for (const auto& k : imgs) {
-        if (k.start >= (int64_t) n) continue;
-        h = conversation_store_hash(&k.start, sizeof k.start, h);
-        h = conversation_store_hash(&k.hash, sizeof k.hash, h);
-    }
-    return h;
-}
-
-uint64_t key_of(const std::vector<int32_t>& ids, const std::vector<ConversationImageKey>& imgs, bool cvec) {
-    return key_of(ids.data(), ids.size(), imgs, cvec);
-}
-
 // the images of `all` that start before `tokens`
 std::vector<ConversationImageKey> imgs_below(const std::vector<ConversationImageKey>& all, int64_t tokens) {
     std::vector<ConversationImageKey> v;
@@ -158,14 +216,6 @@ uint64_t content_key(const std::vector<Section>& table, const std::vector<uint64
     h = conversation_store_hash(hashes.data(), hashes.size() * 8, h);
     return conversation_store_hash(&h, sizeof h, prefix_key);
 }
-
-// one section to write and where its bytes come from
-struct Src {
-    Section s{};
-    std::function<void(uint64_t, uint8_t*, uint64_t)> copy;            // (offset, destination, count)
-    std::function<const uint8_t*(uint64_t, uint64_t)> view;            // the bytes in place when contiguous, or null
-};
-using Srcs = std::vector<Src>;
 
 Section& add(Srcs& v, uint32_t kind, uint32_t index, uint64_t n, std::function<void(uint64_t, uint8_t*, uint64_t)> copy,
              std::function<const uint8_t*(uint64_t, uint64_t)> view = nullptr) {
@@ -202,13 +252,6 @@ void add_state(Srcs& v, const ConversationCheckpoint& c, uint32_t index) {
     }
 }
 
-// the table of `srcs` with each section's first block hash; the number of block hashes
-uint64_t number_blocks(Srcs& srcs) {
-    uint64_t n = 0;
-    for (auto& s : srcs) { s.s.first_hash = n; n += blocks_of(s.s.bytes); }
-    return n;
-}
-
 std::vector<Section> table_of(const Srcs& srcs) {
     std::vector<Section> t;
     for (const auto& s : srcs) t.push_back(s.s);
@@ -217,19 +260,7 @@ std::vector<Section> table_of(const Srcs& srcs) {
 
 // the block hashes of `srcs` (numbered): read in place where the source is contiguous, else copied to `stage`
 void hash_srcs(const Srcs& srcs, Aligned& stage, std::vector<uint64_t>& hashes) {
-    uint64_t n_hashes = 0;
-    for (const auto& s : srcs) n_hashes += blocks_of(s.s.bytes);
-    hashes.assign(n_hashes, 0);
-    for (const auto& s : srcs)
-        for (uint64_t from = 0; from < s.s.bytes; from += kBlock) {
-            const uint64_t n = std::min(kBlock, s.s.bytes - from);
-            const uint8_t* p = s.view ? s.view(from, n) : nullptr;
-            if (p == nullptr) {
-                s.copy(from, stage.data(), n);
-                p = stage.data();
-            }
-            hashes[s.s.first_hash + from / kBlock] = conversation_store_hash(p, n, s.s.kind * 131 + s.s.index);
-        }
+    conversation_store_format::hash_srcs(srcs, stage.data(), hashes);
 }
 
 // Writes `srcs` (numbered) under `h` (kind, identity, keys and counts set) to `path` through a temporary file in the
@@ -297,29 +328,181 @@ bool write_container(const std::string& path, Header h, Srcs& srcs, std::vector<
 
 }  // namespace
 
+namespace conversation_store_format {
+
+// the table of `srcs` with each section's first block hash; the number of block hashes
+uint64_t number_blocks(Srcs& srcs) {
+    uint64_t n = 0;
+    for (auto& s : srcs) { s.s.first_hash = n; n += blocks_of(s.s.bytes); }
+    return n;
+}
+
+// The block hashes of `srcs` (numbered): read in place where the source is contiguous, else copied to `stage`.
+// Independent contiguous blocks above the parallel threshold are hashed across worker threads.
+void hash_srcs(const Srcs& srcs, uint8_t* stage, std::vector<uint64_t>& hashes) {
+    uint64_t n_hashes = 0;
+    for (const auto& s : srcs) n_hashes += blocks_of(s.s.bytes);
+    hashes.assign(n_hashes, 0);
+    if (n_hashes == 0) return;
+
+    struct ViewJob {
+        const uint8_t* p;
+        size_t n;
+        uint64_t seed;
+        uint64_t dst;
+    };
+    std::vector<ViewJob> jobs;
+    uint64_t view_bytes = 0;
+
+    for (const auto& s : srcs) {
+        const uint64_t seed = s.s.kind * 131u + s.s.index;
+        for (uint64_t from = 0; from < s.s.bytes; from += kBlock) {
+            const uint64_t n = std::min(kBlock, s.s.bytes - from);
+            const uint64_t dst = s.s.first_hash + from / kBlock;
+            const uint8_t* p = s.view ? s.view(from, n) : nullptr;
+            if (p != nullptr) {
+                if (jobs.empty()) jobs.reserve(static_cast<size_t>(n_hashes));
+                jobs.push_back({p, static_cast<size_t>(n), seed, dst});
+                view_bytes += n;
+            } else {
+                s.copy(from, stage, n);
+                hashes[dst] = conversation_store_hash(stage, static_cast<size_t>(n), seed);
+            }
+        }
+    }
+
+    if (jobs.empty()) return;
+
+    constexpr uint64_t kBytesPerThread = 2ull << 20;
+    constexpr size_t kMaxHashThreads = 8;
+    const unsigned hw = std::thread::hardware_concurrency();
+    const size_t cap = hw > 1u ? std::min<size_t>(hw, kMaxHashThreads) : 1;
+    const size_t by_bytes = static_cast<size_t>(std::min<uint64_t>(view_bytes / kBytesPerThread, kMaxHashThreads));
+    const size_t n_threads =
+        (jobs.size() >= 2 && by_bytes >= 2 && cap > 1) ? std::min<size_t>({jobs.size(), cap, by_bytes}) : 1;
+
+    if (n_threads <= 1) {
+        for (const ViewJob& j : jobs) hashes[j.dst] = conversation_store_hash(j.p, j.n, j.seed);
+        return;
+    }
+
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (;;) {
+            const size_t i = next.fetch_add(1, std::memory_order_relaxed);
+            if (i >= jobs.size()) break;
+            const ViewJob& j = jobs[i];
+            hashes[j.dst] = conversation_store_hash(j.p, j.n, j.seed);
+        }
+    };
+    struct Pool {
+        std::vector<std::thread> threads;
+        ~Pool() {
+            for (std::thread& t : threads)
+                if (t.joinable()) t.join();
+        }
+    } pool;
+    try {
+        pool.threads.reserve(n_threads - 1);
+        for (size_t t = 1; t < n_threads; ++t) pool.threads.emplace_back(work);
+    } catch (const std::system_error&) {
+    } catch (const std::bad_alloc&) {
+    }
+    work();
+}
+
+void Xxh64Stream::reset(uint64_t seed) noexcept {
+    total_len_ = 0;
+    seed_ = seed;
+    v1_ = seed + P1 + P2;
+    v2_ = seed + P2;
+    v3_ = seed;
+    v4_ = seed - P1;
+    buf_len_ = 0;
+}
+
+void Xxh64Stream::update(const void* data, size_t n) noexcept {
+    if (n == 0) return;
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    total_len_ += static_cast<uint64_t>(n);
+    if (n < sizeof buf_ && buf_len_ < sizeof buf_ - n) {
+        std::memcpy(buf_ + buf_len_, p, n);
+        buf_len_ += static_cast<uint32_t>(n);
+        return;
+    }
+    if (buf_len_ > 0) {
+        const size_t fill = 32 - buf_len_;
+        std::memcpy(buf_ + buf_len_, p, fill);
+        v1_ = round1(v1_, load64(buf_));
+        v2_ = round1(v2_, load64(buf_ + 8));
+        v3_ = round1(v3_, load64(buf_ + 16));
+        v4_ = round1(v4_, load64(buf_ + 24));
+        p += fill;
+        n -= fill;
+        buf_len_ = 0;
+    }
+    p = consume_stripes(p, n, v1_, v2_, v3_, v4_);
+    if (n > 0) {
+        std::memcpy(buf_, p, n);
+        buf_len_ = static_cast<uint32_t>(n);
+    }
+}
+
+uint64_t Xxh64Stream::digest() const noexcept {
+    uint64_t h;
+    if (total_len_ >= 32) {
+        h = std::rotl(v1_, 1) + std::rotl(v2_, 7) + std::rotl(v3_, 12) + std::rotl(v4_, 18);
+        h = merge(h, v1_);
+        h = merge(h, v2_);
+        h = merge(h, v3_);
+        h = merge(h, v4_);
+    } else {
+        h = seed_ + P5;
+    }
+    h += total_len_;
+    return finalize(h, buf_, buf_len_);
+}
+
+uint64_t key_from_ids_hash(uint64_t ids_hash, size_t n, const std::vector<ConversationImageKey>& imgs) {
+    uint64_t h = ids_hash;
+    for (const auto& k : imgs) {
+        if (k.start >= (int64_t) n) continue;
+        h = conversation_store_hash(&k.start, sizeof k.start, h);
+        h = conversation_store_hash(&k.hash, sizeof k.hash, h);
+    }
+    return h;
+}
+
+uint64_t key_of(const int32_t* ids, size_t n, const std::vector<ConversationImageKey>& imgs, bool cvec) {
+    return key_from_ids_hash(conversation_store_hash(ids, n * sizeof(int32_t), cvec ? 1 : 2), n, imgs);
+}
+
+uint64_t key_of(const std::vector<int32_t>& ids, const std::vector<ConversationImageKey>& imgs, bool cvec) {
+    return key_of(ids.data(), ids.size(), imgs, cvec);
+}
+
+}  // namespace conversation_store_format
+
 uint64_t conversation_store_hash(const void* data, size_t n, uint64_t seed) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
-    const uint8_t* const end = p + n;
+    size_t rem = n;
     uint64_t h;
-    if (n >= 32) {
-        uint64_t a = seed + P1 + P2, b = seed + P2, c = seed, d = seed - P1;
-        const uint8_t* const limit = end - 32;
-        do {
-            a = round1(a, load64(p)); b = round1(b, load64(p + 8));
-            c = round1(c, load64(p + 16)); d = round1(d, load64(p + 24));
-            p += 32;
-        } while (p <= limit);
-        h = rotl(a, 1) + rotl(b, 7) + rotl(c, 12) + rotl(d, 18);
-        h = merge(h, a); h = merge(h, b); h = merge(h, c); h = merge(h, d);
+    if (rem >= 32) {
+        uint64_t a = seed + P1 + P2;
+        uint64_t b = seed + P2;
+        uint64_t c = seed;
+        uint64_t d = seed - P1;
+        p = consume_stripes(p, rem, a, b, c, d);
+        h = std::rotl(a, 1) + std::rotl(b, 7) + std::rotl(c, 12) + std::rotl(d, 18);
+        h = merge(h, a);
+        h = merge(h, b);
+        h = merge(h, c);
+        h = merge(h, d);
     } else {
         h = seed + P5;
     }
-    h += (uint64_t) n;
-    for (; p + 8 <= end; p += 8) h = rotl(h ^ round1(0, load64(p)), 27) * P1 + P4;
-    if (p + 4 <= end) { h = rotl(h ^ (uint64_t) load32(p) * P1, 23) * P2 + P3; p += 4; }
-    for (; p < end; ++p) h = rotl(h ^ (uint64_t) *p * P5, 11) * P1;
-    h ^= h >> 33; h *= P2; h ^= h >> 29; h *= P3; h ^= h >> 32;
-    return h;
+    h += static_cast<uint64_t>(n);
+    return finalize(h, p, rem);
 }
 
 // ------------------------------------------------------------------------------------------------ index entries
@@ -1327,9 +1510,11 @@ bool ConversationStore::write_job(Job& job, uint64_t& wrote, uint64_t& whole, st
     };
     // the K/V blocks below the tail
     job.blocks.clear();
+    Xxh64Stream prefix_stream(img.cvec ? 1 : 2);
     for (int64_t b = 0; b < nb; ++b) {
         Srcs srcs;
         const int64_t c0 = b * kBlockCells;
+        prefix_stream.update(img.live.ids.data() + c0, (size_t) kBlockCells * sizeof(int32_t));
         for (size_t i = 0; i < img.kv.size(); ++i) {
             const ConversationKv& kv = img.kv[i];
             const ConversationBuffer* bufs[5] = {&kv.k, &kv.v, &kv.k_scale, &kv.v_scale, &kv.pooled};
@@ -1344,7 +1529,7 @@ bool ConversationStore::write_job(Job& job, uint64_t& wrote, uint64_t& whole, st
         Header h;
         std::memset(&h, 0, sizeof h);
         h.file_kind = kBlockFile;
-        h.prefix_key = key_of(img.live.ids.data(), (size_t) (c0 + kBlockCells), img.live.imgs, img.cvec);
+        h.prefix_key = key_from_ids_hash(prefix_stream.digest(), (size_t) (c0 + kBlockCells), img.live.imgs);
         h.n_kv = (int64_t) img.kv.size();
         h.block_cells = kBlockCells;
         h.position = b;
@@ -1354,13 +1539,21 @@ bool ConversationStore::write_job(Job& job, uint64_t& wrote, uint64_t& whole, st
     }
     // the checkpoints' states
     job.check_keys.clear();
+    Xxh64Stream ck_stream(img.cvec ? 1 : 2);
+    size_t ck_hashed = 0;
     for (const auto& c : img.checkpoints) {
         Srcs srcs;
         add_state(srcs, c, 0);
         Header h;
         std::memset(&h, 0, sizeof h);
         h.file_kind = kStateFile;
-        h.prefix_key = key_of(img.live.ids.data(), c.ids.size(), img.live.imgs, img.cvec);
+        if (c.ids.size() >= ck_hashed) {
+            ck_stream.update(img.live.ids.data() + ck_hashed, (c.ids.size() - ck_hashed) * sizeof(int32_t));
+            ck_hashed = c.ids.size();
+            h.prefix_key = key_from_ids_hash(ck_stream.digest(), ck_hashed, img.live.imgs);
+        } else {
+            h.prefix_key = key_of(img.live.ids.data(), c.ids.size(), img.live.imgs, img.cvec);
+        }
         h.n_ids = 0;
         h.position = (int64_t) c.ids.size();
         uint64_t key = 0;
