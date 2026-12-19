@@ -35,7 +35,8 @@ int main() {
 
     // the shipped Flash-Next pack's geometry keys (QFN-UD-IQ4_XS-v3.1)
     auto qwen4exp_keys = [](uint64_t layers, uint64_t embd, uint64_t experts, uint64_t used, uint64_t ff,
-                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr) {
+                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr,
+                            uint64_t idx_heads = 4, uint64_t idx_dim = 128) {
         return std::vector<Kv>{str("general.architecture", "qwen4exp"),
                                u32("qwen4exp.block_count", layers),
                                u32("qwen4exp.embedding_length", embd),
@@ -45,8 +46,8 @@ int main() {
                                u32("qwen4exp.attention.head_count", heads),
                                u32("qwen4exp.attention.head_count_kv", 2),
                                u32("qwen4exp.attention.key_length", 256),
-                               u32("qwen4exp.attention.indexer.head_count", 4),
-                               u32("qwen4exp.attention.indexer.key_length", 128),
+                               u32("qwen4exp.attention.indexer.head_count", idx_heads),
+                               u32("qwen4exp.attention.indexer.key_length", idx_dim),
                                u32("qwen4exp.full_attention_interval", 4),
                                u32("qwen4exp.ssm.state_size", 128),
                                u32("qwen4exp.ssm.group_count", 16),
@@ -135,6 +136,24 @@ int main() {
         const std::string e = model::check_architecture(GgufFile((dir / "odd.gguf").string()));
         check(e.find("no kernels for") != std::string::npos && e.find("attention.head_count 32") != std::string::npos,
               "another shape is refused with its dimensions");
+    }
+    // the 16 x 256 indexer shape: a normal build refuses it by name; the test-only option lifts that shape only
+    write(dir / "indexer16x256.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 256), {});
+    {
+        const std::string e = model::check_architecture(GgufFile((dir / "indexer16x256.gguf").string()));
+#ifdef HALO_TEST_16X256_CHAIN
+        check(e.empty(), "the 16 x 256 indexer shape is accepted under HALO_TEST_16X256_CHAIN");
+        write(dir / "indexer16x128.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 128), {});
+        const std::string e2 = model::check_architecture(GgufFile((dir / "indexer16x128.gguf").string()));
+        check(e2.find("no kernels for") != std::string::npos &&
+                  e2.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos,
+              "the test-only lift accepts 16 x 256 only, not 16 x 128");
+#else
+        check(e.find("no kernels for") != std::string::npos &&
+                  e.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos &&
+                  e.find("attention.indexer.key_length 256 (kernels: 128)") != std::string::npos,
+              "a normal build refuses the 16 x 256 indexer shape by name");
+#endif
     }
 
     std::filesystem::remove_all(dir);

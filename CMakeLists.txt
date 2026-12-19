@@ -21,8 +21,9 @@ option(WERROR "Treat compiler warnings as errors" OFF)
 # (<prefix>/bin) and in <prefix>/lib/halocline. tools/package_release.py wants a portable build.
 option(HALO_PORTABLE "Compile in no absolute source or build paths (release builds)" OFF)
 # Test-only: build the GPU parity test that drives the 16 x 256 indexer through the decode and prefill chains on
-# synthetic tensors.  Off by default; no production code reads it and there is no runtime knob.
-option(HALO_TEST_16X256_CHAIN "Build the 16 x 256 decode and prefill chain GPU parity test" OFF)
+# synthetic tensors, and let the meta check accept a 16 x 256 pack for the synthetic end-to-end run.  Off by default;
+# there is no runtime knob, and a normal build still refuses the shape by name.
+option(HALO_TEST_16X256_CHAIN "Build the 16 x 256 chain test and accept the 16 x 256 pack in meta for tests" OFF)
 # __FILE__ and debug paths relative to the source tree in every build, so no machine's paths reach a binary
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>
                     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>)
@@ -147,6 +148,9 @@ add_library(model_qwen4exp STATIC src/models/qwen4exp/adapter.cpp src/models/qwe
 target_include_directories(model_qwen4exp PRIVATE ${_gpu_include_directories})
 target_include_directories(model_qwen4exp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/program/tokenizer)
 target_link_libraries(model_qwen4exp PUBLIC model tokenizer serve_shared model_qwen4exp_engine engine_session grammar model_qwen4exp_prefill spec ${_gpu_runtime_target})
+if(HALO_TEST_16X256_CHAIN)
+  target_compile_definitions(model_qwen4exp PRIVATE HALO_TEST_16X256_CHAIN=1)
+endif()
 endif()
 
 
@@ -230,11 +234,17 @@ if(BUILD_TESTING)
   add_executable(gguf_split_test tests/core/gguf_split_test.cpp)
   target_include_directories(gguf_split_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(gguf_split_test PRIVATE artifact model)
+  if(HALO_TEST_16X256_CHAIN)
+    target_compile_definitions(gguf_split_test PRIVATE HALO_TEST_16X256_CHAIN=1)
+  endif()
   halo_cpu_test(NAME gguf_split_test COMMAND gguf_split_test)
   # the adapter registry: lookup by architecture, geometry from metadata, the DeepSeek skeleton (synthetic)
   add_executable(adapter_registry_test tests/model/adapter_registry_test.cpp)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
   target_link_libraries(adapter_registry_test PRIVATE model)
+  if(HALO_TEST_16X256_CHAIN)
+    target_compile_definitions(adapter_registry_test PRIVATE HALO_TEST_16X256_CHAIN=1)
+  endif()
   halo_cpu_test(NAME adapter_registry_test COMMAND adapter_registry_test)
   # a start refused for its settings exits with the distinct code, over a real CPU-only refusal path
   add_executable(start_refusal_test tests/program/start_refusal_test.cpp)

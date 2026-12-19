@@ -1,0 +1,20 @@
+SASS identity, base main 4275fc5 vs PR #203 head 49d2090 (kernels same as fbb664b)
+Tools: /opt/cuda/bin/cuobjdump, tools/halocline/sass_gate.py funcs and compare-funcs
+Trees: /home/tcrypt/halo-gates/main-4275fc5/build and /home/tcrypt/halo-gates/pr203/build
+
+Objects: 107 in each tree.
+Functions: 2758 in base, 2777 in PR #203; 2758 identical, 0 differ, 0 gone, 19 new.
+
+Every existing function, including all 26 4 x 128 indexer functions, is identical.  No function outside
+the three indexer objects changed.
+
+New functions (19), all in the three indexer objects:
+- native_qsa_indexer.cu.o (11): append_256<0>, <1>; append_blocks_256<0>, <1>; append_first_256<0>, <1>;
+  append_tail_256; commit_layers_256<0>, <1>; commit_seg_256<0>, <1>.
+- qsa_dec_fused.cu.o (6): kv_post_256_kernel<0>, <1>; kv_post_seg_256_kernel<0>, <1>;
+  q_post_256_kernel<0>, <1>.
+- qsa_select.cu.o (2): block_scores_16x256_kernel; block_scores_seg_16x256_kernel.
+
+Object-level compare: 104 identical, 3 differ, 0 gone, 0 new (sass-compare.txt).  The three that differ are
+native_qsa_indexer.cu.o, qsa_dec_fused.cu.o and qsa_select.cu.o.
+Function-level compare: sass-compare.funcs.txt.
