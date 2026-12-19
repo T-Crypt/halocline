@@ -100,6 +100,22 @@ def info_facts(line: str) -> dict:
     return facts
 
 
+LOW_VRAM = re.compile(r"LOW-VRAM: (\d+) MiB free at READY, below the (\d+) MiB floor")
+VRAM_OK = re.compile(r"VRAM ok: (\d+) MiB free at READY, floor (\d+) MiB")
+
+
+def vram_verdict(line: str) -> dict | None:
+    """The post-capture VRAM facts of an engine `LOW-VRAM:` warning or `VRAM ok:` info line.
+
+    The stable marker in the engine line decides, not the log level word in front of it. The facts are the free
+    MiB at READY, the floor it was compared with, and whether VRAM is low."""
+    if m := LOW_VRAM.search(line):
+        return {"low": True, "free_mib": int(m[1]), "floor_mib": int(m[2])}
+    if m := VRAM_OK.search(line):
+        return {"low": False, "free_mib": int(m[1]), "floor_mib": int(m[2])}
+    return None
+
+
 AUTO_FLAGS = "auto flags: "
 # the console's names: short ones, and `resident` is only the experts held in RAM, not the model
 AUTO_NAMES = {"pool-workers": "pool", "resident": "ram-experts"}
@@ -260,6 +276,7 @@ class ProcessEngine:
         self.last = {}
         self.slot_drafts = {}
         self.info = {}                   # INFO key=value facts
+        self.vram_check = None           # the post-capture VRAM verdict: {low, free_mib, floor_mib}, this process's only
         self.video = None                # the in-engine encoder's VIDEO line: "on ..." or "off <reason>"
         self.conversation = {}           # the cache's figures from the engine's CONV lines; this process's only
         self.prefill_tok_s_mean = None
@@ -298,7 +315,11 @@ class ProcessEngine:
         proc = self.proc
         self.err_pump = None
         if sink:
-            self.err_pump = threading.Thread(target=pump_lines, args=(proc.stderr, sink), daemon=True)
+            def receive(line, proc=proc):
+                if self.proc is proc:
+                    self._note_vram_line(line)
+                sink(line)
+            self.err_pump = threading.Thread(target=pump_lines, args=(proc.stderr, receive), daemon=True)
             self.err_pump.start()
         # the lines come from a thread up to READY, so the read can time out and the rest of the stream stays for _pump
         ready_q: queue.Queue = queue.Queue()
@@ -332,6 +353,7 @@ class ProcessEngine:
         loading.set()
         if log:
             narrator.join(2)                            # its lines precede what follows READY
+            self._read_vram_log(log, log_start)
         if self.max_context <= 0:
             if timed_out:                               # still loading, or hung: end it so the turn is not held
                 try:
@@ -419,6 +441,22 @@ class ProcessEngine:
 
     def _note_load(self, status: dict) -> None:
         self.load_status = status
+
+    def _note_vram_line(self, line: str) -> None:
+        verdict = vram_verdict(line)
+        if verdict is not None:
+            self.vram_check = verdict
+
+    def _read_vram_log(self, log: str, offset: int) -> None:
+        """Read this start's log lines up to READY for the post-capture VRAM verdict."""
+        try:
+            with open(log, "rb") as f:
+                f.seek(offset)
+                text = f.read().decode("utf-8", "replace")
+        except (OSError, ValueError):
+            return
+        for line in text.splitlines():
+            self._note_vram_line(line)
 
     @staticmethod
     def _ready_pump(proc, out: queue.Queue, log=None) -> None:

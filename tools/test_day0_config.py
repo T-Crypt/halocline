@@ -1,4 +1,4 @@
-"""day0_config: the three known shapes, the differing keys, config extras and GGUF header merging."""
+"""day0_config: the known and candidate shapes, the differing keys, config extras and GGUF header merging."""
 from __future__ import annotations
 
 import contextlib
@@ -51,13 +51,15 @@ def text_config(**over):
     return cfg
 
 
-def flash_config():
-    return text_config(
+def flash_config(**over):
+    cfg = text_config(
         num_hidden_layers=48, hidden_size=2560, num_experts=512, num_experts_per_tok=10,
         moe_intermediate_size=640, shared_expert_intermediate_size=640,
         num_attention_heads=24, linear_num_value_heads=48,
         hc_lowrank=320, ple_embed_dim=2560, max_position_embeddings=262144,
     )
+    cfg.update(over)
+    return cfg
 
 
 def dense_27b_config():
@@ -114,6 +116,28 @@ class Day0Config(unittest.TestCase):
         path = self.write_config({"architectures": ["Qwen4ExpForConditionalGeneration"],
                                   "text_config": flash_config()})
         self.assertEqual(d.check(path)["matched"], "Flash-Next")
+
+    def test_flash_candidates_match_and_are_marked_not_released(self):
+        cases = {
+            "Flash candidate (indexer 16x256)": flash_config(indexer_n_heads=16, indexer_head_dim=256),
+            "Flash candidate (hc rank 640)": flash_config(hc_lowrank=640),
+            "Flash candidate (256 experts, top 8)": flash_config(num_experts=256, num_experts_per_tok=8),
+        }
+        for name, cfg in cases.items():
+            with self.subTest(name=name):
+                path = self.write_config(cfg)
+                result = d.check(path)
+                self.assertEqual(result["matched"], name)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = d.main([path])
+                self.assertEqual(code, 0)
+                self.assertIn(f"shape: {name} (all keys match; candidate shape, not released)", out.getvalue())
+
+    def test_flash_candidates_do_not_name_a_5120_embedding(self):
+        names = [name for name in d.SHAPES if name.startswith("Flash candidate")]
+        self.assertEqual(len(names), 3)
+        self.assertTrue(all(d.SHAPES[name]["embedding_length"] == 2560 for name in names))
 
     def test_predicted_27b_matches(self):
         path = self.write_config({"architectures": ["Qwen4ForCausalLM"], "text_config": dense_27b_config()})

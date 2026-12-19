@@ -12,6 +12,7 @@
 #include "halo/program/options.hpp"
 #include "halo/log.hpp"
 #include "halo/platform/file.hpp"
+#include "halo/platform/memory.hpp"
 #include "halo/kernels/iq_kernels.hpp"
 #include "halo/prefill/moe_mmq.hpp"
 #include "halo/program/qwen_forms.hpp"
@@ -120,6 +121,7 @@ public:
         if (draft_rows_) cudaFree(draft_rows_);
         if (draft_map_) cudaFree(draft_map_);
         if (embd_) cudaFreeHost(embd_);
+        if (embd_dev_) cudaFree(embd_dev_);
         if (fd_ >= 0) platform::close_fd(fd_);
     }
 
@@ -196,17 +198,51 @@ public:
             err = "qwen35: token_embd.weight's rows are not whole blocks of its type";
             return false;
         }
-        if (cudaHostAlloc(&embd_, tensor_payload_bytes(*te), cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
-            err = "out of page-locked memory for the token embedding";
-            return false;
+        const uint64_t te_bytes = tensor_payload_bytes(*te);
+        uint64_t pin_room = 0;
+        std::string pin_why;
+        bool pin_try = platform::pin_budget_allows(te_bytes, pin_room, pin_why);
+        bool embd_pinned = false;
+        if (pin_try && cudaHostAlloc(&embd_, te_bytes, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) {
+            embd_pinned = true;
+        } else {
+            const cudaError_t e = cudaGetLastError();
+            if (pin_try) pin_why = e == cudaSuccess ? "cudaHostAlloc failed" : cudaGetErrorString(e);
+            embd_ = nullptr;
         }
-        if (!platform::pread_all(fd_, embd_, tensor_payload_bytes(*te), gg.data_start() + te->offset)) {
-            err = "short read of token_embd.weight";
-            return false;
-        }
-        progress.add(tensor_payload_bytes(*te));
         void* dev_embd = nullptr;
-        cudaHostGetDevicePointer(&dev_embd, embd_, 0);
+        if (embd_pinned) {
+            if (!platform::pread_all(fd_, embd_, te_bytes, gg.data_start() + te->offset)) {
+                err = "short read of token_embd.weight";
+                return false;
+            }
+            progress.add(te_bytes);
+            cudaHostGetDevicePointer(&dev_embd, embd_, 0);
+        } else {
+            // pageable fallback: the embedding kernels (iq_embed_rows) read the table as a device pointer, so a
+            // pageable buffer has no device address; the table is kept in VRAM instead, as NativeEmbed does
+            const halo::platform::PinVerdict pv = halo::platform::pin_verdict("token embedding", te_bytes, 0, pin_room, pin_why);
+            if (!pv.line.empty()) halo::log::warn("halo", "%s", pv.line.c_str());
+            if (cudaMalloc(&embd_dev_, (size_t) te_bytes) != cudaSuccess) {
+                (void) cudaGetLastError();
+                err = "qwen35: token embedding: pinned allocation refused and the " +
+                      std::to_string((unsigned long long) (te_bytes >> 20)) + " MiB VRAM fallback failed";
+                return false;
+            }
+            constexpr uint64_t kChunk = 64ull << 20;
+            staging_.resize((size_t) std::min<uint64_t>(te_bytes, kChunk));
+            for (uint64_t off = 0; off < te_bytes; off += kChunk) {
+                const uint64_t n = std::min<uint64_t>(kChunk, te_bytes - off);
+                if (!platform::pread_all(fd_, staging_.data(), n, gg.data_start() + te->offset + off) ||
+                    cudaMemcpy((uint8_t*) embd_dev_ + off, staging_.data(), (size_t) n, cudaMemcpyHostToDevice) != cudaSuccess) {
+                    (void) cudaGetLastError();
+                    err = "qwen35: reading token_embd.weight failed";
+                    return false;
+                }
+                progress.add(n);
+            }
+            dev_embd = embd_dev_;
+        }
         w.embd = dev_embd;
         w.embd_type = te_type;
         w.embd_row_bytes = kernels::iq_row_bytes(te_type, H);
@@ -593,6 +629,7 @@ private:
     size_t n_tensors_ = 0;
     uint64_t dev_bytes_ = 0;
     void* embd_ = nullptr;
+    void* embd_dev_ = nullptr;   ///< the VRAM fallback table when the pinned host allocation was refused
     void* draft_rows_ = nullptr;     // --draft-vocab: the gathered draft head, and its row -> token id map
     int32_t* draft_map_ = nullptr;
     int fd_ = -1;

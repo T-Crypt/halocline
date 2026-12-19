@@ -823,8 +823,8 @@ bool FileExpertSource::pin_cache_complement(
                 // set (the registered prefix is page-locked by the driver already - locking it twice made the next
                 // device allocation fail).
                 lock_off = partial_pin;
-                const halo::platform::LockResult lr =
-                    halo::platform::lock_resident((uint8_t*) arena + lock_off, bytes - lock_off);
+                const halo::platform::LockResult lr = halo::platform::lock_resident_bounded(
+                    (uint8_t*) arena + lock_off, bytes - lock_off, "expert_source complement");
                 locked = lr.locked_bytes;
                 note += (note.empty() ? "" : "; ") + lr.note;
             }
@@ -1063,7 +1063,7 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
                 return false;
             }
             if (complement_locked_ > 0 || top_locked_ > 0)
-                r.locked = halo::platform::lock_resident(r.arena, bytes).locked_bytes;
+                r.locked = halo::platform::lock_resident_bounded(r.arena, bytes, "expert_source homes").locked_bytes;
         }
         r.base = homes_next_;
         homes_next_ += bytes;
@@ -1223,7 +1223,7 @@ uint64_t FileExpertSource::top_up(const std::vector<std::pair<int32_t, int32_t>>
     if (arena == nullptr) {
         arena = std::malloc((size_t) total);
         if (arena == nullptr) return 0;
-        if (pin) locked = halo::platform::lock_resident(arena, total).locked_bytes;
+        if (pin) locked = halo::platform::lock_resident_bounded(arena, total, "expert_source top_up").locked_bytes;
     }
     RamLoad load;
     load.fd = fd_;
