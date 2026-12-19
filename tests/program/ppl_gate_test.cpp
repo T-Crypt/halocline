@@ -107,6 +107,14 @@ int main(int argc, char** argv) {
         CHECK(moved > same + 0.01);
         CHECK(got[0][6] == "1");
     }
+    // Score mode needs no base file: prompt ids come first, the continuation ids are scored after them.
+    const std::vector<int64_t> sp = {1, 0}, sc = {2, 3};
+    CHECK(g.begin_score(sp.data(), (int64_t) sp.size(), sc.data(), (int64_t) sc.size(), kVocab, 2, err));
+    CHECK(g.first() == 1 && g.end() == 3);
+    CHECK(g.token(0) == 1 && g.token(3) == 3);
+    std::vector<float> slg(kVocab, 0.0f);
+    CHECK(g.score(g.first(), std::vector<float>(slg), err));
+    CHECK(g.finish(err));
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     if (!depth) {   // the same checks over a depth base, in a process of its own

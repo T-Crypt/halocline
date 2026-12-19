@@ -36,6 +36,10 @@ protected:
     float req_relax{};
     int req_ppl{};
     int req_ppl_t{};
+    bool req_score{};
+    int64_t req_score_prompt{};
+    int req_score_top{};
+    std::vector<int64_t> score_cont{};
     int req_clip{};
     int64_t request_max{};   // remaining request, including any passes after this one
     int64_t context{};
