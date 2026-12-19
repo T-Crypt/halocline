@@ -22,6 +22,10 @@ size_t q80_proxy_bytes(int64_t n_cap, int n_in);
 bool q80_proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
                     const int32_t* map, int* out_id, float* out_prob, void* scratch, void* stream,
                     bool rows_by_map, int n_in);
+/// q80_proxy_top1 for drawn drafts, with the rescored rows' list as q5k_proxy_list leaves it.
+bool q80_proxy_list(const void* proxy, const void* q80_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
+                    const int32_t* map, int* out_id, float* out_prob, int32_t* list_rows, float* list_ex,
+                    int32_t* list_n, void* scratch, void* stream, bool rows_by_map, int n_in);
 
 /// One column: y[r] = row rows[r] of `weights` (Q8_0, n_in 2560 or 2048) . x_q8_1, the bits of native_q8_0_mmvq on the
 /// gathered rows, the weights read cache-streaming.  A negative entry reads row 0 (its logit is masked afterwards).
