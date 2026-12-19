@@ -119,7 +119,7 @@ class ConvertTest(unittest.TestCase):
         return g, dict(router=router, attn=attn, embd=embd, conv=conv, ple=ple,
                        ple_bf16=ple_bf16, q2=q2, hc_down=hc_down, hc_up=hc_up, experts=experts)
 
-    def _dense_model(self, kv=None, with_experts=False, f32_ffn=False):
+    def _dense_model(self, kv=None, with_experts=False, f32_ffn=False, ple_width=320):
         """A tiny qwen4exp dense GGUF, with optional expert tensors or metadata overrides."""
         g = GGUFWriter()
         g.add("general.architecture", "qwen4exp")
@@ -129,7 +129,7 @@ class ConvertTest(unittest.TestCase):
         g.add("tokenizer.ggml.tokens", TOKENS)
         rng = np.random.default_rng(11)
         embd = rng.standard_normal((5, 8)).astype(np.float32)
-        ple = rng.standard_normal((2, 6)).astype(np.float32)
+        ple = rng.standard_normal((ple_width, 2)).astype(np.float32)
         g.add_f32("token_embd.weight", embd)
         g.add_raw("per_layer_token_embd.weight", list(ple.shape), "BF16",
                   (ple.view(np.uint32) >> 16).astype("<u2").tobytes())
@@ -253,6 +253,21 @@ class ConvertTest(unittest.TestCase):
             convert.convert(self.args(gguf=[str(path)]))
         self.assertIn("qwen4exp.expert_count", str(cm.exception))
         self.assertFalse((self.t / "out.halo").exists())
+
+    def test_ple_table_width_matches_the_metadata_key(self):
+        self._verify_tokenizer()
+        ok = self._dense_model()
+        convert.convert(self.args(gguf=[str(ok)], out=str(self.t / "ple-ok.halo")))
+        self.assertEqual(V.verify(str(self.t / "ple-ok.halo")), [])
+        bad = self._dense_model(ple_width=160)
+        with self.assertRaises(SystemExit) as cm:
+            convert.convert(self.args(gguf=[str(bad)], out=str(self.t / "ple-bad.halo")))
+        self.assertIn("embedding_length_per_layer_input", str(cm.exception))
+        self.assertFalse((self.t / "ple-bad.halo").exists())
+        for width in (160, 128):
+            t = TensorInfo("per_layer_token_embd.weight", [width, 2], 30, "BF16", 0)
+            convert.check_ple_type([("per_layer_token_embd.weight", None, 0, 0, t)],
+                                   {"qwen4exp.embedding_length_per_layer_input": width})
 
     def test_dense_ffn_bf16_goes_to_the_dense_pool(self):
         self._verify_tokenizer()
@@ -991,6 +1006,15 @@ class Qwen4ExpCheckTest(unittest.TestCase):
             with self.assertRaises(S.ConvertError) as cm:
                 S.QWEN.check(kv, {})
             self.assertIn("architecture", str(cm.exception))
+
+    def test_sparse_ple_constants_are_validated_when_present(self):
+        kv = {"general.architecture": "qwen4exp", "qwen4exp.expert_count": 256}
+        kv.update({k: v for k, v in dense27b_kv().items() if k.startswith("qwen4exp.ple.")})
+        S.QWEN.check(kv, {})
+        kv["qwen4exp.ple.head_offsets"] = [0] * 16
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("qwen4exp.ple.head_offsets", str(cm.exception))
 
     def test_sparse_flash_next_and_a3b_shapes_are_unchanged(self):
         for count, used, layers, embd in ((512, 10, 48, 2560), (256, 8, 40, 2048)):

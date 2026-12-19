@@ -95,9 +95,11 @@ class Qwen4Exp(Arch):
         if arch != "qwen4exp":
             raise ConvertError(f"architecture is {arch!r}, this converter requires 'qwen4exp'")
         count = kv.get("qwen4exp.expert_count")
-        if not isinstance(count, int) or isinstance(count, bool) or count != 0:
-            return  # sparse Flash-Next and A3B shapes are accepted unchanged
-        self._check_dense_27b(kv, ConvertError)
+        dense = isinstance(count, int) and not isinstance(count, bool) and count == 0
+        if dense:
+            self._check_dense_27b(kv, ConvertError)
+        elif any(key.startswith("qwen4exp.ple.") for key in kv):
+            self._check_ple_constants(kv, ConvertError, "qwen4exp")
 
     @staticmethod
     def _check_dense_27b(kv, ConvertError):
@@ -117,13 +119,43 @@ class Qwen4Exp(Arch):
         if used is not None and (isinstance(used, bool) or used != 0):
             raise ConvertError(f"qwen4exp.expert_used_count is {used!r}, the dense Qwen4-27B shape requires 0")
 
+        Qwen4Exp._check_ple_constants(kv, ConvertError, "dense Qwen4-27B shape")
+
+        ratios = kv.get("qwen4exp.attention.compress_ratios")
+        want_ratios = [4 if layer % 4 == 3 else 0 for layer in range(DENSE_27B_LAYERS)]
+        if not isinstance(ratios, list) or len(ratios) != DENSE_27B_LAYERS:
+            got = len(ratios) if isinstance(ratios, list) else type(ratios).__name__
+            raise ConvertError(f"qwen4exp.attention.compress_ratios has {got} entries, "
+                               f"the dense Qwen4-27B shape requires {DENSE_27B_LAYERS}")
+        for i, (value, want) in enumerate(zip(ratios, want_ratios)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != want:
+                raise ConvertError(f"qwen4exp.attention.compress_ratios[{i}] is {value!r}, expected {want}")
+        rec = kv.get("qwen4exp.attention.recurrent_layers")
+        want_rec = [layer % 4 != 3 for layer in range(DENSE_27B_LAYERS)]
+        if not isinstance(rec, list) or len(rec) != DENSE_27B_LAYERS:
+            got = len(rec) if isinstance(rec, list) else type(rec).__name__
+            raise ConvertError(f"qwen4exp.attention.recurrent_layers has {got} entries, "
+                               f"the dense Qwen4-27B shape requires {DENSE_27B_LAYERS}")
+        for i, (value, want) in enumerate(zip(rec, want_rec)):
+            if value not in (0, 1, False, True) or bool(value) != want:
+                raise ConvertError(f"qwen4exp.attention.recurrent_layers[{i}] is {value!r}, expected {want!r}")
+
+    @staticmethod
+    def _check_ple_constants(kv, ConvertError, shape):
+        def expect(key, want):
+            if key not in kv:
+                raise ConvertError(f"missing {key}")
+            value = kv[key]
+            if isinstance(value, bool) or value != want:
+                raise ConvertError(f"{key} is {value!r}, the {shape} requires {want}")
+
         def int_list(key, n):
             if key not in kv:
                 raise ConvertError(f"missing {key}")
             values = kv[key]
             if not isinstance(values, list) or len(values) != n:
                 got = len(values) if isinstance(values, list) else type(values).__name__
-                raise ConvertError(f"{key} has {got} entries, the dense Qwen4-27B shape requires {n}")
+                raise ConvertError(f"{key} has {got} entries, the {shape} requires {n}")
             out = []
             for i, value in enumerate(values):
                 if not isinstance(value, int) or isinstance(value, bool):
@@ -146,25 +178,6 @@ class Qwen4Exp(Arch):
                 raise ConvertError(f"qwen4exp.ple.head_offsets[{i}] is {want}, expected {at} "
                                    f"(the running sum of qwen4exp.ple.head_vocab_sizes)")
             at += size
-
-        ratios = kv.get("qwen4exp.attention.compress_ratios")
-        want_ratios = [4 if layer % 4 == 3 else 0 for layer in range(DENSE_27B_LAYERS)]
-        if not isinstance(ratios, list) or len(ratios) != DENSE_27B_LAYERS:
-            got = len(ratios) if isinstance(ratios, list) else type(ratios).__name__
-            raise ConvertError(f"qwen4exp.attention.compress_ratios has {got} entries, "
-                               f"the dense Qwen4-27B shape requires {DENSE_27B_LAYERS}")
-        for i, (value, want) in enumerate(zip(ratios, want_ratios)):
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != want:
-                raise ConvertError(f"qwen4exp.attention.compress_ratios[{i}] is {value!r}, expected {want}")
-        rec = kv.get("qwen4exp.attention.recurrent_layers")
-        want_rec = [layer % 4 != 3 for layer in range(DENSE_27B_LAYERS)]
-        if not isinstance(rec, list) or len(rec) != DENSE_27B_LAYERS:
-            got = len(rec) if isinstance(rec, list) else type(rec).__name__
-            raise ConvertError(f"qwen4exp.attention.recurrent_layers has {got} entries, "
-                               f"the dense Qwen4-27B shape requires {DENSE_27B_LAYERS}")
-        for i, (value, want) in enumerate(zip(rec, want_rec)):
-            if value not in (0, 1, False, True) or bool(value) != want:
-                raise ConvertError(f"qwen4exp.attention.recurrent_layers[{i}] is {value!r}, expected {want!r}")
 
     def license(self, kv):
         """The model's license, with its full text (the license requires it in every copy)."""
