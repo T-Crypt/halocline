@@ -11,6 +11,6 @@ namespace halo::models::mistral5 {
 model::ModelDesc describe_model();
 std::shared_ptr<struct Model> load_model(const std::string& path, const model::LoadRequest& req, std::string& err);
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, std::string& err);
+                                                  bool kv_fp8, bool transfer_overlap, std::string& err);
 
 }  // namespace halo::models::mistral5
