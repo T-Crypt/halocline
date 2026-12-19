@@ -29,15 +29,17 @@ struct Geometry {
     int qsa_block = 4; // the indexer pools one key per 4-token block
     /// THE INDEXER'S KEY STORE, and the trap that has now been walked into twice in opposite directions.
     ///
-    /// `indexer.q_proj.weight` is [2560, 512] = **4 QUERY heads** of 128.  `indexer.k_proj.weight` is
-    /// [2560, 128] = **ONE shared KEY head**.  The queries are not cached; only the key is.  So the cache
-    /// holds one 128-wide key per TOKEN, pooled to one per `qsa_block`-token block - which
-    /// `include/halo/models/qwen4exp/kernels/qsa.hpp` states directly: `pooled (max_cells/idx_block + 1, idx_dim)`, and
-    /// its own note that the fp32 store is "50 MiB at 32K" (12 layers x 8192 blocks x 128 x 4 B = 48 MiB).
+    /// `indexer.q_proj.weight` is [2560, 512] = **4 QUERY heads** of 128 on Flash-Next, or [2560, 4096] =
+    /// **16 QUERY heads** of 256 on the 16 x 256 shape.  `indexer.k_proj.weight` is [2560, 128] or [2560, 256] =
+    /// **ONE shared KEY head**.  The queries are not cached; only the key is.  So the cache holds one
+    /// `indexer_key_dim`-wide key per TOKEN, pooled to one per `qsa_block`-token block - which
+    /// `include/halo/models/qwen4exp/kernels/qsa.hpp` states directly: `pooled (max_cells/idx_block + 1, idx_dim)`.
+    /// The 16 x 256 shape keeps `qsa_block = 4` and doubles the cached indexer bytes per token.
     ///
     ///   original      indexer_heads(1) * head_dim(256) / 4  = 64 B/token/layer   2x too big
     ///   wrong         indexer_heads(4) * key_dim(128) / 4   = 128 B/token/layer  4x too big
     ///   correct       key_heads(1)     * key_dim(128) / 4   =  32 B/token/layer
+    ///   16 x 256      key_heads(1)     * key_dim(256) / 4   =  64 B/token/layer
     ///
     /// Reading `indexer.head_count = 4` out of the metadata and multiplying by it is
     /// right about the metadata, wrong about what is being counted.  **A head count in the metadata does not

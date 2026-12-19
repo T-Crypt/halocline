@@ -1,6 +1,7 @@
 // tests/models/qwen4exp/kernels/qsa_indexer_16x256_ref_test.cpp - CPU checks of the double reference used for the
 // 16 x 256 indexer: per-head relu, the full 256 dims, the tail bias and the cell selection rule.
 #include "qsa_indexer_ref.hpp"
+#include "halo/models/qwen4exp/plan/plan.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -84,6 +85,16 @@ int main() {
     auto psel = qsa_ref::select_cells(tail.data(), 10, 2, 4, 4);   // width = 4 + 4 - 1 = 7
     const std::vector<int32_t> pwant = {0, 4, 5, 6, 7, 8, 9};     // block 1 (4 cells) and the 2 tail cells beat block 0
     expect(psel == pwant, "partial tail block contributes only its cells");
+
+    // The standalone planner caches one shared key per block: 256 wide costs twice the 128-wide term.
+    halo::plan::Geometry pg;
+    const uint64_t bytes4 = halo::plan::kv_bytes_per_token(pg);
+    pg.indexer_q_heads = 16;
+    pg.indexer_key_dim = 256;
+    const uint64_t bytes16 = halo::plan::kv_bytes_per_token(pg);
+    expect(bytes4 == 13056, "planner 4 x 128 indexer cache is 13,056 B per token");
+    expect(bytes16 == 13440, "planner 16 x 256 indexer cache is 13,440 B per token");
+    expect(bytes16 - bytes4 == 12ull * 32, "planner adds 384 B per token for 12 QSA layers");
 
     std::printf("qsa_indexer_16x256_ref_test: %s\n", g_fail ? "FAIL" : "OK");
     return g_fail ? 1 : 0;

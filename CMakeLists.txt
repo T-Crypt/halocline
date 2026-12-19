@@ -20,6 +20,9 @@ option(WERROR "Treat compiler warnings as errors" OFF)
 # tree finds serve/, data/ and its sibling programs in the source and build trees it came from; on, only beside itself
 # (<prefix>/bin) and in <prefix>/lib/halocline. tools/package_release.py wants a portable build.
 option(HALO_PORTABLE "Compile in no absolute source or build paths (release builds)" OFF)
+# Test-only: build the GPU parity test that drives the 16 x 256 indexer through the decode and prefill chains on
+# synthetic tensors.  Off by default; no production code reads it and there is no runtime knob.
+option(HALO_TEST_16X256_CHAIN "Build the 16 x 256 decode and prefill chain GPU parity test" OFF)
 # __FILE__ and debug paths relative to the source tree in every build, so no machine's paths reach a binary
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>
                     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=>)
@@ -1026,7 +1029,8 @@ halo_gpu_test(NAME qsa_scores_parity COMMAND qsa_scores_parity 20)
 
 # the 16 x 256 indexer: CPU double reference checks, and the GPU parity of scores, top-k and appends
 add_executable(qsa_indexer_16x256_ref_test tests/models/qwen4exp/kernels/qsa_indexer_16x256_ref_test.cpp)
-target_include_directories(qsa_indexer_16x256_ref_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
+target_include_directories(qsa_indexer_16x256_ref_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
 halo_cpu_test(NAME qsa_indexer_16x256_ref_test COMMAND qsa_indexer_16x256_ref_test)
 
 add_executable(qsa_indexer_16x256_parity tests/models/qwen4exp/kernels/qsa_indexer_16x256_parity.cpp)
@@ -1035,6 +1039,14 @@ target_include_directories(qsa_indexer_16x256_parity PRIVATE ${_gpu_include_dire
 target_link_libraries(qsa_indexer_16x256_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME qsa_indexer_16x256_parity COMMAND qsa_indexer_16x256_parity)
 set_tests_properties(qsa_indexer_16x256_parity PROPERTIES SKIP_RETURN_CODE 77)
+if(HALO_TEST_16X256_CHAIN)
+  add_executable(qsa_16x256_chain_parity tests/models/qwen4exp/kernels/qsa_16x256_chain_parity.cpp)
+  target_include_directories(qsa_16x256_chain_parity PRIVATE ${_gpu_include_directories}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/kernels)
+  target_link_libraries(qsa_16x256_chain_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+  halo_gpu_test(NAME qsa_16x256_chain_parity COMMAND qsa_16x256_chain_parity)
+  set_tests_properties(qsa_16x256_chain_parity PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 endif()
 add_executable(dequant_f16_parity tests/kernels/dequant_f16_parity.cpp)
 target_include_directories(dequant_f16_parity PRIVATE ${_gpu_include_directories})
