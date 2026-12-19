@@ -2,9 +2,11 @@
 """day0_config - check a new Qwen4 release config.json against Halocline's known shapes.
 
 Reads a Hugging Face config.json (the text config, or the top-level model when there is no text_config) and prints
-each shape key next to the three shapes the engine knows: Qwen3.8-Flash-Next, Qwen4-35B-A3B and the predicted
-Qwen4-27B in docs/qwen4-27b.md. It names the shape that matches, or the keys that differ from each known shape, and
-also prints the architectures field, vocab size, rope settings and max_position_embeddings.
+each shape key next to the known shapes: released Qwen3.8-Flash-Next and Qwen4-35B-A3B, the predicted Qwen4-27B in
+docs/qwen4-27b.md, and candidate Qwen4-Flash shapes that combine Flash-Next geometry with the variants named in
+docs/internal/research/qwen4-family-2026-12/README.md (not released). It names the shape that matches, or the keys
+that differ from each known shape, and also prints the architectures field, vocab size, rope settings and
+max_position_embeddings.
 
 An optional GGUF header (read only, through tools/day0_formats.py) fills shape keys the config lacks and is checked
 for conflicts with the config.
@@ -97,6 +99,26 @@ SHAPES = {
         "context_length": 1048576,
     },
 }
+# Qwen4-Flash is named only; its shape is not public. These candidates keep Flash-Next geometry and vary one key set
+# named in docs/internal/research/qwen4-family-2026-12/README.md. They are candidates, not released shapes. The README
+# names hidden 5120 for the dense 27B only, so no 5120 Flash candidate is listed.
+_FLASH = SHAPES["Flash-Next"]
+SHAPES.update({
+    "Flash candidate (indexer 16x256)": {
+        **_FLASH,
+        "attention.indexer.head_count": 16,
+        "attention.indexer.key_length": 256,
+    },
+    "Flash candidate (hc rank 640)": {
+        **_FLASH,
+        "hyper_connection.low_rank": 640,
+    },
+    "Flash candidate (256 experts, top 8)": {
+        **_FLASH,
+        "expert_count": 256,
+        "expert_used_count": 8,
+    },
+})
 ORDER = list(SHAPES["Flash-Next"])
 
 
@@ -230,15 +252,20 @@ def report(result: dict) -> list[str]:
         lines.append(f"conflict: {conflict}")
     names = list(SHAPES)
     width = max(len(k) for k in ORDER) + 2
+    col = max(18, max(len(n) for n in names) + 2)
     lines.append("")
-    lines.append("key".ljust(width) + "config".ljust(12) + "".join(n.ljust(18) for n in names))
+    lines.append("key".ljust(width) + "config".ljust(12) + "".join(n.ljust(col) for n in names))
     for key in ORDER:
         row = key.ljust(width) + _fmt(result["values"].get(key)).ljust(12)
-        row += "".join(_fmt(SHAPES[n][key]).ljust(18) for n in names)
+        row += "".join(_fmt(SHAPES[n][key]).ljust(col) for n in names)
         lines.append(row.rstrip())
     lines.append("")
     if result["matched"] is not None:
-        lines.append(f"shape: {result['matched']} (all keys match)")
+        if result["matched"].startswith("Flash candidate"):
+            suffix = " (all keys match; candidate shape, not released)"
+        else:
+            suffix = " (all keys match)"
+        lines.append(f"shape: {result['matched']}{suffix}")
     else:
         lines.append("shape: none of the known shapes")
         for name in names:

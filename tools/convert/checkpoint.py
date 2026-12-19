@@ -579,6 +579,7 @@ def model_kv(ck: Checkpoint, ple_dim: int, file_type: int, name: str | None) -> 
         A + "rope.dimension_count": int(head * float(rope.get("partial_rotary_factor", tc.get("partial_rotary_factor")))),
         A + "hyper_connection.count": int(tc["hc_count"]),
         A + "hyper_connection.low_rank": int(tc["hc_lowrank"]),
+        A + "output_gate_type": tc.get("output_gate_type") or tc.get("hidden_act") or "sigmoid",
         A + "attention.indexer.head_count": int(tc["indexer_n_heads"]),
         A + "attention.indexer.key_length": int(tc["indexer_head_dim"]),
         A + "attention.indexer.top_k": int(tc["indexer_budget"]),

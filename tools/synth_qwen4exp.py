@@ -14,8 +14,10 @@ under test, convert it with tools/convert/convert.py, and score the pack with to
 Shapes: a3b (docs/qwen4-a3b.md: n_embd 2048, 40 layers, 256 experts x 512 of which --experts are kept, top 8,
 16 query heads, 32 GDN value heads, gated-residual rank 256, PLE heads of 128); dense27b (docs/qwen4-27b.md:
 n_embd 5120, 64 layers, dense SwiGLU FFN 17,408, 24 query / 4 KV heads x 256, 16 QSA layers, gated-residual rank
-640, PLE 320, no routed experts or router). `--layers N` builds the first N layers for a small test fixture; the
-metadata still carries the dense 27B widths and N-length QSA/recurrent arrays.
+640, PLE 320, no routed experts or router); flash-indexer16x256, flash-hc640 and flash-256x8 are Qwen4-Flash
+candidates (not released): Flash-Next geometry (48 layers, n_embd 2560, 24 query / 2 KV heads, PLE 160) with the
+indexer at 16 x 256, gated-residual rank 640, or 256 experts with top 8. `--layers N` builds the first N layers for
+a small test fixture; the metadata still carries the target widths and N-length QSA/recurrent arrays.
 """
 from __future__ import annotations
 
@@ -31,6 +33,29 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from model_file import ModelFile  # noqa: E402
+
+FLASH_BASE = {
+    "qwen4exp.block_count": 48,
+    "qwen4exp.embedding_length": 2560,
+    "qwen4exp.feed_forward_length": 640,
+    "qwen4exp.expert_count": 512,
+    "qwen4exp.expert_used_count": 10,
+    "qwen4exp.expert_feed_forward_length": 640,
+    "qwen4exp.expert_shared_feed_forward_length": 640,
+    "qwen4exp.attention.head_count": 24,
+    "qwen4exp.attention.head_count_kv": 2,
+    "qwen4exp.attention.key_length": 256,
+    "qwen4exp.attention.indexer.head_count": 4,
+    "qwen4exp.attention.indexer.key_length": 128,
+    "qwen4exp.attention.indexer.top_k": 2048,
+    "qwen4exp.embedding_length_per_layer_input": 160,
+    "qwen4exp.hyper_connection.count": 4,
+    "qwen4exp.hyper_connection.low_rank": 320,
+    "qwen4exp.ssm.group_count": 16,
+    "qwen4exp.ssm.time_step_rank": 48,
+    "qwen4exp.ssm.inner_size": 6144,
+    "qwen4exp.full_attention_interval": 4,
+}
 
 # Flash-Next width -> target width, per shape. 512 is not mapped: it is both the expert count (ffn_gate_inp) and the
 # K/V and indexer widths (2 x 256, 4 x 128), which every shape keeps; ffn_gate_inp is sized from the expert count.
@@ -80,6 +105,33 @@ SHAPES = {
             "qwen4exp.ple.conv_kernel": 4,
         },
         "layers": 64,
+    },
+    # Qwen4-Flash candidates (not released): Flash-Next geometry with one variant from the family README.
+    "flash-indexer16x256": {
+        "variant": "indexer16x256",
+        "kv": {
+            **FLASH_BASE,
+            "qwen4exp.attention.indexer.head_count": 16,
+            "qwen4exp.attention.indexer.key_length": 256,
+        },
+        "layers": 48,
+    },
+    "flash-hc640": {
+        "variant": "hc640",
+        "kv": {
+            **FLASH_BASE,
+            "qwen4exp.hyper_connection.low_rank": 640,
+        },
+        "layers": 48,
+    },
+    "flash-256x8": {
+        "variant": "experts256x8",
+        "kv": {
+            **FLASH_BASE,
+            "qwen4exp.expert_count": 256,
+            "qwen4exp.expert_used_count": 8,
+        },
+        "layers": 48,
     },
 }
 SRC_LAYERS = 48
@@ -157,6 +209,34 @@ def dense27b_shape(name: str, shape: list[int], ple_rows: int) -> list[int]:
     return [dims.get(d, d) for d in shape]
 
 
+def flash_candidate_shape(name: str, shape: list[int], variant: str, kv: dict, n_expert: int,
+                          ple_rows: int) -> list[int]:
+    """Target GGUF shape for a Flash-Next candidate tensor; variants change indexer or hc widths by name."""
+    bare = name.split(".", 2)[-1] if name.startswith("blk.") else name
+    n_embd = kv["qwen4exp.embedding_length"]
+    if name == "per_layer_token_embd.weight":
+        return [kv["qwen4exp.embedding_length_per_layer_input"], ple_rows]
+    if name.endswith("ffn_gate_inp.weight"):
+        return [n_embd, n_expert]
+    if variant == "indexer16x256":
+        n_heads = kv["qwen4exp.attention.indexer.head_count"]
+        dim = kv["qwen4exp.attention.indexer.key_length"]
+        if bare == "indexer.q_proj.weight":
+            return [n_embd, n_heads * dim]
+        if bare == "indexer.k_proj.weight":
+            return [n_embd, dim]
+        if bare in ("indexer.q_norm.weight", "indexer.k_norm.weight"):
+            return [dim]
+    elif variant == "hc640":
+        hc_dim = n_embd * kv["qwen4exp.hyper_connection.count"]
+        lr = kv["qwen4exp.hyper_connection.low_rank"]
+        if bare in ("output_hc_down.weight", "hc_attn_down.weight", "hc_ffn_down.weight"):
+            return [hc_dim, lr]
+        if bare in ("output_hc_up.weight", "hc_attn_up.weight", "hc_ffn_up.weight"):
+            return [lr, hc_dim]
+    return list(shape)
+
+
 def init(name: str, shape: list[int], rng: np.random.Generator) -> np.ndarray:
     """Random weights by role; `shape` is GGUF order (ne0 first), the array is the reverse (row-major)."""
     arr_shape = tuple(reversed(shape))
@@ -205,6 +285,12 @@ def main() -> int:
     # A source already at the target widths (the release's own tensor table) needs no width map; applying Flash-Next's
     # map to it would collapse widths the target keeps (12288 is both a source width here and a mapped one there).
     already_target = meta["gguf_kv"].get("qwen4exp.embedding_length") == sh["kv"]["qwen4exp.embedding_length"]
+    variant = sh.get("variant")
+    if variant and not already_target:
+        print(f"--shape {a.shape} starts from a Flash-Next pack (qwen4exp.embedding_length 2560); "
+              f"{a.pack} has qwen4exp.embedding_length {meta['gguf_kv'].get('qwen4exp.embedding_length')}",
+              file=sys.stderr)
+        return 2
     if not dense and already_target:
         dims = {}
     kv = dict(meta["gguf_kv"])
@@ -309,6 +395,8 @@ def main() -> int:
                     return [320, ple_rows]
                 return list(shape)
             return dense27b_shape(name, shape, ple_rows)
+        if variant:
+            return flash_candidate_shape(name, shape, variant, kv, a.experts, ple_rows)
         return scaled(shape, name, dims, a.experts, ple_rows)
 
     def dense_ffn_shapes() -> dict[str, list[int]]:

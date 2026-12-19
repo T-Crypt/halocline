@@ -1,0 +1,4 @@
+# day0-output-gate: meta.hpp, converter and tests only; no CUDA source changed.
+# git diff --name-only origin/main -- '*.cu' '*.cuh' '*.ptx' -> empty
+# Flash-Next and A3B PTX therefore match origin/main; no SASS check on this host.
+# adapter_registry_test exit 0; test_convert + test_checkpoint: 78 tests OK.
