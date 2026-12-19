@@ -122,6 +122,12 @@ private:
     int64_t relaxed_kept{};
     std::vector<int32_t> drafts{};
     std::vector<float> dprob{};
+    // drawn drafts (speculative sampling, a sampled request without its own seed): the MTP draws each from q and the
+    // verifier keeps them by their own q; the last round's q per draft sits beside its drafts
+    bool mtp_drawn{};
+    bool own_window{};   // the current window's drafts are the MTP's, not a lookup proposal's
+    std::vector<int32_t> qids{};
+    std::vector<float> qprob{};
     halo::core::DraftCumAdapt cum_adapt{};   // this request's draft threshold
     std::vector<int32_t> sbuf{};
     int64_t sfx_windows{};

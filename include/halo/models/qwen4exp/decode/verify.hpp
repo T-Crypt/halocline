@@ -27,6 +27,7 @@
 #include "halo/core/expert_source.hpp"
 #include "halo/models/qwen4exp/decode/layer.hpp"
 #include "halo/models/qwen4exp/decode/session.hpp"
+#include "halo/kernels/draft_draw.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -209,6 +210,10 @@ public:
     /// keep sum min(p, q) under the same rule.  Off: the row's own draw, which keeps a draft only when they agree.
     /// Cleared by run(); never with the draft probe.
     void set_drawn_drafts(bool on) { drawn_next_ = on; }
+    /// With set_drawn_drafts, for the next window: draft t (t < T - 1) was drawn from the weights p[t * kDraftQ + j]
+    /// over the ids ids[t * kDraftQ + j] (host arrays, read by run(); unused slots -1 and 0), not a point mass.  The
+    /// sampler divides them by their summed mass.  Cleared by run().  False (with `err`) when its buffers cannot be had.
+    bool set_draft_q(const int32_t* ids, const float* p, std::string& err);
     /// On: a sampled window also leaves draft_prob(t), the probability row t's final distribution gives the window's
     /// token t + 1 (t < T - 1), for relaxed acceptance.  The picks are unchanged.  Off by default; set per request.
     void set_draft_probe(bool on) { draft_probe_ = on; }
@@ -378,7 +383,7 @@ private:
         int T = 0;
         int64_t pos0 = 0;
         bool do_ple = false, ple_early = false, sampled = false, biased = false, early_sample = false, probe = false,
-             drawn = false;
+             drawn = false, drawn_q = false;
         std::vector<uint32_t> ple_rows;
         int64_t k = 0;                      ///< the next ring to serve
         bool waiting = false;               ///< the wait for ring k has started
@@ -451,6 +456,12 @@ private:
     bool head_sampling_ = true;          ///< set_head_sampling
     bool draft_probe_ = false;           ///< set_draft_probe
     bool drawn_next_ = false;            ///< set_drawn_drafts, for the next window only
+    const int32_t* q_ids_next_ = nullptr;   ///< set_draft_q, for the next window only
+    const float* q_p_next_ = nullptr;
+    int32_t* h_dq_ids_ = nullptr;        ///< pinned staging and device copies of the drafts' q (T rows of kDraftQ)
+    float* h_dq_p_ = nullptr;
+    int32_t* d_dq_ids_ = nullptr;
+    float* d_dq_p_ = nullptr;
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
     float* row_bias_device_ = nullptr;   ///< resample_row's bias

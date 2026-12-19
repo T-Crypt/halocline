@@ -65,6 +65,13 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     return run_end(out, err);
 }
 
+bool Verifier::set_draft_q(const int32_t* ids, const float* p, std::string& err) {
+    (void) err;
+    q_ids_next_ = ids;
+    q_p_next_ = p;
+    return true;
+}
+
 // The window's staging and launch, and the flags that need no host service.
 bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string& err, cudaEvent_t after) {
     using namespace halo::kernels;
@@ -137,11 +144,32 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     drawn_next_ = false;
     if (probe || drawn)
         for (int t = 0; t + 1 < T; ++t) h_q_[t] = tokens[t + 1];
+    // the drafts' own q (set_draft_q), to the device before the sampler reads it, row after row
+    const bool drawn_q = drawn && q_ids_next_ != nullptr;
+    if (drawn_q) {
+        const size_t n = (size_t) (T - 1) * kDraftQ;
+        std::memcpy(h_dq_ids_, q_ids_next_, n * 4);
+        std::memcpy(h_dq_p_, q_p_next_, n * 4);
+        if (cudaMemcpyAsync(d_dq_ids_, h_dq_ids_, n * 4, cudaMemcpyHostToDevice, cs_) != cudaSuccess ||
+            cudaMemcpyAsync(d_dq_p_, h_dq_p_, n * 4, cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
+            err = "verify: the drafts' q upload failed";
+            return false;
+        }
+    }
+    q_ids_next_ = nullptr;
+    q_p_next_ = nullptr;
+    const auto set_drawn = [&](SamplerParams& sp) {
+        sp.drafts = m_q_;
+        sp.q_ids = drawn_q ? d_dq_ids_ : m_q_;
+        sp.q_p = drawn_q ? d_dq_p_ : m_q1_;
+        sp.q_n = drawn_q ? kDraftQ : 1;
+        sp.n_drawn = T - 1;
+    };
     if (early_sample) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
         if (sampled) { sp.top_ids = m_top_; sp.n_top = kTopIds; }
-        if (drawn) { sp.drafts = m_q_; sp.q_ids = m_q_; sp.q_p = m_q1_; sp.q_n = 1; sp.n_drawn = T - 1; }
+        if (drawn) set_drawn(sp);
         if (sampler_list_len(sp.top_k, (int) n_vocab_) > kSamplerNarrowMax && sampled && !exact_head_rows(T, err))
             return false;
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,
@@ -160,6 +188,7 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     fl_.early_sample = early_sample;
     fl_.probe = probe;
     fl_.drawn = drawn;
+    fl_.drawn_q = drawn_q;
     if (ar_on()) {
         if (do_ple) {
             const Clock::time_point tp = Clock::now();
@@ -329,7 +358,7 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
     const int T = fl_.T;
     const int64_t pos0 = fl_.pos0;
     const bool sampled = fl_.sampled, biased = fl_.biased, early_sample = fl_.early_sample, probe = fl_.probe,
-               drawn = fl_.drawn;
+               drawn = fl_.drawn, drawn_q = fl_.drawn_q;
     progress_at("verify window: waiting for the GPU to finish the window (flags A/B/M raised)", (int64_t) T);
     // a window the GPU never finishes (a spin kernel that never sees its flag) holds the host here; the stall watchdog
     // then releases every verifier's GPU waits (release_live_verifiers) before it ends the engine, so no spin kernel
@@ -371,7 +400,13 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
         if (sampled) { sp.top_ids = m_top_; sp.n_top = kTopIds; }
-        if (drawn) { sp.drafts = m_q_; sp.q_ids = m_q_; sp.q_p = m_q1_; sp.q_n = 1; sp.n_drawn = T - 1; }
+        if (drawn) {
+            sp.drafts = m_q_;
+            sp.q_ids = drawn_q ? d_dq_ids_ : m_q_;
+            sp.q_p = drawn_q ? d_dq_p_ : m_q1_;
+            sp.q_n = drawn_q ? kDraftQ : 1;
+            sp.n_drawn = T - 1;
+        }
         if (sampler_list_len(sp.top_k, (int) n_vocab_) > kSamplerNarrowMax && sampled && !exact_head_rows(T, err))
             return false;
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,
