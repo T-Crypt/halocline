@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../cli/tokens.hpp"
+#include "vram_budget.hpp"
 #include "halo/core/checkpoint_transfer.hpp"
 #include "halo/core/conversation_cache.hpp"
 #include "halo/core/conversation_memory.hpp"
@@ -67,13 +68,7 @@ void stall_report(std::FILE* f, uint64_t layers_during);
 
 enum class Flow { proceed, next, quit, error };
 
-// Below this much free VRAM a later allocation (a first-used window's buffers, the desktop, another program) can make
-// a driver that pages GPU memory do so, and a graph spinning on a host flag then never finishes.  A driver that
-// fails such an allocation instead needs room only for what is allocated after loading (lazily loaded kernels, graphs,
-// a streaming state's residency map).
-inline constexpr int kVramStallMib = 256;
-inline constexpr int kVramFloorMib = 128;
-inline int vram_floor_mib() { return halo::platform::gpu_memory_pages() ? kVramStallMib : kVramFloorMib; }
+// The VRAM floor and the READY verdict live in vram_budget.hpp, next to this file's other helpers.
 
 // The server's state every model shares: its input, its requests' conversation chain, its slots.
 class Runtime {
