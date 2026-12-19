@@ -204,3 +204,41 @@ reads refuse the 27B by name.
 GPU tests that do not skip without a CUDA device (no `SKIP_RETURN_CODE 77` in `CMakeLists.txt`, 2026-12-18): 58 of
 the 120. On this host `qsa_dec_attn_parity` and `qsa_seg_parity` exit 2 at their first CUDA call, with the same source
 as main. `cuda_device_selftest` fails without a device on purpose.
+
+## Step 2, the dense FFN and the 2560-only entries, 2026-12-18
+
+**The 2560-only head entries refuse the 27B by name.** `q6k_proxy_pack`, `q6k_proxy_top1`, `q6k_vproxy_pack`,
+`q6k_vhead` (`q6k_head.cu`) and `q5k_proxy_pack`, `q5k_proxy_top1` (`q5k_head.cu`) take no row width and read rows of
+2560; `q6k_vhead_supported` answers false for the 27B. Each entry ends with its name and the shape
+(`refuse_active_shape`) when the 27B is active, so no 27B run reaches them with rows of 5120. Host code only: the PTX
+of every existing kernel is as main (`gates/qwen4-27b-shape/ptx-heads-refuse-and-dense-ffn.txt`).
+
+**The dense FFN (`n_expert == 0`), done for decode, verify and prefill.** The layer's FFN is one SwiGLU at `n_ff`
+(17,408) with tensors `ffn_gate.weight`, `ffn_up.weight`, `ffn_down.weight`, no router and no scalar gate. The
+shared-expert path takes that width without a redesign: `shared_expert_multi` is a sequence of element-wise SwiGLU,
+quantize and generic `native_mmvq` launches with grids from `n_ff` and no shared memory; `shared_expert_scratch_bytes`
+and `native_q8_1_bytes` scale with `n_ff`; `native_mmvq` and `bf16_proj` take any width that is a multiple of 32
+(17,408 is). `shared_expert_multi` gains one branch: a null `gate_inp_bf16` skips the scalar gate and its multiply, so
+`out` is `down(swiglu(gate, up))` alone. Flash-Next and A3B call it with the gate and compile as before.
+
+- `decode/layout.cpp`: a dense pack requires `ffn_gate/up/down.weight` and no `ffn_gate_inp`, `_shexp` or
+  `ffn_gate_inp_shexp`; a pack with experts the reverse. `native_dense.cpp` serves the three dense names as native
+  matrices (their `native_q8_1` is sized for `max(ne0)` = 17,408).
+- `decode/layer.cpp`: `block_layer_pre` stage 4 runs `dense_ffn` instead of the router and rings no doorbell;
+  `block_layer_post` combines nothing. The dense FFN calls `shared_expert_multi` with `n_tok` 1, the gate and up rows
+  in `MoEBuffers::sh_scratch`, the q8_1 rows in the native matrices' workspace.
+- `decode/verify`: the verifier no longer refuses Q27 by name. For `n_expert == 0` it needs no expert tier, sets
+  `all_resident_` (the zero-doorbell graph), skips `dm_init`, allocates no ring staging or expert scratch, and sizes
+  the q8_1 workspace to `max(n_embd, n_ff)`. `record_layer.cpp` does the half-1 gated-residual read as before and then
+  `dense_ffn` (the window's rows at once, `shared_expert_multi` with no gate) into `bo_`; `record_moe.cpp` skips the
+  ring and combine and runs only the tail (`post_tail`: the last layer's `gr_write` and a control vector).
+- `prefill`: `Prefill::init` accepts `n_expert == 0`; `moe()` returns `dense_ffn` (the shared-expert projections
+  with `Gemm::native`, no gate, into `bo_`) before any router or expert code; `moe_bufs` and the `dq_*` dequantized
+  expert blobs take no space for a dense pack. A dense chunk still holds the shared-expert scratch (`sgate`, `sup`,
+  `sh_h`: `T * n_ff` each), which at 17,408 is about 2.3 GB at 8,192 tokens: a layout item.
+
+Not wired for a dense pack: the loader (`load/*` still expects a pack with expert sections and an expert profile),
+the legacy `session_capture`/`session_loop` host loop (its captured graphs would wait on a doorbell a dense layer
+does not ring), and the draft layer. `k27BKernelsReady` stays false. Tests: `layout_check_test` adds a dense geometry
+(5120, 64 layers, 17,408, no experts): its table passes and a missing `ffn_down`, a wrong FFN width and a routed table
+against the dense geometry each fail. No test runs on a GPU here.
