@@ -215,6 +215,7 @@ inline std::string validate_optional_keys(const GgufFile& f, const core::ModelGe
         if (v->type != MetaType::ARRAY) return fail("qwen4exp.attention.indexer.source_layers", "not an array", "QSA layers or all layers");
         bool all = v->count == (uint64_t) std::max<int64_t>(g.n_layers, 0) && v->count <= v->items.size();
         bool qsa = all;
+        if (v->count == 0) return {};   // no shared indexer layers: every QSA layer owns its keys
         for (uint64_t i = 0; i < v->count && all; ++i) {
             const uint64_t x = v->items[(size_t) i].u;
             const bool is_qsa = interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0;
