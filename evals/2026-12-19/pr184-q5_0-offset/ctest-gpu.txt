@@ -1,0 +1,148 @@
+2026-12-19T08:08:02-07:00
+fatal: gitfile does not point to a valid repository: /home/tcrypt/halo-gates/pr184/.git
+name, driver_version, memory.used [MiB], memory.total [MiB], power.limit [W], temperature.gpu
+NVIDIA GeForce RTX 4090, 615.78.08, 1 MiB, 24564 MiB, 350.00 W, 40
+pid, used_gpu_memory [MiB]
+2026-12-19T08:15:13-07:00
+
+Control socket connect(/home/tcrypt/.hadal/hosts/7b638623849033c659ab67331a672e1720b7ce00): Connection refused
+1/130 Test   #1: qwen35_checkpoint_round_trip .......   Passed   21.89 sec
+2/130 Test   #5: qwen35_mtp_cache_test ..............   Passed   51.66 sec
+3/130 Test   #7: qwen35_draft_head_test .............   Passed    0.34 sec
+4/130 Test  #12: adapter_builtin_test ...............   Passed    0.09 sec
+5/130 Test  #16: qsa_prompt_attn_parity .............   Passed    5.89 sec
+6/130 Test  #17: qsa_topk_active_parity .............   Passed    0.67 sec
+7/130 Test  #19: host_registration_test .............***Failed    0.21 sec
+8/130 Test  #20: direct_upload_test .................   Passed    0.76 sec
+9/130 Test  #26: checkpoint_transfer_test ...........***Failed    0.30 sec
+10/130 Test  #30: conversation_snapshot_test .........   Passed    0.29 sec
+11/130 Test  #32: native_dense_ple_key_test ..........   Passed    0.31 sec
+12/130 Test  #33: expert_cache_per_layer_test ........   Passed    0.21 sec
+13/130 Test  #34: expert_cache_segmented_test ........   Passed    0.40 sec
+14/130 Test  #35: file_expert_homes_test .............   Passed    0.56 sec
+15/130 Test  #36: file_expert_repin_test .............   Passed    0.51 sec
+16/130 Test  #37: kv_arena_test ......................   Passed    0.32 sec
+17/130 Test  #47: dense_ops_parity ...................   Passed    0.84 sec
+18/130 Test  #48: nvfp4_planes_test ..................   Passed    0.21 sec
+19/130 Test  #49: gdn_seg_split_parity ...............   Passed    0.53 sec
+20/130 Test  #50: window_gemm_parity .................   Passed    7.92 sec
+21/130 Test  #51: window_gemm_two_gpu ................***Skipped   0.12 sec
+22/130 Test  #52: narrow_bf16_parity .................   Passed    0.21 sec
+23/130 Test  #53: gqa_attn_parity ....................   Passed    4.84 sec
+24/130 Test  #54: gqa_k8v4_parity ....................   Passed    2.46 sec
+25/130 Test  #55: gqa_far_parity .....................   Passed    1.18 sec
+26/130 Test  #57: generate_prompt_test ...............***Not Run   0.00 sec
+27/130 Test  #60: iq_parity_fixtures .................   Passed    0.18 sec
+28/130 Test  #61: iq_parity ..........................   Passed    0.22 sec
+29/130 Test  #68: mmvq_multi_parity ..................   Passed    3.44 sec
+30/130 Test  #69: dec_gdn_parity .....................   Passed    2.66 sec
+31/130 Test  #70: dec_gdn_parity_a3b .................   Passed    1.95 sec
+32/130 Test  #71: route_tail_skip_parity .............   Passed    0.36 sec
+33/130 Test  #72: route_prior_parity .................   Passed    0.72 sec
+34/130 Test  #73: pair_snapshot_parity ...............   Passed    0.93 sec
+35/130 Test  #74: dense_tc_parity ....................   Passed    0.96 sec
+36/130 Test  #75: dec_commit_parity ..................   Passed    0.67 sec
+37/130 Test  #76: dec_commit_finisher ................   Passed   21.63 sec
+38/130 Test  #77: dec_commit_lazy ....................   Passed    2.45 sec
+39/130 Test  #78: iq_multi_parity ....................   Passed    1.93 sec
+40/130 Test  #79: gdn_chunk_parity ...................   Passed   12.39 sec
+41/130 Test  #80: hc8_parity .........................   Passed    0.52 sec
+42/130 Test  #81: native_grouped_parity ..............   Passed    4.96 sec
+43/130 Test  #82: native_grouped_parity_glue .........   Passed   33.49 sec
+44/130 Test  #83: mixed_gu_parity ....................   Passed    0.84 sec
+45/130 Test  #84: shared_expert_parity ...............   Passed    0.22 sec
+46/130 Test  #85: dm_route_ada_parity ................   Passed    1.48 sec
+47/130 Test  #86: hc_fused_ada_parity ................   Passed    0.40 sec
+48/130 Test  #87: hc8_up_b16_parity ..................   Passed    0.36 sec
+49/130 Test  #88: hc_read_ada_parity .................   Passed    3.59 sec
+50/130 Test  #89: hc_read_ada_parity_a3b .............   Passed    2.71 sec
+51/130 Test  #90: mid_chain_parity ...................   Passed    7.49 sec
+52/130 Test  #91: mid_chain_parity_a3b ...............   Passed    5.33 sec
+53/130 Test  #92: gr_parity ..........................   Passed    0.27 sec
+54/130 Test  #93: gdn_parity .........................   Passed    0.23 sec
+55/130 Test  #94: s2_gemv_q8_parity ..................   Passed    0.20 sec
+56/130 Test  #95: sampler_parity .....................   Passed    9.18 sec
+57/130 Test  #96: sampler_split_parity ...............   Passed    1.26 sec
+58/130 Test  #97: sampler_drawn_parity ...............   Passed    6.42 sec
+59/130 Test  #98: logprobs_parity ....................   Passed    0.32 sec
+60/130 Test  #99: rope_parity ........................   Passed    0.23 sec
+61/130 Test #100: quantize_act_parity ................   Passed    0.24 sec
+62/130 Test #101: route_window_parity ................   Passed    0.25 sec
+63/130 Test #102: router_top10_parity ................   Passed    0.20 sec
+64/130 Test #103: native_router_topk_parity ..........   Passed    0.22 sec
+65/130 Test #104: s_gemv_parity ......................   Passed    0.21 sec
+66/130 Test #105: elementwise_parity .................   Passed    0.20 sec
+67/130 Test #106: bf16_gemv_parity ...................   Passed    0.29 sec
+68/130 Test #107: s_gemv_q8k_parity ..................   Passed    0.22 sec
+69/130 Test #108: qsa_parity .........................   Passed    0.42 sec
+70/130 Test #109: qsa_scores_parity ..................   Passed    0.68 sec
+71/130 Test #110: qsa_topk_parity ....................   Passed    0.64 sec
+72/130 Test #111: kv_q8_parity .......................   Passed    0.23 sec
+73/130 Test #112: qsa_dec_attn_parity ................   Passed    2.70 sec
+74/130 Test #113: qsa_decode_attn_groups_parity ......   Passed    3.19 sec
+75/130 Test #114: qsa_dec_fused_parity ...............   Passed    0.49 sec
+76/130 Test #115: qsa_seg_parity .....................   Passed    5.65 sec
+77/130 Test #116: ple_win_parity .....................   Passed    0.51 sec
+78/130 Test #117: ple_key_rows_parity ................   Passed    1.03 sec
+79/130 Test #118: q5k_head_parity ....................   Passed    0.44 sec
+80/130 Test #119: q80_proxy_parity ...................   Passed    0.88 sec
+81/130 Test #120: q80_proxy_parity_a3b ...............   Passed    0.76 sec
+82/130 Test #121: q80_vhead_parity ...................   Passed    0.87 sec
+83/130 Test #122: q80_vhead_parity_a3b ...............   Passed    0.76 sec
+84/130 Test #123: q6k_head_parity ....................   Passed    0.52 sec
+85/130 Test #124: q6k_vhead_parity ...................   Passed    1.59 sec
+86/130 Test #125: kv_stream_parity ...................   Passed   15.03 sec
+87/130 Test #126: kv_hybrid_parity ...................   Passed    0.30 sec
+88/130 Test #127: kv_q4_parity .......................   Passed    0.21 sec
+89/130 Test #128: cvec_parity ........................   Passed    0.27 sec
+90/130 Test #129: s2_expert_grouped_parity ...........   Passed    0.37 sec
+91/130 Test #166: device_memory_test .................   Passed    0.19 sec
+92/130 Test #168: ple_reader_selftest ................   Passed   14.37 sec
+93/130 Test #169: cuda_device_selftest ...............   Passed    0.24 sec
+94/130 Test #184: router_dot_parity ..................   Passed    0.04 sec
+95/130 Test #185: fp8_gemm_test ......................   Passed    0.58 sec
+96/130 Test #186: e4m3_producers_test ................   Passed    0.29 sec
+97/130 Test #187: bf16_chunk_test ....................   Passed    0.38 sec
+98/130 Test #188: prefill_fused_moe_test .............   Passed    1.82 sec
+99/130 Test #189: prefill_fused_iq_test ..............   Passed   44.20 sec
+100/130 Test #190: prefill_cpu_share_test .............   Passed    3.30 sec
+101/130 Test #191: prefill_route_count_test ...........   Passed    0.25 sec
+102/130 Test #192: prefill_layout_nvfp4 ...............   Passed    0.28 sec
+103/130 Test #193: prefill_layout_mixed ...............   Passed    0.26 sec
+104/130 Test #194: prefill_layout_kquant ..............   Passed    0.28 sec
+105/130 Test #195: prefill_layout_q2 ..................   Passed    0.25 sec
+106/130 Test #196: prefill_mmq_iq1s_test ..............   Passed   13.63 sec
+107/130 Test #197: prefill_mmq_kq_test ................   Passed   16.89 sec
+108/130 Test #198: prefill_mmq_nvfp4_test .............   Passed    9.17 sec
+109/130 Test #200: prefill_hc_up_mix_test .............   Passed    4.15 sec
+110/130 Test #201: fp4_dense_tma_test .................   Passed    0.92 sec
+111/130 Test #202: silu_parity ........................   Passed    0.23 sec
+112/130 Test #203: iq1s_parity ........................   Passed   29.20 sec
+113/130 Test #205: dec_moe_parity_nvfp4 ...............   Passed    0.99 sec
+114/130 Test #206: dec_moe_parity_kq ..................   Passed    9.64 sec
+115/130 Test #207: dec_moe_parity_a3b .................   Passed    1.80 sec
+116/130 Test #209: native_expert_parity_q4_K_q5_1 .....   Passed    0.43 sec
+117/130 Test #210: native_expert_parity_q4_K_q8_0 .....   Passed    0.39 sec
+118/130 Test #211: native_expert_parity_q5_K_q8_0 .....   Passed    0.38 sec
+119/130 Test #212: native_expert_parity_q6_K_q8_0 .....   Passed    0.34 sec
+120/130 Test #213: native_expert_parity_q8_0_q8_0 .....   Passed    0.29 sec
+121/130 Test #214: native_expert_parity_q4_K_q5_0 .....   Passed    0.40 sec
+122/130 Test #215: native_expert_parity_q5_0_q8_0 .....   Passed    0.33 sec
+123/130 Test #216: native_expert_parity_q2_K_q8_0 .....   Passed    0.36 sec
+124/130 Test #217: native_expert_parity_q3_K_q8_0 .....   Passed    0.30 sec
+125/130 Test #221: native_expert_parity_q5_1_min ......   Passed    0.20 sec
+126/130 Test #222: native_expert_parity_q5_0_offset ...   Passed    0.21 sec
+127/130 Test #224: native_expert_parity_bf16_embd .....   Passed    0.21 sec
+128/130 Test #225: native_expert_parity_q6k_embd ......   Passed    0.22 sec
+129/130 Test #226: native_expert_parity_q8_embd_hot ...   Passed    0.64 sec
+130/130 Test #227: native_expert_parity_nvfp4 .........   Passed    0.99 sec
+98% tests passed, 3 tests failed out of 130
+
+The following tests did not run:
+	 51 - window_gemm_two_gpu (Skipped)
+
+The following tests FAILED:
+	 19 - host_registration_test (Failed)                   gpu
+	 26 - checkpoint_transfer_test (Failed)                 gpu
+	 57 - generate_prompt_test (Not Run)                    gpu
+Errors while running CTest
