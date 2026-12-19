@@ -266,3 +266,130 @@ build; `ple.cu` sizes `ple_block_scratch_bytes` for the widest built shape (5120
 20 (`dec_gdn_rec_supported`), `gdn_conv_l2_multi`, `gdn_ab_multi`, `gdn_step_norm_multi` read their widths from
 arguments, and `dense_proj` uses `native_mmvq`. Mid-chain at 5120 is a speed item; `mid_chain_ada.cu` is unchanged
 (8 of 8 PTX functions identical to main). Not verified on a GPU.
+
+## Read-only audit for step 5 and k27BKernelsReady, 2026-12-18
+
+No code changed in this entry. Line numbers are the commit before it.
+
+**k27BKernelsReady.** Defined at `src/models/qwen4exp/meta.hpp:118` (`false`). Read only at `meta.hpp:164`
+(`unsupported_geometry`), called by `validate_meta` through `model::check_architecture` (`src/model/registry.cpp:84`)
+at start (`src/program/cli/startup.cpp:110`, `src/program/generate/adapter.cpp:326`). Its other readers are the
+comment in `load/qfn_run.cpp:28` and `tests/model/adapter_registry_test.cpp:152,154` (static assert and refusal check).
+While it is false a 27B pack is refused by the name "Qwen4-27B shape, whose kernels are not finished yet" before any
+weight moves.
+
+**Path audit.** "Compiles" means the target builds here and the GPU test, where one exists, did not run (no card).
+
+| Path | File:line | 27B behaviour | Evidence |
+|---|---|---|---|
+| `refuse_active_shape` in `fused_gr_read_multi`, `fused_gr_read` | `kernels/fused_gr.cu:695,725` | Not reached: `hc8_gr_read_multi` succeeds first at 5120 / rank 640 through `hc8_up_wide_kernel` | compiles; `hc8_parity` Q27 section added, not run |
+| `refuse_active_shape` in `hc_fused_ada_read` | `kernels/hc_fused_ada.cu:1176` | Draft layer only; `hc_fused_ada_supported()` is false for Q27 (`hc_fused_ada.cu:1169`), so the draft takes `fused_gr_read_multi` | compiles; no 5120 test |
+| `refuse_active_shape` in `hc_read_ada` | `kernels/hc_read_ada.cu:700`; `hc_read_ada_supported` 678-681 | `hc_read_ada_supported` false; callers `record_layer.cpp:110-118`, `record_head.cpp:47-50` take `fused_gr_read_multi`, which takes `hc8_gr` (3 kernels) | compiles; `hc_read_ada_parity` 2560/2048 only; `hc8_parity` Q27 not run |
+| `native_ple_postops`, `native_ple_window`, `native_ple_postops_batch` refuse | `kernels/native_ple_postops.cu:37,46,59` | Not reached; switch returns `v_q27` (`native_ple_postops_q27.cu`) | compiles; `ple_parity`, `ple_win_parity`, `ple_key_rows_parity` 2560 only, not run |
+| `q5k_proxy_pack`, `q5k_proxy_top1` refuse | `kernels/q5k_head.cu:515,530` | Draft head only; no proxy is built at 5120 (`decode/mtp/head.cpp:154` builds non-Q8_0 proxy only at 2560) | compiles; no 5120 test |
+| `q6k_proxy_pack`, `q6k_proxy_top1`, `q6k_vproxy_pack`, `q6k_vhead` refuse; `q6k_vhead_supported` | `kernels/q6k_head.cu:797,812,837,864`; `856-858` | `q6k_vhead_supported` false for Q27 (`857`): no vproxy, no vhead scratch (`decode/native_head.cpp:37,105`, `verify/lifecycle.cpp:270-276`); verify head and sampling take the exact `q6k_head_mmvq` at 5120 (`verify/record_head.cpp:72-73`, `verify/sampling.cpp:76-82`, `q6k_head.cu:720-721`, `764-774`) | compiles; `q6k_head_parity --q27` added, not run |
+| `refuse_active_shape` in `s2_expert_grouped` | `kernels/s2_expert_grouped.cu:60` | Not reached (dense: `n_expert` 0, no routed experts) | compiles; no Q27 test |
+| `fused_gr_supported` | `kernels/fused_gr.cu:713`; `decode/layer.cpp:1175,1319`; `verify/lifecycle.cpp:163` | False at 5120/640. Verify takes `hc8_gr`; decode takes the generic `gr_read`/`gr_write` (`gr.cu`), whose 8-bit path is `hc8_gr` | compiles; parity tests 2560/2048; `hc8_parity` Q27 not run |
+| `mid_chain_supported` / `mid_ada_supported` | `kernels/mid_chain.cu:23`; `kernels/mid_chain_ada.cu:320-327,396-411` | False (only NJ 10 and 8 are built). Fallback: unfused GDN sequence in `verify/record_gdn.cpp:57-95` (`gdn_conv_l2_multi`, `gdn_ab_multi`, `gdn_step_norm_multi`, `dense_proj`), width-generic | compiles; `mid_chain_parity` and `dec_gdn_parity` are 2560/2048 only; untested at 5120 |
+| `qsa_dec_fused_supported` | `kernels/qsa_dec_fused.cu:290-292` | True for Q27 (head_dim 256, idx 128, block 4, n_rot 64). It assumes rope width 64: `meta.hpp` does not read `rope.dimension_count` | compiles; no 5120 GPU test |
+| `qsa_dec_attn_supported` / `group_built` | `kernels/qsa_dec_attn.cu:788-789`, `732-734` | True for fp16 and int8 KV; false for `q4_0`/K8V4 KV, which fall back to `qsa_decode_attn_batch` (`qsa_decode_attn.cu:236-238`, group 6 accepted) | compiles; `qsa_decode_attn_groups_parity` G 6 added, not run |
+| `qsa_prompt_attn_batch` | `kernels/qsa_prompt_attn.cu:858-866` | Accepts group 6 (`s.n_head == 6 * s.n_head_kv`) | compiles; prompt parity 2560 only, not run |
+| `q5k_head_supported` / `q5k_head_mmvq` / `q5k_head_top1` | `kernels/q5k_head.cu:368-369,374-378,383` | `q5k_head_supported(5120, ncols)` true for 1..6 columns via the generic `BPR=0` kernel (`117-140`), false for 7..8 (shared memory > 96 KiB), which fall back to `native_mmvq` (`record_head.cpp:83`). `q5k_head_top1` returns false for any `n_in != 2560`; the draft falls back to `q5k_head_mmvq` (`mtp/forward.cpp:345-353`) | compiles; `q5k_head_parity` is 2560 only; untested at 5120 |
+| `q6k_head_supported` / `q6k_head_mmvq` | `kernels/q6k_head.cu:720-721`, `764-774` | True at 5120 (`BPR_WIDE = 20`); exact head built. `q6k_vhead` not built for 5120 | compiles; `q6k_head_parity --q27` added, not run |
+| `q80p_supported`, `q80p_*`, `q80_proxy_*` | `kernels/q80_vhead.cu:766-768`; `kernels/q80_proxy.cu:209,217,230,246`; `head_proxy.cuh` | True at 5120 (160 blocks). The screen uses dynamic shared memory and opt-in at this width (`q80_vhead.cu`); proxy and verify head take 5120 | compiles; `q80_vhead_parity --q27`, `q80_proxy_parity --q27` added, not run |
+| `dense_tc_supported` | `kernels/dense_tc.cu:548-554`, mask `600` | True at 5120 and 6144 (both multiples of 512); mask 29 uses dense_tc for GDN qkv, GDN out, QSA q and QSA out | compiles; `dense_tc_parity` is 2560 only; untested at 5120/6144 |
+| Verify unrolled `gdn_ab_multi` | `kernels/verify_kernels.cu:860-876` | Only `n_embd == 2560` takes `gdn_ab_multi_unrolled_kernel<...,10>`; 5120 takes generic `gdn_ab_multi_kernel<4 or kVerifyMaxT>` | compiles; `dec_gdn_parity` 2560/2048; untested at 5120 |
+| `dec_gdn_rec_supported` | `src/kernels/cuda/gdn_window.cu:429,433-443` | True at 5120 (NJ 20); decode GDN path | compiles; `gdn_seg_split_parity` has 5120; not run |
+| `gdn_prompt_supported` | `src/kernels/cuda/gdn_prompt.cu:575-579` | True for 27B (state 128, 16 key / 48 value heads, 4 taps) | compiles |
+| Dense FFN (`n_expert` 0) | `decode/layer.cpp:389,1265`; `verify/record_layer.cpp:292`; `prefill/routing.cpp:17` | Runs `shared_expert_multi` / `Gemm::native` at `n_ff` 17,408; `layout_check_test` proves the dense tensor contract | CPU test (`layout_check_test`); kernels compile, no GPU run at 17,408 |
+| PLE table at 320 | `kernels/ngram.cpp:225-232`, `kernels/ngram.hpp:60-64` | Accepts 320-wide heads and gathers 16 x 320 into 5120 floats | CPU test (`ple_reader_test --selftest`) |
+| Prefill `gr_write_norm_rs_kernel` | `prefill/kernels.cu:276,288` | **Not a fallback: out of bounds.** `v[GRW_PER]` holds 10 values for n 2560; at n 5120 the loop writes `v[10..19]`. Must be fixed before a 27B prefill runs | compiles only |
+| Native embedding vocabulary | `load/model.cpp:59` | Calls `native_embed.load(..., 248320)` with the vocabulary written in, not read from the pack (the 27B prediction is 248,320, so it fits only if the release keeps it) | compiles; no test with another vocabulary |
+| Loader for a dense pack | `load/qfn_run.cpp:41`, `load/sources.cpp:57,63`, `load/cache_size.cpp:251`, `load/model.cpp:84-104` | Refuses to start even with `k27BKernelsReady` true: requires `experts` and `experts.layout` sections; `ExpertSource`/`ExpertCache` refuse `n_expert <= 0`; profile and expert arena paths still run | no dense-pack test |
+| Draft layer / MTP | `load/sessions.cpp:184-199`, `decode/mtp/load.cpp:112-120` | Not wired for dense 27B; if the pack carries `mtp/*` the drafter assumes an expert section and 2560/2048 draft widths; the docs' step 2 entry says so | no test |
+
+**Sum of the audit.** With `k27BKernelsReady` set true, the work that blocks a real pack is not the kernel fallbacks
+above, which all compile and are generic at 5120, but: the loader for a pack without experts (`load/qfn_run.cpp:41`
+and the rest above), the prefill `GRW_PER` out-of-bounds (`prefill/kernels.cu:276`), and the converter/synthetic
+support below. The speed items (tuned kernels at 5120) are listed in the earlier entries.
+
+### Step 5 feasibility
+
+`tools/synth_qwen4exp.py` has only the `a3b` shape (`SHAPES`, lines 36-53) and writes a router plus three expert
+tensors per layer; it has no dense `q27` shape yet. A dense 27B synthetic from it, in F16 (`dt` F16 for the 2-D
+weights, F32 for the small tensors its `is_f32` names), has these parameters (from the tensor set in
+`decode/layout.cpp` and `tools/convert/checkpoint.py`, with the predicted widths: n_embd 5120, 64 layers, 48 GDN,
+16 QSA, n_ff 17,408, vocab 248,320, default `--ple-vocab 2003`):
+
+| Group | Parameters | GiB F16 |
+|---|---|---|
+| Dense FFN `ffn_gate/up/down` (64 layers) | 17,112.8 M | 31.88 |
+| Gated residual `hc_*` down/up/inject/norm (64 layers) | 3,368.6 M | 6.27 |
+| GDN tensors (48 layers: qkv, gate, out, conv1d, alpha, beta, a, dt, norm) | 5,562.1 M | 10.36 |
+| QSA tensors (16 layers: q, k, v, o, indexer q/k, norms) | 1,730.2 M | 3.22 |
+| PLE layer `blk.1` (`ple_key`, `ple_value`, conv1d, norms) | 131.2 M | 0.24 |
+| `token_embd.weight` (5120 x 248,320) | 1,271.4 M | 2.37 |
+| `output.weight` (5120 x 248,320) | 1,271.4 M | 2.37 |
+| `output_hc_norm/down/up` | 26.2 M | 0.05 |
+| `per_layer_token_embd.weight` (320 x 32,288 rows) | 10.3 M | 0.02 |
+| **Total** | **30,484.1 M** | **56.78** |
+
+With the script's F32 small tensors (36.9 M parameters) the file is 56.85 GiB plus metadata and tokenizer (a few MB
+with the shipped tokenizer). The default in the script is `--ple-vocab 2003` (32,288 rows in all, the table above); if
+the shipped 16 heads of about 20 M rows each were used instead, the table alone would be 320 x ~320 M = 102.4 G
+parameters, 190.7 GiB F16. `df -h /home` here: 248G total, 224G used, **23G free** (22.1 GiB, 23,743,901,696 bytes).
+A full synthetic 27B F16 GGUF is not possible on this host, and llama-quantize needs that F16 file first while it
+writes a quantized copy (about 18 to 25 GB for a tier at these widths), so quantization is doubly impossible here.
+
+**What fits instead.** A small synthetic file for `meta.hpp`, the adapter's shape check and `tools/convert:`
+
+- `meta.hpp` and the adapter shape check need metadata only: `general.architecture qwen4exp`, the sixteen keys
+  `read_geometry` reads for a dense pack (`block_count 64`, `embedding_length 5120`, `feed_forward_length 17408`,
+  `attention.head_count 24`, `attention.head_count_kv 4`, `attention.key_length 256`,
+  `full_attention_interval 4`, `attention.indexer.head_count 4`, `attention.indexer.key_length 128`,
+  `ssm.state_size 128`, `ssm.group_count 16`, `ssm.time_step_rank 48`, `ssm.conv_kernel 4`, `ssm.inner_size 6144`,
+  `hyper_connection.count 4`, `hyper_connection.low_rank 640`) and `tokenizer.ggml.tokens` for `describe_meta`
+  (`n_vocab`). No weight tensors are needed. This also exercises `unsupported_geometry`'s refusal (until the flag).
+- `tools/convert` at this commit requires `tokenizer.ggml.{model,tokens,token_type,merges}` (`export_tokenizer`) and
+  `S.Experts` needs, per layer, `blk.N.ffn_gate_inp.weight` and `blk.N.ffn_{gate,up,down}_exps.weight`, with
+  `per_layer_token_embd.weight` in PLE_READER_TYPES. A dense 27B source today fails `S.Experts` with "the model has
+  no expert tensors" (`tools/convert/model_sections.py:274-276`), so converter dense support is a prerequisite.
+- **Recommendation:** build one tiny (tens of KB to a few MB) synthetic GGUF for converter and shape checks, and
+  keep the full F16 file off this host:
+  - metadata: the sixteen Q27 keys above (no `expert_count`/`expert_used_count`), plus a small tokenizer metadata
+    with the full 248,320-token list only if testing `n_vocab` (about 3 MB; a 256-token test tokenizer works for the
+    mechanics);
+  - tensors: a few KB, sized only to pass the converter: `token_embd.weight`, `output.weight` (small),
+    `blk.0/1` tensors with the 27B names (`ffn_gate.weight`, `ffn_up.weight`, `ffn_down.weight` as the dense FFN
+    to test the converter mapping; `blk.1.ple_*` and `per_layer_token_embd.weight` Q8_0), and for converter code as
+    it stands today, tiny placeholder `blk.N.ffn_gate_inp.weight` and `blk.N.ffn_{gate,up,down}_exps.weight`
+    (3-D, `n_expert` 4) because `S.Experts` rejects a file with no expert tensors. Run
+    `tools/convert/convert.py --dry-run --no-vision` on it, and feed the same file to `model::check_architecture`
+    (or a small `adapter_registry_test` case) to exercise `read_geometry`, `shape_of`, `geometry_diff` and
+    `describe_meta`.
+  - A two-block file with real 27B widths would be about 6.8 GiB in F16 with the full vocabulary (or 1.8 GiB with a
+    small tokenizer), before any conversion output; it adds little over the tiny file and still fails the shape
+    check on `block_count` 2 unless the metadata says 64.
+
+### What must exist before k27BKernelsReady can be true
+
+1. Fix `prefill/kernels.cu:276` (`GRW_PER` = 20, or a loop not bounded by 2560). This is a host/kernel-bound edit
+   (CPU-only work) but its proof needs the 5120 prefill parity run in item 5.
+2. **CPU-only work:** dense-pack loader: `load/qfn_run.cpp:41` and `load/sources.cpp` / `load/model.cpp` skip expert
+   sections, expert profile, expert source, expert cache and pools when `n_expert == 0`; update `load/model.cpp:59`
+   to read the vocabulary from the pack instead of 248320.
+3. **CPU-only work:** converter and synth: dense branch in `tools/convert/model_sections.py` (`Experts`) and
+   `tools/convert/checkpoint.py` (`feed_forward_length`, dense FFN tensors, `qwen4exp.ple` for 27B);
+   `tools/synth_qwen4exp.py` `q27` shape (dense FFN, 5120/10240/17408 mapping, K/V 4 heads -> 1024, PLE head 320).
+4. **CPU-only tests:** update `adapter_registry_test` (static assert and acceptance when the flag is true), keep
+   `layout_check_test` (already dense) and add the tiny converter/shape synthetic and a Q27 metadata-only test.
+5. **GPU parity at the 27B widths (not CPU-only):** run and pass `hc8_parity` Q27 section (and `gr_parity` /
+   `hc_read_ada` fallback at rank 640), `qsa_decode_attn_groups_parity` G 6 and `qsa_prompt_attn_batch` G 6,
+   `q6k_head_parity --q27`, `q80_vhead_parity --q27`, `q80_proxy_parity --q27`, `ple_parity`/`ple_win_parity`/
+   `ple_key_rows_parity` at 5120 (Q27 variant), `dense_tc_parity` or `dense_ops_parity` at 5120/6144, the dense FFN
+   at 17,408, the 5120 prefill case, and the unfused GDN sequence (`gdn_ab_multi` generic) at 5120; then a synthetic
+   Q27 pack end to end against llama.cpp.
+6. **Not CPU-only:** wire or refuse the draft layer for a dense pack (`mtp/load.cpp`, `mtp/forward.cpp`).
+7. **Speed items, after correctness (not blockers):** tuned 5120 versions of `hc_read_ada`, `mid_chain_ada`,
+   `fused_gr`/`hc_fused_ada`, the `gdn_ab_multi` unrolled kernel, `q6k_vhead`/2-bit copies and proxies at 5120,
+   `q5k_head_top1` at 5120, and the PLE host/kernel launch layout if measurement needs it.
