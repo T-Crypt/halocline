@@ -7,3 +7,5 @@
 # All 26 4 x 128 functions remain identical to origin/main f8e8a77; all 19 16 x 256 functions are unchanged.
 # Re-check for the test-stream fix on 2026-12-19: no .cu file differs from 6728f18, so the 26 4 x 128
 # hashes and 19 16 x 256 hashes above still match.
+# Re-check for the chain test scratch fix on 2026-12-19: no .cu file changed, so the 4 x 128 and 16 x 256
+# hashes above still match.
