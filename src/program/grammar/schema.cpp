@@ -391,6 +391,7 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
     const bool shared_block = form.calls_share_block && opt.multiple_calls;
     c.add_rule("call", literal(form.call_open) + " " + (shared_block ? one + " (" + literal("\n") + " " + one + ")*" : one) + " " + literal(form.call_close));
     std::string root = opt.multiple_calls && !form.calls_share_block ? "call ([ \\t\\n]* call)*" : "call";
+    root += " [ \\t\\n]*";   // a template or model may end a call with whitespace before the end token
     if (!opt.answer_schema.empty()) {
         JsonValue answer;
         if (!read_json(opt.answer_schema, answer, err)) return "";

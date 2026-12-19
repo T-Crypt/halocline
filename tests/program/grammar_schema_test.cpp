@@ -129,6 +129,7 @@ static void test_tools() {
     const std::string city = "<parameter=city>\nParis\n</parameter>\n";
     const std::string metric = "<parameter=metric>\ntrue\n</parameter>\n";
     CHECK(call_ok(g, head + city + metric + "</function>\n</tool_call>"));
+    CHECK(call_ok(g, head + city + metric + "</function>\n</tool_call>\n"));   // the newline some models write before the end token
     CHECK(call_ok(g, head + city + metric + "<parameter=days>\n-3\n</parameter>\n</function>\n</tool_call>"));
     CHECK(call_ok(g, head + city + metric + "<parameter=unit>\nc\n</parameter>\n</function>\n</tool_call>"));
     CHECK(call_ok(g, head + city + metric + "<parameter=tags>\n[\"a\", \"b\"]\n</parameter>\n</function>\n</tool_call>"));
