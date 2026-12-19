@@ -241,7 +241,9 @@ class Dense:
             ne0 = int(t.shape[0])
             ne1 = int(t.shape[1]) if len(t.shape) > 1 else 0
             if native:
-                self.rows.append([name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1), "8", "0", "32"] + ["0"] * 7)
+                code_bits, code_bias, group = self.arch.native_row(name, t.type_name)
+                self.rows.append([name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1),
+                                  code_bits, code_bias, group] + ["0"] * 7)
                 continue
             raw = self.model.bytes(name)
             try:

@@ -19,7 +19,7 @@ import ggufq  # noqa: E402
 import hc8 as H  # noqa: E402
 import model_sections as S  # noqa: E402
 import verify_pack as V  # noqa: E402
-from gguf_reader import TensorInfo  # noqa: E402
+from gguf_reader import BLOCK_GEOMETRY, TensorInfo  # noqa: E402
 from gguf_writer import GGUFWriter  # noqa: E402
 from model_file import ModelFile, ModelWriter  # noqa: E402
 
@@ -66,6 +66,20 @@ def dense27b_kv():
     }
 
 
+def put_meta(g, meta):
+    for key, value in meta.items():
+        if isinstance(value, bool):
+            g.add(key, value, "bool")
+        elif isinstance(value, int):
+            g.add(key, value, "i64" if value < 0 else "u32")
+        elif isinstance(value, float):
+            g.add(key, value, "f32")
+        elif isinstance(value, list):
+            g.add(key, value, "array:bool" if value and isinstance(value[0], bool) else "array:i32")
+        else:
+            g.add(key, value, "string")
+
+
 class ConvertTest(unittest.TestCase):
     def _full_model(self, rng, ple_type="BF16", ple_shape=None, ple_bytes=None):
         """The complete synthetic model. The PLE table defaults to BF16; ple_type/ple_shape/
@@ -105,23 +119,13 @@ class ConvertTest(unittest.TestCase):
         return g, dict(router=router, attn=attn, embd=embd, conv=conv, ple=ple,
                        ple_bf16=ple_bf16, q2=q2, hc_down=hc_down, hc_up=hc_up, experts=experts)
 
-    def _dense_model(self, kv=None, with_experts=False):
+    def _dense_model(self, kv=None, with_experts=False, f32_ffn=False):
         """A tiny qwen4exp dense GGUF, with optional expert tensors or metadata overrides."""
         g = GGUFWriter()
         g.add("general.architecture", "qwen4exp")
         meta = dense27b_kv()
         meta.update(kv or {})
-        for key, value in meta.items():
-            if isinstance(value, bool):
-                g.add(key, value, "bool")
-            elif isinstance(value, int):
-                g.add(key, value, "i64" if value < 0 else "u32")
-            elif isinstance(value, float):
-                g.add(key, value, "f32")
-            elif isinstance(value, list):
-                g.add(key, value, "array:bool" if value and isinstance(value[0], bool) else "array:i32")
-            else:
-                g.add(key, value, "string")
+        put_meta(g, meta)
         g.add("tokenizer.ggml.tokens", TOKENS)
         rng = np.random.default_rng(11)
         embd = rng.standard_normal((5, 8)).astype(np.float32)
@@ -131,7 +135,12 @@ class ConvertTest(unittest.TestCase):
                   (ple.view(np.uint32) >> 16).astype("<u2").tobytes())
         g.add_f32("blk.0.attn_q.weight", rng.standard_normal((3, 8)).astype(np.float32))
         for role, shape in (("gate", (8, 5)), ("up", (8, 5)), ("down", (5, 8))):
-            g.add_f32(f"blk.0.ffn_{role}.weight", rng.standard_normal(shape).astype(np.float32))
+            x = rng.standard_normal(shape).astype(np.float32)
+            if f32_ffn:
+                g.add_f32(f"blk.0.ffn_{role}.weight", x)
+            else:
+                g.add_raw(f"blk.0.ffn_{role}.weight", list(shape), "BF16",
+                          (x.view(np.uint32) >> 16).astype("<u2").tobytes())
         if with_experts:
             g.add_f32("blk.0.ffn_gate_inp.weight", small_ints(rng, (8, N_EXPERT)))
             for role, shape in (("gate", (3, 2, N_EXPERT)), ("up", (3, 2, N_EXPERT)), ("down", (2, 3, N_EXPERT))):
@@ -244,6 +253,77 @@ class ConvertTest(unittest.TestCase):
             convert.convert(self.args(gguf=[str(path)]))
         self.assertIn("qwen4exp.expert_count", str(cm.exception))
         self.assertFalse((self.t / "out.halo").exists())
+
+    def test_dense_ffn_bf16_goes_to_the_dense_pool(self):
+        self._verify_tokenizer()
+        path = self._dense_model()
+        convert.convert(self.args(gguf=[str(path)]))
+        m = self.model()
+        rows = {r[0]: r for r in [l.split() for l in m.read("dense.index").decode().splitlines()[2:]]}
+        meta = json.loads(m.read("meta"))
+        for role in ("gate", "up", "down"):
+            name = f"blk.0.ffn_{role}.weight"
+            self.assertEqual(rows[name][2], "4")          # BF16 in the dense pool
+            self.assertEqual(meta["tensors"][name]["type"], "BF16")
+        self.assertEqual(V.verify(str(m.path)), [])
+
+    def test_dense_ffn_f32_needs_compat_bf16(self):
+        self._verify_tokenizer()
+        path = self._dense_model(f32_ffn=True)
+        with self.assertRaises(SystemExit) as cm:
+            convert.convert(self.args(gguf=[str(path)]))
+        self.assertIn("blk.0.ffn_gate.weight", str(cm.exception))
+        self.assertIn("--compat-bf16", str(cm.exception))
+        convert.convert(self.args(gguf=[str(path)], compat_bf16=True))
+        m = self.model()
+        rows = {r[0]: r for r in [l.split() for l in m.read("dense.index").decode().splitlines()[2:]]}
+        meta = json.loads(m.read("meta"))
+        for role in ("gate", "up", "down"):
+            name = f"blk.0.ffn_{role}.weight"
+            self.assertEqual(rows[name][2], "4")
+            self.assertIn(name, {r["name"] for r in meta["conversions"]["tensors"]})
+        self.assertEqual(V.verify(str(m.path)), [])
+
+    def test_dense_ffn_q6k_q8_0_native_rows(self):
+        self._verify_tokenizer()
+        g = GGUFWriter()
+        g.add("general.architecture", "qwen4exp")
+        put_meta(g, dense27b_kv())
+        g.add("tokenizer.ggml.tokens", TOKENS)
+        rng = np.random.default_rng(12)
+        raw = {}
+        for layer, type_name in ((0, "Q6_K"), (1, "Q8_0")):
+            for role, width in (("gate", 5120), ("up", 5120), ("down", 17408)):
+                rows = 2 if layer == 0 else 1
+                shape = [width, rows]
+                block_elems, block_bytes = BLOCK_GEOMETRY[type_name]
+                data = rng.bytes(width // block_elems * block_bytes * rows)
+                name = f"blk.{layer}.ffn_{role}.weight"
+                g.add_raw(name, shape, type_name, data)
+                raw[name] = (shape, type_name, data)
+        path = g.write(self.t / "dense-ffn-00001-of-00001.gguf")
+        convert.convert(self.args(gguf=[str(path)]))
+        m = self.model()
+        meta = json.loads(m.read("meta"))
+        self.assertNotIn("experts", m.names())
+        self.assertNotIn("experts.layout", m.names())
+        gg = m.read("gguf")
+        rows = {r[0]: r for r in [l.split() for l in m.read("dense.index").decode().splitlines()[2:]]}
+        for name, (shape, type_name, data) in raw.items():
+            entry = meta["tensors"][name]
+            self.assertEqual((entry["type"], entry["shape"], entry["bytes"]), (type_name, shape, len(data)))
+            self.assertEqual(gg[entry["offset"]:entry["offset"] + len(data)], data)
+            row = rows[name]
+            self.assertEqual((row[2], row[6], row[7], row[8]), ("0", "0", str(shape[0]), str(shape[1])))
+            bits, group = ("6", "256") if type_name == "Q6_K" else ("8", "32")
+            self.assertEqual(row[9:12], [bits, "0", group])
+            self.assertEqual(S.QWEN.form_of(name), "BF16")
+            self.assertTrue(S.QWEN.native(name, type_name))
+            self.assertFalse(S.QWEN.native(name, "BF16"))
+            self.assertFalse(S.is_expert(name))
+        self.assertEqual((meta["gguf_kv"]["qwen4exp.expert_count"],
+                          meta["gguf_kv"]["qwen4exp.expert_used_count"]), (0, 0))
+        self.assertEqual(V.verify(str(m.path)), [])
 
     def test_dense_27b_shape_is_checked_before_the_writer(self):
         self._verify_tokenizer()

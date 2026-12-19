@@ -16,6 +16,7 @@ LICENSE_TEXT = (Path(__file__).resolve().parent.parent / "qwen-community-license
 #   F16 / BF16 -> F32                                             exact widening
 # tensors not listed are written as stored (floats) or served from the `gguf` section (quantized)
 FORM = {
+    "ffn_gate.weight": "BF16", "ffn_up.weight": "BF16", "ffn_down.weight": "BF16",
     "ffn_gate_inp.weight": "BF16", "ffn_gate_inp_shexp.weight": "BF16",
     "hc_attn_down.weight": "BF16", "hc_attn_up.weight": "BF16", "hc_attn_inject.weight": "BF16",
     "hc_ffn_down.weight": "BF16", "hc_ffn_up.weight": "BF16", "hc_ffn_inject.weight": "BF16",
@@ -31,6 +32,12 @@ FORM = {
 }
 # PLE key encodings the engine reads natively; other quantized keys need --compat-bf16
 NATIVE_PLE_KEY = {"Q2_0", "Q8_0"}
+# Dense SwiGLU FFN projections: kept as native GGUF blocks when quantized; converted to BF16 for float sources.
+DENSE_FFN = frozenset({"ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"})
+NATIVE_FFN_CODE_BITS = {
+    "Q2_0": 2, "Q4_0": 4, "Q5_0": 5, "Q8_0": 8,
+    "Q3_K": 3, "Q4_K": 4, "Q5_K": 5, "Q6_K": 6, "IQ4_NL": 4, "IQ4_XS": 4,
+}
 
 # The predicted dense Qwen4-27B shape (docs/qwen4-27b.md); sparse Flash-Next and A3B packs keep their
 # existing metadata unchanged, and are not checked against this table.
@@ -71,7 +78,16 @@ class Qwen4Exp(Arch):
     sampling_kv = {"general.sampling.temp": 1.0, "general.sampling.top_p": 0.95, "general.sampling.top_k": 20}
 
     def native(self, name, type_name):
+        if self._bare(name) in DENSE_FFN:
+            return type_name in NATIVE_FFN_CODE_BITS
         return self.form_of(name) is None or (name == "blk.1.ple_key.weight" and type_name in NATIVE_PLE_KEY)
+
+    def native_row(self, name, type_name):
+        if self._bare(name) in DENSE_FFN:
+            from gguf_reader import BLOCK_GEOMETRY
+            group = BLOCK_GEOMETRY.get(type_name, (32, 0))[0]
+            return str(NATIVE_FFN_CODE_BITS.get(type_name, 8)), "0", str(group)
+        return super().native_row(name, type_name)
 
     def check(self, kv, own):
         from model_sections import ConvertError
