@@ -1,3 +1,4 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
@@ -70,11 +71,11 @@ int resident_load(Context& context) {
             if (avail > 0 && file_bytes > 0) {
                 constexpr double kGiB = 1073741824.0;
                 if (o.resident_budget > 0 && o.resident_budget > room) {
-                    return fatal_start_error(
+                    return fatal_start_error(halo::core::refuse_settings(
                         "--resident-budget-gib " + gib_text(o.resident_budget) + " too high: " + gib_text(avail) +
                         " GiB free, " + gib_text(resident_headroom) + " GiB reserve, file cache and the driver's page "
                         "tracking; max " +
-                        gib_text(room));
+                        gib_text(room)));
                 }
                 halo::log::info("halo generate", "RAM floor %.1f GiB (%.1f file cache) of %.1f GiB free, %.1f GiB "
                                      "experts on SSD, RAM copy <= %.1f GiB", (double) (avail - room) / kGiB,
@@ -133,7 +134,7 @@ int resident_load(Context& context) {
             halo::log::warn("halo generate", "the RAM budget (--resident-budget-gib) cannot be kept (%s)",
                          err.c_str());
         } else {
-            halo::log::error("halo generate", "CPU expert residency: %s", err.c_str());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings("CPU expert residency: " + err).c_str());
             return 1;
         }
     }
