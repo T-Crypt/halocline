@@ -242,3 +242,27 @@ the legacy `session_capture`/`session_loop` host loop (its captured graphs would
 does not ring), and the draft layer. `k27BKernelsReady` stays false. Tests: `layout_check_test` adds a dense geometry
 (5120, 64 layers, 17,408, no experts): its table passes and a missing `ffn_down`, a wrong FFN width and a routed table
 against the dense geometry each fail. No test runs on a GPU here.
+
+## Step 3, PLE at 5120 and mid_chain, 2026-12-18
+
+**PLE table at 320-value heads (`PLE_HEAD_DIM`).** `ngram.hpp` adds `PLE_HEAD_DIM_MAX` 320 (the 27B's n_embd / 16)
+and `PLE_ROW_BYTES_MAX` 640 (a BF16 row at that width, the longest format). `PleTable`'s row buffers (`raw`,
+`prefetch_raw`, `read_row`) are sized from it, `open` accepts a head of up to 320 values and refuses more by its
+width, and `decode` already reads `hd / 32` blocks. `ple_reader_test --selftest` opens a synthetic 320-wide Q8_0
+table, checks `head_dim() == 320`, gathers 16 rows into 5120 floats matching the fixture rows dequantized, and
+refuses a 640-wide head.
+
+**PLE post-ops and scratch at 5120.** `native_ple_postops.cuh` was built for 2560 and 2048 with fixed pass counts:
+the 512-thread gate dot took 8 passes of 512 values (4096) and the 1024-thread row kernel 3 per thread (3072). Both
+are now `PARTS = max(8, ceil(N/512))` and `LOOP = max(3, ceil(N/1024))` (10 and 5 at 5120; the same 8 and 3 at 2560
+and 2048, whose PTX is identical to main). The shared `kq[2][N]` row is 41,092 B at 5120 (PTX), under the 48 KiB
+static limit. `native_ple_postops_q27.cu` builds `v_q27`, dispatched by `native_ple_postops.cu` and listed in the
+build; `ple.cu` sizes `ple_block_scratch_bytes` for the widest built shape (5120 / 20,480) and no longer refuses the
+27B. `ple_parity`, `ple_win_parity` and `ple_key_rows_parity` compile; none has run on a GPU.
+
+**mid_chain at 5120: width-generic path first, a speed item.** The tuned `mid_chain_ada.cu` stays built at n_embd 2560
+(Flash-Next) and 2048 (A3B): `ada_pick` has no NJ 20 instantiation and `mid_ada_supported` returns false for 5120, so
+`record_gdn.cpp` takes the unfused GDN sequence. That path is generic at 5120: `gdn_window.cu` already instantiates NJ
+20 (`dec_gdn_rec_supported`), `gdn_conv_l2_multi`, `gdn_ab_multi`, `gdn_step_norm_multi` read their widths from
+arguments, and `dense_proj` uses `native_mmvq`. Mid-chain at 5120 is a speed item; `mid_chain_ada.cu` is unchanged
+(8 of 8 PTX functions identical to main). Not verified on a GPU.
