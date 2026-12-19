@@ -288,6 +288,7 @@ endif()
 # reference is the whole point - a kernel checked against another copy of itself proves nothing.
 add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/sampler.cu
+                        src/kernels/cuda/draft_draw.cu
                         src/kernels/cuda/logprobs.cu
                         src/kernels/cuda/elementwise.cu
                         src/kernels/cuda/bf16_gemv.cu
@@ -949,6 +950,10 @@ target_link_libraries(sampler_parity PRIVATE kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME sampler_parity COMMAND sampler_parity --selftest)
 halo_gpu_test(NAME sampler_split_parity COMMAND sampler_parity --split)
 halo_gpu_test(NAME sampler_drawn_parity COMMAND sampler_parity --drawn)
+add_executable(draft_draw_parity tests/kernels/draft_draw_parity.cpp)
+target_include_directories(draft_draw_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(draft_draw_parity PRIVATE kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME draft_draw_parity COMMAND draft_draw_parity)
 # a pick's log probability and the row's likeliest tokens (row_logprobs) against a double CPU reference
 add_executable(logprobs_parity tests/kernels/logprobs_parity.cpp)
 target_include_directories(logprobs_parity PRIVATE ${_gpu_include_directories})
@@ -1346,6 +1351,10 @@ if(BUILD_TESTING)
   add_executable(mtp_drawn_law_test tests/spec/mtp_drawn_law_test.cpp)
   target_link_libraries(mtp_drawn_law_test PRIVATE spec)
   halo_cpu_test(NAME mtp_drawn_law_test COMMAND mtp_drawn_law_test)
+  # a drawn draft's proposal and draw (header-only), and its law under speculative_pick
+  add_executable(draft_draw_test tests/spec/draft_draw_test.cpp)
+  target_include_directories(draft_draw_test PRIVATE include)
+  halo_cpu_test(NAME draft_draw_test COMMAND draft_draw_test)
 endif()
 if(BUILD_TESTING)
   # the serve loop's conversation-cache retention policy (header-only, no library to link)
