@@ -11,10 +11,11 @@ Design only. [llama.cpp draft #33946](https://github.com/ggml-org/llama.cpp/pull
 - Cancellation rule: `r.stop` (`model.cpp:1256`) is read between blocks, and every wait inside a grouped step is an
   unconditional `cudaEventSynchronize`, never a cancellation point. A dropped block is dropped before that step's
   first upload, so no layer state runs ahead of the reported prefix and there is nothing to roll back.
-- Memory estimate: the shipped change adds no per-block buffers. The group estimate sits beside the existing
-  per-block numbers in PREFILL-BUDGET.md: `expert_partials_` is `R * kTopK * kMoeLatent * 4` and the BF16
-  residual streams are `R * 3 * kH * 2` (model.cpp:1074). At `R = 16` those are 491,520 B and 294,912 B.
-  The reuse window adds one int per expert and one per slot, sized by `scratch_cap`.
+- Memory estimate: the shipped change adds no per-block buffers. `streams_` is `R * 3 * kH * 2` (model.cpp:1031)
+  and `expert_partials_` is `R * kTopK * kMoeLatent * 4` (model.cpp:1074). At `R = 16` those are 294,912 B and
+  491,520 B. The per-row and per-block totals stay in `prefill_row_vram_bytes` and `prefill_scratch_vram_bytes`
+  (model.cpp:102, 125), so a grouped estimate is compared against them in code. The reuse window adds one int per
+  expert and one per slot, sized by `scratch_cap`.
 - Keep single-block requests unchanged.
 
 ### Checks
