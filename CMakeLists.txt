@@ -874,6 +874,7 @@ add_executable(hc8_parity tests/models/qwen4exp/kernels/hc8_parity.cpp)
 target_include_directories(hc8_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(hc8_parity PRIVATE model_qwen4exp_prefill model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME hc8_parity COMMAND hc8_parity)
+set_tests_properties(hc8_parity PROPERTIES SKIP_RETURN_CODE 77)
 # native_expert_grouped's group stride and fused SwiGLU + q8_1, bitwise vs the launches before them (GPU, synthetic,
 # no model; --bench adds v1/new timings of a window's 48 calls in a graph)
 add_executable(native_grouped_parity tests/models/qwen4exp/kernels/native_grouped_parity.cpp)

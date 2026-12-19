@@ -9,6 +9,11 @@
 //      double-precision product with the copy's exact values, on the prompt path's hc shapes, with a scratch that holds
 //      the whole matrix and with one that slices it (within fp32 rounding: cuBLAS's kernel can change with the width).
 //   3. --bench: the read's time (weights cold in L2) and the products' time against the bf16 ones.
+//   4. The 27B's widths (n_embd 5120, rank 640, docs/qwen4-27b.md), which have no BF16 read: hc8_gr_read_multi against
+//      the copies' exact values in double, 1..8 tokens, with and without the pending write and the injection, and every
+//      token's outputs bitwise the same whatever the token count and column.
+//
+// A host without a CUDA device skips (exit 77).
 //
 //     build/hc8_parity [--bench]
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
@@ -64,10 +69,154 @@ void expect(bool ok, const char* what) {
     if (!ok) { std::printf("FAIL: %s\n", what); ++g_fail; }
 }
 
+// 4. the 27B's widths: the 8-bit read against the copies' exact values in double
+void q27_read() {
+    const int N = 5120, HC = 4, D = N * HC, LR = 640, TM = 8;
+    const float EPS = 1e-6f;
+    std::mt19937 rng(27);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    auto fill = [&](std::vector<float>& v, float sc) { for (auto& x : v) x = sc * nd(rng); };
+    std::vector<float> R((size_t) TM * D), bo((size_t) TM * N), inj((size_t) TM * HC), wn(D);
+    fill(R, 1.0f); fill(bo, 0.5f); fill(inj, 1.0f); fill(wn, 0.3f);
+    for (auto& x : wn) x += 1.0f;
+    std::vector<uint16_t> wd((size_t) LR * D), wu((size_t) D * LR), wi((size_t) HC * D);
+    for (auto& x : wd) x = bf16(0.02f * nd(rng));
+    for (auto& x : wu) x = bf16(0.05f * nd(rng));
+    for (auto& x : wi) x = bf16(0.02f * nd(rng));
+    uint16_t *dwd, *dwu, *dwi;
+    float *dwn, *dbo, *dinj;
+    cudaMalloc((void**) &dwd, wd.size() * 2); cudaMalloc((void**) &dwu, wu.size() * 2); cudaMalloc((void**) &dwi, wi.size() * 2);
+    cudaMalloc((void**) &dwn, D * 4); cudaMalloc((void**) &dbo, bo.size() * 4); cudaMalloc((void**) &dinj, inj.size() * 4);
+    cudaMemcpy(dwd, wd.data(), wd.size() * 2, cudaMemcpyHostToDevice);
+    cudaMemcpy(dwu, wu.data(), wu.size() * 2, cudaMemcpyHostToDevice);
+    cudaMemcpy(dwi, wi.data(), wi.size() * 2, cudaMemcpyHostToDevice);
+    cudaMemcpy(dwn, wn.data(), D * 4, cudaMemcpyHostToDevice);
+    cudaMemcpy(dbo, bo.data(), bo.size() * 4, cudaMemcpyHostToDevice);
+    cudaMemcpy(dinj, inj.data(), inj.size() * 4, cudaMemcpyHostToDevice);
+    const void* kd = K::hc8_adopt(dwd, LR, D);
+    const void* ku = K::hc8_adopt(dwu, D, LR);
+    const void* ki = K::hc8_adopt(dwi, HC, D);
+    K::Hc8View vd, vu, vi;
+    expect(kd && ku && ki && K::hc8_view(kd, vd) && K::hc8_view(ku, vu) && K::hc8_view(ki, vi), "27B: adopt");
+    if (!(kd && ku && ki)) return;
+    // the copies' exact values: q * f16 scale per 32 columns
+    auto host_copy = [](const K::Hc8View& v) {
+        std::vector<int8_t> q((size_t) v.rows * v.cols);
+        std::vector<uint16_t> sc((size_t) v.rows * v.srow);
+        cudaMemcpy(q.data(), v.q, q.size(), cudaMemcpyDeviceToHost);
+        cudaMemcpy(sc.data(), v.s, sc.size() * 2, cudaMemcpyDeviceToHost);
+        std::vector<double> w(q.size());
+        for (int r = 0; r < v.rows; ++r)
+            for (int c = 0; c < v.cols; ++c)
+                w[(size_t) r * v.cols + c] = (double) q[(size_t) r * v.cols + c] * (double) f16f(sc[(size_t) r * v.srow + c / 32]);
+        return w;
+    };
+    const std::vector<double> Wd = host_copy(vd), Wu = host_copy(vu), Wi = host_copy(vi);
+    float *oR, *olo, *ors, *oio, *omix;
+    cudaMalloc((void**) &oR, (size_t) TM * D * 4); cudaMalloc((void**) &olo, (size_t) TM * LR * 4);
+    cudaMalloc((void**) &ors, (size_t) TM * HC * 4); cudaMalloc((void**) &oio, (size_t) TM * HC * 4);
+    cudaMalloc((void**) &omix, (size_t) TM * N * 4);
+    auto run = [&](const std::vector<int>& tok, bool apply, bool inject) {
+        cudaMemcpy(oR, R.data(), R.size() * 4, cudaMemcpyHostToDevice);
+        K::FusedGrArgs a[K::kFusedGrMaxT];
+        for (size_t c = 0; c < tok.size(); ++c) {
+            const int t = tok[c];
+            K::FusedGrArgs& x = a[c];
+            x.R = oR + (size_t) t * D; x.R_out = oR + (size_t) t * D; x.apply = apply;
+            x.bo_prev = dbo + (size_t) t * N; x.inj_prev = dinj + (size_t) t * HC;
+            x.w_norm = dwn; x.w_down = (const uint16_t*) kd; x.w_up = (const uint16_t*) ku;
+            x.w_inject = inject ? (const uint16_t*) ki : nullptr;
+            x.eps = EPS; x.lo = olo + (size_t) t * LR; x.rs = ors + (size_t) t * HC;
+            x.inject_out = oio + (size_t) t * HC; x.mixed = omix + (size_t) t * N;
+        }
+        const bool ran = K::hc8_gr_read_multi(a, (int) tok.size(), N, HC, nullptr);
+        cudaDeviceSynchronize();
+        return ran;
+    };
+    std::vector<int> all(TM);
+    for (int t = 0; t < TM; ++t) all[t] = t;
+    for (int inject = 1; inject >= 0; --inject)
+        for (int apply = 0; apply < 2; ++apply) {
+            expect(run(all, apply, inject), "27B: hc8_gr_read_multi takes rank 640");
+            float* dev[5] = {omix, olo, oio, ors, oR};
+            const size_t n[5] = {(size_t) TM * N, (size_t) TM * LR, (size_t) TM * HC, (size_t) TM * HC, (size_t) TM * D};
+            const char* nm[5] = {"mixed", "lo", "inject", "rs", "R'"};
+            std::vector<float> h[5];
+            for (int k = 0; k < 5; ++k) h[k] = get(dev[k], n[k]);
+            Err e[5];
+            for (int t = 0; t < TM; ++t) {   // the reference, in double on the copies' values
+                std::vector<double> Rp(D), xn(D), lo(LR);
+                double rs[HC];
+                for (int c = 0; c < HC; ++c) {
+                    const double w = apply ? 2.0 / (1.0 + std::exp(-(double) inj[(size_t) t * HC + c] / HC)) : 0.0;
+                    double ss = 0;
+                    for (int i = 0; i < N; ++i) {
+                        const double v = R[(size_t) t * D + c * N + i] + (apply ? (double) bo[(size_t) t * N + i] * w : 0.0);
+                        Rp[(size_t) c * N + i] = v;
+                        ss += v * v;
+                    }
+                    rs[c] = 1.0 / std::sqrt(ss / N + EPS);
+                    e[3].add(h[3][(size_t) t * HC + c], (float) rs[c]);
+                }
+                for (int j = 0; j < D; ++j) xn[j] = Rp[j] * wn[j] * rs[j / N];
+                for (int k = 0; k < LR; ++k) {
+                    double d = 0;
+                    for (int j = 0; j < D; ++j) d += Wd[(size_t) k * D + j] * xn[j];
+                    const double x = d / HC;
+                    lo[k] = x / (1.0 + std::exp(-x));
+                    e[1].add(h[1][(size_t) t * LR + k], (float) lo[k]);
+                }
+                if (inject)
+                    for (int c = 0; c < HC; ++c) {
+                        double d = 0;
+                        for (int j = 0; j < D; ++j) d += Wi[(size_t) c * D + j] * xn[j];
+                        e[2].add(h[2][(size_t) t * HC + c], (float) d);
+                    }
+                for (int d = 0; d < N; ++d) {
+                    double m = 0;
+                    for (int c = 0; c < HC; ++c) {
+                        const size_t row = (size_t) c * N + d;
+                        double g = 0;
+                        for (int l = 0; l < LR; ++l) g += Wu[row * LR + l] * lo[l];
+                        m += xn[row] / (1.0 + std::exp(-g));
+                    }
+                    e[0].add(h[0][(size_t) t * N + d], (float) (m / HC));
+                }
+                if (apply)
+                    for (int j = 0; j < D; ++j) e[4].add(h[4][(size_t) t * D + j], (float) Rp[j]);
+            }
+            std::printf("27B read (n_embd 5120, rank 640), 8 tokens, %s, %s:\n", apply ? "pending write" : "no write",
+                        inject ? "injection" : "no injection");
+            for (int k = 0; k < 5; ++k) {
+                if ((k == 2 && !inject) || (k == 4 && !apply)) continue;
+                std::printf("  %-6s vs the copies in double: max abs %.3e (rel to max %.3e)\n", nm[k], e[k].abs, e[k].rel());
+                expect(e[k].rel() < 1e-4, "27B: the 8-bit read against the copies in double");
+            }
+            const std::vector<std::vector<int>> sets = {{0}, {5}, {7, 2, 4}, {6, 0, 2, 5, 1, 7, 4}};
+            bool same = true;
+            for (const auto& st : sets) {
+                run(st, apply, inject);
+                for (int k = 0; k < 5; ++k) {
+                    if (k == 2 && !inject) continue;
+                    const std::vector<float> g = get(dev[k], n[k]);
+                    const size_t per = n[k] / TM;
+                    for (int t : st) same = same && std::memcmp(g.data() + t * per, h[k].data() + t * per, per * 4) == 0;
+                }
+            }
+            std::printf("  token count / column independence: %s\n", same ? "bitwise" : "DIFFERS");
+            expect(same, "27B: token count / column independence");
+        }
+    for (void* q : {(void*) dwd, (void*) dwu, (void*) dwi, (void*) dwn, (void*) dbo, (void*) dinj, (void*) oR, (void*) olo,
+                    (void*) ors, (void*) oio, (void*) omix})
+        cudaFree(q);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     const bool bench = argc > 1 && std::string(argv[1]) == "--bench";
     const int N = 2560, HC = 4, D = N * HC, LR = 320, TM = 8;
     const float EPS = 1e-6f;
@@ -330,6 +479,7 @@ int main(int argc, char** argv) {
             cudaFree(dX); cudaFree(Y);
         }
     }
+    q27_read();
     std::printf("%s\n", g_fail ? "hc8_parity: FAILED" : "hc8_parity: ok");
     return g_fail ? 1 : 0;
 }
