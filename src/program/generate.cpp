@@ -6,8 +6,9 @@
 // There is no tokenizer here: the prompt arrives as ids via `--tokens`, so a logit comparison against a reference runs
 // on the same ids on both sides.
 
+#include "halo/core/start_refusal.hpp"
 #include "generate/run.hpp"
 
 int main(int argc, char** argv) {
-    return halo::program::generate::run(argc, argv);
+    return halo::core::start_exit_code(halo::program::generate::run(argc, argv));
 }

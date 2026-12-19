@@ -1,9 +1,11 @@
 // include/halo/model/flags.hpp - the argument cursor a model's flags read their values from.
 #pragma once
 
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 
 #include <cstdlib>
+#include <string>
 
 namespace halo::model {
 
@@ -13,8 +15,9 @@ public:
     /// The next argument, the value of flag `what`; a flag without one ends the program.
     const char* next(const char* what) {
         if (i_ + 1 >= argc_) {
-            halo::log::error("halo", "%s needs a value", what);
-            std::exit(2);
+            const std::string why = std::string(what) + " needs a value";
+            halo::log::error("halo", "%s", halo::core::refuse_settings(why).c_str());
+            std::exit(halo::core::start_exit_code(2));
         }
         return argv_[++i_];
     }
