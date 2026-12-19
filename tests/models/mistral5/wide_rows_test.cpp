@@ -8,7 +8,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <cuda_runtime.h>  // rsqrtf: the host mirror must match the kernel intrinsic exactly
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -42,7 +41,9 @@ void prepare_gates(const uint16_t* read_logit, const uint16_t* write_logit, cons
     }
 }
 
-// Block reduction of the squared sum, the kernel's map i = tid + 256 * q, 8 warps, ascending combine.
+// Block reduction of the squared sum, the kernel maps i = tid + 256 * q, 8 warps, ascending
+// combine. The warp tree is the shfl_down butterfly: each step adds lane+off into lane, offsets
+// 16..1, exactly as CUDA lowers it for blockDim 256 with 8 warps.
 // The warp tree is the shfl_down butterfly: each step adds lane+off into lane, offsets 16..1.
 float block_sq_sum(const float* buf, int H) {
     float red[8] = {0, 0, 0, 0, 0, 0, 0, 0};
