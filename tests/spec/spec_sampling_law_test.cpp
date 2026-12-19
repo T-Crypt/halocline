@@ -7,8 +7,9 @@
 //
 //   1. Exact enumeration of one row (vocabularies of 4, 6 and 8, the uniforms' constant pieces): accepted plus residual
 //      is p, the draft comes out with probability sum min(p, q), and an argmax draft (a point mass) is kept with
-//      probability p(d), the rate of the row's own draw landing on it.  A q given without its represented-mass
-//      denominator breaks the law.
+//      probability p(d), the rate of the row's own draw landing on it.  The rule divides q by its represented mass
+//      (2026-12-18): float weights that do not sum to 1 (drawn from as weights over their own sum) and a q handed over
+//      at 3/4 of its mass keep the law; a q of another shape than the one the draft was drawn from breaks it.
 //   2. Exact enumeration of three tokens over whole windows (vocabulary 4): argmax drafts with the sparse path's width
 //      rule (draft_keep over the drafts' chances), drawn drafts with a context-only width and with a prefix rule over
 //      the chain's chances keep the target's joint law.  A width that looks ahead at the chances after a drawn draft
@@ -45,13 +46,19 @@ struct Row {
     std::vector<double> prob;
 };
 
-// A proposal over the ids it represents, normalized over them (the represented mass is the denominator).
+// A proposal over the ids it represents: float weights, divided by their summed mass (the represented mass is the
+// denominator, as the rule divides).
 struct Proposal {
     std::vector<int> ids;
     std::vector<float> p;
+    double mass() const {
+        double m = 0.0;
+        for (float x : p) m += (double) x;
+        return m;
+    }
     double of(int v) const {
         for (size_t j = 0; j < ids.size(); ++j)
-            if (ids[j] == v) return (double) p[j];
+            if (ids[j] == v) return (double) p[j] / mass();
         return 0.0;
     }
 };
@@ -149,7 +156,7 @@ void row_tests() {
     std::printf("one row, exact enumeration\n");
     std::mt19937 rng(7);
     std::uniform_real_distribution<double> u01(0.0, 1.0);
-    double err_point = 0, err_keep_point = 0, err_q = 0, err_keep_q = 0, err_unnorm = 0;
+    double err_point = 0, err_keep_point = 0, err_q = 0, err_keep_q = 0, err_shrunk = 0, err_float = 0, err_shape = 0;
     int cases = 0;
     for (const int V : {4, 6, 8})
         for (int c = 0; c < 300; ++c, ++cases) {
@@ -173,32 +180,46 @@ void row_tests() {
             std::shuffle(all.begin(), all.end(), rng);
             const int k = 1 + (int) (rng() % (unsigned) V);
             Proposal q{std::vector<int>(all.begin(), all.begin() + k), dyadic(rng, k)};
-            std::vector<double> total((size_t) V, 0.0), wrong((size_t) V, 0.0);
+            // the law of drafts drawn from `drawn` (weights over their own sum) and verified against `told`
+            const auto mixed = [&](const Proposal& drawn, const Proposal& told, double* keep) {
+                std::vector<double> total((size_t) V, 0.0);
+                for (size_t j = 0; j < drawn.ids.size(); ++j) {
+                    const int d = drawn.ids[j];
+                    const double qd = drawn.of(d);
+                    const std::vector<double> law = row_law(r, d, told, V);
+                    for (int v = 0; v < V; ++v) total[(size_t) v] += qd * law[(size_t) v];
+                    if (keep) *keep += qd * law[(size_t) d];
+                }
+                return total;
+            };
             double keep = 0.0, want_keep = 0.0;
+            for (int v = 0; v < V; ++v) want_keep += std::min(p[(size_t) v], q.of(v));
+            err_q = std::max(err_q, max_diff(mixed(q, q, &keep), p));
+            err_keep_q = std::max(err_keep_q, std::fabs(keep - want_keep));
             Proposal shrunk = q;   // the same q handed over at 3/4 of its represented mass
             for (float& x : shrunk.p) x *= 0.75f;
-            for (int j = 0; j < k; ++j) {
-                const int d = q.ids[(size_t) j];
-                const double qd = q.p[(size_t) j];
-                const std::vector<double> law = row_law(r, d, q, V);
-                for (int v = 0; v < V; ++v) total[(size_t) v] += qd * law[(size_t) v];
-                keep += qd * law[(size_t) d];
-                const std::vector<double> bad = row_law(r, d, shrunk, V);
-                for (int v = 0; v < V; ++v) wrong[(size_t) v] += qd * bad[(size_t) v];
+            err_shrunk = std::max(err_shrunk, max_diff(mixed(q, shrunk, nullptr), p));
+            Proposal fl = q;   // float weights that do not sum to 1, as a drafter's softmax leaves them
+            for (float& x : fl.p) x = (float) ((double) x * (1.0 + 0.01 * u01(rng)) / 3.0);
+            err_float = std::max(err_float, max_diff(mixed(fl, fl, nullptr), p));
+            if (k > 1) {   // the verifier told another shape than the drafts were drawn from
+                Proposal other = q;
+                std::reverse(other.p.begin(), other.p.end());
+                bool differs = false;
+                for (int j = 0; j < k; ++j) differs |= other.p[(size_t) j] != q.p[(size_t) j];
+                if (differs) err_shape = std::max(err_shape, max_diff(mixed(q, other, nullptr), p));
             }
-            for (int v = 0; v < V; ++v) want_keep += std::min(p[(size_t) v], q.of(v));
-            err_q = std::max(err_q, max_diff(total, p));
-            err_keep_q = std::max(err_keep_q, std::fabs(keep - want_keep));
-            err_unnorm = std::max(err_unnorm, max_diff(wrong, p));
         }
     std::printf("  %d rows: point mass max |law - p| %.3g, keep - p(d) %.3g; drawn q max |law - p| %.3g, keep - sum "
-                "min(p,q) %.3g; q at 3/4 mass max |law - p| %.3g\n",
-                cases, err_point, err_keep_point, err_q, err_keep_q, err_unnorm);
+                "min(p,q) %.3g; q at 3/4 mass %.3g, float weights off 1 %.3g, another shape %.3g\n",
+                cases, err_point, err_keep_point, err_q, err_keep_q, err_shrunk, err_float, err_shape);
     check(err_point < 1e-12, "argmax draft: accepted plus residual is p");
     check(err_keep_point < 1e-12, "argmax draft: kept with probability p(d), as the row's own draw would land on it");
     check(err_q < 1e-12, "drawn draft over a represented subset: accepted plus residual is p");
     check(err_keep_q < 1e-12, "drawn draft: the draft comes out with probability sum min(p, q)");
-    check(err_unnorm > 1e-2, "q without its represented-mass denominator: the law is not p");
+    check(err_shrunk < 1e-12, "q handed over at 3/4 of its mass: divided by its represented mass, the law holds");
+    check(err_float < 1e-12, "float weights that do not sum to 1, drawn over their own sum: the law holds");
+    check(err_shape > 1e-2, "q of another shape than the drafts were drawn from: the law is not p");
 }
 
 // ---- the toy model: target and drafter distributions over V = 4 tokens, fixed functions of the prefix
