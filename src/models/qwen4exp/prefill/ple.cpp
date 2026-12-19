@@ -18,6 +18,7 @@ namespace halo::prefill {
 using namespace detail;
 
 bool Prefill::Run::ple_gather(int64_t c0, int buf, std::string& e) {
+    if (!ss.ple.ready()) return true;
     const int64_t T = chunk_len(c0);
     auto at = [&](int64_t i) { return i < 2 ? prev0[i] : (int32_t) tokens[i - 2]; };   // prev0, then the tokens
     int32_t pv[2] = {at(c0), at(c0 + 1)};

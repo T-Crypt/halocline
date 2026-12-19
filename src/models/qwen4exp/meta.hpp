@@ -145,23 +145,37 @@ struct PlePack {
     bool tensors = false;  // any blk.*.ple_* tensor
 };
 
+inline PlePack ple_pack(const GgufFile& g) {
+    PlePack p;
+    p.table = g.find("per_layer_token_embd.weight") != nullptr;
+    for (const TensorInfo& t : g.tensors()) p.tensors = p.tensors || is_ple_tensor_name(t.name);
+    return p;
+}
+
 inline PlePack ple_pack(const GgufModel& m) {
     PlePack p;
     for (size_t i = 0; i < m.size(); ++i) {
-        const GgufFile& g = m.shard(i);
-        if (g.find("per_layer_token_embd.weight") != nullptr) p.table = true;
-        for (const TensorInfo& t : g.tensors()) p.tensors = p.tensors || is_ple_tensor_name(t.name);
+        const PlePack q = ple_pack(m.shard(i));
+        p.table = p.table || q.table;
+        p.tensors = p.tensors || q.tensors;
     }
     return p;
 }
 
-// Empty when the pack is consistent, else what is missing.  `optional` is true for a shape without PLE.
-inline std::string check_ple_pack(const GgufModel& m, bool& optional) {
-    const PlePack p = ple_pack(m);
+inline std::string check_ple_pack(const PlePack& p, bool& optional) {
     optional = !p.table && !p.tensors;
     if (p.tensors && !p.table) return "has blk.*.ple_* tensors but no per_layer_token_embd.weight";
     if (p.table && !p.tensors) return "has per_layer_token_embd.weight but no blk.*.ple_* tensors";
     return {};
+}
+
+// Empty when the pack is consistent, else what is missing.  `optional` is true for a shape without PLE.
+inline std::string check_ple_pack(const GgufModel& m, bool& optional) {
+    return check_ple_pack(ple_pack(m), optional);
+}
+
+inline std::string check_ple_pack(const GgufFile& g, bool& optional) {
+    return check_ple_pack(ple_pack(g), optional);
 }
 
 inline std::string validate_meta(const GgufFile& f) {

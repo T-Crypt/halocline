@@ -126,7 +126,7 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
         if (yield_q >= 0 && !fatal) {   // the read stopped at a chunk boundary to give way (BYIELD)
             std::string ye;
             const auto ty = Clock::now();
-            if (yield_q >= 2) {   // a run that ends early leaves the token window of the PLE hash where it began
+            if (yield_q >= 2 && runtime_.rsp->ple.ready()) {   // a run that ends early leaves the token window of the PLE hash where it began
                 runtime_.rsp->ple_prev[0] = (int32_t) ids[(size_t) yield_q - 2];
                 runtime_.rsp->ple_prev[1] = (int32_t) ids[(size_t) yield_q - 1];
             }
