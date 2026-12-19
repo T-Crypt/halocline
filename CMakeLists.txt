@@ -393,7 +393,8 @@ if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
   # the shape check over a synthetic weight table: the canonical shapes pass, one wrong dimension or form fails
   add_executable(layout_check_test tests/core/layout_check_test.cpp)
-  target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core)
+  target_include_directories(layout_check_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core model_qwen4exp_prefill)
   halo_cpu_test(NAME layout_check_test COMMAND layout_check_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)

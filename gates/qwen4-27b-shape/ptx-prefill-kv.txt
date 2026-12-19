@@ -1,0 +1,18 @@
+# Prefill KV append geometry (docs/qwen4-27b.md): src/models/qwen4exp/prefill/kernels.cu against main 1d44365,
+# per PTX function, 2026-12-18.  This host has no cuobjdump or nvdisasm, so the record is PTX, not SASS: the file
+# compiled with the build's nvcc command (cu13 from /var/tmp/halo-cuda/p135, -arch=sm_89 -ptx), once from this branch
+# and once from `git archive 1d44365 include src tests`; comment lines dropped, and names normalized because nvcc
+# derives them from the file's path or the function's place in the file (_GLOBAL__N__<hash>_..._cu_<hash>,
+# _INTERNAL_<hash>_..., $L__BB<function index>_, __local_depot<index>).  Each .entry / .func body is then hashed and
+# matched by name.  Re-check SASS on a host with cuobjdump: tools/halocline/sass_gate.py.
+#
+# kv_append_kernel keeps its 2 x 256 source body and dispatch path for Flash-Next and A3B (both use the identical
+# PTX to main; Kc/Vc, rms_rows and rope in qsa.cpp use the run's geometry, which is 2 x 256 for those shapes).  The
+# new kv_append_kernel_geo takes n_kv_heads and head_dim as kernel arguments for the 27B's 4 x 256; host kv_append
+# selects the narrow kernel for 2 x 256 and the geometry kernel otherwise.
+#
+# src/models/qwen4exp/prefill/kernels.cu: 29 identical, 0 differ, 0 gone, 2 new
+#   new _ZN4halo7prefill43ANON28gr_write_norm_rs_wide_kernelEPfPKfS4_lS4_fS2_PtS5_i  (earlier commit; ptx-prefill-grw.txt)
+#   new _ZN4halo7prefill43ANON20kv_append_kernel_geoEPKfS3_lPKiliiPtS6_PaS7_S6_S6_NS_7kernels11KvHostPoolsES9_
+# kv_append_kernel normalized body sha256 (first 16 hex): main 020fd985c10cbc63, branch 020fd985c10cbc63 (284 lines)
+# kv_append_kernel_geo normalized body sha256 (first 16 hex): bb861150da247940 (296 lines)

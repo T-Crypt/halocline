@@ -3,6 +3,7 @@
 // geometry (no routed experts, the 27B's widths) takes ffn_gate / ffn_up / ffn_down and no router or shared expert.
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/prefill/kernels.hpp"
+#include "models/qwen4exp/prefill/layout.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -152,5 +153,20 @@ int main() {
               halo::prefill::gr_write_norm_rs_per(2560) == halo::prefill::kGrWriteNormRsPer &&
               halo::prefill::gr_write_norm_rs_per(5120) == halo::prefill::kGrWriteNormRsPerWide,
           "gr_write_norm_rs does not select the bound for every built shape");
+    // Prompt-side QSA K/V buffers follow the pack's geometry: 2 x 256 for Flash-Next/A3B, 4 x 256 for the 27B.
+    // qsa_set_bytes counts Kc and Vc (T x n_head_kv x head_dim floats each); from 2 to 4 KV heads adds exactly
+    // two head rows per token to each of K and V.
+    {
+        halo::prefill::detail::set_dims(q27);
+        halo::kernels::QsaShapes s = halo::kernels::qsa_real_shapes();
+        s.n_head = q27.n_head; s.n_head_kv = q27.n_head_kv; s.head_dim = q27.head_dim;
+        s.idx_n_head = q27.idx_q_heads; s.idx_dim = q27.idx_key_dim;
+        check(s.head_dim == 256 && s.n_head_kv == 4, "the 27B QSA shape is not 4 KV heads x 256");
+        const uint64_t four = halo::prefill::detail::qsa_set_bytes(16, 256, 16, 256, 32, s);
+        s.n_head_kv = 2;
+        const uint64_t two = halo::prefill::detail::qsa_set_bytes(16, 256, 16, 256, 32, s);
+        const uint64_t want = 2ull * 16 * (4 - 2) * 256 * 4;
+        check(four > two && four - two == want, "qsa_set_bytes does not size Kc/Vc for 4 KV heads");
+    }
     std::puts("layout_check_test: passed");
 }
