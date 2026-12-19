@@ -5,6 +5,7 @@
 #include <vector>
 
 using halo::program::serve::root_boundary;
+using halo::program::serve::stopped_prompt_checkpoint;
 
 namespace {
 int failures = 0;
@@ -49,6 +50,18 @@ int main() {
     ds.insert(ds.end(), 400, kText);
     ds.push_back(kReply);
     check(root_boundary(ds, (int64_t) ds.size() - 1, kTurn, -1, 2048) == 3000, "a user-turn token: the root at the system prompt's end");
+
+    // a cancelled prompt read keeps the last finished checkpoint as the live conversation (deepest non-empty part)
+    struct Checkpoint { std::vector<int32_t> ids; };
+    std::vector<Checkpoint> none;
+    check(stopped_prompt_checkpoint(none) == nullptr, "no checkpoint: nothing to restore");
+    std::vector<Checkpoint> parts{{std::vector<int32_t>(8, 1)}, {std::vector<int32_t>(32, 1)},
+                                  {std::vector<int32_t>(16, 1)}, {}};
+    const Checkpoint* stopped = stopped_prompt_checkpoint(parts);
+    check(stopped == &parts[1] && stopped->ids.size() == 32, "a stopped prompt picks its last finished checkpoint");
+    parts[1].ids.clear();
+    stopped = stopped_prompt_checkpoint(parts);
+    check(stopped == &parts[2] && stopped->ids.size() == 16, "an empty checkpoint is skipped");
     std::printf("%s\n", failures ? "FAILED" : "all ok");
     return failures ? 1 : 0;
 }
