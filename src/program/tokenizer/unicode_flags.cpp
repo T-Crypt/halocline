@@ -13,6 +13,9 @@ namespace halo::program::tokenizer {
 
 namespace {
 
+// Case categories for the tekken pre-tokenizer, generated from Python 3.14 unicodedata (Unicode 16.0.0).
+#include "unicode_case.inc"
+
 constexpr uint32_t kCodePoints = 0x110000;
 
 const std::pair<uint32_t, uint8_t> kRanges[] = {
@@ -407,6 +410,8 @@ std::vector<uint16_t> build_table() {
     const size_t n = sizeof kRanges / sizeof kRanges[0];
     for (size_t i = 0; i + 1 < n; ++i)
         for (uint32_t c = kRanges[i].first; c < kRanges[i + 1].first; ++c) t[c] = kRanges[i].second;
+    for (const CaseRange& r : kCaseRanges)
+        for (uint32_t c = r.first; c < r.first + r.count; ++c) t[c] = (uint16_t) (t[c] | r.flag);
     for (uint32_t c = 0; c < 0x3001; ++c)
         if (is_white_space(c)) t[c] = (uint16_t) (t[c] | kWhitespace);
     return t;

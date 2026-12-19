@@ -853,6 +853,12 @@ def main():
         import gguf_qwen35
         gguf_qwen35.build(a, Job, fingerprint, die, export_tokenizer)
         return
+    if source_architecture(Path(a.gguf[0])) == "nemotron_h_moe":   # branch halo-nvidia: lossless copy (gguf_nemotron_h.py)
+        if a.sections_from or a.mtp_source or a.mtp_dense or a.draft_vocab or a.mmproj or a.dspark or a.compat_bf16:
+            ap.error("a nemotron_h_moe --gguf takes only --no-vision, --name, --out, --force and --dry-run")
+        import gguf_nemotron_h
+        gguf_nemotron_h.build(a, Job, fingerprint, die, export_tokenizer)
+        return
     arch = A.for_architecture(source_architecture(Path(a.gguf[0])))
     if arch.side_sections:
         a.name = a.name or arch.default_name(a.gguf[0], {}, bool(a.sections_from))

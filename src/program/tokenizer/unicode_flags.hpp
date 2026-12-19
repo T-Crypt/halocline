@@ -12,6 +12,15 @@ enum CptFlag : uint16_t {
     kLetter = 0x0004,       // \p{L}
     kMark = 0x0010,         // \p{M}
     kWhitespace = 0x0100,   // \s
+    kUpper = 0x0200,        // \p{Lu}|\p{Lt}
+    kLower = 0x0400,        // \p{Ll}
+};
+
+/// A run of one case category: `count` consecutive code points from `first` with `flag` (kUpper or kLower).
+struct CaseRange {
+    uint32_t first;
+    uint32_t count;
+    uint16_t flag;
 };
 
 inline // A stray or truncated byte stands for U+FFFD and consumes one byte.

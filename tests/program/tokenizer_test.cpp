@@ -16,7 +16,10 @@
 #ifdef HALO_MODEL_DEEPSEEK41
 #include "models/deepseek41/adapter.hpp"
 #endif
-namespace halo::program::tokenizer { void pretok_qwen35(const char* text, size_t size, std::vector<size_t>& ends); }
+namespace halo::program::tokenizer {
+void pretok_qwen35(const char* text, size_t size, std::vector<size_t>& ends);
+void pretok_tekken(const char* text, size_t size, std::vector<size_t>& ends);
+}
 
 using halo::program::Tokenizer;
 
@@ -28,6 +31,7 @@ constexpr PreTok kJoyai = halo::models::deepseek41::pretok_joyai;
 constexpr PreTok kJoyai = nullptr;
 #endif
 constexpr PreTok kQwen35 = halo::program::tokenizer::pretok_qwen35;
+constexpr PreTok kTekken = halo::program::tokenizer::pretok_tekken;
 }  // namespace
 
 namespace {
@@ -122,7 +126,9 @@ int parity(const std::string& dir, const std::string& golden) {
     std::string err;
     const auto t0 = std::chrono::steady_clock::now();
     // the rule the pack names
-    const PreTok pre = read_all(dir + "/tokenizer.json").find("\"pre\": \"joyai-llm\"") != std::string::npos ? kJoyai : kQwen35;
+    const std::string cfg = read_all(dir + "/tokenizer.json");
+    const PreTok pre = cfg.find("\"pre\": \"joyai-llm\"") != std::string::npos ? kJoyai
+                        : cfg.find("\"pre\": \"tekken\"") != std::string::npos ? kTekken : kQwen35;
     if (pre == nullptr) {
         std::fprintf(stderr, "the pre-tokenizer of this pack belongs to a model this build left out\n");
         return 1;

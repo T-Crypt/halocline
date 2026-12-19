@@ -67,4 +67,7 @@ def dialect_for(arch: str | None) -> Dialect:
     if arch in ("qwen4exp", "qwen35", None):
         from serve.models.qwen import Qwen
         return Qwen()
+    if arch == "nemotron_h_moe":
+        from serve.models.nemotron import Nemotron
+        return Nemotron()
     raise ValueError(f"no dialect for architecture {arch!r}")

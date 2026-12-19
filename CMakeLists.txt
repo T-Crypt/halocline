@@ -201,6 +201,26 @@ if(BUILD_TESTING)
 endif()
 endif()
 
+if(HALO_MODEL_NEMOTRON_H)
+# NemotronH-MoE (branch halo-nvidia): NVIDIA Nemotron-Cascade-3 30B-A3B on its own forward, the engine's MMQ/native
+# mmvq products and its own kernels (src/models/nemotron_h/kernels).
+add_library(model_nemotron_h STATIC src/models/nemotron_h/adapter.cpp src/models/nemotron_h/model.cpp
+            src/models/nemotron_h/kernels/ops.cu src/models/nemotron_h/kernels/mamba.cu
+            src/models/nemotron_h/kernels/attn.cu)
+target_include_directories(model_nemotron_h PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                           PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+target_link_libraries(model_nemotron_h PUBLIC model tokenizer kernels mmq core warnings ${_gpu_runtime_target})
+set_target_properties(model_nemotron_h PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
+if(BUILD_TESTING)
+  # the kernels against CPU references on random inputs (card)
+  add_executable(nemotron_h_kernels_test tests/models/nemotron_h/kernels_test.cpp)
+  target_include_directories(nemotron_h_kernels_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(nemotron_h_kernels_test PRIVATE model_nemotron_h ${_gpu_runtime_target})
+  halo_gpu_test(NAME nemotron_h_kernels_test COMMAND nemotron_h_kernels_test)
+  set_tests_properties(nemotron_h_kernels_test PROPERTIES TIMEOUT 120)
+endif()
+endif()
+
 # The composition root links the built models and sees their ids (HALO_MODEL_<ARCH>) and the registration list.
 add_library(models STATIC src/models/builtin.cpp)
 target_include_directories(models PRIVATE ${CMAKE_BINARY_DIR}/generated)
@@ -530,13 +550,15 @@ target_link_libraries(grammar PRIVATE warnings)
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp
-            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp)
+            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp
+            src/program/tokenizer/pretok_tekken.cpp)
 target_include_directories(tokenizer PUBLIC include PRIVATE src/program/tokenizer)
 target_link_libraries(tokenizer PRIVATE warnings)
 if(BUILD_TESTING)
   # built from the tokenizer sources with the standard library range checks on, so an out-of-range index aborts the test
   add_executable(tokenizer_test tests/program/tokenizer_test.cpp src/program/tokenizer/bpe.cpp
-                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/unicode_flags.cpp)
+                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/pretok_tekken.cpp
+                 src/program/tokenizer/unicode_flags.cpp)
   target_include_directories(tokenizer_test PRIVATE include src src/program/tokenizer)
   target_compile_definitions(tokenizer_test PRIVATE _GLIBCXX_ASSERTIONS)
   target_link_libraries(tokenizer_test PRIVATE warnings)
@@ -544,6 +566,13 @@ if(BUILD_TESTING)
   target_link_libraries(tokenizer_bench PRIVATE tokenizer warnings)
   halo_cpu_test(NAME tokenizer_test COMMAND tokenizer_test)
   set_tests_properties(tokenizer_test PROPERTIES TIMEOUT 60)
+  # the Nemotron tekken pre-tokenizer against the tokenizer.json Split regex cases
+  add_executable(pretok_tekken_test tests/program/pretok_tekken_test.cpp src/program/tokenizer/pretok_tekken.cpp
+                 src/program/tokenizer/unicode_flags.cpp)
+  target_include_directories(pretok_tekken_test PRIVATE include src src/program/tokenizer)
+  target_link_libraries(pretok_tekken_test PRIVATE warnings)
+  halo_cpu_test(NAME pretok_tekken_test COMMAND pretok_tekken_test)
+  set_tests_properties(pretok_tekken_test PROPERTIES TIMEOUT 60)
 endif()
 add_executable(halocline-bench src/program/bench_main.cpp)
 halo_ship_to_bin(halocline-bench)
