@@ -1,5 +1,5 @@
 // include/halo/models/qwen4exp/kernels/q6k_head.hpp - the Q6_K x q8_1 GEMV of a wide head (the output projection) for 1..8
-// columns with n_in 2560, bitwise equal to native_mmvq (type 14, the exact layout): one warp per row holds what four
+// columns. At n_in 2560, bitwise equal to native_mmvq (type 14, the exact layout): one warp per row holds what four
 // warps did, a block reads the columns' activations once into shared memory for all its rows, and a warp loads its
 // next row's weights while it computes this one.
 #pragma once
@@ -9,7 +9,7 @@
 
 namespace halo::kernels {
 
-bool q6k_head_supported(int n_in, int ncols);
+/// Other widths use native Q6_K. The full A3B head stages inputs for 5..8 exact columns.
 /// y[j * n_out + r] = row r of `weights` (Q6_K, n_in / 256 blocks per row) . column j of `x_q8_1`
 void q6k_head_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream);
 

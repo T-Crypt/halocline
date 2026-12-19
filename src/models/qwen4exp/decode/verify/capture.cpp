@@ -1,6 +1,8 @@
 #include "common.hpp"
+#include "record.hpp"
 #include "halo/core/load_progress.hpp"
 #include "halo/models/qwen4exp/decode/verify.hpp"
+#include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/kernels/pdl.hpp"
 #include <algorithm>
 #include <cmath>
@@ -27,9 +29,40 @@ void Verifier::refresh_ar() {
                      : "are 100% VRAM resident again: the zero-doorbell graph");
 }
 
+// The native projection uses verifier buffers only. All solo sessions and both residency variants share it.
+bool Verifier::capture_projection(int T, std::string& err) {
+    if (projection_exec_[T] || prof_on_ || le_ < g_->n_layers || !head_ || !head_->loaded()) return true;
+    cudaError_t status = cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal);
+    if (status != cudaSuccess) {
+        err = std::string("verify: begin projection capture: ") + cudaGetErrorString(status);
+        return false;
+    }
+    const bool ok = WindowRecorder(*this, T, cs_, err).project();
+    cudaGraph_t graph = nullptr;
+    status = cudaStreamEndCapture(cs_, &graph);
+    cudaGraphExec_t exec = nullptr;
+    if (ok && status == cudaSuccess)
+        status = cudaGraphInstantiateWithFlags(&exec, graph, cudaGraphInstantiateFlagUseNodePriority);
+    if (graph) {
+        const cudaError_t destroyed = cudaGraphDestroy(graph);
+        if (status == cudaSuccess) status = destroyed;
+    }
+    // An implicit upload on first launch could block behind a window waiting for host service.
+    if (ok && status == cudaSuccess) status = cudaGraphUpload(exec, cs_);
+    if (ok && status == cudaSuccess) status = cudaStreamSynchronize(cs_);
+    if (!ok || status != cudaSuccess) {
+        if (exec) cudaGraphExecDestroy(exec);
+        if (ok) err = std::string("verify: projection graph: ") + cudaGetErrorString(status);
+        return false;
+    }
+    projection_exec_[T] = exec;
+    return true;
+}
+
 bool Verifier::capture(int T, std::string& err) {
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
+    if (!capture_projection(T, err)) return false;
     const bool pdl_try = halo::kernels::pdl_requested() && !pdl_off_;
     // a window that does not capture or instantiate with programmatic dependent launch is captured again without it
     auto retry_plain = [&](const std::string& why) {
