@@ -5,6 +5,7 @@
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "models/mistral5/expert_group.hpp"
+#include "mxfp4_host_model.hpp"
 
 #include "halo/kernels/bf16_proj.hpp"
 
@@ -175,6 +176,148 @@ int main() {
         check(ok, "grouped MXFP4 experts bitwise equal mxfp4_expert_ffn");
         cudaFree(dblobs); cudaFree(dx); cudaFree(dw); cudaFree(dold); cudaFree(dnew); cudaFree(dh); cudaFree(dpart); cudaFree(dhscr);
         cudaFree(dptr); cudaFree(drows); cudaFree(dent); cudaFree(dblobptr);
+    }
+    // MXFP4 decode and accumulation against the host model of mxfp4_host_model.hpp (the gate 3 of MXFP4-UNPACK.md).
+    // Exact regime: the w2 codes decode to +-1, the group scales are 2^-2..2^2, and h is 0 or a signed power of two to
+    // 4. Every term, lane partial and warp sum is an exact dyadic value inside 18 significant bits, so host and device
+    // must agree bit for bit whatever the two compilers decide about fusing multiply-adds.
+    {
+        constexpr int latent = 768, hidden = 4096, n_entry = 3;
+        std::vector<uint8_t> blob((size_t) m5m::kBlobBytes, 0);
+        for (int r = 0; r < latent; ++r) {
+            uint8_t* codes = blob.data() + m5m::kW2Off + (size_t) r * 2048;
+            for (int i = 0; i < 2048; ++i) {
+                const uint8_t lo4 = (uint8_t) ((rng() % 2) ? 2u : 10u);   // magnitude 1, random sign
+                const uint8_t hi4 = (uint8_t) ((rng() % 2) ? 2u : 10u);
+                codes[i] = (uint8_t) ((hi4 << 4) | lo4);
+            }
+            uint8_t* sc = blob.data() + m5m::kW2ScalesOff + (size_t) r * 128;
+            for (int i = 0; i < 128; ++i) sc[i] = (uint8_t) (125 + (rng() % 5u));   // 2^-2 .. 2^2
+        }
+        const float hpow[9] = {0.f, 0.5f, -0.5f, 1.f, -1.f, 2.f, -2.f, 4.f, -4.f};
+        std::vector<float> h((size_t) n_entry * hidden);
+        for (float& v : h) v = hpow[rng() % 9u];
+
+        uint8_t* dblob = nullptr;
+        float* dh = nullptr;
+        float* dpart = nullptr;
+        uint64_t* dblobptr = nullptr;
+        int32_t* dent = nullptr;
+        check(cudaMalloc((void**) &dblob, blob.size()) == cudaSuccess, "malloc gate3 blob");
+        check(cudaMalloc((void**) &dh, h.size() * 4) == cudaSuccess, "malloc gate3 h");
+        check(cudaMalloc((void**) &dpart, (size_t) n_entry * latent * 4) == cudaSuccess, "malloc gate3 partials");
+        check(cudaMalloc((void**) &dblobptr, (size_t) n_entry * 8) == cudaSuccess, "malloc gate3 blobptr");
+        check(cudaMalloc((void**) &dent, (size_t) n_entry * 4) == cudaSuccess, "malloc gate3 entries");
+        cudaMemcpy(dblob, blob.data(), blob.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(dh, h.data(), h.size() * 4, cudaMemcpyHostToDevice);
+        {
+            std::vector<uint64_t> bp((size_t) n_entry, (uint64_t) dblob);
+            std::vector<int32_t> en((size_t) n_entry);
+            for (int i = 0; i < n_entry; ++i) en[(size_t) i] = i;
+            cudaMemcpy(dblobptr, bp.data(), bp.size() * 8, cudaMemcpyHostToDevice);
+            cudaMemcpy(dent, en.data(), en.size() * 4, cudaMemcpyHostToDevice);
+        }
+        mxfp4_expert_w2_group(dblobptr, dent, 0, n_entry, dh, dpart, latent, hidden, nullptr);
+        cudaDeviceSynchronize();
+        std::vector<float> got((size_t) n_entry * latent);
+        cudaMemcpy(got.data(), dpart, got.size() * 4, cudaMemcpyDeviceToHost);
+        bool bits_ok = true;
+        int bits_bad_first = -1;
+        float lanes[32];
+        for (int slot = 0; slot < n_entry && bits_ok; ++slot) {
+            const float* hslot = h.data() + (size_t) slot * hidden;
+            for (int r = 0; r < latent; ++r) {
+                const uint8_t* codes = blob.data() + m5m::kW2Off + (size_t) r * 2048;
+                const uint8_t* scs = blob.data() + m5m::kW2ScalesOff + (size_t) r * 128;
+                const float want = m5m::dot_row(codes, scs, 2048, hslot, true, lanes);
+                if (!same_bits(want, got[(size_t) slot * latent + (size_t) r])) {
+                    bits_ok = false;
+                    bits_bad_first = slot * 10000 + r;
+                    break;
+                }
+            }
+        }
+        if (!bits_ok)
+            std::printf("FAIL gate3 exact bits: first difference at slot row %d\n", bits_bad_first);
+        check(bits_ok, "gate3 exact-input w2 partials bitwise equal the host model");
+
+        // Random regime: full-range codes and scales, one third of the rows carrying the UE8M0 edge bytes 0 and 255.
+        // The GPU's own float rounding is what runs, so the bar is the double reference with the sum-of-terms bound.
+        for (int r = 0; r < latent; ++r) {
+            uint8_t* codes = blob.data() + m5m::kW2Off + (size_t) r * 2048;
+            for (int i = 0; i < 2048; ++i) codes[i] = (uint8_t) rng();
+            uint8_t* sc = blob.data() + m5m::kW2ScalesOff + (size_t) r * 128;
+            const bool edge = (r % 3) == 2;
+            for (int i = 0; i < 128; ++i)
+                sc[i] = edge ? (uint8_t) ((rng() % 2) ? 0u : 255u) : (uint8_t) (118 + (rng() % 19u));
+        }
+        for (float& v : h) v = dist(rng) * 2.f;
+        cudaMemcpy(dblob, blob.data(), blob.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(dh, h.data(), h.size() * 4, cudaMemcpyHostToDevice);
+        mxfp4_expert_w2_group(dblobptr, dent, 0, n_entry, dh, dpart, latent, hidden, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got.data(), dpart, got.size() * 4, cudaMemcpyDeviceToHost);
+        double abs_max = 0.0, rel_max = 0.0;
+        int nonfinite = 0, checked = 0;
+        bool tol_ok = true;
+        for (int slot = 0; slot < n_entry; ++slot) {
+            const float* hslot = h.data() + (size_t) slot * hidden;
+            for (int r = 0; r < latent; ++r) {
+                const uint8_t* codes = blob.data() + m5m::kW2Off + (size_t) r * 2048;
+                const uint8_t* scs = blob.data() + m5m::kW2ScalesOff + (size_t) r * 128;
+                double terms = 0.0;
+                const double ref = m5m::dot_row_ref(codes, scs, 2048, hslot, &terms);
+                const float g = got[(size_t) slot * latent + (size_t) r];
+                if (!std::isfinite(g)) {
+                    ++nonfinite;
+                    continue;
+                }
+                ++checked;
+                const double err = std::fabs((double) g - ref);
+                abs_max = err > abs_max ? err : abs_max;
+                const double rel = terms > 0.0 ? err / terms : 0.0;
+                rel_max = rel > rel_max ? rel : rel_max;
+                if (rel > 1e-5) tol_ok = false;
+            }
+        }
+        std::printf("     gate3 random w2 vs double: checked %d, inf/nan %d, max abs %.4g, max rel(terms) %.3g\n", checked,
+                    nonfinite, abs_max, rel_max);
+        check(tol_ok, "gate3 random w2 partials within 1e-5 of the double reference (sum-of-terms bound)");
+        cudaFree(dblob); cudaFree(dh); cudaFree(dpart); cudaFree(dblobptr); cudaFree(dent);
+    }
+    // mxfp4_expert_combine bitwise against the host __fmaf_rn chain: fmaf is correctly rounded on both sides, so this
+    // holds bitwise for any input.
+    {
+        constexpr int rows = 2, topk = 3, latent = 768;
+        std::vector<float> w((size_t) rows * topk), part((size_t) rows * topk * latent), out((size_t) rows * latent);
+        for (float& v : w) v = dist(rng) * 2.f;
+        for (float& v : part) v = dist(rng) * 8.f;
+        float *dw = nullptr, *dpart = nullptr, *dout = nullptr;
+        check(cudaMalloc((void**) &dw, w.size() * 4) == cudaSuccess, "malloc combine w");
+        check(cudaMalloc((void**) &dpart, part.size() * 4) == cudaSuccess, "malloc combine partials");
+        check(cudaMalloc((void**) &dout, out.size() * 4) == cudaSuccess, "malloc combine out");
+        cudaMemcpy(dw, w.data(), w.size() * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dpart, part.data(), part.size() * 4, cudaMemcpyHostToDevice);
+        mxfp4_expert_combine(dw, dpart, rows, topk, latent, dout, nullptr);
+        cudaDeviceSynchronize();
+        std::vector<float> got((size_t) rows * latent);
+        cudaMemcpy(got.data(), dout, got.size() * 4, cudaMemcpyDeviceToHost);
+        bool ok = true;
+        for (int r = 0; r < rows && ok; ++r) {
+            for (int c = 0; c < latent; ++c) {
+                float want = 0.f;
+                for (int s = 0; s < topk; ++s) {
+                    const size_t e = (size_t) r * (size_t) topk + (size_t) s;
+                    want = std::fmaf(w[e], part[e * (size_t) latent + (size_t) c], want);
+                }
+                if (!same_bits(want, got[(size_t) r * latent + (size_t) c])) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        check(ok, "mxfp4_expert_combine bitwise equals the host fmaf chain");
+        cudaFree(dw); cudaFree(dpart); cudaFree(dout);
     }
     // Tensor-core prefill helpers: f32 -> BF16 RNE and MXFP8 E4M3/UE8M0 -> BF16 exact dequantization.
     {

@@ -7,6 +7,7 @@
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
+#include "halo/kernels/narrow_bf16.cuh"
 #include "halo/log.hpp"
 
 #include <cuda_runtime.h>
@@ -18,18 +19,13 @@
 namespace halo::models::mistral5::kernels {
 namespace {
 using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
 constexpr int kW1Bytes = 4096 * 384;
 constexpr int kW2Off = kW1Bytes + 4096 * 24;
 constexpr int kW2Bytes = 768 * 2048;
 constexpr int kW2ScalesOff = kW2Off + kW2Bytes;
-
-__device__ __forceinline__ float e2m1(uint8_t v) {
-    const float mag[8] = {0.f, 0.5f, 1.f, 1.5f, 2.f, 3.f, 4.f, 6.f};
-    const float x = mag[v & 7u];
-    return (v & 8u) ? -x : x;
-}
 
 __device__ __forceinline__ float group_scale(uint8_t b) { return ldexpf(1.0f, (int) b - 127); }
 
@@ -62,7 +58,9 @@ __global__ void w1_group_kernel(const uint64_t* __restrict__ blob_ptrs, const in
     for (int b = lane; b < 384; b += 32) {
         const uint8_t c = codes[b];
         const float sc = group_scale(scales[b >> 4]);
-        acc += sc * (e2m1(c & 15u) * x[2 * b] + e2m1(c >> 4) * x[2 * b + 1]);
+        float lo, hi;
+        e2m1x2_f32(c, lo, hi);
+        acc += sc * (lo * x[2 * b] + hi * x[2 * b + 1]);
     }
     acc = warp_sum(acc);
     if (lane == 0) {
@@ -90,7 +88,9 @@ __global__ void w2_group_kernel(const uint64_t* __restrict__ blob_ptrs, const in
     for (int b = lane; b < 2048; b += 32) {
         const uint8_t c = codes[b];
         const float sc = group_scale(scales[b >> 4]);
-        acc += sc * (e2m1(c & 15u) * xe[2 * b] + e2m1(c >> 4) * xe[2 * b + 1]);
+        float lo, hi;
+        e2m1x2_f32(c, lo, hi);
+        acc += sc * (lo * xe[2 * b] + hi * xe[2 * b + 1]);
     }
     acc = warp_sum(acc);
     if (lane == 0) partials[(size_t) entry * (size_t) latent + (size_t) row] = acc;
