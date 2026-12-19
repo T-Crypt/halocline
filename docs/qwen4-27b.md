@@ -178,3 +178,29 @@ scratch and a third instantiation"; the code needs more than that.
   budget (`kSmemMax` 98 KiB) are all built for two runs.
 - The choice: route the 27B through `hc8_gr`'s three kernels only (a rank bound of 640 there; `hc_read_ada` stays at
   Flash-Next and A3B, a speed item for later), or redesign `hc_read_ada`'s down phase for four runs.
+
+## Step 3, (b) to (d), 2026-12-18
+
+Decisions by the maintainer on 2026-12-18: the 27B's gated-residual read runs on `hc8_gr` only, and the tuned 2560
+reads refuse the 27B by name.
+
+- **(b) Rank 640: done on `hc8_gr`.** The up kernel's rank bound is a template parameter (`hc8_up_body`), built at 512
+  for Flash-Next and the A3B and at 640 for the 27B. `hc_read_ada` reports the 27B as unsupported and refuses it by name
+  if it is called. hc_read_ada at rank 640 is a speed item: four runs per row need a new down-phase layout.
+  `hc8_parity` checks the 27B read (n_embd 5120, rank 640) against the copies' exact values in double.
+- **(c) The tuned 2560 reads: done.** `fused_gr_read`, `fused_gr_read_multi` (the BF16 read) and `hc_fused_ada_read`
+  refuse the 27B by name; the 27B takes the 8-bit read, as the A3B does. Tuned reads at n_embd 5120 and rank 640 are a
+  speed item.
+- **(d) The heads at n_in 5120: done for the Q6_K exact head and its fused argmax, and for the Q8_0 heads** (the
+  plane-layout exact and two-stage head, `q80_vhead.cu`, and the 2-bit draft copy, `q80_proxy.cu`). Not done: the Q6_K
+  2-bit copies (`q6k_proxy_*`, whose API takes no width) and the Q6_K verify head (`q6k_vhead`); both refuse any width
+  but 2560 only through `q6k_vhead_supported`, and `q6k_proxy_*` does not check the width. At 160 blocks the Q8_0
+  draft argmax's final kernel spills 120 bytes (ptxas): a speed item.
+- Every changed `.cu` compiles to main's PTX for Flash-Next and the A3B (`gates/qwen4-27b-shape/ptx-gr-rank640.txt`,
+  `ptx-heads-5120.txt`). The parity tests at the 27B's widths (`hc8_parity`, `q6k_head_parity_q27`,
+  `q80_vhead_parity_q27`, `q80_proxy_parity_q27`, `qsa_decode_attn_groups_parity`) wait for a GPU; they skip (exit 77)
+  without one.
+
+GPU tests that do not skip without a CUDA device (no `SKIP_RETURN_CODE 77` in `CMakeLists.txt`, 2026-12-18): 58 of
+the 120. On this host `qsa_dec_attn_parity` and `qsa_seg_parity` exit 2 at their first CUDA call, with the same source
+as main. `cuda_device_selftest` fails without a device on purpose.
