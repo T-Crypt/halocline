@@ -124,8 +124,11 @@ public:
     bool stage_rows(const float* R_rows, int n, const float** staged, std::string& err);
 
     /// `draft` from rows that live elsewhere on the drafter's device: copied into the buffer the graphs read first.
+    /// `draw`: the request's own drawn-draft state (null: argmax drafts); `drawn_out` (optional): this round used the
+    /// drawn graphs.
     bool draft_from(const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err,
-                    float* probs = nullptr, int* n_drafts = nullptr);
+                    float* probs = nullptr, int* n_drafts = nullptr,
+                    halo::kernels::DraftDrawState* draw = nullptr, bool* drawn_out = nullptr);
 
     /// The first round: one cell (`cell`) from `R_row` (device) and `token` -> T-1 drafts.
     bool draft_first(int T, const float* R_row, int32_t token, int64_t cell, int32_t* drafts, std::string& err,
@@ -174,17 +177,16 @@ public:
     /// Called once by the next draft() right after its graphs are launched (the host's own work in their shadow).
     void set_launch_hook(std::function<void()> fn) { launch_hook_ = std::move(fn); }
 
-    /// DRAWN DRAFTS (speculative sampling; a sampled request without its own seed), for the solo rounds that follow.
-    /// On: a round whose draft head is the 2-bit proxy's (draw_head) draws each draft from q, the softmax at
-    /// `temperature` of the proxy's rescored rows (draft_draw.hpp), on its own graphs; another round keeps its argmax
-    /// drafts, whose q is the point mass.  `seed` keys the draft stream and the draw indices start over.  Off: the argmax
-    /// drafts on the graphs of before.  False (with `err`) when the buffers cannot be had.  The batch path (draft_seq)
-    /// never draws.
-    bool set_draw(bool on, float temperature, uint64_t seed, std::string& err);
-    bool draws() const { return draw_; }
-    /// After draft() / draft_more(): draft j's q, kDraftQ ids and weights (unused slots -1 and 0), the point mass on the
-    /// draft where its round drew none.
-    void draft_q(int j, int32_t* ids, float* p) const;
+    /// DRAWN DRAFTS (speculative sampling; a sampled request without its own seed): each request owns a
+    /// DraftDrawState (mode, temperature, seed, next draw index) and threads it through draft_from.  A round whose
+    /// draft head is the 2-bit proxy's (draw_head) draws each draft from q, the softmax at the state's temperature of
+    /// the proxy's rescored rows (draft_draw.hpp), on its own graphs; another round keeps its argmax drafts, whose q is
+    /// the point mass.  `prepare_draw` allocates the shared drawn-draft buffers once (no request state); false (with
+    /// `err`) when they cannot be had.  The batch path (draft_seq) never draws.
+    bool prepare_draw(std::string& err);
+    /// After draft_from(): draft j's q, kDraftQ ids and weights (unused slots -1 and 0), the point mass on the draft
+    /// where the round drew none.  `drawn`: draft_from's `drawn_out` value for that round.
+    void draft_q(int j, int32_t* ids, float* p, bool drawn) const;
 
     double ms_draft = 0, ms_prefill = 0;
     int64_t rounds = 0;
@@ -271,13 +273,10 @@ private:
     int32_t* pf_dev_ = nullptr;   ///< a prompt's rows' token / step / position records, uploaded at once
     int64_t pf_cap_ = 0;          ///< its capacity in ints
     cudaGraphExec_t round_exec_[2][9] = {};   ///< [tier_]
-    // drawn drafts (set_draw): the request's switch and this round's (draw_head), the round's graphs for it (the argmax
-    // graphs above stay as they were), the proxy head's list, the draw parameters (mapped; the round copies them to the
-    // device), each chain step's q (mapped), and the request's draw indices
-    bool draw_ = false, round_drawn_ = false, in_seq_ = false;
-    float draw_temperature_ = 1.0f;
-    uint64_t draw_seed_ = 0;
-    halo::kernels::DraftDrawIndex draw_index_;
+    // drawn drafts: this round's mode (the request's draw state and draw_head; the argmax graphs above stay as they
+    // were), the round's graphs for it, the proxy head's list, the draw parameters (mapped; the round copies them to the
+    // device) and each chain step's q (mapped)
+    bool round_drawn_ = false;
     cudaGraphExec_t round_exec_d_[2][9] = {};
     cudaGraphExec_t step_exec_d_[2][kMtpChainMax + 1] = {};
     cudaGraphExec_t cond_exec_d_[2][9] = {};
@@ -348,7 +347,8 @@ private:
     float* relay_ = nullptr;
     static constexpr int kRelayRows = 256;
     bool draft_rows(int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err, float* probs,
-                    int* n_drafts);   ///< `draft` with the rows already in the window buffer
+                    int* n_drafts, halo::kernels::DraftDrawState* draw = nullptr,
+                    bool* drawn_out = nullptr);   ///< `draft` with the rows already in the window buffer
     static constexpr int kPendRows = 32;
     std::vector<float*> pend_R_;                  ///< per sequence: the deferred rows
     std::vector<std::vector<int32_t>> pend_tok_;  ///< their next tokens

@@ -35,10 +35,12 @@ Flow QfnRequest::set_sampling() {
     relaxed_kept = 0;
     // drawn drafts: a sampled request without its own seed, outside relaxed acceptance and the quality gate, and not
     // a batch slot (the batch path compares drafts with its own draws).  The MTP draws from q on its own graphs; a
-    // round whose head is not the proxy's still makes argmax drafts, which q reports as a point mass.
+    // round whose head is not the proxy's still makes argmax drafts, which q reports as a point mass.  The draw state
+    // is this request's own: an in-slot request leaves the shared drafter and every other request's draw stream alone.
     mtp_drawn = req_sp.draw_drafts && !req_sp.greedy && req_sp.temperature > 0.0f && !relax_on && ppl == nullptr &&
                 !in_slot;
-    if (!runtime_.mtp.set_draw(mtp_drawn, req_sp.temperature, req_sp.seed, runtime_.err)) {
+    draw_state.begin(mtp_drawn, req_sp.temperature, req_sp.seed);
+    if (mtp_drawn && !runtime_.mtp.prepare_draw(runtime_.err)) {
         std::printf("ERR %s\n", runtime_.err.c_str());
         return Flow::next;
     }

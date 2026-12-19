@@ -395,6 +395,10 @@ if(BUILD_TESTING)
   add_executable(layout_check_test tests/core/layout_check_test.cpp)
   target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core)
   halo_cpu_test(NAME layout_check_test COMMAND layout_check_test)
+  # the MTP drafter's draft vocabulary: strictly ascending ids inside the vocabulary, refusals naming the index
+  add_executable(mtp_vocab_test tests/models/qwen4exp/mtp_vocab_test.cpp)
+  target_include_directories(mtp_vocab_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME mtp_vocab_test COMMAND mtp_vocab_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)
   target_link_libraries(expert_layout_test PRIVATE model_qwen4exp_engine)

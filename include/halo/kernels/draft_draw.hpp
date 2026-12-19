@@ -46,6 +46,31 @@ struct DraftDrawIndex {
     }
 };
 
+/// One request's drawn-draft state: the switch, temperature, seed and next draw index.  A request owns its own and
+/// threads it through its draft calls; another request's setup or rounds never change this request's draw stream.
+struct DraftDrawState {
+    bool enabled = false;
+    float temperature = 1.0f;
+    uint64_t seed = 0;
+    DraftDrawIndex index{};
+    /// A request's setup: `on` arms drawing at `temp` with `seed`, and the draw indices start over.
+    void begin(bool on, float temp, uint64_t seed_) {
+        enabled = on;
+        temperature = temp;
+        seed = seed_;
+        index = {};
+    }
+    /// The draw parameters of one round of `span` indices; false while disabled (no index is consumed).
+    bool next_round(DraftDrawParams& out, int span) {
+        if (!enabled) return false;
+        out.seed = seed;
+        out.counter = index.round(span);
+        out.temperature = temperature;
+        out.pad = 0;
+        return true;
+    }
+};
+
 /// One thread: from the n listed entries (rows[i], score(i); a negative row, a row whose map entry is negative and a
 /// score that is not finite are skipped) the draft's q into q_ids / q_p (kDraftQ slots, unused ones -1 and 0) and the
 /// draft drawn on the uniform u in [0, 1).  Returns the draft's token id, or -1 when no entry qualifies.

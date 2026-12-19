@@ -328,7 +328,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
         const bool sub = dvocab_ != nullptr;
         // the argmax drafts over the base rows only on tier 0
         const int64_t nv = sub ? (tier_ == 0 ? n_tier1_ : n_dvocab_) : n_vocab_;
-        if (round_drawn_ && T == 1) {   // a drawn round's graphs (set_draw); the argmax graphs never take this
+        if (round_drawn_ && T == 1) {   // a drawn round's graphs (the request's draw state); the argmax graphs never take this
             if (!record_drawn_head(nv, cs)) { err = "mtp: the drawn draft head refused its shape"; return false; }
             return true;
         }

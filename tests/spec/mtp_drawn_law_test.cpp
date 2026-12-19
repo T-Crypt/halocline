@@ -13,8 +13,11 @@
 //   2. a lookup proposal taken only when its first token is draft 0, weighed against the MTP's whole window (the old
 //      glue), misses the law; without the first-token test and with choose(..., drawn) it keeps it;
 //   3. argmax drafts under the old glue keep it (their chances are a function of the context);
-//   4. choose(..., drawn) reads the MTP window only as min(t, 2), and a lost lookup leaves the MTP window.
+//   4. choose(..., drawn) reads the MTP window only as min(t, 2), and a lost lookup leaves the MTP window;
+//   5. each request's draw state is its own: another request's (disabled or enabled) setup and rounds leave this
+//      request's mode, seed and draw indices unchanged.
 #include "halo/core/draft_cum.hpp"
+#include "halo/kernels/draft_draw.hpp"
 #include "halo/kernels/speculative_pick.hpp"
 #include "halo/spec/draft_policy.hpp"
 
@@ -368,6 +371,30 @@ int main() {
         check(moved == 0, "the lookup choice reads the MTP window only as min(t, 2)");
         check(won > 0 && lost > 0 && kept == lost, "a lost lookup leaves the MTP window");
         check(pol.choose(3, 3, kMatch).t == pol.choose(3, 3, kMatch, false).t, "drawn off: the old choice");
+    }
+    std::printf("per-request draw state\n");
+    {
+        halo::kernels::DraftDrawState solo, slot;
+        halo::kernels::DraftDrawParams a{}, b{};
+        check(!solo.next_round(a, 16), "a request starts with drawing off");
+        solo.begin(true, 0.7f, 1234);
+        check(solo.next_round(a, 16) && a.seed == 1234 && a.counter == 0 && a.temperature == 0.7f,
+              "a request's first round: its seed, temperature and index 0");
+        slot.begin(false, 1.3f, 99);   // another request (an in-slot prompt): its setup must not touch the first
+        check(!slot.next_round(b, 16), "another request disabled: no round parameters and no index taken");
+        check(solo.next_round(a, 16) && a.seed == 1234 && a.counter == 16 && a.temperature == 0.7f,
+              "another request's setup and rounds leave this request's draw stream");
+        halo::kernels::DraftDrawState other;
+        other.begin(true, 0.7f, 1234);
+        check(other.next_round(b, 16) && b.seed == 1234 && b.counter == 0,
+              "a second request starts its own draw indices from 0");
+        check(solo.next_round(a, 16) && a.counter == 32,
+              "the first request's indices do not move with the second's");
+        slot.begin(true, 0.5f, 7);
+        check(slot.next_round(b, 16) && b.seed == 7 && b.counter == 0 && b.temperature == 0.5f,
+              "enabling the other request runs from its seed and index 0");
+        check(solo.next_round(a, 16) && a.seed == 1234 && a.counter == 48,
+              "the other request's new draw state does not reset or disable the first");
     }
     std::printf("%s\n", g_fail == 0 ? "PASS" : "FAIL");
     return g_fail == 0 ? 0 : 1;

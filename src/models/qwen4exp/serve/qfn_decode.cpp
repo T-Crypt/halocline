@@ -294,14 +294,16 @@ inline bool QfnRequest::draft_next(int T, int a, int e0, bool from_sfx, bool wil
             runtime_.mtp.set_host_th(cum_adapt.th());
             if (const int32_t* top = cv->top_ids())
                 runtime_.mtp.note_candidates(top, (a + 1) * halo::core::Verifier::kTopIds);
-            drafted = runtime_.mtp.draft_from(cv->final_R_all(), T, outv.data(), p, a, drafts.data(), runtime_.err, dprob.data(), &n_chain);
+            bool round_drawn = false;
+            drafted = runtime_.mtp.draft_from(cv->final_R_all(), T, outv.data(), p, a, drafts.data(), runtime_.err, dprob.data(), &n_chain,
+                                              &draw_state, &round_drawn);
             if (drafted) {   // each draft's q: the MTP's own for the drafts it drew, a point mass otherwise
                 const int nq = (int) (qids.size() / halo::kernels::kDraftQ);
                 for (int j = 0; j < nq; ++j) {
                     int32_t* qi = qids.data() + (size_t) j * halo::kernels::kDraftQ;
                     float* qp = qprob.data() + (size_t) j * halo::kernels::kDraftQ;
                     if (mtp_drawn && j < n_chain) {
-                        runtime_.mtp.draft_q(j, qi, qp);
+                        runtime_.mtp.draft_q(j, qi, qp, round_drawn);
                     } else {
                         for (int i = 0; i < halo::kernels::kDraftQ; ++i) { qi[i] = -1; qp[i] = 0.0f; }
                         qi[0] = drafts[(size_t) j];
