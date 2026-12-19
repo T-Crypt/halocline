@@ -468,3 +468,121 @@ from `f77bea6` and the earlier main comparisons; the dense FFN reuses `shared_ex
   17,408; all GPU tests here skip with exit 77.
 - Converter and synthetic support (audit items 3 and 4) must write the dense `mtp/dense.index` contract above and put
   the dense FFN tensors in `MTP_Q8`; `k27BKernelsReady` stays false.
+
+## First GPU session gate checklist, 2026-12-18
+
+Run this in order once a 24 GB Ada card is available. This host has no card: the CPU rows below were run here; the
+card rows were not, and each card test that has a skip exits 77 without a device. Build once:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+  -DCMAKE_CUDA_COMPILER=/var/tmp/halo-cuda/p135/nvidia/cu13/bin/nvcc \
+  -DCUDAToolkit_ROOT=/var/tmp/halo-cuda/p135/nvidia/cu13
+ninja -C build -j 2 layout_check_test adapter_registry_test model_file_test ple_reader_test \
+  hc8_parity qsa_decode_attn_groups_parity q6k_head_parity q80_vhead_parity q80_proxy_parity \
+  dense_tc_parity gdn_seg_split_parity
+```
+
+**CPU rows (run first, no card needed).**
+
+| Test | Command | What pass looks like |
+|---|---|---|
+| Dense layout and MTP files | `./build/layout_check_test` | `layout_check_test: passed`; covers dense 27B layout, MTP dense `plan_bytes`, QSA K/V sizing at 4 heads, Q8_0 draft-proxy bytes at 5120, Q27 `Prefill::layout_fits` |
+| Adapter geometry | `./build/adapter_registry_test` | exit 0 and every line starts `ok`; Q27 recognition and the current by-name refusal while the flag is false |
+| Model file sections | `./build/model_file_test` | all checks `ok` and `all passed` |
+| PLE table at 320 | `./build/ple_reader_test --selftest` | exit 0; `Q8_0/Q5_1/BF16 PLE row decode: OK`, `PleTable::warm_rows: OK`, `ple_consts_from: OK`; 320-value head reads, 640-wide refused |
+
+**Card rows, in run order.** Run each directly; `ctest --test-dir build --output-on-failure -R '<name>'` runs the
+same binary. `q6k_head_parity_q27`, `q80_vhead_parity_q27` and `q80_proxy_parity_q27` are the ctest names.
+
+| Area | Command | What pass looks like |
+|---|---|---|
+| hc8 rank 640 | `./build/hc8_parity` | `hc8_parity: ok`; lines `27B read (n_embd 5120, rank 640) ...` and `token count / column independence: bitwise` |
+| QSA group 6 decode + prompt | `./build/qsa_decode_attn_groups_parity` | `qsa_decode_attn_groups_parity: all passed`; lines `24/4 (G 6)` for FP16/INT8 are `bitwise` and `prompt_attn ... ran` (also covers the draft cap 8192) |
+| Q6_K head at 5120 | `./build/q6k_head_parity 20000 5 --q27` | `q6k_head_parity: OK (bitwise)` |
+| Q8_0 vhead at 5120 | `./build/q80_vhead_parity 20000 3 --q27` | `q80_vhead_parity: OK` |
+| Q8_0 proxy at 5120 | `./build/q80_proxy_parity 100000 200 --q27` | `q80_proxy_parity: OK` |
+| dense_tc at 5120/6144/17408 | `./build/dense_tc_parity` | `PASS`; includes the Q27 `q27 qkv Q8_0`, `q27 q/out/z`, `q27 FFN gate/down Q6_K` cases (5120/6144/17408) |
+| GDN generic sequence at 5120 | `./build/gdn_seg_split_parity` | `PASS`; the `n_embd 5120` segment rows are `bitwise` |
+
+**Not yet a GPU target; do not flip the flag until these pass (or a synthetic Q27 run covers them):**
+
+- **5120 PLE block/window/key:** `ple_parity`, `ple_win_parity` and `ple_key_rows_parity` still use the 2560 fixture
+  (`--selftest` requires the fixture; no Q27 mode). The CPU table test above is the only PLE 320/5120 check today.
+- **Dense FFN 17408:** `dense_tc_parity` covers its projections; no GPU `shared_expert_multi`/verify/prefill test at
+  `n_ff` 17,408 exists yet.
+- **Prefill at 5120 and 4 KV heads:** QSA prompt attention at G 6 is covered by
+  `qsa_decode_attn_groups_parity`; generic GDN at 5120 by `gdn_seg_split_parity`; `layout_check_test` covers the Q27
+  prompt buffer layout; no full 5120 prefill parity remains a target to add.
+- **Dense MTP on GPU:** load, draft graphs, 5120 draft head and verify of drafted rows have no Q27 GPU test; only
+  `layout_check_test` covers the dense index and proxy sizing.
+- `q6k_vhead_parity` and `q6k_proxy_*` are 2560-only; `q6k_vhead_supported` is false for Q27 and they must refuse Q27.
+- `qsa_prompt_attn_parity 32768 2048 1` is a 2560 test; use `qsa_decode_attn_groups_parity` for G 6/4 KV heads.
+
+**The one-line edit when the gate is green.** In `src/models/qwen4exp/meta.hpp:118`:
+
+```cpp
+inline constexpr bool k27BKernelsReady = true;   // was false
+```
+
+That is the only engine-code edit that enables the shape; the flag is still `false`. In the same change update
+`tests/model/adapter_registry_test.cpp:152-155`, whose `static_assert(!k27BKernelsReady)` and by-name refusal check
+otherwise fail to compile or pass, and update the refusal note here.
+
+**What must stay refused until then:** any Q27 pack is refused by name at the adapter/model pack check
+(`unsupported_geometry`, `meta.hpp:159-168`; `load/qfn_run.cpp:29-36`) before a weight is read. The 2560-only entries
+must also stay refused (or fall back, never run at 5120): `q5k_proxy_pack`/`q5k_proxy_top1` (`q5k_head.cu:513,527`),
+`q6k_proxy_pack`/`q6k_proxy_top1`/`q6k_vproxy_pack`/`q6k_vhead_supported`/`q6k_vhead` (`q6k_head.cu:794,809,835,856,861`),
+`hc_read_ada_supported`/`hc_read_ada` (`hc_read_ada.cu:678,699`), `hc_fused_ada_supported`/`hc_fused_ada_read` (`hc_fused_ada.cu:1169,1174`), the BF16
+`fused_gr_read*` path when no hc8 copy exists (`fused_gr.cu:675,717`), `mid_ada_supported` (`mid_chain_ada.cu:396`, false at 5120), and
+the grouped expert kernels `s2_expert_grouped` (`s2_expert_grouped.cu:55-60`). `q5k_head_top1` returns false at
+5120 so the draft falls back to `q5k_head_mmvq`; `qsa_dec_fused`/`native_rope` assume rotation 64, which needs the
+release's `rope.dimension_count` checked before the flag.
+
+## Dense 27B fixed-width sweep, 2026-12-18
+
+Swept `src/models/qwen4exp`, `src/core` (weights, planner, layout), `include/halo/models/qwen4exp` and the shared
+kernels on the dense 27B path. **One real mis-size was found and fixed:** `MtpDrafter` sized the draft head's
+leading-rows 2-bit copy with `q5k_proxy_bytes()` for every head format. A Q8_0 head at 5120 has 160 blocks per row
+(80 uint4, `q80_proxy_bytes`), twice the Q5_K/Q6_K copy's 40 uint4, so `q80_proxy_pack` wrote past the allocation.
+`decode/mtp/head.cpp` now chooses `proxy_bytes(head_type, n, n_embd)` (`q80_proxy_bytes` for Q8_0, `q5k_proxy_bytes`
+otherwise), and `layout_check_test` checks the 5120 Q8_0 size is twice `q5k_proxy_bytes`. No `.cu`/`.cuh` changed:
+`gates/qwen4-27b-shape/ptx-sweep-fixed-width.txt` records the empty device diff, so Flash-Next/A3B PTX is unchanged;
+all earlier branch device changes remain as recorded against main `1d44365`.
+
+Other hits, with whether the dense 27B shape reaches them:
+
+| Hit (file:line) | Fixed value/assumption | Reached by dense 27B? |
+|---|---|---|
+| `include/halo/models/qwen4exp/decode/layout.hpp:28,29,42,49,54` | ModelGeometry defaults 2560, 48 layers, 2 KV, 320 rank, FF 640 | Defaults only until `read_geometry` writes 5120/64/4/640/17408; `shape_of` refuses a mismatch. No size bug |
+| `include/halo/models/qwen4exp/kernels/dims.hpp:45-54` | Q27 `N` 5120, `NKV` 4, `LR` 640, `FF` 17408 | Reached; Q27 constants are correct |
+| `include/halo/models/qwen4exp/kernels/qsa.hpp:95-109` | QSA defaults 24 heads, 2 KV, 64 rot, idx 4/128/4/2048 | `qsa_shapes(g)`/`shapes_of` overwrite head counts for Q27; indexer/page fields are the same. Reached, correct |
+| `include/halo/models/qwen4exp/kernels/ngram.hpp:34-35,42,54-61`; `src/models/qwen4exp/kernels/ngram.cpp:170-171,361-362` | 160 PLE head / 2560 / 10240 defaults | `PleTable::open` sets runtime `hd` and `rb`; buffers are `PLE_HEAD_DIM_MAX` 320; `ple_reader_test --selftest` 320/640 refusal passes. No OOB |
+| `include/halo/models/qwen4exp/kernels/native_ple_postops.hpp:8-53`; `native_ple_postops.cuh:43,110,273`; `ple.cu:78-81` | Old 2560/10240 comments; `PARTS`/`LOOP`, `BlockSize` 1024 | Implementation is per-shape; Q27 build uses 10/5 and 41,092 B shared; `ple_block_scratch_bytes` Q27 sized. Reached, correct; GPU parity pending |
+| `include/halo/models/qwen4exp/kernels/head_proxy.cuh:17` | default `kNw4 = 2560/64 = 40` | Q5_K/Q6_K proxy paths are 2560-only and refuse Q27; Q8_0 uses `NW4<80>`; not reached by Q27 after fix |
+| `src/models/qwen4exp/decode/mtp/head.cpp:14-18,38-40,130-132,157-162`; `mtp/tensors.cpp:89-91` | draft proxy bytes | **Fixed**: Q8_0 5120 needed `q80_proxy_bytes`, not `q5k_proxy_bytes`; CPU test added |
+| `src/models/qwen4exp/kernels/q80_proxy.cu:21,209-214,225-255`; `q80_vhead.cu:162-168,758,766-777` | 160 blocks / 80 uint4 at 5120 | Reached for Q8_0 head/proxy; supported at 5120, correct; GPU tests in checklist |
+| `src/models/qwen4exp/kernels/q6k_head.cu:26-27,719-774,856-864` | BPR 10 / BPR_WIDE 20; proxy/vhead 2560-only | Exact Q6_K head at 5120 reached and supported; proxies/vhead refuse Q27 (by name / `q6k_vhead_supported` false) |
+| `src/models/qwen4exp/kernels/q5k_head.cu:368,383,509-514` | BPR 10, 2560-only top1/proxy | Q5_K draft head at 5120 falls back to `q5k_head_mmvq` (generic `BPR=0`, supported); top1 returns false; proxies refuse Q27. No OOB |
+| `src/models/qwen4exp/decode/mtp/load.cpp:226-249`; `mtp/forward.cpp:60,152-177,253-276` | `NKV`, `HD`, `xqr_` = max(N, FF), dense FFN | Reached; uses geometry, `xqr_` 17408 and dense branch; correct |
+| `src/models/qwen4exp/decode/layout.cpp:25-26,34-38,67-69,87` | Dense FFN names and FFN kind 2 | Reached; dense contract correct (old 2560 not in code) |
+| `src/models/qwen4exp/decode/native_dense.cpp:26-30,55,141` | `ffn_gate/up/down` names; `blk.1.ple_key.weight` | Reached; dense names and PLE layer 1 match the predicted release (PLE layer index needs release confirmation) |
+| `src/models/qwen4exp/decode/layer.cpp:484-489,494,780-791` | KV pool formulas; resident threshold 20480 | Reached; all widths use geometry; 20480 is a cell threshold, not a width |
+| `src/models/qwen4exp/prefill/common.hpp:22-23` | Prefill defaults 2560/320/640/FF 640 | `set_dims(g)` sets Q27 values in init/layout; reached, correct |
+| `src/models/qwen4exp/prefill/layout.cpp:105-108,160-161,235-238,345-347` | QSA K/V and dense MoE buffers | Reached; Kc/Vc `T * 4 * 256`, dense `moe_bufs` zero, FFN buffers 17408; layout CPU test passes |
+| `src/models/qwen4exp/prefill/kernels.cu:280-312,544-583,663,723` | `gr_write_norm_rs` 10/20 slots; KV append 2x256 narrow | Q27 selects wide slots 20 and `kv_append_kernel_geo`; narrow path not reached Q27; PTX of both recorded |
+| `src/models/qwen4exp/kernels/qsa_prompt_attn.cu:22,66-78,395-397,743-748` | HD 256, G template, 16 rows, G 6 guards | Reached at 4 KV heads/G 6; guards keep rows 6/7 out; GPU parity pending |
+| `src/models/qwen4exp/kernels/qsa_dec_attn.cu:25,733-734,812-813,842-843`; `qsa_decode_attn.cu:18,237-245` | Groups 12/8 and 6 | Reached at G 6; supported; GPU parity pending |
+| `src/models/qwen4exp/kernels/qsa_dec_fused.cu:24,291` | HD 256, ID 128, R 4, ROT 64 | Reached; Q27 matches; `qsa_dec_fused_supported` does not read rope dim (release check below) |
+| `src/models/qwen4exp/kernels/qsa_select.cu:20,722,764,777`; `native_qsa_indexer.cu:34,300,318` | IDX 128/4/4; commit max 16 layers | Reached; Q27 has idx 4/128/4 and exactly 16 QSA layers, so the boundary fits; validators refuse other values |
+| `src/models/qwen4exp/kernels/native_rope.cu:100-106`; `qsa_dec_fused.cu:24`; `prefill/kernels.cu:846-848` | head_dim 128/256, rotation 64 | Reached; Q27 is 256/64 as predicted; `meta.hpp` does not read `rope.dimension_count`, check on the real pack |
+| `src/models/qwen4exp/kernels/kv_q4.cu:108`; `kv_q8.cu:23,76` | head_dim 256; multiple of 64 | Reached when those KV formats are selected; Q27 head_dim 256, no OOB |
+| `src/models/qwen4exp/kernels/verify_kernels.cu:860,590` | unrolled `gdn_ab` only 2560; `fetch_blobs` grid 48*8 | Q27 takes generic `gdn_ab_multi_kernel` (reached, correct; unroll is a speed item); `fetch_blobs` is grid-stride, not a layer bound, and not dense |
+| `src/kernels/cuda/gdn_prompt.cu:28,576`; `gdn_window.cu:429-475` | GDN 128 state, 16 key / 48 value heads, n_embd 5120 | Reached; `set_dims` sets 48/10240, `dec_gdn_rec_supported` includes 5120; correct |
+| `src/models/qwen4exp/kernels/hc8_gr.cu:25-26,306,335-341` | rank bounds 512 / 640 | Reached rank 640 via wide kernels; correct (prior fix) |
+| `src/models/qwen4exp/kernels/fused_gr.cu:24-27,693-728`; `hc_fused_ada.cu:31-34,1169,1176`; `hc_read_ada.cu:39,681,700`; `mid_chain_ada.cu:411`; `mid_chain.cu:23` | 2560/320/2048 speed kernels | Not reached for Q27: hc8_gr/generic GDN selected, or refused by name/false support; pure speed items |
+| `src/models/qwen4exp/kernels/dec_moe.cuh:788,825-826`; `dec_moe_host.cuh:83-117,208-221`; `pk_moe.cuh:14-15,247`; `s2_expert_grouped.cuh:46-48,615`; `prefill/moe_fused.cu:47-54,200`; `prefill/moe_fused_iq.cu:76,355`; `include/halo/kernels/cpu/expert.hpp:29,44` | 2560/640 expert widths, FF/gu slot arrays, 10/20 slot arrays | Not reached: dense has `n_expert` 0, no router/routed/CPU expert path; grouped kernels refuse Q27; no fix |
+| `src/models/qwen4exp/decode/session.hpp:52`; `layer.cpp:295,314`; `mtp/forward.cpp:239`; `kernels/hc_fused.hpp:46-47`; `verify.hpp:390-405`; `serve/batch.cpp:86,338` | `k=10`/`[10]`/`[8]` arrays | Expert `k=10` paths not reached dense (`K=0`, dense branch); `[8]` arrays are batch/window slots and `[10]` digest words, reached and safe |
+| `src/models/qwen4exp/load/engine_local.cpp:24,48` | routing trace layer `< 48` | Not reached dense: no expert dispatch/routing trace; if dense routing tracing is ever added use `g.n_layers` |
+| `src/models/qwen4exp/measure/gpu_modes.cpp:215`; `plan/plan.hpp:24,52`; `plan/device_main.cpp:77`, `plan/plan_main.cpp:17-68` | "48 layers" label; planner defaults 48 layers/48 value heads | Not reached by dense pack start; standalone `halocline-plan`/label still Flash-Next defaults (update if the planner is used for Q27) |
+| `src/models/qwen4exp/decode/session.cpp:601+` | legacy `session_loop`/token-graph doorbell waits | Not reached by the dense start (verify path); not wired for a dense layer, list as pending rather than a width fix |

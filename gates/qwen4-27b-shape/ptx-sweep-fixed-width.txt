@@ -1,0 +1,8 @@
+# Dense 27B fixed-width sweep, 2026-12-18.  No CUDA device source changed in this sweep:
+#   git diff --name-only 9c05dc6 -- '*.cu' '*.cuh'   -> empty
+# Changed files are host C++ only: include/halo/models/qwen4exp/decode/mtp.hpp,
+# src/models/qwen4exp/decode/mtp/{head.cpp,tensors.cpp}, tests/core/layout_check_test.cpp,
+# tests/models/qwen4exp/kernels/dense_tc_parity.cpp, docs/qwen4-27b.md.  The q80_proxy.hpp change is a comment update;
+# q80_proxy.cu and head_proxy.cuh are byte-unchanged, so their PTX and Flash-Next/A3B PTX are identical to 9c05dc6.
+# All earlier branch .cu changes remain identical to main 1d44365 as recorded in the other gate files here.
+# No SASS check: this host has no cuobjdump or nvdisasm.
