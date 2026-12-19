@@ -179,3 +179,32 @@ On omarchy the local CUDA 13.5 toolkit was at `/var/tmp/halo-cuda/p135/nvidia/cu
    same pack and context.
 6. Document the measured runs under `branches/halo-nvidia/evals/2026-12-18/` (do not delete bases or run logs) and
    append dated entries to the branch README; push only with the maintainer's approval.
+
+## 10. 2026-12-19: aphotic validation, fixes and measured speed
+
+Run record: `evals/2026-12-19/cascade2-iq4xs-first-light/` (raw JSON, logs, converter output, kernel test; RTX 4090,
+350 W limit, driver 615.78.08, llama.cpp 0.9.0-dev build 266). Pack: Cascade-2 IQ4_XS 16.935 GiB, lossless verify
+(401 tensors, 5 tokenizer files, 0 mismatches). Release on aphotic:
+`/home/tcrypt/halocline/releases/halo-nvidia-de0bc00/`; the test server is stopped after the run.
+
+Done in this pass:
+
+- GPU kernel parity (`nemotron_h_kernels_test`) on the 4090: all checks pass (mamba conv/scan/norm, kv_store, NoPE
+  attention, route/plan, ReLU^2, combine, f32 matvec, embed gather); added split-attention (71 cells, 8.94e-8),
+  grouped expert GEMV IQ4_NL/Q8_0 (bitwise against `native_mmvq`) and fused route+plan (bitwise against
+  `moe_route`+`moe_plan`) checks.
+- Fixed new-session state: `prefill_chunk`/`decode_window` zero the Mamba conv/SSM state at `pos == 0`; sequential
+  independent prompts now return identical first-token logprobs.
+- Fixed tool-call grammar: `tool_call_gbnf` accepts trailing `[ \t\n]*` after the last call before EOS (a Nemotron
+  reply ends `</tool_call>\n`); tool requests now finish `tool_calls` in 57 tokens with one call instead of looping.
+- Decode speed: grouped expert GEMV for `T <= 5` (one launch per matrix, expert ids read on device), fused
+  router+plan kernel, 64-split grouped-head decode attention, shared `q8_1` activations across q/k/v and the MoE
+  shared expert, streaming Q8_0 head. Decode measured 273-276 t/s vs llama-server 246-249 t/s on 53/312/982/300-token
+  prompts; prompt read 1.2-2.9x faster except a 982-token prompt (6381 vs 7837 t/s, llama reused 22 cached tokens).
+- Honest limits: greedy is not bit-identical to llama.cpp on the short QA prompt (`16.7%` vs `16.67%`, 118 vs 106
+  tokens) and top-1 first-token logprobs differ by ~0.02 nats; no BF16 KLD base yet; prompt attention is still the
+  simple row kernel (slow beyond ~1k compared with tiled attention); SASS gates and ABBA run pending.
+
+Next steps after this pass: a Cascade-3 GGUF (or direct HF->GGUF build) when published, then KLD against BF16,
+prompt-attention tiling, int8 KV, tool-call/thinking tests, SASS record, ABBA timing at 8K/64K, and a decision on
+adding the branch entry to the console fleet (currently loopback test release only).

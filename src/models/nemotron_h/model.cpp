@@ -573,7 +573,9 @@ private:
     }
     bool forward(const int32_t* tokens, int T, int64_t pos, bool want_logits, std::string& err,
                  bool device_inputs = false, bool device_pos = false);
+    void reset_state();
     void q8(const Lin& l, const float* x, float* y, int T);
+    void q8_pre(const Lin& l, float* y, int T);   // xq_ already holds the q8_1 activations for l
 
     Model& m_;
     cudaStream_t s_ = nullptr;
@@ -585,7 +587,9 @@ private:
     // forward scratch (kChunk rows)
     float *res_ = nullptr, *normed_ = nullptr, *mixer_ = nullptr, *proj_ = nullptr, *inner_ = nullptr;
     float *q_ = nullptr, *k_ = nullptr, *v_ = nullptr, *attn_o_ = nullptr;
+    float* attn_scratch_ = nullptr;   // the split decode attention's partials
     float *moe_up_ = nullptr, *moe_down_ = nullptr, *shared_h_ = nullptr, *shared_out_ = nullptr;
+    uint8_t* moe_up_q8_ = nullptr;   // q8_1 blocks of the routed experts' ReLU^2 hidden (small windows)
     float *router_logits_ = nullptr, *weight_ = nullptr;
     int32_t *sel_ = nullptr, *bounds_ = nullptr, *row_of_ = nullptr, *src_tok_ = nullptr, *expert_of_ = nullptr;
     int32_t *iota_ = nullptr, *pairs_ = nullptr, *tok_ = nullptr;
@@ -637,7 +641,9 @@ bool Session::init(std::string& err) {
         !(inner_ = alloc<float>(T * kSsmInner, err)) || !(q_ = alloc<float>(T * kAttnHead * kAttnDim, err)) ||
         !(k_ = alloc<float>(T * kAttnKv * kAttnDim, err)) || !(v_ = alloc<float>(T * kAttnKv * kAttnDim, err)) ||
         !(attn_o_ = alloc<float>(T * kAttnHead * kAttnDim, err)) ||
+        !(attn_scratch_ = alloc<float>(k::nope_attn_scratch_floats(), err)) ||
         !(moe_up_ = alloc<float>(R * kExpertFf, err)) || !(moe_down_ = alloc<float>(R * kHidden, err)) ||
+        !(moe_up_q8_ = alloc<uint8_t>((size_t) kMmvqRows * kTopK * (kExpertFf / 32) * 36, err)) ||
         !(shared_h_ = alloc<float>(T * kSharedFf, err)) || !(shared_out_ = alloc<float>(T * kHidden, err)) ||
         !(router_logits_ = alloc<float>(T * kExperts, err)) || !(weight_ = alloc<float>(R, err)) ||
         !(sel_ = alloc<int32_t>(R, err)) || !(bounds_ = alloc<int32_t>(kExperts + 1, err)) ||
@@ -675,6 +681,14 @@ bool Session::init(std::string& err) {
     return true;
 }
 
+void Session::reset_state() {
+    // a new conversation starts from a zero recurrent state; the positional K/V cells are overwritten as they are
+    // written again and each row's attention reads only 0 .. pos
+    const int nm = m_.h.n_mamba;
+    cudaMemsetAsync(conv_state_, 0, (size_t) nm * 3 * kSsmConvDim * sizeof(float), s_);
+    cudaMemsetAsync(ssm_state_, 0, (size_t) nm * kSsmHeads * kSsmHeadDim * kSsmState * sizeof(float), s_);
+}
+
 void Session::q8(const Lin& l, const float* x, float* y, int T) {
     if (T <= kMmvqRows && kernels::native_mmvq_supported(l.type)) {
         kernels::native_quantize_q8_1(x, xq_, (int) l.cols, T, s_);
@@ -697,6 +711,11 @@ void Session::q8(const Lin& l, const float* x, float* y, int T) {
     p.dst = y;
     p.ld_dst = l.rows;
     m_.mmq_ctx->run(p, s_);
+}
+
+void Session::q8_pre(const Lin& l, float* y, int T) {
+    // callers check T <= kMmvqRows and native_mmvq_supported(l.type)
+    kernels::native_mmvq(l.type, l.w, xq_, y, (int) l.cols, (int) l.rows, T, s_);
 }
 
 bool Session::forward(const int32_t* tokens, int T, int64_t pos, bool want_logits, std::string& err,
@@ -731,57 +750,102 @@ bool Session::forward(const int32_t* tokens, int T, int64_t pos, bool want_logit
             q8(L.m.out, inner_, mixer_, T);
             ++mi;
         } else if (L.kind == 1) {
-            q8(L.a.q, normed_, q_, T);
-            q8(L.a.k, normed_, k_, T);
-            q8(L.a.v, normed_, v_, T);
+            if (T <= kMmvqRows && kernels::native_mmvq_supported(L.a.q.type) &&
+                kernels::native_mmvq_supported(L.a.k.type) && kernels::native_mmvq_supported(L.a.v.type)) {
+                kernels::native_quantize_q8_1(normed_, xq_, kHidden, T, s_);
+                q8_pre(L.a.q, q_, T);
+                q8_pre(L.a.k, k_, T);
+                q8_pre(L.a.v, v_, T);
+            } else {
+                q8(L.a.q, normed_, q_, T);
+                q8(L.a.k, normed_, k_, T);
+                q8(L.a.v, normed_, v_, T);
+            }
             const int64_t* pd = device_pos ? d_pos_ : nullptr;
             k::kv_store(k_, v_, kc_[(size_t) ai], vc_[(size_t) ai], T, pos, s_, pd);
-            k::nope_attn(q_, kc_[(size_t) ai], vc_[(size_t) ai], attn_o_, T, pos, s_, pd);
+            k::nope_attn(q_, kc_[(size_t) ai], vc_[(size_t) ai], attn_o_, T, pos, s_, pd, attn_scratch_);
             q8(L.a.o, attn_o_, mixer_, T);
             ++ai;
         } else {
             const int R = T * kTopK;
             k::f32_matvec(L.moe.router, normed_, router_logits_, T, kHidden, kExperts, s_);
-            k::moe_route(router_logits_, L.moe.bias, T, kExperts, kTopK, kRoutedScale, sel_, weight_, s_);
-            k::moe_plan(sel_, T, kTopK, kExperts, bounds_, row_of_, src_tok_, expert_of_, s_);
-            mmq::quantize(normed_, src_tok_, xq_, L.moe.up.type, kHidden, kHidden, R, s_);
-            mmq::Product pu;
-            pu.w = L.moe.up.w;
-            pu.type = L.moe.up.type;
-            pu.w_rows = kExpertFf;
-            pu.w_cols = kHidden;
-            pu.expert_bytes = mmq::matrix_bytes(L.moe.up.type, kExpertFf, kHidden);
-            pu.n = kExperts;
-            pu.xq = xq_;
-            pu.bounds = bounds_;
-            pu.ids = iota_;
-            pu.total_rows = R;
-            pu.max_rows = R;
-            pu.dst = moe_up_;
-            pu.ld_dst = kExpertFf;
-            m_.mmq_ctx->run(pu, s_);
-            k::relu2_inplace(moe_up_, (int64_t) R * kExpertFf, s_);
-            mmq::quantize(moe_up_, nullptr, xq2_, L.moe.down.type, kExpertFf, kExpertFf, R, s_);
-            mmq::Product pd = pu;
-            pd.w = L.moe.down.w;
-            pd.type = L.moe.down.type;
-            pd.w_rows = kHidden;
-            pd.w_cols = kExpertFf;
-            pd.expert_bytes = mmq::matrix_bytes(L.moe.down.type, kHidden, kExpertFf);
-            pd.xq = xq2_;
-            pd.dst = moe_down_;
-            pd.ld_dst = kHidden;
-            m_.mmq_ctx->run(pd, s_);
-            q8(L.moe.up_shared, normed_, shared_h_, T);
-            k::relu2_inplace(shared_h_, (int64_t) T * kSharedFf, s_);
-            q8(L.moe.down_shared, shared_h_, shared_out_, T);
+            if (T <= kMmvqRows) {
+                k::moe_route_plan(router_logits_, L.moe.bias, T, kExperts, kTopK, kRoutedScale, sel_, weight_, bounds_,
+                                  row_of_, src_tok_, expert_of_, s_);
+            } else {
+                k::moe_route(router_logits_, L.moe.bias, T, kExperts, kTopK, kRoutedScale, sel_, weight_, s_);
+                k::moe_plan(sel_, T, kTopK, kExperts, bounds_, row_of_, src_tok_, expert_of_, s_);
+            }
+            if (T <= kMmvqRows && k::moe_gemv_supported(L.moe.up.type) && k::moe_gemv_supported(L.moe.down.type)) {
+                // small windows: the active experts on the native per-row GEMV (one launch each way, expert ids read
+                // on the device), the same arithmetic as the dense matvecs
+                kernels::native_quantize_q8_1(normed_, xq_, kHidden, T, s_);
+                k::moe_gemv(L.moe.up.type, L.moe.up.w, mmq::matrix_bytes(L.moe.up.type, kExpertFf, kHidden), expert_of_,
+                            src_tok_, xq_, kHidden, kExpertFf, R, moe_up_, s_);
+                k::relu2_inplace(moe_up_, (int64_t) R * kExpertFf, s_);
+                for (int s0 = 0; s0 < R; s0 += 8) {   // the native q8_1 quantizer takes at most 8 columns
+                    const int n = std::min(8, R - s0);
+                    kernels::native_quantize_q8_1(moe_up_ + (size_t) s0 * kExpertFf,
+                                                  moe_up_q8_ + (size_t) s0 * (kExpertFf / 32) * 36, kExpertFf, n, s_);
+                }
+                k::moe_gemv(L.moe.down.type, L.moe.down.w, mmq::matrix_bytes(L.moe.down.type, kHidden, kExpertFf),
+                            expert_of_, nullptr, moe_up_q8_, kExpertFf, kHidden, R, moe_down_, s_);
+                if (kernels::native_mmvq_supported(L.moe.up_shared.type) &&
+                    kernels::native_mmvq_supported(L.moe.down_shared.type)) {
+                    q8_pre(L.moe.up_shared, shared_h_, T);   // xq_ still holds the q8_1 of normed_
+                    k::relu2_inplace(shared_h_, (int64_t) T * kSharedFf, s_);
+                    kernels::native_quantize_q8_1(shared_h_, xq_, kSharedFf, T, s_);
+                    q8_pre(L.moe.down_shared, shared_out_, T);
+                } else {
+                    q8(L.moe.up_shared, normed_, shared_h_, T);
+                    k::relu2_inplace(shared_h_, (int64_t) T * kSharedFf, s_);
+                    q8(L.moe.down_shared, shared_h_, shared_out_, T);
+                }
+            } else {
+                mmq::quantize(normed_, src_tok_, xq_, L.moe.up.type, kHidden, kHidden, R, s_);
+                mmq::Product pu;
+                pu.w = L.moe.up.w;
+                pu.type = L.moe.up.type;
+                pu.w_rows = kExpertFf;
+                pu.w_cols = kHidden;
+                pu.expert_bytes = mmq::matrix_bytes(L.moe.up.type, kExpertFf, kHidden);
+                pu.n = kExperts;
+                pu.xq = xq_;
+                pu.bounds = bounds_;
+                pu.ids = iota_;
+                pu.total_rows = R;
+                pu.max_rows = R;
+                pu.dst = moe_up_;
+                pu.ld_dst = kExpertFf;
+                m_.mmq_ctx->run(pu, s_);
+                k::relu2_inplace(moe_up_, (int64_t) R * kExpertFf, s_);
+                mmq::quantize(moe_up_, nullptr, xq2_, L.moe.down.type, kExpertFf, kExpertFf, R, s_);
+                mmq::Product pd = pu;
+                pd.w = L.moe.down.w;
+                pd.type = L.moe.down.type;
+                pd.w_rows = kHidden;
+                pd.w_cols = kExpertFf;
+                pd.expert_bytes = mmq::matrix_bytes(L.moe.down.type, kHidden, kExpertFf);
+                pd.xq = xq2_;
+                pd.dst = moe_down_;
+                pd.ld_dst = kHidden;
+                m_.mmq_ctx->run(pd, s_);
+                q8(L.moe.up_shared, normed_, shared_h_, T);
+                k::relu2_inplace(shared_h_, (int64_t) T * kSharedFf, s_);
+                q8(L.moe.down_shared, shared_h_, shared_out_, T);
+            }
             k::moe_combine(moe_down_, row_of_, weight_, shared_out_, T, kTopK, kHidden, mixer_, s_);
         }
         kernels::add_inplace(res_, mixer_, (int64_t) T * kHidden, s_);
     }
     if (want_logits) {
         kernels::rms_norm_rows(res_, m_.out_norm_, normed_, T, kHidden, kEps, s_);
-        q8(m_.head_, normed_, logits_, T);
+        if (T == 1 && m_.head_.type == 8) {
+            kernels::native_quantize_q8_1(normed_, xq_, kHidden, 1, s_);
+            kernels::native_q8_0_mmvq_stream(m_.head_.w, xq_, logits_, (int) kHidden, (int) kVocab, s_);
+        } else {
+            q8(m_.head_, normed_, logits_, T);
+        }
         last_rows_ = T;
     }
     const cudaError_t e = cudaGetLastError();
@@ -793,6 +857,7 @@ bool Session::forward(const int32_t* tokens, int T, int64_t pos, bool want_logit
 }
 
 model::Result Session::decode_window(const model::DecodeRequest& r) {
+    if (r.pos == 0) reset_state();
     if (r.n_tokens < 1 || r.n_tokens > kDecodeRows)
         return {model::Status::Error, "nemotron_h_moe: a decode window of " + std::to_string(r.n_tokens) + " rows"};
     if (r.pos < 0 || r.pos + r.n_tokens > m_.max_ctx_)
@@ -860,6 +925,7 @@ model::Result Session::decode_window(const model::DecodeRequest& r) {
 }
 
 model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
+    if (r.pos == 0) reset_state();
     if (r.pos < 0 || r.pos + r.n_tokens > m_.max_ctx_)
         return {model::Status::Error, "nemotron_h_moe: the prompt passes the context"};
     for (int at = 0; at < r.n_tokens;) {

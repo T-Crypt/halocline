@@ -64,3 +64,35 @@ build/bin/halocline serve Nemotron-Cascade-2-IQ4_XS.halo --host 127.0.0.1 --port
 - Not run: GPU parity, real pack load, greedy identity vs llama.cpp, KLD, speed ABBA, `lsw.py smoke`. The next session
   on aphotic runs those first; the llama-swap fallback entry is drafted in `PLAN.md` section 6 for the case that the
   engine path fails or a GGUF lands before validation.
+
+## 2026-12-19: aphotic validation and speed
+
+The branch is deployed on aphotic at `/home/tcrypt/halocline/releases/halo-nvidia-de0bc00/` and the Cascade-2 IQ4_XS
+smoke pack is at `/mnt/models/halocline/packs/Nemotron-Cascade-2-30B-A3B-IQ4_XS.halo` (16.935 GiB, lossless verify
+`c8ae3766...`). Eval: [`evals/2026-12-19/cascade2-iq4xs-first-light`](../../evals/2026-12-19/cascade2-iq4xs-first-light/)
+(RTX 4090 24 GB, 350 W power limit, driver 615.78.08, llama.cpp 0.9.0-dev build 266; same GGUF, sequential runs, not
+ABBA).
+
+| Request (prompt tokens) | Halocline decode | llama-server decode | Halocline prompt | llama-server prompt |
+|---|---:|---:|---:|---:|
+| short (53) | 273.4 t/s | 247.6 t/s | 1554 t/s | 532 t/s |
+| long (312) | 276.1 t/s | 249.1 t/s | 5235 t/s | 2923 t/s |
+| ctx982 (982) | 273.5 t/s | 246.2 t/s | 6381 t/s | 7837 t/s (22 cached) |
+| tool (300) | 276.2 t/s | 246.1 t/s | 5068 t/s | 4273 t/s |
+
+Decode is 9-11% faster on all four requests; prompt reading is faster on short/medium prompts and slower at ctx982
+(our prompt attention is still the simple row kernel). Tool calling now returns one `get_weather` call with the same
+arguments in 57 tokens on both engines. The grammar now accepts a trailing newline after `</tool_call>` before EOS; the
+earlier grammar state forced repeated calls. New-session state is zeroed at `pos == 0`, so independent prompts in one
+server no longer inherit the previous prompt's Mamba conv/SSM state.
+
+Engine changes for speed: grouped expert GEMV for small windows (one launch per matrix; bitwise equal to
+`native_mmvq`), fused small-window router+plan (bitwise equal to `moe_route`+`moe_plan`), split-K/grouped-head fp16
+decode attention (64 key splits, one K/V read per cell for all 16 query heads of a KV head), one `q8_1` quantization
+reused across q/k/v and MoE shared-expert products, cache-streaming Q8_0 head GEMV. `kernels_test.txt` on the card:
+all checks pass, including the split attention at 71 cells (8.94e-08) and grouped GEMV/route+plan bitwise checks.
+
+Honest gaps: greedy output is not bit-identical to llama.cpp (short answer `16.7%` vs `16.67%`, 118 vs 106 tokens;
+first-token top-1 logprobs agree within ~0.02 nats and tool-call output matches); KLD against a BF16 base, prompt
+attention tiling for long prefill, int8 KV, SASS gates and an ABBA timing run remain. Cascade-3 still has no public
+GGUF; use the same converter on it when one lands (keep >= ~64 GB free on the model disk for NemoChonk 95B).

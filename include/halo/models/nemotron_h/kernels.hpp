@@ -39,9 +39,13 @@ void mamba_norm(float* y, const float* proj, int ld, const float* norm_w, int T,
 void kv_store(const float* k, const float* v, uint16_t* kc, uint16_t* vc, int T, int64_t pos0, void* stream,
               const int64_t* pos_dev = nullptr);
 /// Causal NoPE GQA: q [T][kAttnHead][kAttnDim] fp32, fp16 caches, out [T][kAttnHead][kAttnDim] fp32; row t sees cells
-/// 0 .. pos0 + t.
+/// 0 .. pos0 + t. A one-row window with `scratch` non-null split its keys over kAttnDecodeSplits blocks with the 16
+/// query heads of a KV head in one block (one K/V read per cell); scratch is nope_attn_scratch_floats() floats.
+constexpr int kAttnDecodeSplits = 64;
+constexpr int kAttnSplitStride = kAttnDim + 2;
+inline size_t nope_attn_scratch_floats() { return (size_t) kAttnHead * kAttnDecodeSplits * kAttnSplitStride; }
 void nope_attn(const float* q, const uint16_t* kc, const uint16_t* vc, float* out, int T, int64_t pos0, void* stream,
-                const int64_t* pos_dev = nullptr);
+                const int64_t* pos_dev = nullptr, float* scratch = nullptr);
 
 /// y[t][o] = W[o] . x[t] for an F32 W [n_out][n_in]. Used for the 128x2688 F32 router.
 void f32_matvec(const float* w, const float* x, float* y, int T, int n_in, int n_out, void* stream);
@@ -49,6 +53,11 @@ void f32_matvec(const float* w, const float* x, float* y, int T, int n_in, int n
 /// normalised to sum 1 (+1e-20) times `scale`. sel and weight are [T * k], pick t * k + slot.
 void moe_route(const float* logits, const float* bias, int T, int n_expert, int k, float scale, int32_t* sel,
                float* weight, void* stream);
+/// moe_route and moe_plan in one launch for a small window (T <= 8, k <= 8): the router's scores are computed by a
+/// block of threads instead of one, and the picks are planned without the round trip through global memory.
+void moe_route_plan(const float* logits, const float* bias, int T, int n_expert, int k, float scale, int32_t* sel,
+                    float* weight, int32_t* bounds, int32_t* row_of, int32_t* src_tok, int32_t* expert_of,
+                    void* stream);
 /// Picks -> per-expert sorted rows: bounds [n_expert + 1], row_of [T * k] (pick -> sorted row), src_tok and expert_of
 /// [T * k] per sorted row.
 void moe_plan(const int32_t* sel, int T, int k, int n_expert, int32_t* bounds, int32_t* row_of, int32_t* src_tok,
@@ -62,5 +71,13 @@ void moe_combine(const float* down, const int32_t* row_of, const float* weight, 
 void embed_gather(const int32_t* tokens, const uint16_t* table, int T, int D, float* out, void* stream);
 /// dst[r][c] = src[r * ld + c], rows x width floats.
 void copy_rows_f32(const float* src, int64_t ld, float* dst, int64_t width, int rows, void* stream);
+
+/// Grouped expert GEMV for the small decode windows: entry s reads expert expert_of[s]'s matrix (one contiguous
+/// GGUF slice of expert_bytes from the stacked tensor w), its q8_1 activation row (src_tok[s] when src_tok is not
+/// null, else row s) from x_q8_1, and writes row s of out [n_entries][n_out]. Types: Q4_0 (2), Q5_0 (6), Q8_0 (8),
+/// IQ4_NL (20) - the 32-element blocks the Cascade hidden and FF widths allow.
+bool moe_gemv_supported(int ggml_type);
+void moe_gemv(int ggml_type, const void* w, size_t expert_bytes, const int32_t* expert_of, const int32_t* src_tok,
+              const void* x_q8_1, int n_in, int n_out, int n_entries, float* out, void* stream);
 
 }  // namespace halo::models::nemotron_h::k

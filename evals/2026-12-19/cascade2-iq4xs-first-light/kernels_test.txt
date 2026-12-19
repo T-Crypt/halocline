@@ -1,0 +1,18 @@
+ok   nope_attn split 71: max_abs 8.94e-08 max_rel 8.94e-08
+ok   moe_gemv IQ4_NL: max_abs 0 max_rel 0
+ok   moe_gemv Q8_0: max_abs 0 max_rel 0
+ok   mamba_conv xBC: max_abs 4.77e-07 max_rel 3.24e-07
+ok   mamba_conv state: max_abs 0 max_rel 0
+ok   mamba_scan y: max_abs 6.68e-06 max_rel 4.11e-06
+ok   mamba_scan state: max_abs 7.15e-07 max_rel 4.92e-07
+ok   mamba_norm: max_abs 2.38e-06 max_rel 1.26e-06
+ok   kv_store
+ok   nope_attn: max_abs 8.94e-08 max_rel 8.94e-08
+ok   moe_route (weight max_abs 5.96e-08)
+ok   moe_plan
+ok   moe_route_plan (weight max_abs 0)
+ok   moe_combine: max_abs 2.38e-07 max_rel 1.77e-07
+ok   relu2: max_abs 0 max_rel 0
+ok   f32_matvec: max_abs 2.38e-07 max_rel 2.38e-07
+ok   embed_gather: max_abs 0 max_rel 0
+all nemotron_h kernel checks passed

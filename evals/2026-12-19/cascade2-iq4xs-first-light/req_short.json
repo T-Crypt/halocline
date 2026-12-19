@@ -1,0 +1,1 @@
+{"model": "Nemotron-Cascade-2", "messages": [{"role": "user", "content": "What is the probability of rolling a 3 on a fair 6-sided die? Answer briefly."}], "max_tokens": 200, "temperature": 0, "reasoning_budget_tokens": -1}

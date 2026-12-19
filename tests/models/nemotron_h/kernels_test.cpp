@@ -3,6 +3,7 @@
 #include "halo/models/nemotron_h/kernels.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/f16_bits.hpp"
+#include "halo/kernels/native_mmvq.hpp"
 
 #include <cuda_runtime.h>
 
@@ -289,6 +290,26 @@ void test_moe_and_misc() {
     }
     if (!ok) { std::fprintf(stderr, "FAIL moe_plan\n"); ++failures; }
     else std::printf("ok   moe_plan\n");
+    {
+        int32_t *fs = dev_zero<int32_t>(T * K), *fb = dev_zero<int32_t>(E + 1), *fr = dev_zero<int32_t>(T * K);
+        int32_t *ft = dev_zero<int32_t>(T * K), *fe = dev_zero<int32_t>(T * K);
+        float* fw = dev_zero<float>(T * K);
+        k::moe_route_plan(dl, db, T, E, K, kRoutedScale, fs, fw, fb, fr, ft, fe, 0);
+        cudaDeviceSynchronize();
+        std::vector<int32_t> fsv(T * K), fbv(E + 1), frv(T * K), ftv(T * K), fev(T * K);
+        std::vector<float> fwv(T * K);
+        down(fs, fsv); down(fw, fwv); down(fb, fbv); down(fr, frv); down(ft, ftv); down(fe, fev);
+        bool same = std::memcmp(fsv.data(), sel.data(), fsv.size() * 4) == 0 &&
+                    std::memcmp(fbv.data(), bounds.data(), fbv.size() * 4) == 0 &&
+                    std::memcmp(frv.data(), row_of.data(), frv.size() * 4) == 0 &&
+                    std::memcmp(ftv.data(), src.data(), ftv.size() * 4) == 0 &&
+                    std::memcmp(fev.data(), ex.data(), fev.size() * 4) == 0;
+        double wd = 0;
+        for (int i = 0; i < T * K; ++i) wd = std::max(wd, (double) std::fabs(fwv[i] - wgot[i]));
+        if (!same || wd > 1e-6) { std::fprintf(stderr, "FAIL moe_route_plan same=%d wdiff=%.3g\n", (int) same, wd); ++failures; }
+        else std::printf("ok   moe_route_plan (weight max_abs %.3g)\n", wd);
+        cudaFree(fs); cudaFree(fw); cudaFree(fb); cudaFree(fr); cudaFree(ft); cudaFree(fe);
+    }
 
     std::vector<float> downv((size_t) T * K * D), shared(T * D), out_ref(T * D);
     for (float& v : downv) v = uni(rng);
@@ -351,9 +372,118 @@ void test_moe_and_misc() {
     (void) dw;
 }
 
+
+void test_moe_gemv() {
+    // grouped expert GEMV (IQ4_NL, Q8_0) must give the same row as native_mmvq on the same matrix and activation
+    for (int ty : {20, 8}) {
+        cudaStream_t st = nullptr;
+        cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking);
+        const int n_in = 256, n_out = 37, experts = 4;
+        const size_t row_bytes = (size_t) (n_in / 32) * (ty == 20 ? 18 : 34);
+        const size_t ex_bytes = row_bytes * n_out;
+        std::vector<uint8_t> w(ex_bytes * experts, 0);
+        const int blocks_per_row = n_in / 32;
+        for (int e = 0; e < experts; ++e)
+            for (int r = 0; r < n_out; ++r)
+                for (int b = 0; b < blocks_per_row; ++b) {
+                    uint8_t* blk = w.data() + e * ex_bytes + ((size_t) r * blocks_per_row + b) * (ty == 20 ? 18 : 34);
+                    const float sc = 0.01f * (1.0f + (rng() % 7));
+                    if (ty == 20) {
+                        const uint16_t h = halo::kernels::f16_from_f32(sc);
+                        std::memcpy(blk, &h, 2);
+                        for (int i = 0; i < 16; ++i) blk[2 + i] = (uint8_t) (rng() & 0xff);
+                    } else {
+                        const uint16_t h = halo::kernels::f16_from_f32(sc);
+                        std::memcpy(blk, &h, 2);
+                        for (int i = 0; i < 32; ++i) blk[2 + i] = (uint8_t) ((int) (rng() % 255) - 127);
+                    }
+                }
+        std::vector<float> xin(n_in);
+        for (float& v : xin) v = uni(rng);
+        std::vector<uint8_t> xq((size_t) (n_in / 32) * 36);
+        uint8_t* dW = dev(w);
+        uint8_t* dX = dev(xq);
+        float* dXf = dev(xin);
+        halo::kernels::native_quantize_q8_1(dXf, dX, n_in, 1, st);
+        cudaStreamSynchronize(st);
+        down(dX, xq);
+        // reference: native_mmvq on expert 2's slice
+        float* dref = dev_zero<float>(n_out);
+        halo::kernels::native_mmvq(ty, dW + 2 * ex_bytes, dX, dref, n_in, n_out, 1, st);
+        std::vector<float> ref(n_out);
+        cudaStreamSynchronize(st);
+        down(dref, ref);
+        // grouped: 3 entries, entry 1 uses expert 2 and input row 0
+        std::vector<int32_t> eof = {0, 2, 1};
+        std::vector<int32_t> stok = {0, 0, 0};
+        int32_t *dE = dev(eof), *dS = dev(stok);
+        float* dY = dev_zero<float>(3 * n_out);
+        k::moe_gemv(ty, dW, ex_bytes, dE, dS, dX, n_in, n_out, 3, dY, st);
+        cudaStreamSynchronize(st);
+        std::vector<float> got(3 * n_out);
+        down(dY, got);
+        std::vector<float> row(got.begin() + n_out, got.begin() + 2 * n_out);
+        check(ty == 20 ? "moe_gemv IQ4_NL" : "moe_gemv Q8_0", row, ref, 0.0f);
+        cudaFree(dW); cudaFree(dX); cudaFree(dXf); cudaFree(dref); cudaFree(dE); cudaFree(dS); cudaFree(dY);
+        cudaStreamDestroy(st);
+    }
+}
+
+
+void test_attention_split() {
+    // one decode row through the split-K/grouped-head kernel against the CPU reference
+    const int pos0 = 70, cells = pos0 + 1;
+    const int AQ = k::kAttnHead * k::kAttnDim, KV = k::kAttnKv * k::kAttnDim;
+    std::vector<float> q(AQ), kk(KV), vv(KV);
+    for (float& v : q) v = uni(rng);
+    for (float& v : kk) v = uni(rng);
+    for (float& v : vv) v = uni(rng);
+    std::vector<uint16_t> hk(cells * KV), hv(cells * KV);
+    for (int c = 0; c < cells; ++c)
+        for (int i = 0; i < KV; ++i) {
+            hk[c * KV + i] = halo::kernels::f16_from_f32(uni(rng));
+            hv[c * KV + i] = halo::kernels::f16_from_f32(uni(rng));
+        }
+    float *dq = dev(q), *dkf = dev(kk), *dvf = dev(vv);
+    uint16_t *dk = dev(hk), *dv = dev(hv);
+    k::kv_store(dkf, dvf, dk, dv, 1, pos0, 0);
+    cudaDeviceSynchronize();
+    down(dk, hk);
+    down(dv, hv);
+    float* dscratch = dev_zero<float>(nope_attn_scratch_floats());
+    float* dout = dev_zero<float>(AQ);
+    k::nope_attn(dq, dk, dv, dout, 1, pos0, 0, nullptr, dscratch);
+    cudaDeviceSynchronize();
+    std::vector<float> got(AQ), want(AQ);
+    down(dout, got);
+    for (int h = 0; h < k::kAttnHead; ++h) {
+        const int kvh = h / (k::kAttnHead / k::kAttnKv);
+        std::vector<double> acc(k::kAttnDim, 0.0), sc(cells);
+        double mx = -1e300;
+        for (int c = 0; c < cells; ++c) {
+            double dot = 0;
+            for (int d = 0; d < k::kAttnDim; ++d)
+                dot += (double) q[h * k::kAttnDim + d] *
+                       halo::kernels::f32_from_f16(hk[c * KV + kvh * k::kAttnDim + d]);
+            sc[c] = dot * k::kAttnScale;
+            mx = std::max(mx, sc[c]);
+        }
+        double z = 0;
+        for (int c = 0; c < cells; ++c) { sc[c] = std::exp(sc[c] - mx); z += sc[c]; }
+        for (int c = 0; c < cells; ++c)
+            for (int d = 0; d < k::kAttnDim; ++d)
+                acc[d] += sc[c] / z * halo::kernels::f32_from_f16(hv[c * KV + kvh * k::kAttnDim + d]);
+        for (int d = 0; d < k::kAttnDim; ++d) want[h * k::kAttnDim + d] = (float) acc[d];
+    }
+    check("nope_attn split 71", got, want, 2e-3f);
+    cudaFree(dq); cudaFree(dk); cudaFree(dv); cudaFree(dkf); cudaFree(dvf); cudaFree(dscratch); cudaFree(dout);
+}
+
 }  // namespace
 
 int main() {
+    test_attention_split();
+    test_moe_gemv();
     test_mamba();
     test_attention();
     test_moe_and_misc();
