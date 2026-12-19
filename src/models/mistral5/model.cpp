@@ -20,6 +20,7 @@
 #include "halo/platform/mapped_file.hpp"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
+#include "expert_slot_cache.hpp"
 #include "state_slots.hpp"
 
 #include <cublas_v2.h>
@@ -903,6 +904,10 @@ public:
             std::fprintf(stderr, "mistral5 transfer overlap: grouped chunks=%.0f staged uploads=%.0f bytes=%.1f MiB\n",
                          (double) transfer_chunks_, (double) staged_uploads_, (double) staged_bytes_ / 1048576.0);
         }
+        if (std::getenv("HALO_MISTRAL_TIMING") != nullptr && scratch_uploads_ > 0) {
+            std::fprintf(stderr, "mistral5 scratch reuse: uploads=%.0f bytes=%.1f MiB rebinds=%.0f\n",
+                         (double) scratch_uploads_, (double) scratch_bytes_ / 1048576.0, (double) scratch_rebinds_);
+        }
         if (tc_handle_) {
             cublasDestroy(tc_handle_);
             tc_handle_ = nullptr;
@@ -1145,6 +1150,7 @@ public:
                 expert_slot_.assign((size_t) cache_layers_ * kExperts, -1);
                 slot_stamp_.assign((size_t) cache_layers_ * slots_per_layer_, 0);
                 expert_heat_.assign((size_t) cache_layers_ * kExperts, 0);
+                scratch_bank_.assign(kGroupScratchBlobs, -1);  // one entry per scratch blob slot
                 halo::log::info("halo mistral5", "expert cache: %d slots per layer (%d slots, %.2f GiB)",
                                 slots_per_layer_, slots_per_layer_ * cache_layers_,
                                 (double) ((size_t) slots_per_layer_ * cache_layers_ * kBlobBytes) / 1073741824.0);
@@ -1721,14 +1727,14 @@ private:
         const int scratch_cap = transfer_overlap_ ? kScratchBankBlobs : kGroupScratchBlobs;
         const std::vector<ExpertGroupChunk> chunks =
             chunk_expert_group_plan(ordered, resident.data(), kExperts, kGroupEntries, scratch_cap);
-        std::vector<int32_t> scratch_slot(kExperts, -1);
+        // Scratch slots persist across this call's chunks: a hit skips the upload, and a full cache evicts
+        // the slot with the oldest use stamp (branches/halo-mistral/LAYERWISE-PREFILL.md).
+        ExpertSlotCache scratch_cache(kExperts, scratch_cap);
+        std::fill(scratch_bank_.begin(), scratch_bank_.end(), -1);
         for (size_t ci = 0; ci < chunks.size(); ++ci) {
             const ExpertGroupChunk& ch = chunks[ci];
             const int start = ch.start, count = ch.count;
             const int bank = transfer_overlap_ ? (int) (ci % (size_t) kTransferBanks) : 0;
-            const int bank_base = transfer_overlap_ ? bank * kScratchBankBlobs : 0;
-            std::fill(scratch_slot.begin(), scratch_slot.end(), -1);
-            int next_scratch = 0;
             if (transfer_overlap_ && ci >= (size_t) kTransferBanks && cudaEventSynchronize(bank_done_[bank]) != cudaSuccess) {
                 drain_streams();
                 return false;
@@ -1739,20 +1745,39 @@ private:
                 if (resident[(size_t) e]) {
                     ptr = resident_ptr[(size_t) e];
                 } else {
-                    int32_t idx = scratch_slot[(size_t) e];
+                    int idx = scratch_cache.find(e);
                     if (idx < 0) {
-                        if (next_scratch >= scratch_cap) {
-                            drain_streams();
-                            return false;
+                        const ExpertSlotCache::Bind bound = scratch_cache.bind(e);
+                        idx = bound.slot;
+                        if (transfer_overlap_ && bound.evicted >= 0 && scratch_bank_[idx] >= 0) {
+                            // The slot holds bytes another chunk's kernels may still read: wait that bank's
+                            // consumed event, then the bank's ready event. Ready is recorded after the bank's
+                            // uploads, so it also proves the last upload of these staging bytes left host
+                            // memory before the memcpy below rewrites them.
+                            const int evbank = scratch_bank_[idx];
+                            if (cudaEventSynchronize(bank_done_[evbank]) != cudaSuccess ||
+                                cudaEventSynchronize(bank_ready_[evbank]) != cudaSuccess) {
+                                drain_streams();
+                                return false;
+                            }
                         }
-                        idx = next_scratch++;
-                        scratch_slot[(size_t) e] = idx;
+                        if (transfer_overlap_) {
+                            const int bank_now = bank * kScratchBankBlobs + idx;
+                            if (bank_now >= kGroupScratchBlobs) {
+                                drain_streams();
+                                return false;
+                            }
+                            scratch_bank_[idx] = bank;
+                            ++scratch_rebinds_;
+                        }
+                        ++scratch_uploads_;
+                        scratch_bytes_ += (int64_t) kBlobBytes;
                         const uint8_t* src = m_->expert_blob(layer, e);
                         if (transfer_overlap_) {
                             // One staging copy of the mapped bytes, then the only DMA; the next job of this
                             // bank waits the consumed event before touching these bytes again.
                             std::memcpy(stage_blobs_host_ + (size_t) idx * kBlobBytes, src, (size_t) kBlobBytes);
-                            if (cudaMemcpyAsync(expert_blobs_ + (size_t) (bank_base + idx) * kBlobBytes,
+                            if (cudaMemcpyAsync(expert_blobs_ + (size_t) (bank * kScratchBankBlobs + idx) * kBlobBytes,
                                                 stage_blobs_host_ + (size_t) idx * kBlobBytes, kBlobBytes,
                                                 cudaMemcpyHostToDevice, copy_stream_) != cudaSuccess) {
                                 drain_streams();
@@ -1765,7 +1790,8 @@ private:
                             return false;
                         }
                     }
-                    ptr = (uint64_t) (expert_blobs_ + (size_t) (bank_base + idx) * kBlobBytes);
+                    const int pbank = transfer_overlap_ ? scratch_bank_[idx] : 0;
+                    ptr = (uint64_t) (expert_blobs_ + (size_t) (pbank * kScratchBankBlobs + idx) * kBlobBytes);
                 }
                 hb[i] = ptr;
             }
@@ -2276,6 +2302,10 @@ private:
     int64_t transfer_chunks_ = 0;                  // grouped chunks issued (the extra-launches counter)
     int64_t staged_uploads_ = 0;                   // staged scratch uploads
     int64_t staged_bytes_ = 0;                     // staged upload bytes
+    std::vector<int> scratch_bank_;                // scratch slot -> bank holding its bytes, -1 when unused
+    int64_t scratch_uploads_ = 0;                  // scratch uploads with the persistent slot cache (LAYERWISE-PREFILL.md)
+    int64_t scratch_bytes_ = 0;                    // scratch upload bytes with the persistent slot cache
+    int64_t scratch_rebinds_ = 0;                  // cross-chunk slot rebinds (each waits its consumed event)
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
     cublasHandle_t tc_handle_ = nullptr;
