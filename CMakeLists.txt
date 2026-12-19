@@ -1063,6 +1063,7 @@ add_executable(qsa_decode_attn_groups_parity tests/models/qwen4exp/kernels/qsa_d
 target_include_directories(qsa_decode_attn_groups_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_decode_attn_groups_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME qsa_decode_attn_groups_parity COMMAND qsa_decode_attn_groups_parity)
+set_tests_properties(qsa_decode_attn_groups_parity PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(qsa_dec_fused_parity tests/models/qwen4exp/kernels/qsa_dec_fused_parity.cpp)
 target_include_directories(qsa_dec_fused_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(qsa_dec_fused_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})

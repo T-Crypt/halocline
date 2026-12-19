@@ -174,6 +174,8 @@ void run(int n_head, int mode, int cap, int n_q, int width, bool masked, std::mt
 }  // namespace
 
 int main() {
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     std::mt19937 rng(11);
     for (int n_head : {24, 16})       // G 12 (Flash-Next) and G 8 (35B-A3B)
         for (int mode : {0, 1}) {
