@@ -4,6 +4,7 @@
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"
 #include "halo/kernels/dp4a.hpp"
 #include "halo/kernels/pdl.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "head_proxy.cuh"
 #include "smem_opt_in.cuh"
 
@@ -792,6 +793,8 @@ void q6k_head_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, 
 
 void q6k_proxy_pack(const void* q6k_rows, int64_t row0, int64_t n, void* proxy, int64_t n_cap, void* stream,
                     const int32_t* rows) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q6k_proxy_pack");
     if (n <= 0) return;
     const int64_t total = n * 80;
     q6k_proxy_pack_kernel<<<(unsigned) ((total + 127) / 128), 128, 0, (cudaStream_t) stream>>>(
@@ -805,6 +808,8 @@ void q6k_proxy_pack(const void* q6k_rows, int64_t row0, int64_t n, void* proxy, 
 
 bool q6k_proxy_top1(const void* proxy, const void* q6k_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
                     const int32_t* map, int* out_id, float* out_prob, void* scratch, void* stream, bool rows_by_map) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q6k_proxy_top1");
     if (n_rows <= 0 || n_rows > n_cap || !proxy || !q6k_rows || !x_q8_1 || !map || !out_id || !out_prob || !scratch)
         return false;
     const int tiles = (int) px::tiles(n_rows);
@@ -828,6 +833,8 @@ bool q6k_proxy_top1(const void* proxy, const void* q6k_rows, const void* x_q8_1,
 size_t q6k_vproxy_bytes(int64_t n) { return n > 0 && n % 16 == 0 ? vlevels_bytes(n) + vtiles(n) * VQ * 8 * 16 : 0; }
 
 void q6k_vproxy_pack(const void* q6k_rows, int64_t n, void* proxy, void* stream) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q6k_vproxy_pack");
     if (n <= 0 || n % 16 != 0) {
         halo::log::error("halo", "q6k_vproxy_pack: %lld rows (a positive multiple of 16)", (long long) n);
         std::exit(1);
@@ -847,11 +854,14 @@ void q6k_vproxy_pack(const void* q6k_rows, int64_t n, void* proxy, void* stream)
 size_t q6k_vhead_scratch_bytes() { return sizeof(VScratch); }
 
 bool q6k_vhead_supported(int n_in, int n_out, int ncols) {
-    return n_in == BPR * QK && n_out > 0 && n_out % 16 == 0 && n_out <= (1 << 18) && ncols >= 1 && ncols <= 8;
+    return active_shape() != Qwen4Shape::Q27 && n_in == BPR * QK && n_out > 0 && n_out % 16 == 0 &&
+           n_out <= (1 << 18) && ncols >= 1 && ncols <= 8;
 }
 
 void q6k_vhead(const void* proxy, const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
                void* scratch, void* stream, const int* col_from) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q6k_vhead");
     if (!q6k_vhead_supported(n_in, n_out, ncols) || !proxy || !weights || !x_q8_1 || !y || !scratch) {
         halo::log::error("halo", "q6k_vhead: unsupported shape (n_in %d, n_out %d, ncols %d)", n_in, n_out, ncols);
         std::exit(1);
