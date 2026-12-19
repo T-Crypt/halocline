@@ -52,5 +52,8 @@ void bf16_gemv_fp32_mmvf_cols(const float* x, const uint16_t* w, float* y, int64
 /// the weight read once, every output bit-identical to its own single-row call.
 void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                int64_t n_in, int64_t n_out, int n_tok, void* stream);
+/// Same for 2..8 rows with 256-thread reductions. Leave y untouched when the device word is zero.
+void bf16_gemv_fp32_mmvf_multi_if(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
+                                  int64_t n_in, int64_t n_out, int n_tok, const int32_t* enabled, void* stream);
 
 }  // namespace halo::kernels
