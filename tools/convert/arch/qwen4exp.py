@@ -16,6 +16,7 @@ LICENSE_TEXT = (Path(__file__).resolve().parent.parent / "qwen-community-license
 #   F16 / BF16 -> F32                                             exact widening
 # tensors not listed are written as stored (floats) or served from the `gguf` section (quantized)
 FORM = {
+    "ffn_gate.weight": "BF16", "ffn_up.weight": "BF16", "ffn_down.weight": "BF16",
     "ffn_gate_inp.weight": "BF16", "ffn_gate_inp_shexp.weight": "BF16",
     "hc_attn_down.weight": "BF16", "hc_attn_up.weight": "BF16", "hc_attn_inject.weight": "BF16",
     "hc_ffn_down.weight": "BF16", "hc_ffn_up.weight": "BF16", "hc_ffn_inject.weight": "BF16",
@@ -31,6 +32,42 @@ FORM = {
 }
 # PLE key encodings the engine reads natively; other quantized keys need --compat-bf16
 NATIVE_PLE_KEY = {"Q2_0", "Q8_0"}
+# Dense SwiGLU FFN projections: kept as native GGUF blocks when quantized; converted to BF16 for float sources.
+DENSE_FFN = frozenset({"ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"})
+NATIVE_FFN_CODE_BITS = {
+    "Q2_0": 2, "Q4_0": 4, "Q5_0": 5, "Q8_0": 8,
+    "Q3_K": 3, "Q4_K": 4, "Q5_K": 5, "Q6_K": 6, "IQ4_NL": 4, "IQ4_XS": 4,
+}
+
+# The predicted dense Qwen4-27B shape (docs/qwen4-27b.md); sparse Flash-Next and A3B packs keep their
+# existing metadata unchanged, and are not checked against this table.
+DENSE_27B_GEOMETRY = {
+    "qwen4exp.block_count": 64,
+    "qwen4exp.embedding_length": 5120,
+    "qwen4exp.feed_forward_length": 17408,
+    "qwen4exp.attention.head_count": 24,
+    "qwen4exp.attention.head_count_kv": 4,
+    "qwen4exp.attention.key_length": 256,
+    "qwen4exp.embedding_length_per_layer_input": 320,
+    "qwen4exp.hyper_connection.low_rank": 640,
+    "qwen4exp.ssm.group_count": 16,
+    "qwen4exp.ssm.time_step_rank": 48,
+    "qwen4exp.ssm.inner_size": 6144,
+    "qwen4exp.full_attention_interval": 4,
+}
+DENSE_27B_OPTIONAL = {
+    "qwen4exp.attention.indexer.head_count": 4,
+    "qwen4exp.attention.indexer.key_length": 128,
+    "qwen4exp.attention.indexer.top_k": 2048,
+    "qwen4exp.hyper_connection.count": 4,
+    "qwen4exp.ssm.state_size": 128,
+    "qwen4exp.ssm.conv_kernel": 4,
+    "qwen4exp.ple.conv_kernel": 4,
+}
+DENSE_27B_LAYERS = 64
+PLE_NGRAM_SIZE = 3
+PLE_HEADS_PER_NGRAM = 8
+PLE_N_HEADS = (PLE_NGRAM_SIZE - 1) * PLE_HEADS_PER_NGRAM
 
 
 class Qwen4Exp(Arch):
@@ -41,13 +78,123 @@ class Qwen4Exp(Arch):
     sampling_kv = {"general.sampling.temp": 1.0, "general.sampling.top_p": 0.95, "general.sampling.top_k": 20}
 
     def native(self, name, type_name):
+        if self._bare(name) in DENSE_FFN:
+            return type_name in NATIVE_FFN_CODE_BITS
         return self.form_of(name) is None or (name == "blk.1.ple_key.weight" and type_name in NATIVE_PLE_KEY)
 
+    def native_row(self, name, type_name):
+        if self._bare(name) in DENSE_FFN:
+            from gguf_reader import BLOCK_GEOMETRY
+            group = BLOCK_GEOMETRY.get(type_name, (32, 0))[0]
+            return str(NATIVE_FFN_CODE_BITS.get(type_name, 8)), "0", str(group)
+        return super().native_row(name, type_name)
+
+    def check(self, kv, own):
+        from model_sections import ConvertError
+        arch = kv.get("general.architecture")
+        if arch != "qwen4exp":
+            raise ConvertError(f"architecture is {arch!r}, this converter requires 'qwen4exp'")
+        count = kv.get("qwen4exp.expert_count")
+        dense = isinstance(count, int) and not isinstance(count, bool) and count == 0
+        if dense:
+            self._check_dense_27b(kv, ConvertError)
+        elif any(key.startswith("qwen4exp.ple.") for key in kv):
+            self._check_ple_constants(kv, ConvertError, "qwen4exp")
+
+    @staticmethod
+    def _check_dense_27b(kv, ConvertError):
+        def expect(key, want):
+            if key not in kv:
+                raise ConvertError(f"missing {key}")
+            value = kv[key]
+            if isinstance(value, bool) or value != want:
+                raise ConvertError(f"{key} is {value!r}, the dense Qwen4-27B shape requires {want}")
+
+        layers = kv.get("qwen4exp.block_count")
+        if isinstance(layers, bool) or not isinstance(layers, int) or layers <= 0:
+            raise ConvertError(f"qwen4exp.block_count is {layers!r}, the dense Qwen4-27B shape requires a positive layer count")
+        if layers > DENSE_27B_LAYERS:
+            raise ConvertError(f"qwen4exp.block_count is {layers}, the dense Qwen4-27B shape has at most "
+                               f"{DENSE_27B_LAYERS} layers")
+        for key, want in DENSE_27B_GEOMETRY.items():
+            if key == "qwen4exp.block_count":
+                continue
+            expect(key, want)
+        for key, want in DENSE_27B_OPTIONAL.items():
+            if key in kv:
+                expect(key, want)
+        used = kv.get("qwen4exp.expert_used_count")
+        if used is not None and (isinstance(used, bool) or used != 0):
+            raise ConvertError(f"qwen4exp.expert_used_count is {used!r}, the dense Qwen4-27B shape requires 0")
+
+        Qwen4Exp._check_ple_constants(kv, ConvertError, "dense Qwen4-27B shape")
+
+        ratios = kv.get("qwen4exp.attention.compress_ratios")
+        want_ratios = [4 if layer % 4 == 3 else 0 for layer in range(layers)]
+        if not isinstance(ratios, list) or len(ratios) != layers:
+            got = len(ratios) if isinstance(ratios, list) else type(ratios).__name__
+            raise ConvertError(f"qwen4exp.attention.compress_ratios has {got} entries, "
+                               f"expected qwen4exp.block_count {layers}")
+        for i, (value, want) in enumerate(zip(ratios, want_ratios)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != want:
+                raise ConvertError(f"qwen4exp.attention.compress_ratios[{i}] is {value!r}, expected {want}")
+        rec = kv.get("qwen4exp.attention.recurrent_layers")
+        want_rec = [layer % 4 != 3 for layer in range(layers)]
+        if not isinstance(rec, list) or len(rec) != layers:
+            got = len(rec) if isinstance(rec, list) else type(rec).__name__
+            raise ConvertError(f"qwen4exp.attention.recurrent_layers has {got} entries, "
+                               f"expected qwen4exp.block_count {layers}")
+        for i, (value, want) in enumerate(zip(rec, want_rec)):
+            if value not in (0, 1, False, True) or bool(value) != want:
+                raise ConvertError(f"qwen4exp.attention.recurrent_layers[{i}] is {value!r}, expected {want!r}")
+
+    @staticmethod
+    def _check_ple_constants(kv, ConvertError, shape):
+        def expect(key, want):
+            if key not in kv:
+                raise ConvertError(f"missing {key}")
+            value = kv[key]
+            if isinstance(value, bool) or value != want:
+                raise ConvertError(f"{key} is {value!r}, the {shape} requires {want}")
+
+        def int_list(key, n):
+            if key not in kv:
+                raise ConvertError(f"missing {key}")
+            values = kv[key]
+            if not isinstance(values, list) or len(values) != n:
+                got = len(values) if isinstance(values, list) else type(values).__name__
+                raise ConvertError(f"{key} has {got} entries, the {shape} requires {n}")
+            out = []
+            for i, value in enumerate(values):
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise ConvertError(f"{key}[{i}] is {value!r}, expected an integer")
+                out.append(value)
+            return out
+
+        expect("qwen4exp.ple.ngram_size", PLE_NGRAM_SIZE)
+        expect("qwen4exp.ple.heads_per_ngram", PLE_HEADS_PER_NGRAM)
+        mult = int_list("qwen4exp.ple.layer_multipliers", PLE_NGRAM_SIZE)
+        if any(v < 0 for v in mult):
+            raise ConvertError("qwen4exp.ple.layer_multipliers must be non-negative integers")
+        vocab = int_list("qwen4exp.ple.head_vocab_sizes", PLE_N_HEADS)
+        if any(v <= 0 for v in vocab):
+            raise ConvertError("qwen4exp.ple.head_vocab_sizes must be positive integers")
+        offsets = int_list("qwen4exp.ple.head_offsets", PLE_N_HEADS)
+        at = 0
+        for i, (size, want) in enumerate(zip(vocab, offsets)):
+            if want != at:
+                raise ConvertError(f"qwen4exp.ple.head_offsets[{i}] is {want}, expected {at} "
+                                   f"(the running sum of qwen4exp.ple.head_vocab_sizes)")
+            at += size
+
     def license(self, kv):
-        """The model's license, with its full text (the license requires it in every copy)."""
+        """The model's license, with its full text and provenance from the GGUF's general.license* keys."""
         lic = {"name": "Qwen Community License 1.0", "text": LICENSE_TEXT}
         if kv.get("general.quantized_by"):
             lic["quantized_by"] = kv["general.quantized_by"]
+        for key in sorted(kv):
+            if key.startswith("general.license"):
+                lic[key] = kv[key]
         return lic
 
     def default_name(self, first_gguf, kv, sections_from=False):

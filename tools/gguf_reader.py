@@ -61,12 +61,23 @@ class TensorInfo:
             n *= d
         return n
 
+    def row_geometry_error(self) -> str | None:
+        """Why a 2-D quantized tensor's rows are not whole blocks, or None when they are."""
+        geom = BLOCK_GEOMETRY.get(self.type_name)
+        if geom is None or len(self.shape) != 2:
+            return None
+        block_elems = geom[0]
+        if int(self.shape[0]) % block_elems:
+            return (f"{self.name}: {self.type_name} row length {self.shape[0]} is not whole blocks "
+                    f"of {block_elems}")
+        return None
+
     def expected_bytes(self) -> int | None:
         geom = BLOCK_GEOMETRY.get(self.type_name)
         if geom is None:
             return None
         block_elems, block_bytes = geom
-        if self.elements % block_elems:
+        if self.elements % block_elems or self.row_geometry_error() is not None:
             return None
         return self.elements // block_elems * block_bytes
 

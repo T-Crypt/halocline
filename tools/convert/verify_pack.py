@@ -143,7 +143,10 @@ def _tensors(m: ModelFile, meta: dict, failures: list[str]) -> None:
         if ok_shape and geom is not None:
             elements = math.prod(shape)
             block_elems, block_bytes = geom
-            if elements % block_elems:
+            if len(shape) == 2 and shape[0] % block_elems:
+                failures.append(f"tensor {name}: shape {shape} row length {shape[0]} is not whole "
+                                f"{expected_name or tname} blocks of {block_elems}")
+            elif elements % block_elems:
                 failures.append(f"tensor {name}: shape {shape} is not whole {expected_name or tname} blocks")
             elif ok_bytes:
                 want = elements // block_elems * block_bytes

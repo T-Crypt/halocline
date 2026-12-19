@@ -253,11 +253,25 @@ def normalize_expert_metadata(kv: dict, model: S.SourceModel) -> bool:
 PLE_READER_TYPES = ("IQ4_NL", "Q5_0", "Q8_0", "Q5_1", "BF16")
 
 
-def check_ple_type(tensors) -> None:
+PLE_WIDTH_KEY = "qwen4exp.embedding_length_per_layer_input"
+
+
+def check_ple_type(tensors, kv=None) -> None:
     for name, _src, _off, _size, t in tensors:
-        if name == "per_layer_token_embd.weight" and t.type_name not in PLE_READER_TYPES:
+        if name != "per_layer_token_embd.weight":
+            continue
+        if t.type_name not in PLE_READER_TYPES:
             die(f"per_layer_token_embd.weight is {t.type_name}, not {', '.join(PLE_READER_TYPES)}; "
                 f"the PLE table reader does not take it; convert the table to one of those types")
+        if kv is not None and PLE_WIDTH_KEY in kv:
+            width = kv[PLE_WIDTH_KEY]
+            if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
+                die(f"{PLE_WIDTH_KEY} is {width!r}, not a positive integer")
+            if len(t.shape) != 2 or int(t.shape[0]) != width:
+                die(f"per_layer_token_embd.weight is {t.type_name} {[int(d) for d in t.shape]}, "
+                    f"but {PLE_WIDTH_KEY} is {width}; the PLE table row width must match")
+            if width % 32:
+                die(f"{PLE_WIDTH_KEY} is {width}, not a multiple of the PLE reader's 32-value block")
 
 
 # ------------------------------------------------------------------ the conversion
@@ -412,15 +426,15 @@ def convert(a) -> None:
         model = S.SourceModel(paths, frozenset(arch.own_sections) if base is not None else frozenset())
         kv_patch = arch.unfuse(model, bool(a.mtp_source), bool(getattr(a, "drop_nextn", False)))
         kv, tensors = source_tensors(model, arch.own_sections)
-        check_ple_type(tensors)
         kv.update(kv_patch)
+        check_ple_type(tensors, kv)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
-        if not arch.side_sections:
-            arch.check(kv, own)
         for k, v in arch.sampling_kv.items():
             kv.setdefault(k, v)
+        has_experts = normalize_expert_metadata(kv, model)
+        arch.check(kv, own)
         dense = S.Dense(model, a.compat_bf16, arch)
-        experts = S.Experts(model) if normalize_expert_metadata(kv, model) else None
+        experts = S.Experts(model) if has_experts else None
         mtp = S.Mtp(a.mtp_source, a.mtp_dense) if a.mtp_source else None
         n_vocab = len(kv.get("tokenizer.ggml.tokens") or []) or None
         draft_vocab = S.draft_vocab_bytes(a.draft_vocab, n_vocab) if a.draft_vocab else None

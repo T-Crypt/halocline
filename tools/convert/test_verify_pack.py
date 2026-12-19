@@ -19,13 +19,16 @@ from model_file import ENTRY, HEADER, HEADER_BYTES, ModelFile, ModelWriter, TENS
 TOKENS = ["a", "b", "c", "d"]
 
 
-def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert_keys=False):
+def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert_keys=False, extra_tensor=None,
+              token_type_count=None, tokenizer_vocab_size=None):
     w = ModelWriter(str(path))
     vocab = vocab if vocab is not None else TOKENS
     w.add_bytes("tokenizer/vocab.json", json.dumps({t: i for i, t in enumerate(vocab)}).encode())
     w.add_bytes("tokenizer/merges.txt", b"a b\n")
-    w.add_bytes("tokenizer/token_type.json", json.dumps([1] * len(vocab)).encode())
-    w.add_bytes("tokenizer/tokenizer.json", json.dumps({"model": "gpt2", "vocab_size": len(vocab)}).encode())
+    type_count = len(vocab) if token_type_count is None else token_type_count
+    json_vocab = len(vocab) if tokenizer_vocab_size is None else tokenizer_vocab_size
+    w.add_bytes("tokenizer/token_type.json", json.dumps([1] * type_count).encode())
+    w.add_bytes("tokenizer/tokenizer.json", json.dumps({"model": "gpt2", "vocab_size": json_vocab}).encode())
     blob = b"\0" * 16
     w.add_bytes("gguf", blob + b"\0" * (TENSOR_ALIGN - len(blob)) + blob)
     kv = {
@@ -43,15 +46,18 @@ def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert
         del kv[drop_key]
     if drop_expert_keys:
         del kv["qwen4exp.expert_count"], kv["qwen4exp.expert_used_count"]
+    tensors = {
+        "blk.0.ffn_gate.weight": {"type": "F32", "type_id": 0, "shape": [2, 2], "bytes": 16, "offset": 0},
+        "blk.0.ffn_up.weight": {"type": "F32", "type_id": 0, "shape": [2, 2],
+                                "bytes": 12 if bad_size else 16, "offset": TENSOR_ALIGN},
+    }
+    if extra_tensor:
+        tensors.update(extra_tensor)
     meta = {
         "format": "halo", "version": 2, "name": "Tiny",
         "converter": {"tool": "tools/convert/convert.py"},
         "gguf_kv": kv,
-        "tensors": {
-            "blk.0.ffn_gate.weight": {"type": "F32", "type_id": 0, "shape": [2, 2], "bytes": 16, "offset": 0},
-            "blk.0.ffn_up.weight": {"type": "F32", "type_id": 0, "shape": [2, 2],
-                                    "bytes": 12 if bad_size else 16, "offset": TENSOR_ALIGN},
-        },
+        "tensors": tensors,
     }
     w.add_bytes("meta", json.dumps(meta, separators=(",", ":")).encode())
     w.close()
@@ -121,6 +127,14 @@ class VerifyPackTest(unittest.TestCase):
         bad = self.failures(path)
         self.assertTrue(any("qwen4exp.expert_used_count" in x and "missing" in x for x in bad), bad)
 
+    def test_a_quantized_2d_row_not_whole_blocks_is_caught_by_name(self):
+        path = self.dir / "row.halo"
+        tiny_pack(path, extra_tensor={
+            "blk.0.attn_q.weight": {"type": "Q6_K", "type_id": 14, "shape": [320, 4], "bytes": 1050, "offset": 0},
+        })
+        bad = self.failures(path)
+        self.assertTrue(any("blk.0.attn_q.weight" in x and "row length" in x for x in bad), bad)
+
     def test_a_bad_tensor_size_is_caught_by_name(self):
         path = self.dir / "size.halo"
         tiny_pack(path, bad_size=True)
@@ -167,6 +181,18 @@ class VerifyPackTest(unittest.TestCase):
         tiny_pack(path, vocab=["a", "b", "c"])
         bad = self.failures(path)
         self.assertTrue(any("tokenizer/vocab.json" in x for x in bad), bad)
+
+    def test_a_tokenizer_type_count_mismatch_is_caught(self):
+        path = self.dir / "types.halo"
+        tiny_pack(path, token_type_count=3)
+        bad = self.failures(path)
+        self.assertTrue(any("tokenizer/token_type.json" in x for x in bad), bad)
+
+    def test_a_tokenizer_json_vocab_mismatch_is_caught(self):
+        path = self.dir / "tokjson.halo"
+        tiny_pack(path, tokenizer_vocab_size=3)
+        bad = self.failures(path)
+        self.assertTrue(any("tokenizer/tokenizer.json" in x for x in bad), bad)
 
     def test_cli_prints_one_line_per_failure_and_exits_nonzero(self):
         path = self.dir / "cli.halo"

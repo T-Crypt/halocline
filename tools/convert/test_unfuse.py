@@ -157,10 +157,9 @@ class UnfuseTest(unittest.TestCase):
             g.add(k, v, "u32" if isinstance(v, int) else "string")
         shape = [128, N_QKV + N_GATE]                 # Q5_K blocks are 256 wide
         g.add_raw("blk.0.attn_qkv_gate.weight", shape, "Q5_K", b"\0" * (128 * 40 // 256 * 176))
-        model = S.SourceModel([g.write(self.dir / "bad.gguf")])
         with self.assertRaises(S.ConvertError) as cm:
-            ARCH.unfuse(model, False)
-        self.assertIn("cannot be sliced", str(cm.exception))
+            S.SourceModel([g.write(self.dir / "bad.gguf")])
+        self.assertIn("row length", str(cm.exception))
 
     def test_a_column_sum_that_does_not_match_is_refused(self):
         spec = {"blk.0.attn_qkv_gate.weight": (256, "Q5_K", N_QKV + N_GATE - 1)}
