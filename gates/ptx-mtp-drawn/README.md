@@ -25,3 +25,14 @@ runs (`*_proxy_final_kernel`, `score_kernel`, `q5k_head_top1_kernel`, the head G
 changed sampler kernels with `n_drawn = 0`, so the changed code is not reached; its output identity is a GPU gate.
 
 `src/kernels/cuda/draft_draw.cu` is new and only the drawn path launches it.
+
+## Against origin/main
+
+`main-vs-head.txt`: the same four files compiled from `origin/main` (54cb919) and from the branch head (f8f5143),
+with the compiler's anonymous-namespace file digests normalized as well, so a hash depends on a function's own PTX.
+`q5k_head.cu` 21 of 21 functions identical plus `q5k_proxy_list_kernel`; `q6k_head.cu` 22 of 22 plus
+`q6k_proxy_list_kernel`; `q80_proxy.cu` 8 of 8 plus `q80_proxy_list_kernel<64>`, `<80>`; `sampler.cu` 14 of 18
+identical, `sampler_greedy_kernel` among them, and the 4 changed are the sampled path's (S3's drawn-row divide and
+S3's move of `drawn_pick` into `speculative_pick.hpp`). `draft_draw.cu` is new: it has no main counterpart and only the
+drawn path launches it. A greedy request therefore runs the same PTX as main in every changed file; its MTP graphs
+record the same argmax kernels, and only the sampled unseeded path reaches the changed sampler functions.

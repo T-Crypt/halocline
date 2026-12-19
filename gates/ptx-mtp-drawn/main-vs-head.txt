@@ -1,0 +1,31 @@
+# Per-function PTX hashes: origin/main (54cb919) vs feat/mtp-drawn-drafts (f8f5143).
+# Method: gates/ptx-mtp-drawn/README.md; anonymous-namespace file digests normalized (_GLOBAL__N__...),
+# so a function's hash depends on its own PTX alone.
+
+## sampler.cu
+main 18 functions, head 18 functions, identical 14
+changed:
+  _ZN4halo7kernels43_GLOBAL__N__sampler_cu_b4205ab119sampler_sort_kernelEPKfiPKiiNS0SamplerParamsEiiP4int2PjPiS5_iPf
+  _ZN4halo7kernels43_GLOBAL__N__sampler_cu_b4205ab120sampler_fused_kernelILi8ELi16EEEvPKfiPKiiNS0SamplerParamsEiiP4int2PjPiS6_iPf
+  _ZN4halo7kernels43_GLOBAL__N__sampler_cu_b4205ab124sampler_one_block_kernelEPKfiPKiiNS0SamplerParamsEPiS5_iPf
+  _ZN4halo7kernels43_GLOBAL__N__sampler_cu_b4205ab126sampler_split_merge_kernelEPK4int2iiNS0SamplerParamsEiPiPKiiPf
+new:
+
+## q5k_head.cu
+main 21 functions, head 22 functions, identical 21
+changed:
+new:
+  _ZN4halo7kernels44_GLOBAL__N__q5k_head_cu_a8000c1121q5k_proxy_list_kernelEPKNS1_8Q5KBlockEPKNS1Q81BlockEiPKiPK6float2SC_PiPfSD_SE_SD_
+
+## q6k_head.cu
+main 22 functions, head 23 functions, identical 22
+changed:
+new:
+  _ZN4halo7kernels44_GLOBAL__N__q6k_head_cu_07a941db21q6k_proxy_list_kernelEPKNS1_8Q6KBlockEPKNS1Q81BlockEiPKiPK6float2SC_PiPfiSD_SE_SD_
+
+## q80_proxy.cu
+main 8 functions, head 10 functions, identical 8
+changed:
+new:
+  _ZN4halo7kernels45_GLOBAL__N__q80_proxy_cu_c923c44d21q80_proxy_list_kernelILi64EEEvPKhPKNS1Q81BlockEiPKiPK6float2SC_PiPfiSD_SE_SD_
+  _ZN4halo7kernels45_GLOBAL__N__q80_proxy_cu_c923c44d21q80_proxy_list_kernelILi80EEEvPKhPKNS1Q81BlockEiPKiPK6float2SC_PiPfiSD_SE_SD_
