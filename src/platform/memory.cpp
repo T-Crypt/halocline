@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <fcntl.h>
@@ -725,7 +726,7 @@ uint64_t pinned_bytes_now() {
     return 0;
 }
 
-PinRoom pin_room(const MemlockLimit& limit, uint64_t pinned, uint64_t budget) {
+PinRoom pin_room(const MemlockLimit& limit, uint64_t locked, uint64_t budget) {
     PinRoom r;
     uint64_t allowance = ~uint64_t(0);
     bool capped = false;
@@ -739,19 +740,49 @@ PinRoom pin_room(const MemlockLimit& limit, uint64_t pinned, uint64_t budget) {
     if (!capped) return r;
     r.capped = true;
     r.allowance = allowance;
-    r.more = allowance > pinned ? allowance - pinned : 0;
+    r.more = allowance > locked ? allowance - locked : 0;
     return r;
 }
 
-std::string pin_limit_line(const MemlockLimit& limit, uint64_t pinned, uint64_t budget) {
+std::string pin_limit_line(const MemlockLimit& limit, uint64_t locked, uint64_t budget) {
     auto mib = [](uint64_t b) { return std::to_string((unsigned long long) (b >> 20)); };
-    const PinRoom r = pin_room(limit, pinned, budget);
-    if (!r.capped) return "page-lock limit none (RLIMIT_MEMLOCK unlimited), " + mib(pinned) + " MiB pinned";
+    const PinRoom r = pin_room(limit, locked, budget);
+    if (!r.capped) return "RLIMIT_MEMLOCK unlimited, " + mib(locked) + " MiB locked";
     std::string s = limit.known ? "RLIMIT_MEMLOCK " + mib(limit.bytes) + " MiB" : std::string("RLIMIT_MEMLOCK unlimited");
     if (budget > 0) s += ", budget " + mib(budget) + " MiB";
-    s += ", margin " + mib(kPinLimitMargin) + " MiB, " + mib(pinned) + " MiB pinned, " + mib(r.more) +
-         " MiB more may be pinned";
+    s += ", margin " + mib(kPinLimitMargin) + " MiB, " + mib(locked) + " MiB locked, " + mib(r.more) +
+         " MiB more may be mlocked";
     return s;
+}
+
+LockResult lock_resident_bounded(void* p, uint64_t bytes, const char* path, const LockProgress& progress) {
+    if (p == nullptr || bytes == 0) return lock_resident(p, bytes, progress);
+    const MemlockLimit ml = memlock_limit();
+    if (!ml.known) return lock_resident(p, bytes, progress);
+    const uint64_t locked = pinned_bytes_now();
+    const PinRoom r = pin_room(ml, locked);
+    if (r.more >= bytes) return lock_resident(p, bytes, progress);
+    const std::string why = pin_limit_line(ml, locked);
+    const char* name = path != nullptr && *path != '\0' ? path : "mlock";
+    bool first = false;
+    {
+        static std::mutex mu;
+        static std::set<std::string> warned;
+        const std::lock_guard<std::mutex> lk(mu);
+        first = warned.insert(name).second;
+    }
+    if (first) halo::log::warn("halo", "page-lock limit for mlock (%s): %s (raise ulimit -l)", name, why.c_str());
+    if (r.more == 0) {
+        LockResult out;
+        out.note = "mlock limited by RLIMIT_MEMLOCK: " + why;
+        return out;
+    }
+    const uint64_t allow = std::min(bytes, r.more);
+    LockResult out = lock_resident(p, allow, progress);
+    if (out.note.empty()) out.note = "mlock";
+    out.note += "; mlock limited to " + std::to_string((unsigned long long) (allow >> 20)) + " MiB of " +
+                std::to_string((unsigned long long) (bytes >> 20)) + " MiB (" + why + ")";
+    return out;
 }
 
 PinVerdict pin_verdict(const std::string& buffer, uint64_t requested, uint64_t registered, uint64_t room,
@@ -773,17 +804,10 @@ PinVerdict pin_verdict(const std::string& buffer, uint64_t requested, uint64_t r
     return v;
 }
 
-bool pin_budget(uint64_t& limit, std::string& why, const char*, uint32_t, bool) {
-    const MemlockLimit ml = memlock_limit();
-    if (!ml.known) return false;   // unlimited or unreadable: the driver's refusal is the limit, as before
-    const uint64_t pinned = pinned_bytes_now();
-    const PinRoom r = pin_room(ml, pinned, 0);
-    limit = r.more;
-    why = pin_limit_line(ml, pinned, 0);
-    static std::atomic<bool> warned{false};
-    if (r.more == 0 || r.allowance < (1ull << 30))   // only noteworthy when the limit is what caps a real pin
-        if (!warned.exchange(true)) halo::log::warn("halo", "page-lock limit: %s (raise ulimit -l)", why.c_str());
-    return true;
+bool pin_budget(uint64_t&, std::string&, const char*, uint32_t, bool) {
+    // The NVIDIA driver pins cudaHostRegister and cudaHostAlloc memory without checking RLIMIT_MEMLOCK.  No
+    // OS-side budget applies to those calls on Linux; only mlock and mlock2 are bounded, in lock_resident_bounded.
+    return false;
 }
 
 void* alloc_region(uint64_t bytes, RegionBacking& got, std::string& note, const std::string& shared_file,

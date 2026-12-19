@@ -278,7 +278,7 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         halo::core::LoadProgress prog("ngram", a1 - a0);
         uint64_t reported = 0;
         const halo::platform::LockResult lr = halo::platform::lock_view(
-            (void*) a0, a1 - a0, [&](uint64_t done) { prog.add(done - reported); reported = done; });
+            (void*) a0, a1 - a0, [&](uint64_t done) { prog.add(done - reported); reported = done; }, "ngram PLE");
         impl_->locked = lr.ok && lr.locked_bytes >= a1 - a0;
         if (!impl_->locked) {
             halo::log::warn("halo", "PLE table lock incomplete (%s): touching its pages instead",

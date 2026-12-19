@@ -1645,6 +1645,7 @@ if(BUILD_TESTING)
     halo_cpu_test(NAME native_expert_parity_cpu_${_name} COMMAND native_expert_parity --cpu-synthetic ${_pair})
   endforeach()
   halo_gpu_test(NAME native_expert_parity_q5_1_min COMMAND native_expert_parity --q5_1-min)
+  halo_gpu_test(NAME native_expert_parity_q5_0_offset COMMAND native_expert_parity --q5_0-offset)
   # the AVX-512 Q8_K activation quantizer bit for bit against ggml's reference
   halo_cpu_test(NAME native_expert_parity_q8k_quant COMMAND native_expert_parity --q8k-quant)
   # the BF16 token embedding gathered and dequantized bit for bit
