@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cuda_runtime.h>  // rsqrtf: the host mirror must match the kernel intrinsic exactly
 #include <cstdio>
 #include <cstring>
 #include <random>
