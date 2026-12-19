@@ -1139,6 +1139,10 @@ endif()
 add_executable(platform_memory_test tests/platform/memory_test.cpp)
 target_link_libraries(platform_memory_test PRIVATE core ${_gpu_runtime_target})
 halo_cpu_test(NAME platform_memory_test COMMAND platform_memory_test)
+# the page-lock budget arithmetic (RLIMIT_MEMLOCK less the margin) and its log line (header and platform only, CPU)
+add_executable(pin_room_test tests/platform/pin_room_test.cpp)
+target_link_libraries(pin_room_test PRIVATE platform)
+halo_cpu_test(NAME pin_room_test COMMAND pin_room_test)
 
 # A path carried as UTF-8 reaching the OS intact: the seam in both directions, and a long path. The program also runs
 # itself as a child with a non-ASCII name as one argument, which is how a pack path typed by a user arrives.
