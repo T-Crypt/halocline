@@ -168,7 +168,7 @@ struct PleTable::Impl {
     uint32_t prefetch_keys[kMaxPrefetch][PLE_N_HEADS] = {};
     uint8_t prefetch_raw[kMaxPrefetch][PLE_N_HEADS * PLE_ROW_BYTES_MAX] = {};
     uint32_t rb = PLE_ROW_BYTES;      // bytes per row
-    int hd = PLE_HEAD_DIM;            // values per row: the table's ne0 (160 Flash-Next, 128 the 35B-A3B)
+    int hd = PLE_HEAD_DIM;            // values per row: the table's ne0 (160 Flash-Next, 128 the A3B, 320 the 27B)
     void decode(const uint8_t* row, float* out160) const {
         switch (fmt) {
         case PleFormat::Q5_0:
@@ -222,10 +222,10 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         close();
         return false;
     }
-    // the row buffers hold the widest built head (Flash-Next's 160); the 27B's 320 waits for its PLE buffers
-    if (t->shape[0] > (uint64_t) PLE_HEAD_DIM) {
+    // the row buffers hold the widest built head (the 27B's 320)
+    if (t->shape[0] > (uint64_t) PLE_HEAD_DIM_MAX) {
         err = "per_layer_token_embd.weight has rows of " + std::to_string(t->shape[0]) + " values; this build reads at "
-              "most " + std::to_string(PLE_HEAD_DIM) + " (docs/qwen4-27b.md)";
+              "most " + std::to_string(PLE_HEAD_DIM_MAX) + " (docs/qwen4-27b.md)";
         close();
         return false;
     }

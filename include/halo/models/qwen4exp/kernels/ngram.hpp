@@ -43,8 +43,8 @@ inline constexpr int NG_HC_DIM = NG_HC * NG_N_EMBD;                      // 1024
 inline constexpr int NG_HIST = (PLE_CONV_KERNEL - 1) * NGRAM_SIZE;       // 9
 inline constexpr int32_t TOKEN_NULL = -1;       // LLAMA_TOKEN_NULL
 inline constexpr float NG_RMS_EPS = 1e-6f;
-// The active shape's widths (dims.hpp): NG_N_EMBD and NG_HC_DIM above are Flash-Next's, the largest, and size the
-// fixed buffers; every stride and loop bound takes these
+// The active shape's widths (dims.hpp): NG_N_EMBD and NG_HC_DIM above are Flash-Next's; the PLE buffers are sized
+// for the widest built shape (Q27's 5120 / 20480), and every stride and loop bound takes these
 inline int ple_n_embd() { return active_n_embd(); }
 inline int ple_hc_dim() { return NG_HC * active_n_embd(); }
 
@@ -56,7 +56,12 @@ inline constexpr int PLE_ROW_BYTES_Q5_0 = (PLE_HEAD_DIM / 32) * 22;       // 110
 inline constexpr int PLE_ROW_BYTES_Q5_1 = (PLE_HEAD_DIM / 32) * 24;       // 120: a Q5_1 row
 inline constexpr int PLE_ROW_BYTES_Q8_0 = (PLE_HEAD_DIM / 32) * 34;       // 170: a Q8_0 row
 inline constexpr int PLE_ROW_BYTES_BF16 = PLE_HEAD_DIM * 2;                // 320: a BF16 row
-inline constexpr int PLE_ROW_BYTES_MAX = PLE_ROW_BYTES_BF16;
+// The widest head a built shape has: the 27B's n_embd / 16 (5120 / 16 = 320; docs/qwen4-27b.md).  The row buffers
+// (`PleTable::Impl::raw`, prefetch_raw, read_row) hold one row of any format at this width; BF16 is the longest.
+inline constexpr int PLE_HEAD_DIM_MAX = 320;
+static_assert(PLE_HEAD_DIM_MAX == 5120 / PLE_N_HEADS, "the widest head is the 27B's");
+static_assert(PLE_HEAD_DIM_MAX * 2 >= PLE_HEAD_DIM_MAX / 32 * 34, "a BF16 row is the longest row format");
+inline constexpr int PLE_ROW_BYTES_MAX = PLE_HEAD_DIM_MAX * 2;
 
 /// The artifact's own hash constants, transcribed from the GGUF metadata:
 ///

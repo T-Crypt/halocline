@@ -537,13 +537,42 @@ int ple_consts_check(const std::string& dir) {
     kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", 16));
     const std::string e = read(kv, c);
     CHECK(e == "qwen4exp.ple.heads_per_ngram is 16, the engine takes 8", "a structural key is not refused: '%s'", e.c_str());
-    {   // a table of 320-value heads (the 27B's n_embd / 16) is wider than the row buffers
+    {   // a table of 320-value heads (the 27B's n_embd / 16 = 320, 16 heads = 5120) opens and reads its rows
         const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
         fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
         k::PleTable t;
         std::string err;
-        CHECK(!t.open(path.string(), err) && err.find("rows of 320 values; this build reads at most 160") != std::string::npos,
-              "a 320-wide PLE head is not refused by its width: '%s'", err.c_str());
+        const bool opened = t.open(path.string(), err);
+        CHECK(opened && t.head_dim() == 320, "a 320-wide PLE head is refused or misread (hd %d%s%s): '%s'",
+              t.head_dim(), opened ? "" : " ", "", err.c_str());
+        if (opened) {
+            std::vector<uint32_t> rows(k::PLE_N_HEADS);
+            for (int h = 0; h < k::PLE_N_HEADS; ++h) rows[(size_t) h] = (uint32_t) h;
+            std::vector<float> out((size_t) k::PLE_N_HEADS * 320);
+            CHECK(t.gather_rows(rows.data(), 1, out.data(), err), "a 320-wide table does not gather: '%s'", err.c_str());
+            int bad = 0;
+            for (int h = 0; h < k::PLE_N_HEADS; ++h) {
+                uint8_t row[10 * 34];
+                for (int j = 0; j < (int) sizeof row; ++j) {
+                    const uint32_t i = (uint32_t) h * 340u + (uint32_t) j;   // fixture::pattern(1, i)
+                    row[j] = (uint8_t) ((131u + i * 7u + i / 4093u) & 0xffu);
+                }
+                float want[320];
+                for (int b = 0; b < 10; ++b) halo::dequantize_q8_0(row + b * 34, want + b * 32);
+                for (int i = 0; i < 320; ++i)
+                    bad += std::memcmp(&want[i], &out[(size_t) h * 320 + i], 4) != 0;
+            }
+            CHECK(bad == 0, "a 320-wide table's gathered values differ (%d of 5120)", bad);
+        }
+        std::filesystem::remove(path);
+    }
+    {   // a head wider than the buffers hold is refused by its width
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_too_wide.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {640, 64}, 8, 1}});
+        k::PleTable t;
+        std::string err;
+        CHECK(!t.open(path.string(), err) && err.find("rows of 640 values; this build reads at most 320") != std::string::npos,
+              "a 640-wide PLE head is not refused by its width: '%s'", err.c_str());
         std::filesystem::remove(path);
     }
     std::printf("ple_consts_from: %s\n", g_fail != before ? "FAILED" : "OK");
