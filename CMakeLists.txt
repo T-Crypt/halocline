@@ -246,6 +246,10 @@ if(BUILD_TESTING)
   add_executable(stage_rates_test tests/models/qwen4exp/stage_rates_test.cpp)
   target_include_directories(stage_rates_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   halo_cpu_test(NAME stage_rates_test COMMAND stage_rates_test)
+  # the draft layer's router pairs: 512/top-10 and 256/top-8 accepted, any other pair refused by name
+  add_executable(mtp_router_test tests/models/qwen4exp/mtp_router_test.cpp)
+  target_include_directories(mtp_router_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME mtp_router_test COMMAND mtp_router_test)
   # shared code must not include a model; models must not include each other
   # a check of the tree's text, in bash and python3: Linux's run covers it for every platform
     add_test(NAME model_layering COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_model_layering.sh)
@@ -1645,6 +1649,7 @@ if(BUILD_TESTING)
     halo_cpu_test(NAME native_expert_parity_cpu_${_name} COMMAND native_expert_parity --cpu-synthetic ${_pair})
   endforeach()
   halo_gpu_test(NAME native_expert_parity_q5_1_min COMMAND native_expert_parity --q5_1-min)
+  halo_gpu_test(NAME native_expert_parity_q5_0_offset COMMAND native_expert_parity --q5_0-offset)
   # the AVX-512 Q8_K activation quantizer bit for bit against ggml's reference
   halo_cpu_test(NAME native_expert_parity_q8k_quant COMMAND native_expert_parity --q8k-quant)
   # the BF16 token embedding gathered and dequantized bit for bit
