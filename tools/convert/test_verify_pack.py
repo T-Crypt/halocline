@@ -19,7 +19,7 @@ from model_file import ENTRY, HEADER, HEADER_BYTES, ModelFile, ModelWriter, TENS
 TOKENS = ["a", "b", "c", "d"]
 
 
-def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert_keys=False):
+def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert_keys=False, extra_tensor=None):
     w = ModelWriter(str(path))
     vocab = vocab if vocab is not None else TOKENS
     w.add_bytes("tokenizer/vocab.json", json.dumps({t: i for i, t in enumerate(vocab)}).encode())
@@ -43,15 +43,18 @@ def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert
         del kv[drop_key]
     if drop_expert_keys:
         del kv["qwen4exp.expert_count"], kv["qwen4exp.expert_used_count"]
+    tensors = {
+        "blk.0.ffn_gate.weight": {"type": "F32", "type_id": 0, "shape": [2, 2], "bytes": 16, "offset": 0},
+        "blk.0.ffn_up.weight": {"type": "F32", "type_id": 0, "shape": [2, 2],
+                                "bytes": 12 if bad_size else 16, "offset": TENSOR_ALIGN},
+    }
+    if extra_tensor:
+        tensors.update(extra_tensor)
     meta = {
         "format": "halo", "version": 2, "name": "Tiny",
         "converter": {"tool": "tools/convert/convert.py"},
         "gguf_kv": kv,
-        "tensors": {
-            "blk.0.ffn_gate.weight": {"type": "F32", "type_id": 0, "shape": [2, 2], "bytes": 16, "offset": 0},
-            "blk.0.ffn_up.weight": {"type": "F32", "type_id": 0, "shape": [2, 2],
-                                    "bytes": 12 if bad_size else 16, "offset": TENSOR_ALIGN},
-        },
+        "tensors": tensors,
     }
     w.add_bytes("meta", json.dumps(meta, separators=(",", ":")).encode())
     w.close()
@@ -120,6 +123,14 @@ class VerifyPackTest(unittest.TestCase):
         tiny_pack(path, drop_key="qwen4exp.expert_used_count")
         bad = self.failures(path)
         self.assertTrue(any("qwen4exp.expert_used_count" in x and "missing" in x for x in bad), bad)
+
+    def test_a_quantized_2d_row_not_whole_blocks_is_caught_by_name(self):
+        path = self.dir / "row.halo"
+        tiny_pack(path, extra_tensor={
+            "blk.0.attn_q.weight": {"type": "Q6_K", "type_id": 14, "shape": [320, 4], "bytes": 1050, "offset": 0},
+        })
+        bad = self.failures(path)
+        self.assertTrue(any("blk.0.attn_q.weight" in x and "row length" in x for x in bad), bad)
 
     def test_a_bad_tensor_size_is_caught_by_name(self):
         path = self.dir / "size.halo"

@@ -19,6 +19,7 @@ import ggufq  # noqa: E402
 import hc8 as H  # noqa: E402
 import model_sections as S  # noqa: E402
 import verify_pack as V  # noqa: E402
+from gguf_reader import TensorInfo  # noqa: E402
 from gguf_writer import GGUFWriter  # noqa: E402
 from model_file import ModelFile, ModelWriter  # noqa: E402
 
@@ -430,10 +431,10 @@ class ConvertTest(unittest.TestCase):
     def test_ple_table_q5_1_converts_byte_for_byte(self):
         # #58: the reader takes Q5_1 (ngram.cpp), so the gate must let it through and the
         # table must be copied as stored -- byte for byte, like the BF16 table above.
-        # Q5_1 blocks are 32 elements / 24 bytes, so the table is [2, 32] = 64 elements = 48 B.
+        # Q5_1 blocks are 32 elements / 24 bytes, so the table is [32, 2] = 64 elements = 48 B.
         q51 = bytes(range(48))
         rng = np.random.default_rng(0)
-        g, _ = self._full_model(rng, ple_type="Q5_1", ple_shape=[2, 32], ple_bytes=q51)
+        g, _ = self._full_model(rng, ple_type="Q5_1", ple_shape=[32, 2], ple_bytes=q51)
         path = g.write(self.t / "q51-00001-of-00001.gguf")
         convert.convert(self.args(gguf=[str(path)]))
         m = self.model()
@@ -969,6 +970,25 @@ class Qwen4ExpCheckTest(unittest.TestCase):
         with self.assertRaises(S.ConvertError) as cm:
             S.QWEN.check(kv, {})
         self.assertIn("qwen4exp.attention.indexer.top_k", str(cm.exception))
+
+
+class RowGeometryTest(unittest.TestCase):
+    def test_quantized_2d_rows_must_be_whole_blocks(self):
+        for type_name in ("Q6_K", "Q8_0"):
+            for row in (5120, 17408):
+                t = TensorInfo("blk.0.ffn_gate.weight", [row, 1], 0, type_name, 0)
+                self.assertIsNotNone(t.expected_bytes(), (type_name, row))
+                self.assertIsNone(t.row_geometry_error(), (type_name, row))
+        bad = TensorInfo("blk.0.ffn_gate.weight", [320, 4], 14, "Q6_K", 0)
+        self.assertIsNone(bad.expected_bytes())
+        self.assertIn("row length", bad.row_geometry_error())
+        with tempfile.TemporaryDirectory() as tmp:
+            g = GGUFWriter()
+            g.add_raw("blk.0.ffn_gate.weight", [320, 4], "Q6_K", b"\0" * 1050)
+            path = g.write(Path(tmp) / "bad-row.gguf")
+            with self.assertRaises(S.ConvertError) as cm:
+                S.SourceModel([path])
+            self.assertIn("row length", str(cm.exception))
 
 
 class DefaultNameTest(unittest.TestCase):
