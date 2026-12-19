@@ -4,6 +4,7 @@
 #include "halo/kernels/bf16_bits.hpp"
 
 #include <cuda_runtime.h>
+#include "halo/log.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -360,6 +361,126 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
     }
     out[h * head_dim + tid] = acc;
 }
+// The shared K/V tile kernel (the model's only sparse attention path) follows the anonymous namespace:
+// its geometry constants and shared-size helper are public in the header, and the gpu parity test
+// references the kernel by name. bf_to_f and warp_sum above are the shared rounding helpers it uses.
+
+__global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint16_t* __restrict__ kc,
+                                        const uint16_t* __restrict__ vc, const int32_t* __restrict__ idx, int kk,
+                                        float scale, float* __restrict__ out) {
+    extern __shared__ float dyn[];
+    float* s_ = dyn;                                       // [G][2048] scores, then probabilities
+    float* q_ = s_ + kSparseTileG * 2048;                  // [G][256] query rows
+    uint32_t* tile = reinterpret_cast<uint32_t*>(q_ + kSparseTileG * 256);  // [C][129 words] one gathered row
+    __shared__ float red[8];
+    // The layout is the single source of the launcher's shared request; the header helper must agree.
+    static_assert(kSparseTileG * 2048 * 4 + kSparseTileG * 256 * 4 + kSparseTileC * 516 == 84480, "tile layout changed");
+    static_assert(kSparseTileC == 256 / kSparseTileG, "one dot per thread needs C = 256 / G");
+    const int tid = (int) threadIdx.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const int h_base = (int) blockIdx.x * kSparseTileG;
+    float acc[kSparseTileG];
+    #pragma unroll
+    for (int g = 0; g < kSparseTileG; ++g) acc[g] = 0.f;
+    // Query staging: both rows at once, before the tile loop.
+    for (int i = tid; i < kSparseTileG * 256; i += 256) {
+        const int gg = i / 256, d = i % 256;
+        q_[i] = q[(h_base + gg) * 256 + d];
+    }
+    __syncthreads();
+
+    // Score phase, one tile of C rows per pass. The barrier after staging makes the tile visible to every
+    // dot; the barrier at the loop end keeps a tile's scores readable until all threads consumed them and
+    // holds the buffer until the next staging overwrites it. Threads with j >= nt skip work, never a barrier.
+    for (int base = 0; base < kk; base += kSparseTileC) {
+        const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;  // rows in this tile
+        // K staging: warp w stages rows w, w+8, ...; four passes of 32 four-byte words, no conflict.
+        // idx is read only for staged rows: base + r < base + nt <= kk.
+        for (int r = warp; r < nt; r += 8) {
+            const uint32_t* srow = reinterpret_cast<const uint32_t*>(kc + (size_t) idx[base + r] * 256);
+            uint32_t* trow = tile + r * 129;
+            #pragma unroll
+            for (int w = 0; w < 4; ++w) trow[w * 32 + lane] = srow[w * 32 + lane];
+        }
+        __syncthreads();
+        // One dot per thread, g = tid % G, row j = tid / G; the query copy reads q_[g][d] row-major. The two
+        // head lanes for one row read addresses 256 words apart, so that copy is a recorded 2-way conflict.
+        {
+            const int g = tid % kSparseTileG, j = tid / kSparseTileG;
+            if (j < nt) {
+                const uint16_t* trow = reinterpret_cast<const uint16_t*>(tile + j * 129);
+                float dot = 0.f;
+                #pragma unroll
+                for (int d = 0; d < 256; ++d) dot += q_[g * 256 + d] * bf_to_f(trow[d]);
+                s_[g * 2048 + base + j] = dot * scale;
+            }
+        }
+        __syncthreads();
+    }
+
+    // Softmax phase, per head g ascending: identical map, tree and rounding to the single-head kernel.
+    // The head loop is serial, so each __syncthreads below is reached the same number of times by all
+    // threads for every head, including heads whose scores are partially unused at the last tile.
+    #pragma unroll
+    for (int g = 0; g < kSparseTileG; ++g) {
+        float* srow = s_ + g * 2048;
+        float m = -3.402823466e+38f;
+        for (int j = tid; j < kk; j += 256) m = fmaxf(m, srow[j]);
+        for (int off = 16; off > 0; off >>= 1) m = fmaxf(m, __shfl_down_sync(0xFFFFFFFFu, m, off));
+        if (lane == 0) red[warp] = m;
+        __syncthreads();
+        if (tid == 0) {
+            float mx = -3.402823466e+38f;
+            for (int w = 0; w < 8; ++w) mx = fmaxf(mx, red[w]);
+            q_[0] = mx;  // scratch: the head loop is serial, q_ rows of g are consumed already
+        }
+        __syncthreads();
+        const float mx = q_[0];
+        float sum = 0.f;
+        for (int j = tid; j < kk; j += 256) {
+            const float e = expf(srow[j] - mx);
+            srow[j] = e;
+            sum += e;
+        }
+        sum = warp_sum(sum);
+        if (lane == 0) red[warp] = sum;
+        __syncthreads();
+        if (tid == 0) {
+            float s = 0.f;
+            for (int w = 0; w < 8; ++w) s += red[w];
+            red[0] = s;
+        }
+        __syncthreads();
+        const float inv = 1.0f / red[0];
+        // probs[j] = exp * inv stays an explicit rounded fp32 value; the old probs buffer is srow itself.
+        for (int j = tid; j < kk; j += 256) srow[j] = srow[j] * inv;
+        __syncthreads();
+    }
+
+    // Value phase: thread tid owns output dimension tid for all G heads, G register accumulators across
+    // tiles. The tile buffer reappears as V rows; each row is read once for the G heads. Same barrier
+    // discipline as the score phase: stage, barrier, consume, barrier before the next stage.
+    for (int base = 0; base < kk; base += kSparseTileC) {
+        const int nt = kk - base < kSparseTileC ? kk - base : kSparseTileC;
+        for (int r = warp; r < nt; r += 8) {
+            const uint32_t* srow = reinterpret_cast<const uint32_t*>(vc + (size_t) idx[base + r] * 256);
+            uint32_t* trow = tile + r * 129;
+            #pragma unroll
+            for (int w = 0; w < 4; ++w) trow[w * 32 + lane] = srow[w * 32 + lane];
+        }
+        __syncthreads();
+        #pragma unroll 4
+        for (int j = 0; j < nt; ++j) {
+            const uint16_t* vrow = reinterpret_cast<const uint16_t*>(tile + j * 129);
+            const float v = bf_to_f(vrow[tid]);
+            #pragma unroll
+            for (int g = 0; g < kSparseTileG; ++g) acc[g] += s_[g * 2048 + base + j] * v;
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for (int g = 0; g < kSparseTileG; ++g) out[(h_base + g) * 256 + tid] = acc[g];
+}
 
 }  // namespace
 
@@ -460,12 +581,38 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream) {
+    // One fast path: the tile kernel serves every k this model runs (1..2048). Geometry the tile layout
+    // excludes is refused, not switched away from at call time.
+    if (head_dim != 256 || k <= 0 || k > 2048 || heads % kSparseTileG != 0) {
+        halo::log::error("halo mistral5", "sparse_attn: bad geometry k=%d heads=%d head_dim=%d", k, heads, head_dim);
+        std::abort();
+    }
+    static bool attr_set = false;
+    if (!attr_set) {
+        if (cudaFuncSetAttribute(sparse_attn_tile_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                 (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC)) != cudaSuccess) {
+            halo::log::error("halo mistral5", "sparse_attn: shared memory request failed");
+            std::abort();
+        }
+        attr_set = true;
+    }
+    sparse_attn_tile_kernel<<<heads / kSparseTileG, 256, (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC),
+                               (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, scale, out);
+    check("sparse_attn");
+}
+
+// Test-only entry for the frozen per-head kernel: the gpu parity test's bitwise reference (SHARED-KV-TILES.md
+// Control 0 names the current GPU kernel as the reference; a CPU transcription cannot be bitwise-equal to
+// CUDA output). It bypasses the launcher guard, so the test keeps the guard's bounds. The engine never calls
+// it; it exists so the reference's SASS stays the frozen kernel's.
+void sparse_attn_ref_for_test(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
+                              int k, int heads, int head_dim, float scale, float* out, void* stream) {
     if (head_dim != 256 || k <= 0 || k > 2048) {
-        std::fprintf(stderr, "mistral5 sparse_attn: bad geometry k=%d\n", k);
+        std::fprintf(stderr, "mistral5 sparse_attn_ref_for_test: bad geometry k=%d\n", k);
         std::abort();
     }
     sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);
-    check("sparse_attn");
+    check("sparse_attn_ref_for_test");
 }
 
 }  // namespace halo::models::mistral5::kernels

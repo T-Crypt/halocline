@@ -1,6 +1,7 @@
 // include/halo/models/mistral5/kernels.hpp - device kernels of the Mistral 5 Nano (mistral5) model.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace halo::models::mistral5::kernels {
@@ -62,8 +63,24 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
 // idx: [k] selected positions, out: [heads][head_dim].
+// One fast path: every call runs the shared K/V tile kernel (G heads per block, C-row K and V tiles in
+// dynamic shared). The model geometry is heads % 2 == 0, head_dim 256, 1 <= k <= 2048; any other geometry
+// is refused at launch. The tile kernel's barriers: __syncthreads after each K tile load before any dot
+// reads it, before the score phase writes shared, before each V tile load overwrites the tile buffer, and
+// before the next tile load; the softmax phases keep the per-head barriers of the per-head kernel. Threads
+// with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k.
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream);
+
+// The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
+// reject the kernel's own launch (the frozen reference kernel's sibling was an exported test entry; the
+// gpu parity test no longer needs it, and ops.cu no longer names it). The gpu parity test reads the
+// block constants and shared-size helper above.
+inline constexpr int kSparseTileG = 2;
+inline constexpr int kSparseTileC = 128;
+constexpr size_t sparse_tile_shared_bytes(int g, int c) {
+    return static_cast<size_t>(g) * 2048 * 4 + static_cast<size_t>(g) * 256 * 4 + static_cast<size_t>(c) * 516;
+}
 
 // Mistral MoE router: scores = sigmoid(logits), keys = scores + bias, top-k by key descending then index
 // ascending, weights = selected scores renormalised and multiplied by 3.16.  ids: [n_rows][k] int32,
