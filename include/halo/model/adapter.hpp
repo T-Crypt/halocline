@@ -168,6 +168,9 @@ public:
     /// Whether the engine may fill a window with prompt-lookup drafts (CommonOptions::suffix_draft) in place of the
     /// drafter's: any window's rows are verified the same way, so only speed changes.
     virtual bool copy_drafts() const { return false; }
+    /// Whether the session's drafter draws its drafts from its own distribution (a block drafter); an MTP drafter keeps
+    /// argmax drafts.  The serve engine gates DraftPolicy's drawn window rule on this and kernels::may_draw_drafts.
+    virtual bool block_drafter() const { return false; }
     /// Starts `n` drafts (at most max_window() - 1) after `anchor`, the token at position `pos`. The rows of the last window
     /// before `pos` were accepted.
     virtual Result draft_begin(int32_t anchor, int64_t pos, int n) { (void) anchor; (void) pos; (void) n; return {Status::NotImplemented, "this model has no drafter"}; }
