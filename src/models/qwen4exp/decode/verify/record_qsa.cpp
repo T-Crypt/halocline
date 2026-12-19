@@ -223,47 +223,56 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     }
     }
     stamp(l, 10);
-    bool fused_gate = false;
-    bool attn_q8 = false;   // the merge wrote the q8_1 rows
-    if (v_.batch_rec_) {   // each row selects and attends over its own slot's K/V, from the layer's table
+    int group = n;
+    if (v_.batch_rec_) {
         qsa_block_scores_seg(seg_tab, v_.qidx_, v_.step_, n, v_.max_blocks_, s, v_.scores_, cs, true);
         qsa_block_topk(v_.scores_, v_.step_, n, v_.max_blocks_, v_.cap_, s, v_.sel_, cs);
-        stamp(l, 11);
-        // KV streaming: each streamed slot's selections resident in its own pool (device-side, in the graph)
-        if (v_.batch_stream_) kv_stream_resolve_seg(seg_tab, v_.sel_, v_.step_, v_.cap_, s, cs);
-        stamp(l, 12);
-        fused_gate = true;
-        attn_q8 = true;
-        qsa_dec_attn_seg(v_.qcur_, seg_tab, st.kv_int8, v_.sel_, v_.step_, v_.cap_, s, v_.attn_scratch_, v_.attn_, n, cs, v_.qfull_,
-                         v_.attn32_, v_.xq_);
+        if (v_.batch_split_) group = v_.batch_kv_rows_;
     } else {
-    {
         {
             PdlScope pb(pdl);   // after the query post kernel
             qsa_block_scores(st.idx_pooled, st.idx_dead, v_.qidx_, v_.step_, n,
                              v_.max_blocks_, s, v_.scores_, cs, -1, true);
         }
         PdlScope pt(pdl);   // after the scores kernel
-        qsa_block_topk(v_.scores_, v_.step_, n, v_.max_blocks_, v_.cap_, s,
-                       v_.sel_, cs);
+        qsa_block_topk(v_.scores_, v_.step_, n, v_.max_blocks_, v_.cap_, s, v_.sel_, cs);
+        if (st.kv_mode == 1) group = std::min(n, qsa_stream_rows(st, s));
     }
     stamp(l, 11);
-    // KV streaming: the n selections' blocks resident (device-side, inside the graph)
-    qsa_kv_resolve(st, *v_.g_, v_.sel_, v_.step_, n, v_.cap_, cs);
-    stamp(l, 12);
     const QsaAttnPools pools = qsa_attn_pools(st);
-    // staged chunks and the gate in the merge, the same bits
-    fused_gate = !st.kv_rot && !st.kv_hybrid &&
-                 qsa_dec_attn_supported(pools, s);
-    attn_q8 = fused_gate && !st.kv_rot && !st.kv_hybrid;
-    PdlScope pa(pdl);   // the chunks after the top-k, the merge after them
-    if (fused_gate)
-        qsa_dec_attn(v_.qcur_, pools, v_.sel_, v_.step_, v_.cap_, s,
-                     v_.attn_scratch_, v_.attn_, n, cs,
-                     v_.qfull_, v_.attn32_, attn_q8 ? v_.xq_ : nullptr, nullptr);
-    else
-    qsa_decode_attn_batch(v_.qcur_, pools, v_.sel_, v_.step_, v_.cap_,
-                          s, v_.attn_scratch_, v_.attn_, n, cs);
+    const bool fused_gate = v_.batch_rec_ || (!st.kv_rot && !st.kv_hybrid && qsa_dec_attn_supported(pools, s));
+    const size_t q8_stride = fused_gate ? native_q8_1_bytes((int) (NH * HD)) : 0;
+    // Consume each selection before the next resolve can evict its pages. Only attention is split.
+    for (int first = 0; first < n; first += group) {
+        const int count = std::min(group, n - first);
+        const int64_t off = first * NH * HD;
+        const int32_t* ids = v_.sel_ + first * v_.cap_;
+        const int32_t* steps = v_.step_ + first * kStepCount;
+        uint8_t* xq = v_.xq_ + first * q8_stride;
+        if (v_.batch_rec_) {
+            QsaSegTable part = seg_tab;
+            if (v_.batch_split_) {
+                part.segs = seg_tab.rows + kVerifyMaxT + first;
+                part.n_seg = count;
+            }
+            // Segment starts index the full window. Attention indexes the pass's rows from zero.
+            if (v_.batch_stream_) kv_stream_resolve_seg(part, v_.sel_, v_.step_, v_.cap_, s, cs);
+            if (first == 0) stamp(l, 12);
+            part.rows += first;
+            part.n_rows = count;
+            qsa_dec_attn_seg(v_.qcur_ + off, part, st.kv_int8, ids, steps, v_.cap_, s, v_.attn_scratch_,
+                             v_.attn_ + off, count, cs, v_.qfull_ + 2 * off, v_.attn32_ + off, xq);
+        } else {
+            qsa_kv_resolve(st, *v_.g_, ids, steps, count, v_.cap_, cs);
+            if (first == 0) stamp(l, 12);
+            PdlScope pa(pdl);
+            if (fused_gate)
+                qsa_dec_attn(v_.qcur_ + off, pools, ids, steps, v_.cap_, s, v_.attn_scratch_, v_.attn_ + off,
+                             count, cs, v_.qfull_ + 2 * off, v_.attn32_ + off, xq, nullptr);
+            else
+                qsa_decode_attn_batch(v_.qcur_ + off, pools, ids, steps, v_.cap_, s, v_.attn_scratch_,
+                                      v_.attn_ + off, count, cs);
+        }
     }
     stamp(l, 13);
     if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(v_.attn_, (int64_t) n * NH, cs);   // back: H^-1 = H
@@ -277,7 +286,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     }
     stamp(l, 14);
     PdlScope ps(pdl);   // after the gate kernel
-    if (!attn_q8) native_quantize_q8_1(v_.attn32_, v_.xq_, (int) (NH * HD), n, cs);
+    if (!fused_gate) native_quantize_q8_1(v_.attn32_, v_.xq_, (int) (NH * HD), n, cs);
     // attn32_ holds the gated fp32 rows on every path (the fused merge writes them beside its q8_1 rows), so a BF16
     // output projection (UD-Q8_K_XL) always takes the fp32 product; every other type reads only xq
     dense_proj(16, wo->native_type, wo->native_data, v_.xq_, v_.bo_, (int) (NH * HD), (int) N, n, cs, v_.attn32_);

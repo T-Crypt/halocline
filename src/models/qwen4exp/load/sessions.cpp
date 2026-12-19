@@ -19,15 +19,12 @@ int sessions(Context& context) {
 
 
     uint64_t solo_kv_bytes = 0;   // the solo session's state on CUDA0, reported once it is known to be a session of its own
-    // ---- THE ELASTIC KV.  A server on one GPU backs only the first kKvElasticFloor cells of each session's K/V pools at
-    // start; the rest of their VRAM goes to the expert cache as its tail, and a request that needs more cells takes
-    // them back from that tail (kv_fit below), so a short request decodes with the larger cache.  Not with KV
-    // streaming (its pools are a fixed set of VRAM pages) nor with --vram-elastic (that resizes the same tail).
-    // With --batch a session's base is smaller: the slots' sessions are many, and an idle or short one would hold its
-    // whole base out of the expert cache.
+    // Batched streaming grows only the pooled index. Fixed K/V slots never compete with its logical prefix.
+    // --vram-elastic controls the same expert-cache tail and cannot share it with prefix growth.
     constexpr int64_t kKvElasticFloor = 32768, kKvElasticFloorBatch = 4096;
     const int64_t kv_base = o.batch > 0 ? kKvElasticFloorBatch : kKvElasticFloor;
-    const int64_t kv_floor = o.serve && o.kv_resident == 0 && !o.vram_elastic &&
+    const bool streamed_batch = o.batch >= 2 && halo::core::qsa_kv_streamed(g, o.max_context);
+    const int64_t kv_floor = o.serve && (o.kv_resident == 0 || streamed_batch) && !o.vram_elastic &&
                              o.max_context > kv_base ? kv_base : 0;
     halo::core::qsa_set_kv_elastic(kv_floor);
     // ---- the session
@@ -98,8 +95,9 @@ int sessions(Context& context) {
                 const uint64_t bytes = halo::core::session_bytes(g, slot_cap[(size_t) b], K, lo, hi);
                 if (k == 0 && b == 0 && slot0_is_solo) {
                     bslot_ss[0].push_back(SlotSession(&ss, SlotDelete{false}));
+                    total += bytes + halo::core::session_kv_mapped_bytes(ss);
                     halo::log::info("halo generate", "--batch: slot 0 on CUDA%d is the solo session (%.2f GiB)", dev,
-                                 (double) bytes / 1073741824.0);
+                                 (double) total / 1073741824.0);
                     continue;
                 }
                 SlotSession u(new halo::core::SessionState());
@@ -116,10 +114,11 @@ int sessions(Context& context) {
                     break;
                 }
                 halo::core::session_zero(*u, g, nullptr, nullptr);
+                const uint64_t backed = bytes + halo::core::session_kv_mapped_bytes(*u);
                 bslot_ss[k].push_back(std::move(u));
-                total += bytes;
+                total += backed;
                 halo::log::info("halo generate", "--batch: slot %d on CUDA%d holds %lld tokens (%.2f GiB)", b, dev,
-                             (long long) slot_cap[(size_t) b], (double) bytes / 1073741824.0);
+                             (long long) slot_cap[(size_t) b], (double) backed / 1073741824.0);
             }
             cudaDeviceSynchronize();
             size_t fb = 0, tb = 0;
@@ -149,16 +148,13 @@ int sessions(Context& context) {
                 }
             slot_cap.resize((size_t) fit);
             // the sessions' VRAM is the expert cache's: say what it costs
-            uint64_t kept = 0;
-            for (int b = slot0_is_solo ? 1 : 0; b < o.batch; ++b)
-                kept += halo::core::session_bytes(g, slot_cap[(size_t) b], K);
-            slot_kv_cuda0 = kept;
-            const uint64_t per_slot = halo::core::session_bytes(g, slot_cap[0], K);
+            const uint64_t per_slot = solo_kv_bytes + halo::core::session_kv_mapped_bytes(ss);
+            slot_kv_cuda0 = per_slot * (uint64_t) (o.batch - 1);
             halo::log::info("halo generate", "--batch %d: %.2f GiB of KV cache and state per slot (%lld tokens), "
                                  "%.2f GiB in all; the slots beyond the solo one take %.2f GiB of VRAM on CUDA0 that "
                                  "the expert cache would otherwise hold", o.batch, (double) per_slot / 1073741824.0,
                          (long long) slot_cap[0], (double) (per_slot * (uint64_t) o.batch) / 1073741824.0,
-                         (double) kept / 1073741824.0);
+                         (double) slot_kv_cuda0 / 1073741824.0);
         }
     }
 

@@ -59,6 +59,7 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         return false;
     }
     batch_stream_ = false;
+    batch_kv_rows_ = max_t_;
     for (int64_t l = lb_; l < le_; ++l) {
         if (!is_qsa_layer(*g_, l)) continue;
         int64_t qi = 0;
@@ -74,7 +75,10 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
                 err = "verify: a streamed slot holds too few pages for the resolve; raise --kv-resident";
                 return false;
             }
-            batch_stream_ = batch_stream_ || st.kv_mode == 1;
+            if (st.kv_mode == 1) {
+                batch_stream_ = true;
+                batch_kv_rows_ = std::min(batch_kv_rows_, qsa_stream_rows(st, s));
+            }
         }
     }
     const uint64_t a = ((uint64_t) S * CB * 4 + 255) & ~255ull;
@@ -148,6 +152,15 @@ bool Verifier::bind_session(SessionState* s, std::string& err) {
         nx = it->second;
         solo_sets_.erase(it);
     }
+    // A streamed batch retains the primary set and at most one other solo session, including both
+    // residency variants. The shared batch graphs do not depend on the bound solo session.
+    if (batch_stream_ && s != slots_.front()) {
+        for (auto old = solo_sets_.begin(); old != solo_sets_.end();) {
+            if (old->first == slots_.front()) { ++old; continue; }
+            old->second.destroy();
+            old = solo_sets_.erase(old);
+        }
+    }
     std::copy(std::begin(nx.exec), std::end(nx.exec), std::begin(exec_));
     std::copy(std::begin(nx.exec_nr), std::end(nx.exec_nr), std::begin(exec_nr_));
     commit_exec_ = nx.commit;
@@ -171,8 +184,15 @@ bool Verifier::warm_graphs(std::string& err) {
     for (int T = 1; T <= max_t_; ++T)
         if (!capture(T, err)) return false;
     if (slots_.empty()) return true;
-    for (int R = 1; R <= max_t_; ++R)
+    batch_split_ = false;
+    for (int R = 1; R <= max_t_; ++R) {
         if (!capture_batch(R, 0, err) || !capture_commit_batch(R, err)) return false;
+        if (R > batch_kv_rows_) {
+            batch_split_ = true;
+            if (!capture_batch(R, 0, err)) return false;
+            batch_split_ = false;
+        }
+    }
     return true;
 }
 

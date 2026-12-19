@@ -251,7 +251,7 @@ public:
     // projections, router, shared expert, the routed experts on the GPU and the CPU, the head) runs once over the
     // window's rows, so the weights are read once per window for all the sequences.  A segment's rows are a solo
     // window of that slot, so a slot's greedy tokens are its solo greedy tokens (modulo the multi-token CPU kernel
-    // choice).  The window graph is keyed by the row count alone; the split into segments is data.  Each segment
+    // choice). The graph key distinguishes windows that need multiple KV passes. Segment boundaries are data. Each segment
     // then keeps its own number of rows (commit_slots), as a solo commit does.
     //
     // No drafting here: the caller supplies the tokens of every segment.  `init_slots` once after `init` (S <= max_t); a layer
@@ -383,7 +383,7 @@ private:
     bool batch_rec_ = false;               ///< record_window is capturing a batch window
     int row_base_ = 0;                     ///< ... its hand-off rows start here (a pipeline group's own rows)
     bool last_batch_ = false;              ///< the last run was a batch window (set_plan_slot: one group)
-    /// One window graph per (hand-off base, row count, doorbell variant) and one commit graph per row count.  Which
+    /// One window graph per (hand-off base, row count, doorbell variant, KV split) and one commit graph per row count. Which
     /// slots the rows are is data (the staged segment tables), so a membership change re-records nothing.
     std::map<uint64_t, cudaGraphExec_t> exec_bm_;
     std::map<int, cudaGraphExec_t> commit_bm_;
@@ -393,7 +393,7 @@ private:
     int last_nseg_ = 0, last_seg_slot_[8] = {}, last_seg_len_[8] = {};   ///< its segments
     std::chrono::steady_clock::time_point commit_t0_;   ///< commit_slots_begin
     uint64_t bkey(int S, int hbase) const {
-        return batch_key(S, hbase) | (ar_off_ ? (1ull << 63) : 0ull);
+        return batch_key(S, hbase) | (ar_off_ ? (1ull << 63) : 0ull) | (batch_split_ ? 1ull : 0ull);
     }
     static uint64_t batch_key(int S, int hbase) { return (uint64_t) hbase << 40 | (uint64_t) S << 32; }
     /// Instantiates a finished batch capture as the executable of a new key.
@@ -415,13 +415,17 @@ private:
     /// The QSA chain's segment tables (qsa_seg.hpp): one entry per row and per segment, staged with the segment table;
     /// the per-layer, per-slot pointers are uploaded once.
     halo::kernels::QsaSeg* h_qseg_ = nullptr; halo::kernels::QsaSeg* m_qseg_ = nullptr;
-    halo::kernels::QsaSeg* d_qrows_ = nullptr;   ///< kQsaSegMaxRows row entries, then the segment entries
+    // The second half of the row table holds segments clipped to KV passes. The full segments follow both halves.
+    static_assert(2 * halo::kernels::kVerifyMaxT <= halo::kernels::kQsaSegMaxRows);
+    halo::kernels::QsaSeg* d_qrows_ = nullptr;
     halo::kernels::QsaSeg* d_qsegs_ = nullptr;
     std::vector<halo::kernels::QsaSegSlot*> d_qslots_;   ///< per QSA layer ordinal: [slot] (null outside the stage)
     float** d_ple_slots_ = nullptr;        ///< each slot's PLE history
     float* ple_work_ = nullptr;            ///< each row's PLE history while the window runs
     bool batch_dm_ = false;                ///< a batch window runs the device-planned tail
     bool batch_stream_ = false;            ///< a slot's QSA K/V is streamed: batch windows resolve before attending
+    int batch_kv_rows_ = 0;               ///< rows per pass in the smallest streamed slot
+    bool batch_split_ = false;             ///< at least one segment exceeds that capacity
     void* arena_b_ = nullptr;
     int64_t last_pos_b_[8] = {};
     bool capture_batch(int R, int hbase, std::string& err);
@@ -502,6 +506,7 @@ private:
     cudaGraphExec_t commit_exec_ = nullptr;
     struct SoloGraphs {
         cudaGraphExec_t exec[9] = {}, exec_nr[9] = {}, commit = nullptr;
+        void destroy();
     };
     std::map<SessionState*, SoloGraphs> solo_sets_;   // the solo graphs of the sessions not bound now
 

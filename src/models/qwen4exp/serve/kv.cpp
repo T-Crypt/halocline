@@ -135,8 +135,8 @@ bool QfnRuntime::kv_drain(std::string& e) {
 }
 
 // maps the cache's tail again as far as the free VRAM above the reserve allows, and refills the slots it gets
-// back: each with the expert it held, or (when that one is resident again, or has no RAM copy any more) the
-// layer's most-routed expert that no GPU holds and RAM does
+// back: each with the expert it held or, if that one is already resident, the most-routed missing
+// expert of the same size. Adaptive swaps can cross layers.
 bool QfnRuntime::cache_regrow(std::string& e) {
     if (!xcache.segmented() || xcache.mapped_bytes() >= xcache.full_bytes()) return true;
     size_t free_b = 0, total_b = 0;
@@ -146,29 +146,25 @@ bool QfnRuntime::cache_regrow(std::string& e) {
     std::string gerr;
     (void) xcache.grow(xcache.mapped_bytes() + room, gerr);   // what it could not map stays with the driver
     const int64_t live = xcache.slots();
-    auto usable = [&](int64_t j) {
-        const int64_t l = j / g.n_expert, ex = j % g.n_expert;
-        return host_res[(size_t) j] < 0 && (!src.complement_ready() || src.has_resident(l, ex));
-    };
+    const auto& layout = halo::kernels::cpu::expert_layout();
     std::vector<std::pair<int32_t, int32_t>> keep_out;
     std::string ferr;
     for (const auto& [i, slot] : vram_evicted) {
         if (slot >= live) { keep_out.emplace_back(i, slot); continue; }
-        const int64_t layer = i / g.n_expert;
-        int64_t pick = usable(i) ? i : -1;
+        const auto bytes = layout.blob_bytes(i / g.n_expert);
+        int64_t pick = host_res[(size_t) i] < 0 ? i : -1;
         if (pick < 0) {
             float best = -1.0f;
-            for (int64_t ex = 0; ex < g.n_expert; ++ex) {
-                const int64_t j = layer * g.n_expert + ex;
-                if (!usable(j)) continue;
+            for (int64_t j = 0; j < (int64_t) host_res.size(); ++j) {
+                if (host_res[(size_t) j] >= 0 || layout.blob_bytes(j / g.n_expert) != bytes) continue;
                 const float u = drive.d.usage.empty() ? 0.0f : drive.d.usage[(size_t) j];
                 if (u > best) { best = u; pick = j; }
             }
         }
-        if (pick < 0) continue;
-        const uint8_t* b = srcp->blob(layer, pick % g.n_expert);
-        if (b == nullptr || !xcache.fill_slot_queued(slot, b, ferr,
-                (int64_t) halo::kernels::cpu::expert_layout().blob_bytes(layer))) {
+        if (pick < 0) { e = "elastic KV: no matching expert for a returned slot"; return false; }
+        const uint8_t* b = srcp->blob(pick / g.n_expert, pick % g.n_expert);
+        if (b == nullptr) { e = "elastic KV: cannot read the expert for a returned slot"; return false; }
+        if (!xcache.fill_slot_queued(slot, b, ferr, (int64_t) bytes)) {
             e = "elastic KV: refilling the cache failed: " + ferr;
             return false;
         }

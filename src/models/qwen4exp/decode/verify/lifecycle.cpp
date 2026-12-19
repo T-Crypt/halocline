@@ -36,6 +36,12 @@
 namespace halo::core {
 using namespace verify_detail;
 
+void Verifier::SoloGraphs::destroy() {
+    for (auto e : exec) if (e) cudaGraphExecDestroy(e);
+    for (auto e : exec_nr) if (e) cudaGraphExecDestroy(e);
+    if (commit) cudaGraphExecDestroy(commit);
+}
+
 Verifier::~Verifier() {
     const Verifier* self = this;
     g_diag_verifier.compare_exchange_strong(self, nullptr);
@@ -57,13 +63,7 @@ Verifier::~Verifier() {
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
-    for (auto& kv : solo_sets_) {
-        for (auto& e : kv.second.exec)
-            if (e) cudaGraphExecDestroy(e);
-        for (auto& e : kv.second.exec_nr)
-            if (e) cudaGraphExecDestroy(e);
-        if (kv.second.commit) cudaGraphExecDestroy(kv.second.commit);
-    }
+    for (auto& kv : solo_sets_) kv.second.destroy();
     for (auto& kv : exec_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
