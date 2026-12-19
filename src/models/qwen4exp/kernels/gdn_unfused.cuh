@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "halo/kernels/pdl.hpp"
 
@@ -108,8 +109,10 @@ __device__ __forceinline__ void ab_rows_unrolled(int blk, int tid, const float* 
 
 // value head `head`'s recurrence over n tokens from `state` (written back when `write`), the gated RMS norm into y;
 // S * RG threads: column col of row group rg
+template <bool SAVE_DELTA = false>
 __device__ __forceinline__ void step_norm_head(int head, int col, int rg, float* __restrict__ state,
-                                               const float* __restrict__ hbuf, int C, const float* __restrict__ gate,
+                                               std::conditional_t<SAVE_DELTA, float, const float>* __restrict__ hbuf,
+                                               int C, const float* __restrict__ gate,
                                                const float* __restrict__ beta, const float* __restrict__ z,
                                                const float* __restrict__ gamma, float eps, float* __restrict__ y,
                                                int h_k, int h_v, int n, bool write, int t_out_begin) {
@@ -154,6 +157,10 @@ __device__ __forceinline__ void step_norm_head(int head, int col, int rg, float*
             o = fmaf(s[r], sq[rg * RPG + r], o);
         }
         __syncthreads();
+        // All four row groups have consumed V. Only this head's block uses these channels.
+        if constexpr (SAVE_DELTA) {
+            if (rg == 0) hbuf[(size_t) t * C + 2 * qk + head * S + col] = delta;
+        }
         red[rg][col] = o;
         __syncthreads();
         float oc = 0.0f, sq_part = 0.0f;

@@ -22,7 +22,6 @@ namespace halo::kernels {
 using gdn_dev::CommitPre;
 using gdn_dev::commit_pre_load;
 using gdn_dev::commit_pre_run;
-using gdn_dev::commit_layers_body;
 using gdn_dev::gdn_conv_commit_n;
 namespace {
 
@@ -416,28 +415,37 @@ __global__ void __launch_bounds__(32 * RG) gdn_commit_lazy_kernel(GdnCommitLayer
     if (acc == 0x9e3779b9u) ctl->w[(size_t) kCtlWords * 10 + 1] = acc;   // keeps the reads (never in practice)
 }
 
-// the same over a segmented window: blockIdx.y = the window row whose segment it commits (only a segment's first row)
-__global__ void __launch_bounds__(32 * RG) gdn_commit_layers_seg_kernel(GdnCommitSeg s, int conv_blocks) {
+// The verifier saved the delta of every proposed row. Each state element can now replay the
+// accepted prefix independently, without another dot product or a reduction across row groups.
+constexpr int kSegRows = 16;
+constexpr int kSegTiles = S / kSegRows;
+__global__ void __launch_bounds__(S) gdn_commit_layers_seg_kernel(GdnCommitSeg s) {
     const SegRow r = s.rows[blockIdx.y];
     const int n = min(r.n_keep, kVerifyMaxT);
     if (r.j != 0 || n <= 0) return;
-    GdnCommitLayers a;
-    a.state = r.gdn + s.state_off;
-    a.h = s.h + (size_t) r.row0 * s.C; a.qkv = s.qkv + (size_t) r.row0 * s.C;
-    a.gate = s.gate + (size_t) r.row0 * s.h_v; a.beta = s.beta + (size_t) r.row0 * s.h_v;
-    a.state_stride = s.state_stride; a.h_stride = s.h_stride; a.gb_stride = s.gb_stride;
-    a.C = s.C; a.h_k = s.h_k; a.h_v = s.h_v; a.n_layers = s.n_layers;
-    commit_layers_body<kVerifyMaxT>(a, n, conv_blocks);
-}
-
-// n tokens from `state` (written back when `write`)
-__device__ __forceinline__ void gdn_step_norm_body(float* __restrict__ state, const float* __restrict__ hbuf, int C,
-                                                   const float* __restrict__ gate, const float* __restrict__ beta,
-                                                   const float* __restrict__ z, const float* __restrict__ gamma,
-                                                   float eps, float* __restrict__ y, int h_k, int h_v, int n,
-                                                   bool write, int t_out_begin) {
-    gdn_unfused::step_norm_head((int) blockIdx.x, (int) threadIdx.x, (int) threadIdx.y, state, hbuf, C, gate, beta, z,
-                                gamma, eps, y, h_k, h_v, n, write, t_out_begin);
+    const int col = threadIdx.x, tile = blockIdx.x, stride = s.h_v * S;
+    const size_t l = blockIdx.z, off = l * s.h_stride + (size_t) r.row0 * s.C;
+    float* state = r.gdn + s.state_off + l * s.state_stride;
+    if (tile >= s.h_v * kSegTiles) {
+        gdn_conv_commit_n(state + S * stride, s.qkv + off, s.C, n, (tile - s.h_v * kSegTiles) * S + col);
+        return;
+    }
+    const int head = tile / kSegTiles, row = (tile % kSegTiles) * kSegRows;
+    const int qk = S * s.h_k;
+    const float* key = s.h + off + qk + (head % s.h_k) * S + row;
+    const float* delta = s.h + off + 2 * qk + head * S + col;
+    const float* gate = s.gate + l * s.gb_stride + (size_t) r.row0 * s.h_v + head;
+    float* base = state + row * stride + head * S + col;
+    float v[kSegRows];
+#pragma unroll
+    for (int i = 0; i < kSegRows; ++i) v[i] = base[i * stride];
+    for (int t = 0; t < n; ++t) {
+        const float g = __expf(gate[t * s.h_v]), d = delta[t * s.C];
+#pragma unroll
+        for (int i = 0; i < kSegRows; ++i) v[i] = fmaf(g, v[i], key[t * s.C + i] * d);
+    }
+#pragma unroll
+    for (int i = 0; i < kSegRows; ++i) base[i * stride] = v[i];
 }
 
 __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __restrict__ state,
@@ -449,13 +457,13 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
                                                                      float* __restrict__ y, int h_k, int h_v, int T,
                                                                      const int32_t* __restrict__ n_keep, int t_out_begin) {
     pdl_wait();
-    gdn_step_norm_body(state, hbuf, C, gate, beta, z, gamma, eps, y, h_k, h_v, n_keep ? *n_keep : T, n_keep != nullptr,
-                       t_out_begin);
+    gdn_unfused::step_norm_head(blockIdx.x, threadIdx.x, threadIdx.y, state, hbuf, C, gate, beta, z, gamma, eps, y,
+                                h_k, h_v, n_keep ? *n_keep : T, n_keep != nullptr, t_out_begin);
 }
 
 // the verify form over a segmented window: block row y is a segment's first row; the state is only read
 __global__ void __launch_bounds__(S * RG) gdn_step_norm_seg_kernel(const SegRow* __restrict__ rows, size_t state_off,
-                                                                   const float* __restrict__ hbuf, int C,
+                                                                   float* __restrict__ hbuf, int C,
                                                                    const float* __restrict__ gate,
                                                                    const float* __restrict__ beta,
                                                                    const float* __restrict__ z,
@@ -465,8 +473,10 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_seg_kernel(const SegRow*
     const SegRow r = rows[blockIdx.y];
     if (r.j != 0) return;
     const size_t vd = (size_t) S * h_v;
-    gdn_step_norm_body(r.gdn + state_off, hbuf + (size_t) r.row0 * C, C, gate + (size_t) r.row0 * h_v,
-                       beta + (size_t) r.row0 * h_v, z + r.row0 * vd, gamma, eps, y + r.row0 * vd, h_k, h_v, r.n, false, 0);
+    gdn_unfused::step_norm_head<true>(blockIdx.x, threadIdx.x, threadIdx.y, r.gdn + state_off,
+                                      hbuf + (size_t) r.row0 * C, C, gate + (size_t) r.row0 * h_v,
+                                      beta + (size_t) r.row0 * h_v, z + r.row0 * vd, gamma, eps,
+                                      y + r.row0 * vd, h_k, h_v, r.n, false, 0);
 }
 
 __global__ void embedding_gather_dev_kernel(const uint8_t* __restrict__ codes, const float* __restrict__ scales,
@@ -793,7 +803,7 @@ void gdn_conv_l2_seg(const SegRow* rows, size_t hist_off, const float* qkv, cons
     check("gdn_conv_l2_seg");
 }
 
-void gdn_step_norm_seg(const SegRow* rows, size_t state_off, const float* h, int conv_channels, const float* gate,
+void gdn_step_norm_seg(const SegRow* rows, size_t state_off, float* h, int conv_channels, const float* gate,
                        const float* beta, const float* z, const float* gamma, float eps, float* y, int h_k, int h_v,
                        int n_rows, void* stream) {
     if (!rows || !h || !gate || !beta || !z || !gamma || !y || h_k <= 0 || h_v % h_k || n_rows < 1) {
@@ -805,11 +815,10 @@ void gdn_step_norm_seg(const SegRow* rows, size_t state_off, const float* h, int
     check("gdn_step_norm_seg");
 }
 
-void gdn_commit_layers_seg(const GdnCommitSeg& a, void* stream, int blocks) {
+void gdn_commit_layers_seg(const GdnCommitSeg& a, void* stream) {
     if (a.n_layers <= 0 || a.n_rows <= 0) return;
-    const int conv_blocks = (a.C + 32 * RG - 1) / (32 * RG);
-    gdn_commit_layers_seg_kernel<<<dim3((unsigned) (blocks > 0 ? blocks : 1), (unsigned) a.n_rows), dim3(32, RG), 0,
-                                   (cudaStream_t) stream>>>(a, conv_blocks);
+    const dim3 grid(a.h_v * kSegTiles + (a.C + S - 1) / S, a.n_rows, a.n_layers);
+    gdn_commit_layers_seg_kernel<<<grid, S, 0, (cudaStream_t) stream>>>(a);
     check("gdn_commit_layers_seg");
 }
 

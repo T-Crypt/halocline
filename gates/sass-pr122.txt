@@ -1,0 +1,14 @@
+Segmented GDN: SASS for the changed CUDA source
+Base 086fb2ee037e96343cbd3bfbd971d06f557e602d
+Head c8ccb35678bc7e92a6b8b0d680f926e5a44c699c
+CUDA 13.5.79, sm_89, Release, WERROR=ON. Ninja built this object alone in 3.869 s.
+
+src/models/qwen4exp/kernels/verify_kernels.cu.o
+Object hash (base -> head): 8e461b4ffda05466 -> bcb34290d465ddc9
+Functions: 36 identical, 0 differ, 2 gone, 2 new.
+Both signatures changed. The comparison counts each old symbol as gone and each replacement as new.
+gdn_step_norm_seg_kernel f9b1846040f81c39 -> e8d353af69a92144
+gdn_commit_layers_seg_kernel eb64087039635c0c -> f6fa2cf5e6245a94
+
+Run tools/halocline/sass_gate.py hash and funcs on each build.
+Compare the rows for this object with compare and compare-funcs.

@@ -12,16 +12,16 @@
 // eight-token window; the state must be left untouched.  Weights are random bytes with normal fp16 scales
 // (mmvq_multi_parity's rule), activations and state random normal.
 //
-// Segmented windows (part of the default run): conv_l2, the verify recurrence, dec_gdn_rec and the commit over a
-// device table of segments (1, 2, 5 or 8 segments, mixed tokens per segment, windows past kVerifyMaxT rows) against the
+// Segmented windows (part of the default run): conv_l2, the verify recurrence and the commit over a
+// device table of segments (1 to 5 or 8 segments, mixed tokens per segment, windows past kVerifyMaxT rows) against the
 // current kernels called once per segment (bitwise) and a CPU reference (tolerance).
 //
 // Below compute capability 9.0 (no thread-block clusters, so no dec_gdn_rec_seg, and dec_gdn_rec runs as its split form)
 // modes 2 and 3 and the segment kernels the batch window runs there (conv_l2, the verify recurrence, the commit) are
 // checked, the wide windows through dec_gdn_rec's split form and the wide segment through dec_gdn_rec_seg_split, and
-// --bench is not run.
+// --bench times the segmented graphs including verification plus commit.
 //
-// --bench: the reference and the three modes timed as CUDA graphs over enough layers' distinct weights that the L2
+// With clusters, --bench also times the reference and the three modes over enough layers' distinct weights that the L2
 // holds none of them, per stage and whole, in microseconds per layer and GB/s over the bytes each must move.
 #include "halo/kernels/gdn_window.hpp"
 #include "halo/kernels/native_mmvq.hpp"
@@ -207,7 +207,7 @@ void run_ref(const Layer& L, const float* x, Bufs& b, int T, cudaStream_t s, int
 cudaStream_t g_side = nullptr;
 cudaEvent_t g_fork = nullptr, g_join = nullptr;
 int g_gdnf = 1;
-bool g_cluster = true;   // thread-block clusters (compute capability 9.0 or up): dec_gdn_rec and dec_gdn_rec_seg run
+bool g_cluster = true;   // thread-block clusters (compute capability 9.0 or up): dec_gdn_rec runs
 void run_gdnf(const Layer& L, const float* x, Bufs& b, int T, cudaStream_t s, int stages = 7,
               unsigned long long* = nullptr) {
     const bool fork = g_gdnf >= 2 && stages == 7;
@@ -427,18 +427,25 @@ bool parity_seg(cudaStream_t s) {
     const std::vector<float> cw = down(L.conv_w, (size_t) C * 4), gam = down(L.gamma, S);
     constexpr int NL = 2;   // layers per state: the table points at layer 0, the kernels at layer 1
     const int layer = 1;
-    const int counts[4] = {1, 2, 5, 8};
+    const int counts[] = {1, 2, 3, 4, 5, 8};
     for (int trial = 0; trial < 3; ++trial)
         for (int nseg : counts) {
             std::vector<int> T(nseg), keep(nseg), row0(nseg);
-            int R = 0, tmax = 1;
+            int R = 0;
             for (int k = 0; k < nseg; ++k) {
                 T[k] = trial == 0 ? 1 : 1 + (int) (rng() % kVerifyMaxT);
                 if (trial == 2 && k % 2) T[k] = kVerifyMaxT;
                 keep[k] = trial == 0 ? 1 : (int) (rng() % (T[k] + 1));
+                if (trial == 1 && nseg == 3) {
+                    T[k] = k == 2 ? 2 : 3;
+                    keep[k] = k == 1 ? 1 : 2;
+                }
+                if (trial == 1 && nseg == 4) {
+                    T[k] = 2;
+                    keep[k] = 2 - k % 2;
+                }
                 row0[k] = R;
                 R += T[k];
-                tmax = std::max(tmax, T[k]);
             }
             // per-segment states (NL layers each), random
             std::vector<float*> sbase(nseg);
@@ -459,11 +466,6 @@ bool parity_seg(cudaStream_t s) {
             // the current kernels, one call per segment
             float *h_r = fbuf((size_t) R * C), *g_r = fbuf((size_t) R * HV), *b_r = fbuf((size_t) R * HV),
                   *y_r = fbuf((size_t) R * ZV);
-            float *h_f1 = fbuf((size_t) R * C), *g_f1 = fbuf((size_t) R * HV), *b_f1 = fbuf((size_t) R * HV),
-                  *y_f1 = fbuf((size_t) R * ZV);
-            void *yq_r, *yq_f;
-            CK(cudaMalloc(&yq_r, (size_t) R * (ZV / 32) * 36 + 64)); CK(cudaMemset(yq_r, 0xff, (size_t) R * (ZV / 32) * 36));
-            CK(cudaMalloc(&yq_f, (size_t) R * (ZV / 32) * 36 + 64)); CK(cudaMemset(yq_f, 0xff, (size_t) R * (ZV / 32) * 36));
             // the poison fills run on the legacy stream, which the non-blocking test stream does not wait for: finish them
             // before any kernel can write these buffers
             CK(cudaDeviceSynchronize());
@@ -474,32 +476,18 @@ bool parity_seg(cudaStream_t s) {
                 gdn_ab_multi(d_x + r0 * N, L.wa, L.wb, L.dt, L.ssm_a, g_r + r0 * HV, b_r + r0 * HV, N, HV, T[k], s);
                 gdn_step_norm_multi(st, h_r + r0 * C, C, g_r + r0 * HV, b_r + r0 * HV, d_z + r0 * ZV, L.gamma, EPS,
                                     y_r + r0 * ZV, HK, HV, T[k], nullptr, s, 0);
-                DecRecArgs a;
-                a.state = st; a.qkv = d_qkv + r0 * C; a.conv_w = L.conv_w; a.x = d_x + r0 * N; a.w_alpha = L.wa;
-                a.w_beta = L.wb; a.dt = L.dt; a.ssm_a = L.ssm_a; a.z = d_z + r0 * ZV; a.gamma = L.gamma;
-                a.h = h_f1 + r0 * C; a.gate = g_f1 + r0 * HV; a.beta = b_f1 + r0 * HV; a.y = y_f1 + r0 * ZV;
-                a.yq = (char*) yq_r + r0 * (ZV / 32) * 36; a.C = C; a.n_embd = N; a.h_k = HK; a.h_v = HV; a.eps = EPS;
-                if (g_cluster) dec_gdn_rec(a, T[k], s);
             }
             // the segment kernels
             float *h_s = fbuf((size_t) R * C), *y_s = fbuf((size_t) R * ZV);
-            float *h_f = fbuf((size_t) R * C), *g_f = fbuf((size_t) R * HV), *b_f = fbuf((size_t) R * HV),
-                  *y_f = fbuf((size_t) R * ZV);
             CK(cudaDeviceSynchronize());   // the fills above, before the segment kernels write these
             gdn_conv_l2_seg(d_rows, layer * SF + (size_t) S * HV * S, d_qkv, L.conv_w, h_s, C, 2 * HK, EPS, R, s);
-            gdn_step_norm_seg(d_rows, layer * SF, h_r, C, g_r, b_r, d_z, L.gamma, EPS, y_s, HK, HV, R, s);
             CK(cudaStreamSynchronize(s));
             long long d = 0;
             double ma = 0;
             d += cmp_f("conv seg", h_r, h_s, (size_t) R * C, ma);
+            gdn_step_norm_seg(d_rows, layer * SF, h_s, C, g_r, b_r, d_z, L.gamma, EPS, y_s, HK, HV, R, s);
+            CK(cudaStreamSynchronize(s));
             d += cmp_f("step_norm seg", y_r, y_s, (size_t) R * ZV, ma);
-            if (g_cluster) {
-                d += cmp_f("rec seg h", h_f1, h_f, (size_t) R * C, ma);
-                d += cmp_f("rec seg gate", g_f1, g_f, (size_t) R * HV, ma);
-                d += cmp_f("rec seg beta", b_f1, b_f, (size_t) R * HV, ma);
-                d += cmp_f("rec seg y", y_f1, y_f, (size_t) R * ZV, ma);
-                d += cmp_b("rec seg yq", yq_r, yq_f, (size_t) R * (ZV / 32) * 36);
-            }
             // the CPU reference, per segment
             double ec = 0, ey = 0;
             for (int k = 0; k < nseg; ++k) {
@@ -509,7 +497,7 @@ bool parity_seg(cudaStream_t s) {
                                          std::vector<float>(z.begin() + r0 * ZV, z.begin() + (r0 + T[k]) * ZV), cw, gam,
                                          down(g_r + r0 * HV, (size_t) T[k] * HV), down(b_r + r0 * HV, (size_t) T[k] * HV),
                                          T[k]);
-                const std::vector<float> hs = down(h_s + r0 * C, (size_t) T[k] * C), ys = down(y_s + r0 * ZV, (size_t) T[k] * ZV);
+                const std::vector<float> hs = down(h_r + r0 * C, (size_t) T[k] * C), ys = down(y_s + r0 * ZV, (size_t) T[k] * ZV);
                 ec = std::max(ec, max_err(hs.data(), c.h.data(), c.h.size()));
                 ey = std::max(ey, max_err(ys.data(), c.y.data(), c.y.size()));
             }
@@ -520,31 +508,75 @@ bool parity_seg(cudaStream_t s) {
             float *d_hL = upload(hL), *d_qL = upload(qL), *d_gL = upload(gL), *d_bL = upload(bL);
             std::vector<float*> sref(nseg);
             for (int k = 0; k < nseg; ++k) sref[k] = upload(st0[k]);
-            // fresh states for the new kernel
-            for (int k = 0; k < nseg; ++k) CK(cudaMemcpy(sbase[k], st0[k].data(), NL * SF * 4, cudaMemcpyHostToDevice));
-            for (int k = 0; k < nseg; ++k) {
-                int32_t* nk;
-                CK(cudaMalloc(&nk, 4));
-                CK(cudaMemcpy(nk, &keep[k], 4, cudaMemcpyHostToDevice));
-                CK(cudaDeviceSynchronize());   // the stream is non-blocking: a small pageable copy can return before it lands
-                GdnCommitLayers a;
-                a.state = sref[k]; a.h = d_hL + (size_t) row0[k] * C; a.qkv = d_qL + (size_t) row0[k] * C;
-                a.gate = d_gL + (size_t) row0[k] * HV; a.beta = d_bL + (size_t) row0[k] * HV;
-                a.state_stride = SF; a.h_stride = (size_t) R * C; a.gb_stride = (size_t) R * HV;
-                a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = CNL; a.n_keep = nk;
-                gdn_commit_layers(a, s, 32);
-            }
-            {
+            const size_t hs = (size_t) R * C, gs = (size_t) R * HV, ys = (size_t) R * ZV;
+            float *delta = fbuf(CNL * hs), *out = fbuf(CNL * ys), *ref = fbuf(CNL * ys);
+            CK(cudaDeviceSynchronize());
+            auto capture = [&](auto record) {
+                cudaGraph_t graph;
+                cudaGraphExec_t exec;
+                CK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
+                record();
+                CK(cudaStreamEndCapture(s, &graph));
+                CK(cudaGraphInstantiate(&exec, graph, 0));
+                CK(cudaGraphDestroy(graph));
+                return exec;
+            };
+            const auto verify = capture([&] {
+                CK(cudaMemcpyAsync(delta, d_hL, CNL * hs * sizeof(float), cudaMemcpyDeviceToDevice, s));
+                for (int l = 0; l < CNL; ++l)
+                    gdn_step_norm_seg(d_rows, l * SF, delta + l * hs, C, d_gL + l * gs, d_bL + l * gs,
+                                      d_z, L.gamma, EPS, out + l * ys, HK, HV, R, s);
+            });
+            const auto commit = capture([&] {
                 GdnCommitSeg a;
-                a.rows = d_rows; a.state_off = 0; a.state_stride = SF; a.h_stride = (size_t) R * C;
-                a.gb_stride = (size_t) R * HV; a.h = d_hL; a.qkv = d_qL; a.gate = d_gL; a.beta = d_bL;
+                a.rows = d_rows; a.state_stride = SF; a.h_stride = hs; a.gb_stride = gs;
+                a.h = delta; a.qkv = d_qL; a.gate = d_gL;
                 a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = CNL; a.n_rows = R;
-                gdn_commit_layers_seg(a, s, 32);
-            }
-            CK(cudaStreamSynchronize(s));
+                gdn_commit_layers_seg(a, s);
+            });
+            auto replay = [&](bool discard) {
+                std::vector<SegRow> proposed = rows;
+                for (auto& r : proposed) r.n_keep = r.n;
+                CK(cudaMemcpyAsync(d_rows, proposed.data(), R * sizeof(SegRow), cudaMemcpyHostToDevice, s));
+                CK(cudaMemsetAsync(out, 0xff, CNL * ys * sizeof(float), s));
+                CK(cudaGraphLaunch(verify, s));
+                for (const SegRow& r : rows) {
+                    if (r.j != 0) continue;
+                    for (int l = 0; l < CNL; ++l) {
+                        const size_t t = (size_t) l * R + r.row0;
+                        gdn_step_norm_multi(sref[r.slot] + l * SF, d_hL + t * C, C, d_gL + t * HV, d_bL + t * HV,
+                                            d_z + (size_t) r.row0 * ZV, L.gamma, EPS, ref + t * ZV, HK, HV, r.n, nullptr, s, 0);
+                    }
+                }
+                CK(cudaStreamSynchronize(s));
+                d += cmp_f("verify replay", ref, out, CNL * ys, ma);
+                for (int k = 0; k < nseg; ++k) d += cmp_f("verify state", sref[k], sbase[k], NL * SF, ma);
+                for (size_t t = 0; t < (size_t) CNL * R; ++t)
+                    d += cmp_f("verify QK", d_hL + t * C, delta + t * C, 2 * HK * S, ma);
+                if (discard) return;
+                // Approval can shorten each segment after verification. Keep the reference counts independent.
+                std::vector<int32_t> approved;
+                for (const SegRow& r : rows) approved.push_back(r.n_keep);
+                int32_t* nk = upload(approved);
+                CK(cudaMemcpyAsync(d_rows, rows.data(), R * sizeof(SegRow), cudaMemcpyHostToDevice, s));
+                CK(cudaGraphLaunch(commit, s));
+                for (const SegRow& r : rows) {
+                    if (r.j != 0) continue;
+                    const size_t t = r.row0;
+                    GdnCommitLayers a;
+                    a.state = sref[r.slot]; a.h = d_hL + t * C; a.qkv = d_qL + t * C;
+                    a.gate = d_gL + t * HV; a.beta = d_bL + t * HV;
+                    a.state_stride = SF; a.h_stride = hs; a.gb_stride = gs;
+                    a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = CNL; a.n_keep = nk + t;
+                    gdn_commit_layers(a, s, 32);
+                }
+                CK(cudaStreamSynchronize(s));
+                CK(cudaFree(nk));
+                for (int k = 0; k < nseg; ++k) d += cmp_f("commit replay", sref[k], sbase[k], NL * SF, ma);
+            };
+            replay(false);
             double es = 0;
             for (int k = 0; k < nseg; ++k) {
-                d += cmp_f("commit seg", sref[k], sbase[k], NL * SF, ma);
                 for (int l = 0; l < CNL; ++l) {
                     const std::vector<float> sl(st0[k].begin() + l * SF, st0[k].begin() + (l + 1) * SF);
                     const size_t r0 = row0[k], lr = (size_t) l * R;   // layer l's rows of the recorded inputs
@@ -554,6 +586,20 @@ bool parity_seg(cudaStream_t s) {
                     es = std::max(es, max_err(got.data(), c.data(), SF));
                 }
             }
+            if (trial == 0 && nseg == 8) {
+                // Reuse the same two graphs and carried states with different segment boundaries and slots.
+                const int slots[] = {6, 1, 5, 0}, lengths[] = {3, 1, 2, 2}, kept[] = {2, 1, 0, 1};
+                for (int k = 0, t = 0; k < 4; t += lengths[k], ++k)
+                    for (int j = 0; j < lengths[k]; ++j)
+                        rows[t + j] = SegRow{sbase[slots[k]], t, j, lengths[k], kept[k], slots[k], 101 + j};
+                replay(true);   // failed window: retry without committing the proposed rows
+                replay(false);
+                for (int t = 0; t < R; ++t) rows[t] = SegRow{sbase[7 - t], t, 0, 1, 1, 7 - t, 104};
+                replay(false);
+                std::printf("seg graph replay: discard, retry, partial commit and slot reorder: %s\n", d ? "DIFF" : "bitwise");
+            }
+            CK(cudaGraphExecDestroy(verify)); CK(cudaGraphExecDestroy(commit));
+            CK(cudaFree(delta)); CK(cudaFree(out)); CK(cudaFree(ref));
             std::printf("seg S=%d R=%2d T={", nseg, R);
             for (int k = 0; k < nseg; ++k) std::printf("%d%s", T[k], k + 1 < nseg ? "," : "");
             std::printf("} keep={");
@@ -563,8 +609,7 @@ bool parity_seg(cudaStream_t s) {
             ok = ok && d == 0 && ec < 1e-4 && ey < 1e-3 && es < 1e-3;
             for (int k = 0; k < nseg; ++k) { CK(cudaFree(sbase[k])); CK(cudaFree(sref[k])); }
             for (void* p : {(void*) d_qkv, (void*) d_z, (void*) d_x, (void*) d_rows, (void*) h_r, (void*) g_r, (void*) b_r,
-                            (void*) y_r, (void*) h_f1, (void*) g_f1, (void*) b_f1, (void*) y_f1, yq_r, yq_f, (void*) h_s,
-                            (void*) y_s, (void*) h_f, (void*) g_f, (void*) b_f, (void*) y_f, (void*) d_hL, (void*) d_qL,
+                            (void*) y_r, (void*) h_s, (void*) y_s, (void*) d_hL, (void*) d_qL,
                             (void*) d_gL, (void*) d_bL})
                 CK(cudaFree(p));
         }
@@ -631,6 +676,7 @@ bool parity_wide(cudaStream_t s) {
         float* gts = nullptr;
         {   // the split segment form a dense batch window runs, the norm in place
             gts = fbuf((size_t) 2 * (W + 5) * HV);
+            CK(cudaDeviceSynchronize());   // finish the poison fill before the nonblocking stream writes gates
             a.o = ys;
             dec_gdn_gates(a, W + 5, gts, s);
             dec_gdn_rec_seg_split(a, d_rows, 0, W + 5, W, W + 5, s, nullptr, 0, 0, gts);
@@ -793,28 +839,39 @@ void bench(cudaStream_t s) {
     }
 }
 
-// Segmented windows of one-row segments (the batch window) over 12 layers' states: the per-segment calls the batch window
-// made (conv, gates, recurrence per row) and dec_gdn_rec per row, against the segment kernels, as graphs; us per layer.
+// Time verification alone and with the segmented commit. Each replay regenerates every layer's conv rows and deltas.
 void bench_seg(cudaStream_t s) {
     std::mt19937 rng(21);
-    constexpr int NL = 12;
+    const int NL = g_a3b ? 30 : 36;
     Layer L = make_layer(14, 23, 14, rng);
     const size_t SF = (size_t) S * HV * S + (size_t) C * 3;
+    float* initial = upload(randn(NL * SF, 0.1f, rng));
     cudaEvent_t e0, e1;
     CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1));
-    for (int nseg : {1, 2, 5, 8}) {
-        const int R = nseg;
-        float* st = upload(randn(NL * nseg * SF, 0.1f, rng));
-        float *d_qkv = upload(randn((size_t) R * C, 1.f, rng)), *d_z = upload(randn((size_t) R * ZV, 1.f, rng)),
-              *d_x = upload(randn((size_t) R * N, 1.f, rng));
+    for (int R : {1, 2, 3, 4, 5, 8}) {
+        const int nseg = R == 8 ? 4 : R;
+        const size_t hs = (size_t) R * C, gs = (size_t) R * HV;
+        float* st = nullptr;
+        CK(cudaMalloc(&st, NL * nseg * SF * sizeof(float)));
+        for (int k = 0; k < nseg; ++k)
+            CK(cudaMemcpyAsync(st + k * NL * SF, initial, NL * SF * sizeof(float), cudaMemcpyDeviceToDevice, s));
+        float *qkv = upload(randn(NL * hs, 1.f, rng)), *z = upload(randn((size_t) NL * R * ZV, 1.f, rng)),
+              *x = upload(randn((size_t) NL * R * N, 1.f, rng));
         std::vector<SegRow> rows(R);
-        for (int k = 0; k < R; ++k) rows[k] = SegRow{st + (size_t) k * NL * SF, k, 0, 1, 1, k, 100};
+        for (int k = 0, t = 0; k < nseg; ++k) {
+            const int len = R / nseg + (k < R % nseg);
+            const int keep = R == nseg ? 1 : 2 - k % 2;
+            for (int j = 0; j < len; ++j) rows[t + j] = SegRow{st + (size_t) k * NL * SF, t, j, len, keep, k, 100 + j};
+            t += len;
+        }
         SegRow* d_rows = upload(rows);
-        float *h, *g, *b, *y;
+        float *hL, *gL, *bL, *y;
         void* yq;
-        CK(cudaMalloc(&h, (size_t) R * C * 4)); CK(cudaMalloc(&g, (size_t) R * HV * 4)); CK(cudaMalloc(&b, (size_t) R * HV * 4));
+        CK(cudaMalloc(&hL, NL * hs * 4)); CK(cudaMalloc(&gL, NL * gs * 4)); CK(cudaMalloc(&bL, NL * gs * 4));
         CK(cudaMalloc(&y, (size_t) R * ZV * 4)); CK(cudaMalloc(&yq, (size_t) R * (ZV / 32) * 36));
         auto stages = [&](int path, int l) {
+            float *h = hL + l * hs, *g = gL + l * gs, *b = bL + l * gs;
+            const float *d_qkv = qkv + l * hs, *d_z = z + (size_t) l * R * ZV, *d_x = x + (size_t) l * R * N;
             if (path == 0) {   // per row, as the batch window ran
                 for (int k = 0; k < R; ++k) {
                     float* sl = st + ((size_t) k * NL + l) * SF;
@@ -826,16 +883,15 @@ void bench_seg(cudaStream_t s) {
                     gdn_step_norm_multi(st + ((size_t) k * NL + l) * SF, h + (size_t) k * C, C, g + (size_t) k * HV,
                                         b + (size_t) k * HV, d_z + (size_t) k * ZV, L.gamma, EPS, y + (size_t) k * ZV, HK, HV, 1,
                                         nullptr, s, 0);
-            } else if (path == 1) {   // the segment kernels
+            } else if (path == 1 || path == 3) {   // the segment kernels
                 gdn_conv_l2_seg(d_rows, (size_t) l * SF + (size_t) S * HV * S, d_qkv, L.conv_w, h, C, 2 * HK, EPS, R, s);
                 gdn_ab_multi(d_x, L.wa, L.wb, L.dt, L.ssm_a, g, b, N, HV, R, s);
                 gdn_step_norm_seg(d_rows, (size_t) l * SF, h, C, g, b, d_z, L.gamma, EPS, y, HK, HV, R, s);
-            } else {   // dec_gdn_rec per row, or once over the segments
+            } else {   // dec_gdn_rec per row
                 DecRecArgs a;
                 a.qkv = d_qkv; a.conv_w = L.conv_w; a.x = d_x; a.w_alpha = L.wa; a.w_beta = L.wb; a.dt = L.dt;
                 a.ssm_a = L.ssm_a; a.z = d_z; a.gamma = L.gamma; a.h = h; a.gate = g; a.beta = b; a.yq = yq; a.C = C;
                 a.n_embd = N; a.h_k = HK; a.h_v = HV; a.eps = EPS; a.early_trigger = false;
-                if (path == 3) return;   // was the cluster segment kernel (sm_90), removed
                 for (int k = 0; k < R; ++k) {
                     DecRecArgs r = a;
                     r.state = st + ((size_t) k * NL + l) * SF; r.qkv += (size_t) k * C; r.x += (size_t) k * N;
@@ -845,13 +901,21 @@ void bench_seg(cudaStream_t s) {
                 }
             }
         };
-        double us[4];
+        double us[4] = {};
         for (int path = 0; path < 4; ++path) {
+            if ((path == 2 && !g_cluster) || (R != nseg && (path == 0 || path == 2))) continue;
             // per-row calls read state slice k*NL+l, the segment kernels (state_off l * SF) the table's: point the table at layer 0
             cudaGraph_t gr;
             cudaGraphExec_t ge;
             CK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
             for (int l = 0; l < NL; ++l) stages(path, l);
+            if (path == 3) {
+                GdnCommitSeg a;
+                a.rows = d_rows; a.state_stride = SF; a.h_stride = hs; a.gb_stride = gs;
+                a.h = hL; a.qkv = qkv; a.gate = gL;
+                a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = NL; a.n_rows = R;
+                gdn_commit_layers_seg(a, s);
+            }
             CK(cudaStreamEndCapture(s, &gr));
             CK(cudaGraphInstantiate(&ge, gr, 0));
             for (int w = 0; w < 3; ++w) CK(cudaGraphLaunch(ge, s));
@@ -865,11 +929,18 @@ void bench_seg(cudaStream_t s) {
             us[path] = ms * 1000.0 / REPS / NL;
             CK(cudaGraphExecDestroy(ge)); CK(cudaGraphDestroy(gr));
         }
-        std::printf("bench seg S=%d x 1 row (us per layer, graph of %d layers): conv+ab+rec per row %.1f | segment kernels %.1f"
-                    " || dec_gdn_rec per row %.1f | dec_gdn_rec_seg %.1f\n",
-                    nseg, NL, us[0], us[1], us[2], us[3]);
-        CK(cudaFree(st));
+        const double bytes = 3.0 * nseg * S * HV * S * sizeof(float);   // verify read, commit read and write
+        std::printf("bench seg S=%d R=%d, %d layers: segmented %.2f us/layer"
+                    " | segmented verify+commit %.2f us/layer, %.2f us/window (logical state %.0f GB/s)",
+                    nseg, R, NL, us[1], us[3], us[3] * NL, bytes / us[3] / 1e3);
+        if (R == nseg) std::printf(" | conv+ab+rec per row %.2f us/layer", us[0]);
+        if (R == nseg && g_cluster) std::printf(" | dec_gdn_rec per row %.2f us/layer", us[2]);
+        std::printf("\n");
+        for (float* p : {st, qkv, z, x, hL, gL, bL, y}) CK(cudaFree(p));
+        CK(cudaFree(d_rows)); CK(cudaFree(yq));
     }
+    CK(cudaFree(initial));
+    CK(cudaEventDestroy(e0)); CK(cudaEventDestroy(e1));
 }
 
 }  // namespace
@@ -888,10 +959,6 @@ int main(int argc, char** argv) {
     std::printf("%s: %d SMs, L2 %d MB, smem/block opt-in %zu KB%s\n", p.name, p.multiProcessorCount, p.l2CacheSize >> 20,
                 p.sharedMemPerBlockOptin >> 10,
                 g_cluster ? "" : "; no thread-block clusters: modes 2 and 3 and the segment kernels only");
-    if (!g_cluster && (mode == "--bench" || mode == "--bench-only")) {
-        std::printf("dec_gdn_parity: --bench times dec_gdn_rec, which needs thread-block clusters\n");
-        return 77;
-    }
     cudaStream_t s;
     CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
     CK(cudaStreamCreateWithFlags(&g_side, cudaStreamNonBlocking));
@@ -899,6 +966,9 @@ int main(int argc, char** argv) {
     CK(cudaEventCreateWithFlags(&g_join, cudaEventDisableTiming));
     const bool ok = mode == "--bench-only" || (parity_gdnf(s) && parity_seg(s) && parity_wide(s) && parity_ple_hist(s));
     if (mode != "--bench-only") std::printf("dec_gdn_parity: %s\n", ok ? "PASS (bitwise, columns independent of T)" : "FAIL");
-    if (ok && (mode == "--bench" || mode == "--bench-only")) { bench_seg(s); bench(s); }
+    if (ok && (mode == "--bench" || mode == "--bench-only")) {
+        bench_seg(s);
+        if (g_cluster) bench(s);
+    }
     return ok ? 0 : 1;
 }

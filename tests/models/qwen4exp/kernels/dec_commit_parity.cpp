@@ -4,7 +4,7 @@
 //
 // GDN: gdn_commit_layers against gdn_conv_commit + gdn_step_norm_multi (state-only commit) per layer; QSA:
 // native_qsa_indexer_commit_layers against the tail restore + n_tok native_qsa_indexer_append calls per layer.
-// Every state, conv history and indexer buffer must match bit for bit for n_keep = 0..7 at the model's geometry.
+// Every state, conv history and indexer buffer must match bit for bit for n_keep = 0..8 at the model's geometry.
 // Inputs random normal.  --bench: both as CUDA graphs over a window's layers (36 GDN, 12 QSA), in microseconds; the
 // grid-stride GDN form per block count, alone and beside a chain of small copies on another stream.
 // --finisher: the commit with its items claimed from a counter (begin kernel, indexer + PLE commits, GDN kernel on one
@@ -207,7 +207,7 @@ bool parity(cudaStream_t s) {
             if (qa != qb) { std::printf("  QSA n_keep=%d p0=%d: indexer buffers differ\n", n_keep, p0); ok = false; }
             if (qa == q0 && n_keep > 0) { std::printf("  QSA n_keep=%d p0=%d: no change (no power)\n", n_keep, p0); ok = false; }
         }
-    std::printf("dec_commit parity (n_keep 0..7, GDN state + conv, QSA indexer): %s\n", ok ? "BITWISE" : "FAILED");
+    std::printf("dec_commit parity (n_keep 0..%d, GDN state + conv, QSA indexer): %s\n", MT, ok ? "BITWISE" : "FAILED");
     return ok;
 }
 
@@ -219,8 +219,10 @@ void bench(cudaStream_t s) {
     Qsa q = make_qsa(rng, 12, commit + 2);
     for (int n_keep : {1, 2, 3, 5}) {
         set_commit(commit, n_keep, 100);
+        CK(cudaDeviceSynchronize());
         float us[2];
         for (int path = 0; path < 2; ++path) {
+            CK(cudaMemcpyAsync(g.state, g.state0, g.nl * GDN_FLOATS * 4, cudaMemcpyDeviceToDevice, s));
             cudaGraph_t gr;
             cudaGraphExec_t ge;
             CK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
@@ -263,21 +265,23 @@ void bench(cudaStream_t s) {
 }
 
 // The segment commit against one gdn_commit_layers launch per segment: the whole window's GDN layers (36) over S
-// segments of one row each (the batch window), as CUDA graphs, in microseconds; bitwise equal states first.
-void bench_seg(cudaStream_t s) {
+// segments of one row each (the batch window). Verify from the original state before each timed commit.
+bool bench_seg(cudaStream_t s) {
     std::mt19937 rng(17);
     constexpr int NL = 36;
     Gdn g = make_gdn(rng, NL);
     const size_t layer_floats = GDN_FLOATS;
-    for (int nseg : {1, 2, 5, 8}) {
+    const size_t h_bytes = (size_t) NL * MT * C * sizeof(float);
+    float* delta = nullptr;
+    CK(cudaMalloc(&delta, h_bytes));
+    bool ok = true;
+    for (int nseg : {1, 2, 3, 4, 5, 8}) {
         // each segment owns a copy of the states; the window's rows are shared (row k for segment k)
         std::vector<float*> st(nseg), st_ref(nseg);
         std::vector<int32_t*> keep(nseg);
         std::vector<SegRow> rows(nseg);
         for (int k = 0; k < nseg; ++k) {
             CK(cudaMalloc(&st[k], NL * layer_floats * 4)); CK(cudaMalloc(&st_ref[k], NL * layer_floats * 4));
-            CK(cudaMemcpy(st[k], g.state0, NL * layer_floats * 4, cudaMemcpyDeviceToDevice));
-            CK(cudaMemcpy(st_ref[k], g.state0, NL * layer_floats * 4, cudaMemcpyDeviceToDevice));
             CK(cudaMalloc(&keep[k], 4));
             const int one = 1;
             CK(cudaMemcpy(keep[k], &one, 4, cudaMemcpyHostToDevice));
@@ -285,7 +289,16 @@ void bench_seg(cudaStream_t s) {
         }
         SegRow* d_rows = nullptr;
         CK(cudaMalloc(&d_rows, nseg * sizeof(SegRow)));
-        CK(cudaMemcpy(d_rows, rows.data(), nseg * sizeof(SegRow), cudaMemcpyHostToDevice));
+        CK(cudaDeviceSynchronize());
+        auto prepare = [&](const std::vector<float*>& state) {
+            for (float* st0 : state) CK(cudaMemcpyAsync(st0, g.state0, NL * layer_floats * 4, cudaMemcpyDeviceToDevice, s));
+            CK(cudaMemcpyAsync(delta, g.h, h_bytes, cudaMemcpyDeviceToDevice, s));
+            for (int l = 0; l < NL; ++l) {
+                const size_t t = (size_t) l * MT;
+                gdn_step_norm_seg(d_rows, l * layer_floats, delta + t * C, C, g.gate + t * HV, g.beta + t * HV,
+                                  g.z, g.gamma, EPS, g.y, HK, HV, nseg, s);
+            }
+        };
         auto per_seg = [&] {
             for (int k = 0; k < nseg; ++k) {
                 GdnCommitLayers a;
@@ -299,16 +312,16 @@ void bench_seg(cudaStream_t s) {
         auto seg = [&] {
             GdnCommitSeg a;
             a.rows = d_rows; a.state_stride = GDN_FLOATS; a.h_stride = (size_t) MT * C; a.gb_stride = (size_t) MT * HV;
-            a.h = g.h; a.qkv = g.qkv; a.gate = g.gate; a.beta = g.beta;
+            a.h = delta; a.qkv = g.qkv; a.gate = g.gate;
             a.C = C; a.h_k = HK; a.h_v = HV; a.n_layers = NL; a.n_rows = nseg;
-            gdn_commit_layers_seg(a, s, 32);
+            gdn_commit_layers_seg(a, s);
         };
-        per_seg(); seg();
-        CK(cudaStreamSynchronize(s));
-        bool same = true;
-        for (int k = 0; k < nseg; ++k) same = same && host(st[k], NL * layer_floats * 4) == host(st_ref[k], NL * layer_floats * 4);
         float us[2];
         for (int path = 0; path < 2; ++path) {
+            const auto& state = path == 0 ? st_ref : st;
+            for (int k = 0; k < nseg; ++k) rows[k].gdn = state[k];
+            CK(cudaMemcpyAsync(d_rows, rows.data(), nseg * sizeof(SegRow), cudaMemcpyHostToDevice, s));
+            CK(cudaStreamSynchronize(s));
             cudaGraph_t gr;
             cudaGraphExec_t ge;
             CK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
@@ -317,23 +330,33 @@ void bench_seg(cudaStream_t s) {
             CK(cudaGraphInstantiate(&ge, gr, 0));
             cudaEvent_t e0, e1;
             CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1));
-            for (int w = 0; w < 3; ++w) CK(cudaGraphLaunch(ge, s));
             constexpr int REPS = 50;
-            CK(cudaEventRecord(e0, s));
-            for (int r = 0; r < REPS; ++r) CK(cudaGraphLaunch(ge, s));
-            CK(cudaEventRecord(e1, s));
-            CK(cudaEventSynchronize(e1));
-            float ms = 0;
-            CK(cudaEventElapsedTime(&ms, e0, e1));
-            us[path] = ms * 1000.0f / REPS;
+            float sum = 0;
+            for (int r = -3; r < REPS; ++r) {
+                prepare(state);
+                CK(cudaEventRecord(e0, s));
+                CK(cudaGraphLaunch(ge, s));
+                CK(cudaEventRecord(e1, s));
+                CK(cudaEventSynchronize(e1));
+                float ms = 0;
+                CK(cudaEventElapsedTime(&ms, e0, e1));
+                if (r >= 0) sum += ms;
+            }
+            us[path] = sum * 1000.0f / REPS;
+            CK(cudaEventDestroy(e0)); CK(cudaEventDestroy(e1));
             CK(cudaGraphExecDestroy(ge)); CK(cudaGraphDestroy(gr));
         }
+        bool same = true;
+        for (int k = 0; k < nseg; ++k) same = same && host(st[k], NL * layer_floats * 4) == host(st_ref[k], NL * layer_floats * 4);
+        ok = ok && same;
         const double gb = 2.0 * nseg * NL * (double) S * HV * S * 4 / 1e9;
         std::printf("bench seg S=%d x 1 row: per-segment launches %.1f us | one segment launch %.1f us (%.0f GB/s), states %s\n",
                     nseg, us[0], us[1], gb / (us[1] * 1e-6), same ? "bitwise" : "DIFFER");
         for (int k = 0; k < nseg; ++k) { CK(cudaFree(st[k])); CK(cudaFree(st_ref[k])); CK(cudaFree(keep[k])); }
         CK(cudaFree(d_rows));
     }
+    CK(cudaFree(delta));
+    return ok;
 }
 
 // A chain of small device copies on its own stream (a stand-in for the draft's short kernels), alone and with the
@@ -350,6 +373,8 @@ void contention(cudaStream_t s) {
     constexpr int N = 40;
     char *src = nullptr, *dst = nullptr;
     CK(cudaMalloc(&src, CH * N)); CK(cudaMalloc(&dst, CH * N));
+    CK(cudaMemsetAsync(src, 0, CH * N, s));
+    CK(cudaMemcpyAsync(g.state, g.state0, g.nl * GDN_FLOATS * 4, cudaMemcpyDeviceToDevice, s));
     cudaEvent_t e0, ev, ec;
     CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&ev)); CK(cudaEventCreate(&ec));
     for (int blocks : {-1, 8, 16, 24, 32, 48, 85}) {   // -1: the chain alone
@@ -1070,7 +1095,7 @@ int main(int argc, char** argv) {
     cudaStream_t s;
     CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
     bool ok = parity(s);
-    if (mode == "--bench") { bench(s); bench_seg(s); contention(s); }
+    if (mode == "--bench") { bench(s); ok = bench_seg(s) && ok; contention(s); }
     if (mode == "--finisher") {
         ok = finisher_tests(s) && ok;
         if (argc > 2 && std::string(argv[2]) == "--bench") finisher_bench(s);
