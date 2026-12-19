@@ -6,6 +6,8 @@
 #include <cuda_runtime.h>
 
 #include <cmath>
+#include "halo/log.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -19,7 +21,7 @@ __device__ __forceinline__ float bf_round(float x) { return bf_to_f(f_to_bf(x));
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
-        std::fprintf(stderr, "mistral5 %s: %s\n", what, cudaGetErrorString(e));
+        halo::log::error("halo mistral5", "%s: %s", what, cudaGetErrorString(e));
         std::abort();
     }
 }
@@ -423,11 +425,170 @@ void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, fl
     check("conv4_silu");
 }
 
+// The same arithmetic as conv4_kernel for a window of T rows. Thread i owns channel i in every row: the tap
+// triple, the raw row and the output never cross threads, so the history shift across rows needs no barrier.
+// Each row's post-row triple lands in slot t+1 (the caller's per-row conv slot) instead of a cudaMemcpyAsync.
+// Slot write guard: slot_stride > 0 and t < T-1. Slot 0 is never touched; row T-1's triple stays the live hist.
+__global__ void conv4_window_kernel(const float* __restrict__ raw, float* __restrict__ hist, const uint16_t* __restrict__ w,
+                                    int C, float* __restrict__ out, float* __restrict__ conv_slot, size_t slot_stride,
+                                    int layer_base, int T) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= C) return;
+    float x1 = hist[1 * C + i], x2 = hist[2 * C + i];
+    for (int t = 0; t < T; ++t) {
+        const float x0 = hist[0 * C + i], x3 = raw[(size_t) t * C + i];
+        hist[0 * C + i] = x1;
+        hist[1 * C + i] = x2;
+        hist[2 * C + i] = x3;
+        const float acc = bf_to_f(w[i * 4 + 0]) * x0 + bf_to_f(w[i * 4 + 1]) * x1 + bf_to_f(w[i * 4 + 2]) * x2 +
+                          bf_to_f(w[i * 4 + 3]) * x3;
+        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        if (slot_stride > 0 && t < T - 1) {   // the post-row triple, oldest first: the live hist right now
+            float* dst = conv_slot + (size_t) (t + 1) * slot_stride + layer_base + i;
+            dst[0 * C] = hist[0 * C + i];
+            dst[1 * C] = hist[1 * C + i];
+            dst[2 * C] = hist[2 * C + i];
+        }
+        x1 = x2;
+        x2 = x3;
+    }
+}
+
+void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, float* conv_slot,
+                       size_t slot_stride, int gdp_index, int T, void* stream) {
+    if (T < 1 || T > 4) {
+        halo::log::error("halo mistral5", "conv4_window: bad rows T=%d", T);
+        std::abort();
+    }
+    if (C != 3072 && C != 9216 && C != 4608) {
+        halo::log::error("halo mistral5", "conv4_window: unsupported C=%d", C);
+        std::abort();
+    }
+    if (slot_stride != 0 && conv_slot == nullptr) {
+        halo::log::error("halo mistral5", "gdp_window: missing slot buffer");
+        std::abort();
+    }
+    if (gdp_index < 0) {
+        halo::log::error("halo mistral5", "gdp_window: bad layer %d", gdp_index);
+        std::abort();
+    }
+    const int threads = 256, blocks = (C + threads - 1) / threads;
+    conv4_window_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, conv_slot, slot_stride,
+                                                                       gdp_index * 3 * C, T);
+    check("conv4_silu_window");
+}
+
+// The same recurrence as gdp_kernel for a window of T rows: one block per head, thread tid owning state row
+// (h, tid) in its registers across every row. The row terms (qscale, kn, gsh, betash) are recomputed per row,
+// never hoisted. After row t (t < T-1) the thread's state row is stored into gdp slot t+1; the live state keeps
+// the post-row-T-1 values. Shared reductions stay inside the row loop so every thread reaches them the same
+// number of times.
+__global__ void gdp_window_kernel(const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
+                                  const float* __restrict__ decay_logits, const float* __restrict__ beta_logits,
+                                  const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias, int heads,
+                                  int kdim, int vdim, int house, float* __restrict__ state, float* __restrict__ gdp_slot,
+                                  size_t slot_stride, int layer_base, int T, size_t q_stride, size_t k_stride,
+                                  size_t v_stride, float* __restrict__ out, size_t out_stride) {
+    const int h = (int) blockIdx.x;
+    const int tid = (int) threadIdx.x;
+    __shared__ float qn[128];
+    __shared__ float kn[3][128];
+    __shared__ float red[4];
+    __shared__ float gsh;
+    __shared__ float betash[3];
+    const int warp = tid >> 5, lane = tid & 31;
+
+    auto block_sum = [&](float val) {
+        val = warp_sum(val);
+        if (lane == 0) red[warp] = val;
+        __syncthreads();
+        if (tid == 0) {
+            float s = 0.f;
+            for (int w = 0; w < 4; ++w) s += red[w];
+            red[0] = s;
+        }
+        __syncthreads();
+        const float r = red[0];
+        __syncthreads();
+        return r;
+    };
+
+    for (int t = 0; t < T; ++t) {
+        const float qv = (tid < kdim) ? q[(size_t) t * q_stride + (size_t) h * kdim + tid] : 0.f;
+        float qsq = block_sum(qv * qv);
+        const float qscale = rsqrtf(qsq + 1e-6f) * rsqrtf((float) kdim);
+        if (tid < kdim) qn[tid] = qv * qscale;
+
+        for (int j = 0; j < house; ++j) {
+            const float kv = (tid < kdim) ? k[(size_t) t * k_stride + (size_t) (h * house + j) * kdim + tid] : 0.f;
+            const float ksq = block_sum(kv * kv);
+            if (tid < kdim) kn[j][tid] = kv * rsqrtf(ksq + 1e-6f);
+        }
+
+        if (tid == 0) {
+            const float dl = decay_logits[(size_t) t * heads + h] + bf_to_f(dt_bias[h]);
+            const float sp = dl > 20.f ? dl : log1pf(expf(dl));
+            gsh = -expf(bf_to_f(a_log[h])) * sp;
+            for (int j = 0; j < house; ++j)
+                betash[j] = silence_sigmoid(beta_logits[(size_t) t * heads * house + (size_t) h * house + j]);
+        }
+        __syncthreads();
+
+        if (tid < vdim) {
+            const int vi = tid;
+            float* S = state + ((size_t) h * vdim + vi) * kdim;
+            const float decay = expf(gsh);
+            for (int d = 0; d < kdim; ++d) S[d] *= decay;
+            for (int j = 0; j < house; ++j) {
+                float pred = 0.f;
+                for (int d = 0; d < kdim; ++d) pred += S[d] * kn[j][d];
+                const float vj = v[(size_t) t * v_stride + (size_t) (h * house + j) * vdim + vi];
+                const float delta = betash[j] * (vj - pred);
+                for (int d = 0; d < kdim; ++d) S[d] += delta * kn[j][d];
+            }
+            if (gdp_slot != nullptr && t < T - 1) {
+                float* dst = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + ((size_t) h * vdim + vi) * kdim;
+                for (int d = 0; d < kdim; ++d) dst[d] = S[d];
+            }
+            float o = 0.f;
+            for (int d = 0; d < kdim; ++d) o += S[d] * qn[d];
+            out[(size_t) t * out_stride + (size_t) h * vdim + vi] = o;
+        }
+        __syncthreads();
+    }
+}
+
+void gdp_recurrence_window(const float* q, const float* k, const float* v, const float* decay_logits,
+                           const float* beta_logits, const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim,
+                           int vdim, int house, int T, int gdp_index, size_t q_stride, size_t k_stride, size_t v_stride,
+                           float* state, float* gdp_slot, size_t slot_stride, float* out, size_t out_stride, void* stream) {
+    if (T < 1 || T > 4) {
+        halo::log::error("halo mistral5", "gdp_window: bad rows T=%d", T);
+        std::abort();
+    }
+    if (kdim != 128 || vdim != 64 || house != 3) {
+        halo::log::error("halo mistral5", "gdp_window: unsupported geometry");
+        std::abort();
+    }
+    if (slot_stride != 0 && gdp_slot == nullptr) {
+        halo::log::error("halo mistral5", "gdp_window: missing slot buffer");
+        std::abort();
+    }
+    if (gdp_index < 0) {
+        halo::log::error("halo mistral5", "gdp_window: bad layer %d", gdp_index);
+        std::abort();
+    }
+    gdp_window_kernel<<<heads, 128, 0, (cudaStream_t) stream>>>(
+        q, k, v, decay_logits, beta_logits, a_log, dt_bias, heads, kdim, vdim, house, state, gdp_slot, slot_stride,
+        (size_t) gdp_index * 24 * 64 * 128, T, q_stride, k_stride, v_stride, out, out_stride);
+    check("gdp_recurrence_window");
+}
+
 void gdp_recurrence(const float* q, const float* k, const float* v, const float* decay_logits, const float* beta_logits,
                     const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
                     float* out, void* stream) {
     if (kdim != 128 || vdim != 64 || house != 3) {
-        std::fprintf(stderr, "mistral5 gdp_recurrence: unsupported geometry\n");
+        halo::log::error("halo mistral5", "gdp_recurrence: unsupported geometry");
         std::abort();
     }
     gdp_kernel<<<heads, 128, 0, (cudaStream_t) stream>>>(q, k, v, decay_logits, beta_logits, a_log, dt_bias, heads, kdim, vdim,
@@ -439,6 +600,52 @@ void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* wei
                           float* out, void* stream) {
     rmsnorm_gated_kernel<<<groups, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size, eps, out);
     check("rmsnorm_gated_groups");
+}
+
+// The same gated RMSNorm as rmsnorm_gated_kernel for a window of T rows: one block per group per row,
+// row t = blockIdx.x / groups. The group arithmetic is unchanged and per-row, so the rows share nothing.
+__global__ void rmsnorm_gated_window_kernel(const float* __restrict__ x, const float* __restrict__ gate,
+                                            const uint16_t* __restrict__ w, int groups, int gs, float eps,
+                                            float* __restrict__ out, size_t row_stride, size_t out_stride, int T) {
+    const int t = (int) blockIdx.x / groups;
+    const int g = (int) blockIdx.x % groups;
+    if (t >= T) return;
+    const int th = (int) threadIdx.x;
+    __shared__ float red[8];
+    const int nt = (int) blockDim.x;
+    const int warp = th >> 5, lane = th & 31;
+    const size_t base = (size_t) t * row_stride + (size_t) g * gs;
+    float xv = 0.f;
+    if (th < gs) {
+        const int i = (int) base + th;
+        const float z = gate[i];
+        const float silu = z / (1.0f + expf(-z));
+        xv = x[i] * silu;
+    }
+    float sq = warp_sum(xv * xv);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (th == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / (float) gs + eps);
+    }
+    __syncthreads();
+    if (th < gs) {
+        const int i = (int) base + th;
+        out[(size_t) t * out_stride + (size_t) g * gs + th] = xv * red[0] * bf_to_f(w[i]);
+    }
+}
+
+void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size,
+                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream) {
+    if (T < 1 || T > 4) {
+        halo::log::error("halo mistral5", "gdp_window: bad rows T=%d", T);
+        std::abort();
+    }
+    rmsnorm_gated_window_kernel<<<groups * T, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size,
+                                                                                      eps, out, row_stride, out_stride, T);
+    check("rmsnorm_gated_groups_window");
 }
 
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream) {
@@ -461,7 +668,7 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
                  int head_dim, float scale, float* out, void* stream) {
     if (head_dim != 256 || k <= 0 || k > 2048) {
-        std::fprintf(stderr, "mistral5 sparse_attn: bad geometry k=%d\n", k);
+        halo::log::error("halo mistral5", "sparse_attn: bad geometry k=%d", k);
         std::abort();
     }
     sparse_attn_kernel<<<heads, 256, 0, (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, heads, head_dim, scale, out);

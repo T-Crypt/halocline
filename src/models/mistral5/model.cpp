@@ -68,6 +68,9 @@ constexpr int kScoreRows = 8;    // sparse indexer score/top-k chunk rows
 constexpr int kGroupEntries = 2048;  // active selections per grouped-expert kernel chunk
 constexpr int kGroupScratchBlobs = 32;  // expert blobs for cache misses streamed through scratch
 constexpr int kMaxWindow = 4;    // the 1-token anchor plus the 3-token MTP drafter
+// The window width the GDP kernels run as one launch: the stateful verify windows of 2..4 rows, 0 for
+// anything else (the per-row loop). The caller adds the slot-buffer guard.
+constexpr int gdp_window_rows(int T, bool save_state_rows) { return save_state_rows && T >= 2 ? T : 0; }
 constexpr int64_t kDefaultDraftRows = 32768;  // the draft head's leading rows: all specials plus the most frequent Tekken ranks
 constexpr int kDenseLayers = 4;
 constexpr int kMoeLatent = 768;
@@ -1915,7 +1918,23 @@ private:
                 proj(b.gdp_wbeta, norm_, beta_, kH, 72, T);
                 pend();
                 pbegin(kProfGdp, kProfBucketGdp);
-                for (int t = 0; t < T; ++t) {
+                // A stateful verify window (2..4 rows, all its slots present) runs conv, recurrence and gated
+                // norm as one window launch each, writing the intermediate rows' slots inside the kernels.
+                // Everything else keeps the per-row loop and the per-row slot copies.
+                const int W = gdp_window_rows(T, save_state_rows) && gdp_slots_ != nullptr && conv_slots_ != nullptr ? T : 0;
+                if (W > 0) {
+                    conv4_silu_window(qraw_, qhist, b.gdp_qconv, 3072, qconv_, conv_slots_, conv_total_floats(),
+                                      b.gdp_index, W, stream_);
+                    conv4_silu_window(kraw_, khist, b.gdp_kconv, 9216, kconv_, conv_slots_, conv_total_floats(),
+                                      b.gdp_index, W, stream_);
+                    conv4_silu_window(vraw_, vhist, b.gdp_vconv, 4608, vconv_, conv_slots_, conv_total_floats(),
+                                      b.gdp_index, W, stream_);
+                    gdp_recurrence_window(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
+                                          kGdpK, kGdpV, kHouse, W, b.gdp_index, 3072, 9216, 4608, state, gdp_slots_,
+                                          gdp_total_floats(), gdp_raw_, 1536, stream_);
+                    rmsnorm_gated_groups_window(gdp_raw_, gdp_gate_, b.gdp_onorm, kGdpHeads, kGdpV, kEps, W, 1536,
+                                                gdp_gated_, 1536, stream_);
+                } else for (int t = 0; t < T; ++t) {
                     conv4_silu(qraw_ + (size_t) t * 3072, qhist, b.gdp_qconv, 3072, qconv_ + (size_t) t * 3072, stream_);
                     conv4_silu(kraw_ + (size_t) t * 9216, khist, b.gdp_kconv, 9216, kconv_ + (size_t) t * 9216, stream_);
                     conv4_silu(vraw_ + (size_t) t * 4608, vhist, b.gdp_vconv, 4608, vconv_ + (size_t) t * 4608, stream_);

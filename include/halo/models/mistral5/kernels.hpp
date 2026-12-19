@@ -1,6 +1,7 @@
 // include/halo/models/mistral5/kernels.hpp - device kernels of the Mistral 5 Nano (mistral5) model.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace halo::models::mistral5::kernels {
@@ -34,6 +35,13 @@ void wide_readout_rms(const uint16_t* streams, const uint16_t* read_logit, const
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
 
+// The same conv for a window of T rows (T in [1, 4]). raw and out carry T rows at stride C. Thread i owns
+// channel i across all rows, so the history shift across rows needs no barrier. conv_slot stores row t's
+// post-row triple at conv_slot + (t+1) * slot_stride + gdp_index * 3 * C; slot 0 is never written and row
+// T-1 writes no slot. slot_stride == 0 selects no slot writes.
+void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, float* conv_slot,
+                       size_t slot_stride, int gdp_index, int T, void* stream);
+
 // GDP recurrence for one token: 24 heads, kdim 128, vdim 64, 3 householder updates.
 // q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
 // beta_logits: [heads][house], a_log/dt_bias: [heads] BF16, state: [heads][vdim][kdim] float.
@@ -41,9 +49,24 @@ void gdp_recurrence(const float* q, const float* k, const float* v, const float*
                     const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
                     float* out, void* stream);
 
+// The same recurrence for a window of T rows (T in [1, 4]): one block per head, the state row kept in one
+// thread's registers across the rows, and the row terms recomputed per row. q, k and v carry their rows at the
+// given strides (the model passes 3072, 9216 and 4608), decay_logits T x heads and beta_logits T x heads x house.
+// After row t (t < T-1) the post-row state lands at gdp_slot + (t+1) * slot_stride + gdp_index * 24 * 64 * 128;
+// slot 0 is never written and the live state keeps the post-row-T-1 values. out is [T][heads][vdim].
+void gdp_recurrence_window(const float* q, const float* k, const float* v, const float* decay_logits,
+                           const float* beta_logits, const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim,
+                           int vdim, int house, int T, int gdp_index, size_t q_stride, size_t k_stride, size_t v_stride,
+                           float* state, float* gdp_slot, size_t slot_stride, float* out, size_t out_stride, void* stream);
+
 // RMSNormGated over groups of group_size (x * silu(gate), RMS norm per group, multiply weight). weight: BF16.
 void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
                           float* out, void* stream);
+
+// The same gated RMSNorm for a window of T rows (T in [1, 4]): one block per group per row, x and gate at
+// T rows of row_stride, out at T rows of out_stride. The rows share nothing.
+void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size,
+                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream);
 
 // LayerNorm over one vector of n values with BF16 weight and bias.
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream);
