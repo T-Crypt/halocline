@@ -131,6 +131,8 @@ void usage() {
                  "                       of acceptance against a threshold adapted per request); 0 or 1 = no\n"
                  "                       speculation (default: the pack's drafter decides, 8 with an MTP drafter\n"
                  "                       and 6 with a DSpark one; 0 without a drafter)\n"
+                 "  --draft-window N     diagnostics: every draft window is exactly N rows, the policy aside, so\n"
+                 "                       fixed widths can be measured (default 0 = the policy chooses)\n"
                  "  --relaxed-drafting [P]  sampled requests keep a draft the target gives probability >= P even when\n"
                  "                       the target's own draw differs: faster, but NOT the exact sampling distribution\n"
                  "                       (docs/precision/qwen38-flash-next.md#relaxed-drafting).\n"

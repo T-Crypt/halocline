@@ -517,9 +517,12 @@ std::vector<LogBlock> read_draft_log(const std::string& path) {
             blocks.emplace_back();
         } else if (line.rfind("W ", 0) == 0 && !blocks.empty()) {
             int t = 0, a = 0, s = 0;
-            double x = 0, y = 0, z = 0;
-            if (std::sscanf(line.c_str(), "W %d %d %d %lf %lf %lf", &t, &a, &s, &x, &y, &z) == 6)
-                blocks.back().push_back({(double) t, (double) a, (double) s, x, y, z});
+            double x = 0, y = 0, z = 0, d = 0;
+            int n_req = 0, n_drawn = 0;
+            // a line carries the draft span and the draft counts after the first six fields; old logs stop at six
+            const int n = std::sscanf(line.c_str(), "W %d %d %d %lf %lf %lf %lf %d %d", &t, &a, &s, &x, &y, &z, &d,
+                                      &n_req, &n_drawn);
+            if (n >= 6) blocks.back().push_back({(double) t, (double) a, (double) s, x, y, z});
         }
     }
     return blocks;

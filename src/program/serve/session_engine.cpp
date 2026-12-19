@@ -427,13 +427,18 @@ public:
     }
     int max_window() const { return rt_.session().max_window(); }
     int draft_window() {
+        // --draft-window N forces the width: the policy still observes every round, so an A/B run leaves the same
+        // policy state as the auto run it is paired with
+        if (halo::core::diagnostics().draft_window > 0)
+            return (int) std::max<int64_t>(1, std::min<int64_t>({halo::core::diagnostics().draft_window,
+                                                                 (int64_t) max_window(), runtime_.o.max_context - p}));
         const int T = rt_.policy->window(conf_.data(), n_draft_);
         return (int) std::max<int64_t>(1, std::min<int64_t>(T, runtime_.o.max_context - p));
     }
     // a lookup proposal takes the window when its first token is the drafter's (or the drafter has none) and the policy
     // expects more tokens per ms from it
     void lookup_window(int& T, bool& from_sfx, int& sfx_match) {
-        if (!rt_.sfx || first_window || ppl != nullptr) return;
+        if (!rt_.sfx || first_window || ppl != nullptr || halo::core::diagnostics().draft_window > 0) return;
         const int most = (int) std::min<int64_t>(max_window(), runtime_.o.max_context - p);
         if (most < 2) return;
         const int k = rt_.sfx->propose(most - 1, sbuf_.data());
@@ -507,8 +512,11 @@ public:
     template <class After>
     bool draft_next(int T, int a, int, bool, bool will_draft, After& after_launch) {
         n_draft_ = 0;
+        dms_ = 0.0;
         if (!will_draft || max_window() < 2) return true;
         const int n = drafts_ahead(T, max_window());
+        requested_drafts_ = n;
+        const Clock::time_point d0 = Clock::now();
         if (halo::model::Result r = rt_.session().draft_begin(outv[(size_t) a], p + a + 1, n); !r.ok()) {
             if (r.status == halo::model::Status::NotImplemented) return true;
             runtime_.err = r.message;
@@ -520,13 +528,21 @@ public:
             runtime_.err = r.message;
             return false;
         }
+        dms_ = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
         return true;
     }
     bool draft_fatal() const { return false; }
     void window_timing(int T, int a, bool from_sfx, Clock::time_point round0, Clock::time_point tw0, Clock::time_point tw1, Clock::time_point) {
         if (draft_log_ == nullptr) return;
         const auto msd = [](Clock::time_point x, Clock::time_point y) { return std::chrono::duration<double, std::milli>(y - x).count(); };
-        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f", T, a, from_sfx ? 1 : 0, msd(round0, tw0), msd(tw0, tw1), msd(tw1, Clock::now()));
+        // W T a from_sfx lead window tail draft n_requested n_drawn c0..: the first nine fields are the round's. lead
+        // is the time until the verify launch, window the verify itself (it opens with the settle that rolls the
+        // rejected rows of the PREVIOUS window back, so a rejection's cost sits in the next line), tail the commit and
+        // output, and draft the draft_begin-to-draft_end span of the previous round (0.000 when that round ran no
+        // drafts). n_requested is the count the previous round asked the drafter for and n_drawn the count it got.
+        // The chance values follow, so an old reader keeps its six fields and reads none of the counts.
+        std::fprintf(draft_log_, "W %d %d %d %.3f %.3f %.3f %.3f %d %d", T, a, from_sfx ? 1 : 0, msd(round0, tw0),
+                     msd(tw0, tw1), msd(tw1, Clock::now()), dms_, requested_drafts_, n_draft_);
         for (float c : window_conf_) std::fprintf(draft_log_, " %.4f", (double) c);
         std::fputc('\n', draft_log_);
     }
@@ -623,6 +639,8 @@ private:
     std::vector<int32_t> drafts_, sbuf_;
     std::vector<float> conf_, window_conf_;
     int n_draft_ = 0;
+    int requested_drafts_ = 0;   // the count the last round asked the drafter for (the --draft-log W line)
+    double dms_ = 0.0;           // the last round's draft_begin-to-draft_end span in ms (the --draft-log W line)
     FILE* draft_log_ = nullptr;
     halo::model::ModelSession::ExpertCounts counts0_;
     std::string error_;
