@@ -3,6 +3,7 @@
     python3 -m unittest discover -s tools/convert -p 'test_convert.py'"""
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import ggufq  # noqa: E402
 import hc8 as H  # noqa: E402
 import model_sections as S  # noqa: E402
 import verify_pack as V  # noqa: E402
+import synth_qwen4exp as synth  # noqa: E402
 from gguf_reader import BLOCK_GEOMETRY, TensorInfo  # noqa: E402
 from gguf_writer import GGUFWriter  # noqa: E402
 from model_file import ModelFile, ModelWriter  # noqa: E402
@@ -339,6 +341,94 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual((meta["gguf_kv"]["qwen4exp.expert_count"],
                           meta["gguf_kv"]["qwen4exp.expert_used_count"]), (0, 0))
         self.assertEqual(V.verify(str(m.path)), [])
+
+    def test_dense27b_name_aware_shapes(self):
+        s = synth.dense27b_shape
+        self.assertEqual(s("blk.3.attn_k.weight", [2560, 512], 100), [5120, 1024])
+        self.assertEqual(s("blk.3.attn_v.weight", [2560, 512], 100), [5120, 1024])
+        self.assertEqual(s("blk.3.indexer.q_proj.weight", [2560, 512], 100), [5120, 512])
+        self.assertEqual(s("blk.3.indexer.k_proj.weight", [2560, 128], 100), [5120, 128])
+        self.assertEqual(s("blk.3.attn_q.weight", [2560, 12288], 100), [5120, 12288])
+        self.assertEqual(s("blk.0.attn_qkv.weight", [2560, 10240], 100), [5120, 10240])
+        self.assertEqual(s("blk.0.ssm_conv1d.weight", [4, 10240], 100), [4, 10240])
+        self.assertEqual(s("blk.0.hc_attn_down.weight", [10240, 320], 100), [20480, 640])
+        self.assertEqual(s("blk.1.ple_key.weight", [2560, 10240], 100), [5120, 20480])
+        self.assertEqual(s("blk.1.ple_value.weight", [2560, 2560], 100), [5120, 5120])
+        self.assertEqual(s("per_layer_token_embd.weight", [160, 10], 100), [320, 100])
+
+    def test_synth_dense27b_tiny_build_converts(self):
+        gguf_py = Path(os.environ.get("GGUF_PY", "/home/tcrypt/wt/llama.cpp-b13001-cpu/gguf-py"))
+        if not (gguf_py / "gguf").is_dir():
+            self.skipTest("llama.cpp gguf-py not found; set GGUF_PY")
+        self._verify_tokenizer()
+        names = {}
+        def put(name, shape):
+            names[name] = {"shape": list(shape)}
+        put("token_embd.weight", [8, 4])
+        put("output.weight", [8, 4])
+        put("output_hc_down.weight", [64, 32])
+        put("output_hc_up.weight", [32, 64])
+        put("output_hc_norm.weight", [64])
+        put("per_layer_token_embd.weight", [160, 2])
+        for l, kind in ((0, "gdn"), (3, "qsa")):
+            if kind == "gdn":
+                for rest, shape in {
+                    "attn_qkv.weight": [8, 4], "attn_gate.weight": [8, 4], "ssm_out.weight": [4, 8],
+                    "ssm_conv1d.weight": [4, 8], "ssm_alpha.weight": [8, 2], "ssm_beta.weight": [8, 2],
+                    "ssm_a": [2], "ssm_dt.bias": [2], "ssm_norm.weight": [2],
+                    "hc_attn_down.weight": [64, 32], "hc_attn_norm.weight": [64],
+                    "ffn_gate.weight": [8, 5], "ffn_up.weight": [8, 5], "ffn_down.weight": [5, 8],
+                }.items():
+                    put(f"blk.{l}.{rest}", shape)
+            else:
+                for rest, shape in {
+                    "attn_q.weight": [8, 4], "attn_k.weight": [8, 2], "attn_v.weight": [8, 2],
+                    "attn_output.weight": [4, 8], "indexer.q_proj.weight": [8, 4], "indexer.k_proj.weight": [8, 2],
+                    "attn_q_norm.weight": [4], "attn_k_norm.weight": [4],
+                    "indexer.q_norm.weight": [2], "indexer.k_norm.weight": [2],
+                    "hc_attn_down.weight": [64, 32], "hc_attn_norm.weight": [64],
+                    "ffn_gate.weight": [8, 5], "ffn_up.weight": [8, 5], "ffn_down.weight": [5, 8],
+                }.items():
+                    put(f"blk.{l}.{rest}", shape)
+        for rest, shape in (("ple_key.weight", [8, 4]), ("ple_value.weight", [8, 8]),
+                            ("ple_conv1d.weight", [4, 8]), ("ple_norm_conv.weight", [8]),
+                            ("ple_norm_key.weight", [8]), ("ple_norm_query.weight", [8])):
+            put(f"blk.1.{rest}", shape)
+        meta = {
+            "gguf_kv": {"general.architecture": "qwen4exp", **dense27b_kv(),
+                       "qwen4exp.expert_count": 0, "qwen4exp.expert_used_count": 0,
+                       "qwen4exp.ple.layers": [1], "tokenizer.ggml.tokens": TOKENS},
+            "tensors": names,
+        }
+        template = self.t / "dense27b-template.halo"
+        w = ModelWriter(str(template))
+        w.add_bytes("meta", json.dumps(meta).encode())
+        w.close()
+        out = self.t / "dense27b-tiny.gguf"
+        r = subprocess.run([sys.executable, str(Path(synth.__file__)), "--pack", str(template),
+                            "--gguf-py", str(gguf_py), "--out", str(out), "--shape", "dense27b",
+                            "--layers", "4", "--ple-vocab", "4", "--seed", "3"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        src = S.SourceModel([out])
+        g = src.files[0]
+        md = g.metadata
+        self.assertEqual(md["qwen4exp.block_count"], 4)
+        self.assertEqual(md["qwen4exp.embedding_length"], 5120)
+        self.assertEqual(md["qwen4exp.embedding_length_per_layer_input"], 320)
+        self.assertEqual(md["qwen4exp.attention.compress_ratios"], [0, 0, 0, 4])
+        self.assertEqual(md["qwen4exp.attention.recurrent_layers"], [1, 1, 1, 0])
+        for layer in range(4):
+            for role in ("gate", "up", "down"):
+                self.assertIn(f"blk.{layer}.ffn_{role}.weight", src.where)
+        self.assertFalse(any(n.endswith("_exps.weight") or n.endswith("ffn_gate_inp.weight")
+                             for n in src.where))
+        ple_rows = sum(4 + 2 * h for h in range(16))
+        ple = src.where["per_layer_token_embd.weight"][1]
+        self.assertEqual((ple.type_name, list(ple.shape)), ("BF16", [320, ple_rows]))
+        convert.convert(self.args(gguf=[str(out)], out=str(self.t / "synth.halo"),
+                                  compat_bf16=True, no_vision=True))
+        self.assertEqual(V.verify(str(self.t / "synth.halo")), [])
 
     def test_dense_27b_shape_is_checked_before_the_writer(self):
         self._verify_tokenizer()
@@ -1028,6 +1118,28 @@ class Qwen4ExpCheckTest(unittest.TestCase):
 
     def test_dense_27b_shape_passes(self):
         S.QWEN.check(self.kv(), {})
+
+    def test_dense_small_layer_count_requires_matching_arrays_and_widths(self):
+        kv = self.kv()
+        kv["qwen4exp.block_count"] = 4
+        kv["qwen4exp.attention.compress_ratios"] = [0, 0, 0, 4]
+        kv["qwen4exp.attention.recurrent_layers"] = [True, True, True, False]
+        S.QWEN.check(kv, {})
+        kv["qwen4exp.embedding_length"] = 2560
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("qwen4exp.embedding_length", str(cm.exception))
+        kv = self.kv()
+        kv["qwen4exp.block_count"] = 4
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("qwen4exp.block_count", str(cm.exception))
+        kv["qwen4exp.attention.compress_ratios"] = [0, 0, 0, 4]
+        kv["qwen4exp.attention.recurrent_layers"] = [True, True, True, False]
+        kv["qwen4exp.block_count"] = 65
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("qwen4exp.block_count", str(cm.exception))
 
     def test_dense_27b_requires_and_checks_geometry(self):
         keys = ("block_count", "embedding_length", "feed_forward_length", "attention.head_count",
