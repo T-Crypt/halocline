@@ -68,7 +68,7 @@ void read_row(const uint16_t* st /*[3][H]*/, const float* fac, const uint16_t* n
         for (int s = 0; s < 3; ++s) v += fac[s] * f32_from_bf16(st[(size_t) s * H + i]);
         buf[(size_t) i] = v;
     }
-    const float inv = rsqrtf(block_sq_sum(buf.data(), H) / (float) H + kEps);
+    const float inv = 1.0f / sqrtf(block_sq_sum(buf.data(), H) / (float) H + kEps);
     for (int i = 0; i < H; ++i) out[(size_t) i] = buf[(size_t) i] * inv * f32_from_bf16(norm_w[i]);
 }
 
