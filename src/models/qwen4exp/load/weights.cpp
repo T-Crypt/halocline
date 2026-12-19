@@ -18,8 +18,9 @@ int weights(Context& context) {
     // draft layer, the head and every expert (the GPU cache plus its complement in RAM).  Each term is the total its own
     // load phase reports.  A layer split places bytes per stage: no total, the progress lines stand alone.
     uint64_t model_bytes = 0, expert_total_bytes = 0, cuda0_fixed_bytes = 0;   // the latter: all but the cache fill
-    for (int64_t l = 0; l < g.n_layers; ++l)
-        expert_total_bytes += (uint64_t) g.n_expert * halo::kernels::cpu::expert_layout().blob_bytes(l);
+    if (g.n_expert > 0)
+        for (int64_t l = 0; l < g.n_layers; ++l)
+            expert_total_bytes += (uint64_t) g.n_expert * halo::kernels::cpu::expert_layout().blob_bytes(l);
     // The default expert mode copies every expert into RAM and keeps it there, so a machine that cannot hold them
     // would swap until it froze.  Refuse before anything is allocated.  (A shared arena may already be in RAM.)
     if (!o.mmap_experts && o.shared_expert_arena.empty()) {
@@ -50,7 +51,7 @@ int weights(Context& context) {
             halo::core::LoadProgress::announce_total(model_bytes);
             // the experts' places follow once the cache is sized; with the arena every expert goes to RAM first
             halo::core::LoadProgress::plan("cuda0", cuda0_fixed_bytes);
-            if (!o.mmap_experts) halo::core::LoadProgress::plan("ram", expert_total_bytes);
+            if (!o.mmap_experts && expert_total_bytes > 0) halo::core::LoadProgress::plan("ram", expert_total_bytes);
         } else {
             halo::log::warn("halo generate", "load total not computed: %s", err.c_str());
         }

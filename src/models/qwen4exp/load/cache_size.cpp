@@ -30,6 +30,15 @@ int cache_size(Context& context) {
         return 1;
     }
     halo::core::ExpertCache xcache;
+    int64_t kv_tail_slots = 0;   // the cache slots the elastic KV may take back (none without routed experts)
+    if (g.n_expert == 0) {   // a pack without routed experts has no expert cache to size or open
+        if (o.serve && o.prefill_chunk > 0 && !halo::prefill::Gemm::prepare_handle(err))
+            return fatal_start_error(err);
+        o.expert_cache = 0;
+        context.xcache = &xcache;
+        context.kv_tail_slots = &kv_tail_slots;
+        return cache_fill(context);
+    }
     // THE HEAD BEFORE THE CACHE: the native head and the logits are allocated above, before the expert arena
     // Profiled slots are padded; sizing and allocation must charge the same stride.
     const uint64_t max_cache_blob = halo::kernels::cpu::expert_layout().max_blob;
@@ -288,7 +297,7 @@ int cache_size(Context& context) {
                          o.expert_cache, (double) xcache.bytes() / 1073741824.0, failed);
     }
     // the slots wholly or partly in the elastic tail: the ones the KV may take back
-    const int64_t kv_tail_slots = xcache.valid() && xcache.elastic_bytes() > 0
+    kv_tail_slots = xcache.valid() && xcache.elastic_bytes() > 0
         ? xcache.full_slots() - xcache.slots_within(xcache.full_bytes() - xcache.elastic_bytes()) : 0;
     if (kv_tail_slots > 0)
         halo::log::info("halo generate", "elastic KV: %lld cells backed per session, the other %.2f GiB of KV are "

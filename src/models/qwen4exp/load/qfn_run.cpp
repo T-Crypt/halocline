@@ -17,6 +17,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     std::string& ppl_out = o.ppl_out;
     halo::core::ModelSources srcs;
     halo::core::ModelFile model_file;
+    halo::core::ModelGeometry pack_geometry;   // the pack's own geometry, read once here and checked at the start
     {
         std::string merr;
         if (!model_file.open(o.model, merr) || !model_file.load_meta(merr) || !model_file.register_gguf_view(merr)) {
@@ -29,39 +30,49 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             // pack has no expert sections) is refused by name here, not as a missing section below
             std::string ge;
             try {
-                halo::core::ModelGeometry gp;
                 const halo::GgufFile meta_shard(o.model);
-                ge = read_geometry(meta_shard, gp);
-                if (ge.empty()) ge = unsupported_geometry(gp);
+                ge = read_geometry(meta_shard, pack_geometry);
+                if (ge.empty()) ge = unsupported_geometry(pack_geometry);
             } catch (const std::exception& e) {
                 ge = e.what();
             }
             if (!ge.empty()) return fatal_start_error(o.model + ": " + ge);
         }
-        if (srcs.dense.empty() || srcs.dense_index.empty() || srcs.experts.empty() || srcs.experts_layout.empty() ||
-            srcs.hc8.empty()) {
-            return fatal_start_error(o.model + " lacks the dense, dense.index, experts, experts.layout or hc8 section");
+        const bool dense = pack_geometry.n_expert == 0;
+        // a pack without routed experts (the 27B) has no experts or experts.layout section
+        if (srcs.dense.empty() || srcs.dense_index.empty() || srcs.hc8.empty() ||
+            (!dense && (srcs.experts.empty() || srcs.experts_layout.empty()))) {
+            return fatal_start_error(o.model + (dense ? " lacks the dense, dense.index or hc8 section"
+                                                      : " lacks the dense, dense.index, experts, experts.layout or hc8 section"));
         }
         if (!srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty()) o.mtp = o.model;
-        // the expert profile: the one --expert-profile names, else the engine's for this model when it has one
-        uint64_t prof_bytes = 0;
-        if (!o.expert_profile.empty()) {
-            if (!halo::platform::file_size(o.expert_profile, prof_bytes) || prof_bytes == 0) {
-                return fatal_start_error("--expert-profile " + o.expert_profile + ": no such file, or it is empty");
-            }
+        // the expert profile: the one --expert-profile names, else the engine's for this model when it has one.  A
+        // pack without routed experts has no expert tier and skips every profile.
+        if (dense) {
+            if (!o.expert_profile.empty() || !o.expert_profile_save.empty())
+                halo::log::info("halo generate", "the model has no routed experts: expert profile options are not used");
+            o.expert_profile.clear();
+            o.expert_profile_save.clear();
         } else {
-            const std::string key = cli::profile_key(model_file.meta());
-            const std::string miss = halo::core::missing_shipped_profile(halo::platform::install_root() + "/data/profiles", cli::shipped_profiles(key));
-            if (!miss.empty()) return fatal_start_error(miss);
-            const std::string prof = halo::platform::install_root() + "/data/profiles/" + key + ".prof";
-            if (!key.empty() && halo::platform::file_size(prof, prof_bytes) && prof_bytes > 0) o.expert_profile = prof;
-            else {
-                halo::log::info("halo generate", "no expert profile for %s", key.empty() ? "this model" : key.c_str());
-                if (o.resident_cpu_experts) {
-                    halo::log::error("halo generate", "expert profile not found: %s; ship data/profiles with the engine "
-                                       "(or pass --mmap-experts without --resident-experts)",
-                                       key.empty() ? "the model names no architecture or layer and expert counts" : prof.c_str());
-                    return 2;
+            uint64_t prof_bytes = 0;
+            if (!o.expert_profile.empty()) {
+                if (!halo::platform::file_size(o.expert_profile, prof_bytes) || prof_bytes == 0) {
+                    return fatal_start_error("--expert-profile " + o.expert_profile + ": no such file, or it is empty");
+                }
+            } else {
+                const std::string key = cli::profile_key(model_file.meta());
+                const std::string miss = halo::core::missing_shipped_profile(halo::platform::install_root() + "/data/profiles", cli::shipped_profiles(key));
+                if (!miss.empty()) return fatal_start_error(miss);
+                const std::string prof = halo::platform::install_root() + "/data/profiles/" + key + ".prof";
+                if (!key.empty() && halo::platform::file_size(prof, prof_bytes) && prof_bytes > 0) o.expert_profile = prof;
+                else {
+                    halo::log::info("halo generate", "no expert profile for %s", key.empty() ? "this model" : key.c_str());
+                    if (o.resident_cpu_experts) {
+                        halo::log::error("halo generate", "expert profile not found: %s; ship data/profiles with the engine "
+                                           "(or pass --mmap-experts without --resident-experts)",
+                                           key.empty() ? "the model names no architecture or layer and expert counts" : prof.c_str());
+                        return 2;
+                    }
                 }
             }
         }
@@ -121,15 +132,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
 
     std::string err;
     // Where the experts live.  The model keeps every quantized tensor in its GGUF form, so its experts run in verify
-    // windows only (--spec) and its dense projections, head and embedding come from the source tensors.
-    {
+    // windows only (--spec) and its dense projections, head and embedding come from the source tensors.  A pack with
+    // no routed experts has no experts.layout to check.
+    if (pack_geometry.n_expert > 0) {
         // The pack's own geometry: its expert widths, layer and expert counts, not the compiled defaults.
-        halo::core::ModelGeometry g0;
-        {
-            halo::GgufFile meta_shard(o.model);   // register_gguf_view answers with meta.gguf_kv
-            const std::string ge = read_geometry(meta_shard, g0);
-            if (!ge.empty()) return fatal_start_error(ge);
-        }
+        const halo::core::ModelGeometry& g0 = pack_geometry;
         std::vector<uint8_t> text;
         bool layout_ok = halo::core::read_range(srcs.experts_layout, text, err) &&
                          halo::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), g0.n_layers,

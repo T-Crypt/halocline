@@ -51,25 +51,29 @@ int sources(Context& context) {
     }
     halo::core::ArenaExpertSource arena_src;
     halo::core::ExpertSource* srcp = nullptr;
-    if (o.mmap_experts) {
-        // The low-RAM mode: the experts come from the model file through the OS cache instead of a pinned copy in
-        // RAM, for a machine whose GPU holds most of them but whose RAM cannot hold them all.
-        if (!src.open(expert_files.experts, g.n_layers, g.n_expert, err)) {
-            return fatal_start_error(err);
+    if (g.n_expert > 0) {
+        if (o.mmap_experts) {
+            // The low-RAM mode: the experts come from the model file through the OS cache instead of a pinned copy in
+            // RAM, for a machine whose GPU holds most of them but whose RAM cannot hold them all.
+            if (!src.open(expert_files.experts, g.n_layers, g.n_expert, err)) {
+                return fatal_start_error(err);
+            }
+            halo::log::info("halo generate", "experts via mmap (--mmap-experts)");
+            srcp = &src;
+        } else {
+            if (!arena_src.open(expert_files, g.n_layers, g.n_expert, /*threads=*/6, err, o.shared_expert_arena)) {
+                return fatal_start_error(err);
+            }
+            if (!arena_src.ram_warning().empty())   // said before the load's numbers, which it explains
+                halo::log::warn("halo generate", "%s", arena_src.ram_warning().c_str());
+            halo::log::info("halo generate", "expert arena: %s", arena_src.note().c_str());
+            halo::log::info("halo generate", "loaded %.2f GiB at %.2f GiB/s",
+                         (double) halo::kernels::cpu::expert_layout().total / (1024.0 * 1024 * 1024),
+                         arena_src.load_gib_per_second());
+            srcp = &arena_src;
         }
-        halo::log::info("halo generate", "experts via mmap (--mmap-experts)");
-        srcp = &src;
     } else {
-        if (!arena_src.open(expert_files, g.n_layers, g.n_expert, /*threads=*/6, err, o.shared_expert_arena)) {
-            return fatal_start_error(err);
-        }
-        if (!arena_src.ram_warning().empty())   // said before the load's numbers, which it explains
-            halo::log::warn("halo generate", "%s", arena_src.ram_warning().c_str());
-        halo::log::info("halo generate", "expert arena: %s", arena_src.note().c_str());
-        halo::log::info("halo generate", "loaded %.2f GiB at %.2f GiB/s",
-                     (double) halo::kernels::cpu::expert_layout().total / (1024.0 * 1024 * 1024),
-                     arena_src.load_gib_per_second());
-        srcp = &arena_src;
+        halo::log::info("halo generate", "the model has no routed experts: no expert source or arena");
     }
     // the pool is built once the start-up picks are known (below, with the resident RAM plan)
     std::optional<halo::kernels::cpu::ExpertPool> pool_store;

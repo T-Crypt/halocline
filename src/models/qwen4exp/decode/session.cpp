@@ -576,12 +576,14 @@ bool SessionLoopScratch::init(size_t parts_bytes_in, std::string& err) {
         return false;
     }
     parts_bytes = parts_bytes_in;
+    // a pack without routed experts has parts_bytes 0: allocate one byte so the host allocation succeeds, never read
+    const size_t alloc = parts_bytes_in > 0 ? parts_bytes_in : 1;
     // MAPPED as well as pinned: the token graph's handoff kernel reads it through its device pointer.
-    if (cudaHostAlloc((void**) &y_miss, parts_bytes, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
+    if (cudaHostAlloc((void**) &y_miss, alloc, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
         err = "SessionLoopScratch: cudaHostAlloc for the pool's staging failed";
         return false;
     }
-    std::memset(y_miss, 0, parts_bytes);
+    std::memset(y_miss, 0, alloc);
     if (cudaEventCreate(&probe) != cudaSuccess) {
         err = "SessionLoopScratch: cudaEventCreate failed";
         free();
