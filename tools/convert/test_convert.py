@@ -532,6 +532,23 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(lic["quantized_by"], "Someone")
         self.assertEqual(set(lic), {"name", "text", "quantized_by"})
 
+    def test_alternate_license_keys_are_recorded(self):
+        self._verify_tokenizer()
+        extra = {"general.license": "Apache-2.0",
+                 "general.license.name": "Apache License 2.0",
+                 "general.license.link": "https://www.apache.org/licenses/LICENSE-2.0"}
+        path = self._dense_model(kv=extra)
+        convert.convert(self.args(gguf=[str(path)], out=str(self.t / "license.halo")))
+        m = ModelFile(str(self.t / "license.halo"))
+        meta = json.loads(m.read("meta"))
+        lic = meta["license"]
+        self.assertEqual(lic["name"], "Qwen Community License 1.0")
+        self.assertIn("text", lic)
+        for key, value in extra.items():
+            self.assertEqual(meta["gguf_kv"][key], value)
+            self.assertEqual(lic[key], value)
+        self.assertEqual(V.verify(str(m.path)), [])
+
     def test_without_drafter(self):
         convert.convert(self.args())
         m = self.model()

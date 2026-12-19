@@ -188,10 +188,13 @@ class Qwen4Exp(Arch):
             at += size
 
     def license(self, kv):
-        """The model's license, with its full text (the license requires it in every copy)."""
+        """The model's license, with its full text and provenance from the GGUF's general.license* keys."""
         lic = {"name": "Qwen Community License 1.0", "text": LICENSE_TEXT}
         if kv.get("general.quantized_by"):
             lic["quantized_by"] = kv["general.quantized_by"]
+        for key in sorted(kv):
+            if key.startswith("general.license"):
+                lic[key] = kv[key]
         return lic
 
     def default_name(self, first_gguf, kv, sections_from=False):
