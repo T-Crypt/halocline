@@ -42,7 +42,11 @@ public:
         int t = 1;                      // window size (1 + drafts)
     };
     /// `t_mtp`: the MTP's window; `lookup_k`: the lookup proposal's length (0 = none); `match`: its match length.
-    Pick choose(int t_mtp, int lookup_k, int match) const;
+    /// `drawn`: the MTP's drafts were drawn from its distribution (2026-12-18).  A lookup window replaces draft 0, so
+    /// whether it is taken may read only what draft 0's own place reads: the lookup is weighed against an MTP window of
+    /// min(t_mtp, 2), whose second row the cumulative rule keeps by draft 0's own chance alone.  t_mtp itself reads the
+    /// chances of the later drafts, which draft 0 moved.  The MTP's window is kept when the lookup loses.
+    Pick choose(int t_mtp, int lookup_k, int match, bool drawn = false) const;
     /// After the round: the window it used, the drafts accepted, and the round's time (verify + commit + draft).
     void observe(bool lookup, int t, int accepted, int match, double round_ms);
 

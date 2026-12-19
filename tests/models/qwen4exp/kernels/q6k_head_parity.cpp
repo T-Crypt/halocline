@@ -9,6 +9,7 @@
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/kernels/head_rows.hpp"
+#include "proxy_list_check.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
 
 #include <cuda_fp16.h>
@@ -299,6 +300,9 @@ int main(int argc, char** argv) {
         ck(cudaMalloc(&x1, (size_t) n_in * 4), "x1");
         ck(cudaMalloc(&xq1, k::native_q8_1_bytes(n_in, 1)), "xq1");
         std::vector<float> dq;
+        ProxyListBufs lb;
+        ProxyListCheck lc;
+        if (!lb.alloc()) { std::printf("list buffers\n"); return 1; }
         for (int tr = 0; tr < trials; ++tr) {
             // noise plus two planted rows (the pick and a runner-up a few units behind), as a head's logits have
             std::vector<float> xh(n_in);
@@ -319,6 +323,15 @@ int main(int argc, char** argv) {
             ck(cudaStreamSynchronize(s), "sync");
             std::vector<float> a((size_t) rr);
             ck(cudaMemcpy(a.data(), y0, a.size() * 4, cudaMemcpyDeviceToHost), "a");
+            {   // drawn drafts: the list kernel on the same inputs
+                int id0 = 0;
+                float p0 = 0;
+                ck(cudaMemcpy(&id0, d_id, 4, cudaMemcpyDeviceToHost), "id0");
+                ck(cudaMemcpy(&p0, d_p, 4, cudaMemcpyDeviceToHost), "p0");
+                if (!k::q6k_proxy_list(proxy, w2, xq1, rr, cap, d_map_i, lb.id, lb.p, lb.rows, lb.ex, lb.n, scratch, s)) { std::printf("list refused\n"); fail = 1; break; }
+                ck(cudaStreamSynchronize(s), "sync");
+                lc.compare(lb, id0, p0, map, a);
+            }
             int best = -1;
             for (int i = 0; i < rr; ++i)
                 if (map[(size_t) i] >= 0 && (best < 0 || a[(size_t) i] > a[(size_t) best])) best = i;
@@ -337,6 +350,9 @@ int main(int argc, char** argv) {
                 sum_p_rel += rel;
             }
         }
+        lc.report("q6k proxy");
+        if (!lc.ok()) fail = 1;
+        lb.release();
         // cold time: the two-stage argmax, the fused exact head, and the plain head + top-prob the draft ran before
         float t_px = 0, t_ex = 0, t_pl = 0;
         int *r_id = nullptr;

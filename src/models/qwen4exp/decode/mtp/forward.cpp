@@ -328,6 +328,10 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
         const bool sub = dvocab_ != nullptr;
         // the argmax drafts over the base rows only on tier 0
         const int64_t nv = sub ? (tier_ == 0 ? n_tier1_ : n_dvocab_) : n_vocab_;
+        if (round_drawn_ && T == 1) {   // a drawn round's graphs (the request's draw state); the argmax graphs never take this
+            if (!record_drawn_head(nv, cs)) { err = "mtp: the drawn draft head refused its shape"; return false; }
+            return true;
+        }
         // The head, its argmax and the argmax's probability in one launch (the probability's sum in
         // another order: last bits)
         if (T == 1 && sub && proxy_ != nullptr && nv == n_tier1_ && diag_ == nullptr &&
@@ -372,6 +376,36 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
         err = std::string("mtp: ") + e.what();
         return false;
     }
+    return true;
+}
+
+// The 2-bit proxy's pass with its rescored rows listed (the same pick and probability as the argmax head's: the chain's
+// chance stays the top share, known before the draw), then the draft drawn from q over those rows into out_ids_ and
+// chain step chain_j_'s q to the mapped outputs.
+bool MtpDrafter::record_drawn_head(int64_t nv, cudaStream_t cs) {
+    using namespace halo::kernels;
+    const int N = (int) g_->n_embd;
+    const bool listed =
+        head_->type() == 13
+            ? q5k_proxy_list(proxy_, dhead_, xq_, (int) nv, n_tier1_, dvocab_, out_ids_, probs_, list_rows_, list_ex_,
+                             list_n_, proxy_scratch_, cs)
+        : head_->type() == GGML_Q8_0
+            ? q80_proxy_list(proxy_, head_->weights(), xq_, (int) nv, n_tier1_, dvocab_, out_ids_, probs_, list_rows_,
+                             list_ex_, list_n_, proxy_scratch_, cs, true, N)
+            : q6k_proxy_list(proxy_, rows_mapped_ ? head_->weights() : (const void*) dhead_, xq_, (int) nv, n_tier1_,
+                             dvocab_, out_ids_, probs_, list_rows_, list_ex_, list_n_, proxy_scratch_, cs, rows_mapped_);
+    if (!listed) return false;
+    DraftDrawArgs a;
+    a.rows = list_rows_;
+    a.scores = list_ex_;
+    a.n_rows = list_n_;
+    a.map = dvocab_;
+    a.params = dpar_;
+    a.step = chain_j_;
+    a.out_id = out_ids_;
+    a.q_ids = m_qids_ + (size_t) chain_j_ * kDraftQ;
+    a.q_p = m_qp_ + (size_t) chain_j_ * kDraftQ;
+    draft_draw(a, cs);
     return true;
 }
 

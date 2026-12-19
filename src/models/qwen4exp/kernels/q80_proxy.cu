@@ -148,6 +148,45 @@ __global__ void __launch_bounds__(512) q80_proxy_final_kernel(const uint8_t* __r
     px::pick(f, n, n_tiles, map, part, out_id, out_prob);
 }
 
+// q80_proxy_final_kernel for drawn drafts: the same pick and probability, and the rescored rows with their exact
+// scores to `list_rows` / `list_ex` (`*list_n` of them).
+template <int KB>
+__global__ void __launch_bounds__(512) q80_proxy_list_kernel(const uint8_t* __restrict__ w,
+                                                             const Q81Block* __restrict__ x, int n_tiles,
+                                                             const int32_t* __restrict__ map,
+                                                             const float2* __restrict__ cand,
+                                                             const float2* __restrict__ part, int* __restrict__ out_id,
+                                                             float* __restrict__ out_prob, int by_map,
+                                                             int32_t* __restrict__ list_rows,
+                                                             float* __restrict__ list_ex, int32_t* __restrict__ list_n) {
+    constexpr int kNch = Ex<KB>::kNch;
+    __shared__ __align__(16) int4 xe[KB * 4];
+    __shared__ px::Final f;
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    pdl_wait();
+    if (tid == 0) f.cnt = 0;
+    load_xe<KB>(x, xe);
+    const int n = px::collect(f, n_tiles, map, cand, out_id, out_prob);
+    if (n == 0) {
+        if (tid == 0) *list_n = 0;
+        return;
+    }
+    auto row_of = [&](int c) { const int r = f.list[c]; return w + (size_t) (by_map ? __ldg(map + r) : r) * RB<KB>; };
+    q80p::Quarter cur[kNch], nxt[kNch];
+    if (warp < n) q80_row_load<KB>(row_of(warp), lane, cur);
+    for (int c = warp; c < n; c += 16) {
+        if (c + 16 < n) q80_row_load<KB>(row_of(c + 16), lane, nxt);
+        const float y = q80_row_dot<KB>(cur, xe, lane);
+        if (lane == 0) f.ex[c] = y;
+#pragma unroll
+        for (int k = 0; k < kNch; ++k) cur[k] = nxt[k];
+    }
+    __syncthreads();
+    px::write_list(f, n, list_rows, list_ex, list_n);
+    if (warp != 0) return;
+    px::pick(f, n, n_tiles, map, part, out_id, out_prob);
+}
+
 // ---- every row of a subset through a row map
 
 // A warp per row (the rescoring's arithmetic), row r read from head row rows[r]; a negative entry reads row 0.
@@ -202,6 +241,22 @@ void proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1, int
                rows_by_map ? 1 : 0);
 }
 
+template <int KB>
+void proxy_list(const void* proxy, const void* q80_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
+                const int32_t* map, int* out_id, float* out_prob, int32_t* list_rows, float* list_ex, int32_t* list_n,
+                void* scratch, void* stream, bool rows_by_map) {
+    const int tiles = (int) px::tiles(n_rows);
+    const uint4* wq = (const uint4*) proxy;
+    const uint32_t* sc = (const uint32_t*) px::scales<NW4<KB>>(const_cast<void*>(proxy), n_cap);
+    float2* cand = (float2*) scratch;
+    float2* part = cand + (size_t) px::tiles(n_cap) * px::kPer;
+    launch_pdl(px::score_kernel<NW4<KB>>, dim3((unsigned) tiles), dim3(128), 0, (cudaStream_t) stream, wq, sc,
+               (const px::X81*) x_q8_1, n_rows, map, cand, part);
+    launch_pdl(q80_proxy_list_kernel<KB>, dim3(1), dim3(512), 0, (cudaStream_t) stream, (const uint8_t*) q80_rows,
+               (const Q81Block*) x_q8_1, tiles, map, (const float2*) cand, (const float2*) part, out_id, out_prob,
+               rows_by_map ? 1 : 0, list_rows, list_ex, list_n);
+}
+
 bool supported_n_in(int n_in) { return n_in == 80 * 32 || n_in == 64 * 32; }
 
 }  // namespace
@@ -229,6 +284,22 @@ bool q80_proxy_top1(const void* proxy, const void* q80_rows, const void* x_q8_1,
     if (n_in == 64 * 32) proxy_top1<64>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, scratch, stream, rows_by_map);
     else proxy_top1<80>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, scratch, stream, rows_by_map);
     check("q80_proxy_top1");
+    return true;
+}
+
+bool q80_proxy_list(const void* proxy, const void* q80_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
+                    const int32_t* map, int* out_id, float* out_prob, int32_t* list_rows, float* list_ex,
+                    int32_t* list_n, void* scratch, void* stream, bool rows_by_map, int n_in) {
+    if (n_rows <= 0 || n_rows > n_cap || !proxy || !q80_rows || !x_q8_1 || !map || !out_id || !out_prob ||
+        !list_rows || !list_ex || !list_n || !scratch || !supported_n_in(n_in))
+        return false;
+    if (n_in == 64 * 32)
+        proxy_list<64>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, list_rows, list_ex, list_n,
+                       scratch, stream, rows_by_map);
+    else
+        proxy_list<80>(proxy, q80_rows, x_q8_1, n_rows, n_cap, map, out_id, out_prob, list_rows, list_ex, list_n,
+                       scratch, stream, rows_by_map);
+    check("q80_proxy_list");
     return true;
 }
 

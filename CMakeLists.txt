@@ -293,6 +293,7 @@ endif()
 # reference is the whole point - a kernel checked against another copy of itself proves nothing.
 add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/sampler.cu
+                        src/kernels/cuda/draft_draw.cu
                         src/kernels/cuda/logprobs.cu
                         src/kernels/cuda/elementwise.cu
                         src/kernels/cuda/bf16_gemv.cu
@@ -399,6 +400,10 @@ if(BUILD_TESTING)
   add_executable(layout_check_test tests/core/layout_check_test.cpp)
   target_link_libraries(layout_check_test PRIVATE model_qwen4exp_engine core)
   halo_cpu_test(NAME layout_check_test COMMAND layout_check_test)
+  # the MTP drafter's draft vocabulary: strictly ascending ids inside the vocabulary, refusals naming the index
+  add_executable(mtp_vocab_test tests/models/qwen4exp/mtp_vocab_test.cpp)
+  target_include_directories(mtp_vocab_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  halo_cpu_test(NAME mtp_vocab_test COMMAND mtp_vocab_test)
   # the expert layout text: real models' layouts and the refusals
   add_executable(expert_layout_test tests/core/expert_layout_test.cpp)
   target_link_libraries(expert_layout_test PRIVATE model_qwen4exp_engine)
@@ -954,6 +959,10 @@ target_link_libraries(sampler_parity PRIVATE kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME sampler_parity COMMAND sampler_parity --selftest)
 halo_gpu_test(NAME sampler_split_parity COMMAND sampler_parity --split)
 halo_gpu_test(NAME sampler_drawn_parity COMMAND sampler_parity --drawn)
+add_executable(draft_draw_parity tests/kernels/draft_draw_parity.cpp)
+target_include_directories(draft_draw_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(draft_draw_parity PRIVATE kernels ${_gpu_runtime_target})
+halo_gpu_test(NAME draft_draw_parity COMMAND draft_draw_parity)
 # a pick's log probability and the row's likeliest tokens (row_logprobs) against a double CPU reference
 add_executable(logprobs_parity tests/kernels/logprobs_parity.cpp)
 target_include_directories(logprobs_parity PRIVATE ${_gpu_include_directories})
@@ -1347,6 +1356,18 @@ if(BUILD_TESTING)
   add_executable(draft_policy_test tests/spec/draft_policy_test.cpp)
   target_link_libraries(draft_policy_test PRIVATE spec)
   halo_cpu_test(NAME draft_policy_test COMMAND draft_policy_test)
+  # the output law of speculative sampling: the sampler's rule (header-only) and the sparse path's width rule
+  add_executable(spec_sampling_law_test tests/spec/spec_sampling_law_test.cpp)
+  target_include_directories(spec_sampling_law_test PRIVATE include)
+  halo_cpu_test(NAME spec_sampling_law_test COMMAND spec_sampling_law_test)
+  # the sparse loop's window and lookup choice for drawn MTP drafts
+  add_executable(mtp_drawn_law_test tests/spec/mtp_drawn_law_test.cpp)
+  target_link_libraries(mtp_drawn_law_test PRIVATE spec)
+  halo_cpu_test(NAME mtp_drawn_law_test COMMAND mtp_drawn_law_test)
+  # a drawn draft's proposal and draw (header-only), and its law under speculative_pick
+  add_executable(draft_draw_test tests/spec/draft_draw_test.cpp)
+  target_include_directories(draft_draw_test PRIVATE include)
+  halo_cpu_test(NAME draft_draw_test COMMAND draft_draw_test)
 endif()
 if(BUILD_TESTING)
   # the serve loop's conversation-cache retention policy (header-only, no library to link)

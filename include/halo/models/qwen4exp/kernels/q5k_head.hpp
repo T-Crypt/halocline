@@ -38,5 +38,11 @@ void q5k_proxy_pack(const void* q5k_rows, int64_t row0, int64_t n, void* proxy, 
 size_t q5k_proxy_scratch_bytes(int64_t n_cap);
 bool q5k_proxy_top1(const void* proxy, const void* q5k_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
                     const int32_t* map, int* out_id, float* out_prob, void* scratch, void* stream);
+/// q5k_proxy_top1 for drawn drafts: the same pick and probability (a separate kernel; the argmax path's is untouched),
+/// and the rows it rescored (head rows, ascending, at most 64) with their exact scores to the device arrays
+/// `list_rows` / `list_ex`, their count to `*list_n` (0 when every row is masked).
+bool q5k_proxy_list(const void* proxy, const void* q5k_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
+                    const int32_t* map, int* out_id, float* out_prob, int32_t* list_rows, float* list_ex,
+                    int32_t* list_n, void* scratch, void* stream);
 
 }  // namespace halo::kernels
