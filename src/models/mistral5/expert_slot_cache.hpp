@@ -16,6 +16,8 @@
 namespace halo::models::mistral5 {
 
 // One scratch reuse window: expert ids in [0, experts), slot capacity in [0, slots).
+// The window is one grouped expert step. A slot bound inside it stays bound for that whole
+// step, across its chunks; nothing here promises reuse between steps.
 class ExpertSlotCache {
   public:
     ExpertSlotCache(int experts, int slots)

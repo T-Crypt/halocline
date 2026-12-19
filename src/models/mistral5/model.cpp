@@ -1727,8 +1727,9 @@ private:
         const int scratch_cap = transfer_overlap_ ? kScratchBankBlobs : kGroupScratchBlobs;
         const std::vector<ExpertGroupChunk> chunks =
             chunk_expert_group_plan(ordered, resident.data(), kExperts, kGroupEntries, scratch_cap);
-        // Scratch slots persist across this call's chunks: a hit skips the upload, and a full cache evicts
-        // the slot with the oldest use stamp (branches/halo-mistral/LAYERWISE-PREFILL.md).
+        // Scratch slots persist across the chunks of this grouped expert step, not across steps: a hit
+        // skips the upload, and a full cache evicts the slot with the oldest use stamp
+        // (branches/halo-mistral/LAYERWISE-PREFILL.md).
         ExpertSlotCache scratch_cache(kExperts, scratch_cap);
         std::fill(scratch_bank_.begin(), scratch_bank_.end(), -1);
         for (size_t ci = 0; ci < chunks.size(); ++ci) {
