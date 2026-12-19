@@ -915,6 +915,68 @@ int check_q5_1_min(cudaStream_t s) {
                 "(largest per-block sum shift %.3g)  %s\n", e_q, e_s, shift, ok ? "ok" : "FAIL");
     return ok ? 0 : 1;
 }
+// The Q5_0 -16 weight offset against the quantized activations.  The old GPU formula multiplied it by the q8_1
+// block's `ds.y` (the float sum of the original activations), which misses their rounding; the fixed dot takes
+// the sum of the quantized codes, as Q5_1's min term does.  The reference dequantizes the Q5_0 weights and the q8_1
+// blocks and accumulates in double.
+int check_q5_0_offset(cudaStream_t s) {
+    constexpr int n = 640, rows = 64;
+    std::mt19937 rng(6);
+    std::uniform_int_distribution<int> qd(-100, 100);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    std::vector<float> w((size_t) rows * n), x(n);
+    for (auto& v : w) v = nd(rng);
+    const float d = 0.01f;
+    for (auto& v : x) v = d * ((float) qd(rng) + 0.45f);
+    const size_t row_bytes = ggml_row_size(GGML_TYPE_Q5_0, n);
+    std::vector<uint8_t> wq((size_t) rows * row_bytes);
+    ggml_quantize_chunk(GGML_TYPE_Q5_0, w.data(), wq.data(), 0, rows, n);
+    void *dw, *dx, *dxq;
+    float* dy;
+    cudaMalloc(&dw, wq.size());
+    cudaMalloc(&dx, n * 4);
+    cudaMalloc(&dxq, (size_t) n / 32 * 36);
+    cudaMalloc((void**) &dy, rows * 4);
+    cudaMemcpy(dw, wq.data(), wq.size(), cudaMemcpyHostToDevice);
+    cudaMemcpy(dx, x.data(), n * 4, cudaMemcpyHostToDevice);
+    halo::kernels::quantize_q8_1_rows((const float*) dx, 1, n, dxq, s);
+    halo::kernels::iq_mmvq(GGML_TYPE_Q5_0, dw, dxq, dy, n, rows, 1, s);
+    cudaStreamSynchronize(s);
+    std::vector<float> gpu(rows);
+    std::vector<uint8_t> xq((size_t) n / 32 * 36);
+    cudaMemcpy(gpu.data(), dy, rows * 4, cudaMemcpyDeviceToHost);
+    cudaMemcpy(xq.data(), dxq, xq.size(), cudaMemcpyDeviceToHost);
+    cudaFree(dw); cudaFree(dx); cudaFree(dxq); cudaFree(dy);
+    const auto* tr = ggml_get_type_traits(GGML_TYPE_Q5_0);
+    std::vector<float> ref(rows), xd(n), wd(n);
+    double max_shift = 0.0;
+    for (int b = 0; b < n / 32; ++b) {
+        const uint8_t* blk = xq.data() + (size_t) b * 36;
+        ggml_fp16_t d8h, s8h;
+        std::memcpy(&d8h, blk, 2);
+        std::memcpy(&s8h, blk + 2, 2);
+        const float d8 = ggml_fp16_to_fp32(d8h), s8 = ggml_fp16_to_fp32(s8h);
+        int sumq = 0;
+        for (int i = 0; i < 32; ++i) {
+            const int8_t q = (int8_t) blk[4 + i];
+            xd[(size_t) b * 32 + i] = d8 * (float) q;
+            sumq += q;
+        }
+        max_shift = std::max(max_shift, (double) std::fabs(s8 - d8 * (float) sumq));
+    }
+    for (int r = 0; r < rows; ++r) {
+        tr->to_float(wq.data() + (size_t) r * row_bytes, wd.data(), n);
+        double acc = 0.0;
+        for (int i = 0; i < n; ++i) acc += (double) wd[i] * (double) xd[i];
+        ref[r] = (float) acc;
+    }
+    const double e = rel(gpu, ref);
+    const bool ok = e < 1e-4 && max_shift > 0.0;
+    std::printf("q5_0 offset row 0: GPU %.6g, double ref %.6g, rel %.2e; largest per-block ds.y vs d*sum(q) shift %.3g  %s\n",
+                gpu[0], ref[0], e, max_shift, ok ? "ok" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 // the BF16 token embedding - iq_embed_rows and iq_dequant_f32 on a random BF16 table against
 // the exact widening (bits << 16), every bit; rows gathered out of order, with repeats
 int check_bf16_embd(cudaStream_t s) {
@@ -1307,6 +1369,7 @@ int main(int argc, char** argv) {
                              "       native_expert_parity --cpu-synthetic GU/DOWN ...   (CPU tier only, e.g. q6_K/q8_0)\n"
                              "       native_expert_parity --experts experts.bin|MODEL.halo [layer ...]   (NVFP4)\n"
                              "       native_expert_parity --q5_1-min\n"
+                             "       native_expert_parity --q5_0-offset\n"
                              "       native_expert_parity --q8k-quant\n"
                              "       native_expert_parity --bf16-embd\n"
                              "       native_expert_parity --q6k-embd\n"
@@ -1324,6 +1387,8 @@ int main(int argc, char** argv) {
         failures += check_q8k_quant();
     } else if (mode == "--q5_1-min") {
         failures += check_q5_1_min(gpu());
+    } else if (mode == "--q5_0-offset") {
+        failures += check_q5_0_offset(gpu());
     } else if (mode == "--bf16-embd") {
         failures += check_bf16_embd(gpu());
     } else if (mode == "--q6k-embd") {

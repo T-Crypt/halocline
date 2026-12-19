@@ -94,6 +94,18 @@ class Qwen4Exp(Arch):
         arch = kv.get("general.architecture")
         if arch != "qwen4exp":
             raise ConvertError(f"architecture is {arch!r}, this converter requires 'qwen4exp'")
+        # transformers' output_gate_type falls back to hidden_act; GGUF carries llama.cpp's
+        # qwen4exp.hidden_activation when it has one.  Store the resolved gate under its own key.
+        gate = kv.get("qwen4exp.output_gate_type")
+        gate_key = "qwen4exp.output_gate_type"
+        if gate is None:
+            gate_key = "qwen4exp.hidden_activation"
+            gate = kv.get(gate_key)
+        if gate is None:
+            gate, gate_key = "sigmoid", "qwen4exp.output_gate_type"
+        if not isinstance(gate, str) or gate not in ("sigmoid", "silu"):
+            raise ConvertError(f"{gate_key} is {gate!r}, expected 'sigmoid' or 'silu'")
+        kv["qwen4exp.output_gate_type"] = gate
         count = kv.get("qwen4exp.expert_count")
         dense = isinstance(count, int) and not isinstance(count, bool) and count == 0
         if dense:

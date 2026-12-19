@@ -101,3 +101,15 @@ copies are skipped. The pinned path is unchanged when registration succeeds; bec
 first, a host whose `RLIMIT_MEMLOCK` is below the 1 GiB margin takes the fallback. Still open: checkpoint registration
 (`kCheckpointPin`, `src/core/checkpoint_transfer.cpp`) has no fallback, and none of the fallback paths is measured on
 the card; the dense K/V fallback costs its far bytes in VRAM and fails to start when VRAM is short.
+
+## Correction: RLIMIT_MEMLOCK bounds mlock only (2026-12-19)
+
+Change 3's Linux implementation (#179) read RLIMIT_MEMLOCK into `platform::pin_budget` and capped cudaHostRegister
+and cudaHostAlloc with it, and change 4 (#183) consulted that budget before cudaHostAlloc. The NVIDIA driver pins
+memory for cudaHostRegister and cudaHostAlloc without checking RLIMIT_MEMLOCK; only mlock and mlock2 calls are bound
+by it. With the default 8 MiB soft limit, `pin_room`'s 1 GiB margin left no room, so `host_registration_test` and
+`checkpoint_transfer_test` failed on a host whose production engine pins at the limit, and the fallbacks moved
+`StagedCopy` and the dense embedding and streamed K/V out of pinned host memory. `platform::pin_budget` reports no
+Linux OS budget; an explicit platform budget keeps its cap. `lock_resident_bounded` applies the RLIMIT_MEMLOCK room
+and the one-per-path warning only to mlock paths in `ram_load`, `expert_source` and the ngram PLE table, naming the
+path. The pageable and VRAM fallbacks remain and run when the driver refuses. See branch `fix/pin-budget-rlimit`.
