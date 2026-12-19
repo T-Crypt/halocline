@@ -799,11 +799,13 @@ class Service:
         info = dict(getattr(self.engine, "info", {}) or {})
         experts_total = info.get("spill_total")          # every routed (layer, expert) pair, on the SSD or not
         spill = spill_of(info)
+        vram_check = getattr(self.engine, "vram_check", None)
         # a start under way reads 0; the last READY's context stands in until the new one arrives
         engine = {"model": self.model, "path": getattr(self.engine, "model_path", None) or None,
                   "max_context": self.engine.max_context or getattr(self.engine, "known_ctx", 0), **info,
                   "vision": self.vision is not None, "video": bool(self.vision is not None and self.video_on()),
-                  "spill": spill, "expert_total": experts_total if isinstance(experts_total, int) else None}
+                  "spill": spill, "expert_total": experts_total if isinstance(experts_total, int) else None,
+                  "vram_check": dict(vram_check) if isinstance(vram_check, dict) else None}
         if isinstance(engine.get("pcie_frac"), str):     # INFO carries it as a decimal word; the JSON carries a number
             try:
                 engine["pcie_frac"] = float(engine["pcie_frac"])
@@ -857,6 +859,7 @@ class Service:
 
         busy, ctx = bool(s.get("busy")), self.engine.max_context
         images = self.vision is not None
+        vram_check = getattr(self.engine, "vram_check", None)
         return {
             "service": "halo", "model": self.model,
             "loaded": self.loaded(), "loading": self.loading, "load": self.load_progress(), "asleep": getattr(self.engine, "asleep", False) is True,
@@ -878,6 +881,7 @@ class Service:
             "last_timings": last_t,
             "vram": dict((getattr(self.engine, "info", {}) or {}).get("vram") or {},
                          elastic=bool((getattr(self.engine, "info", {}) or {}).get("vram_elastic"))),
+            "vram_check": dict(vram_check) if isinstance(vram_check, dict) else None,
             "machine": {
                 "at": int(time.time()),
                 "gpu": {"name": name, "used_mib": scaled(hw.get("mem_used"), 2 ** 20),
