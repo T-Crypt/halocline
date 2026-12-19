@@ -31,12 +31,46 @@ def small_ints(rng, shape):
     return rng.integers(-8, 9, size=shape).astype(np.float32)
 
 
+def dense27b_kv():
+    n_layers = 64
+    vocab = [101 + 2 * i for i in range(16)]
+    offsets = [sum(vocab[:i]) for i in range(16)]
+    return {
+        "qwen4exp.block_count": n_layers,
+        "qwen4exp.embedding_length": 5120,
+        "qwen4exp.feed_forward_length": 17408,
+        "qwen4exp.attention.head_count": 24,
+        "qwen4exp.attention.head_count_kv": 4,
+        "qwen4exp.attention.key_length": 256,
+        "qwen4exp.attention.indexer.head_count": 4,
+        "qwen4exp.attention.indexer.key_length": 128,
+        "qwen4exp.attention.indexer.top_k": 2048,
+        "qwen4exp.embedding_length_per_layer_input": 320,
+        "qwen4exp.hyper_connection.count": 4,
+        "qwen4exp.hyper_connection.low_rank": 640,
+        "qwen4exp.ssm.state_size": 128,
+        "qwen4exp.ssm.group_count": 16,
+        "qwen4exp.ssm.time_step_rank": 48,
+        "qwen4exp.ssm.inner_size": 6144,
+        "qwen4exp.ssm.conv_kernel": 4,
+        "qwen4exp.full_attention_interval": 4,
+        "qwen4exp.ple.ngram_size": 3,
+        "qwen4exp.ple.heads_per_ngram": 8,
+        "qwen4exp.ple.conv_kernel": 4,
+        "qwen4exp.ple.layer_multipliers": [3, 5, 7],
+        "qwen4exp.ple.head_vocab_sizes": vocab,
+        "qwen4exp.ple.head_offsets": offsets,
+        "qwen4exp.attention.compress_ratios": [4 if layer % 4 == 3 else 0 for layer in range(n_layers)],
+        "qwen4exp.attention.recurrent_layers": [layer % 4 != 3 for layer in range(n_layers)],
+    }
+
+
 class ConvertTest(unittest.TestCase):
     def _full_model(self, rng, ple_type="BF16", ple_shape=None, ple_bytes=None):
         """The complete synthetic model. The PLE table defaults to BF16; ple_type/ple_shape/
         ple_bytes override it (e.g. Q5_1, #58) without touching the rng sequence."""
         g = GGUFWriter()
-        g.add("general.architecture", "qwen")
+        g.add("general.architecture", "qwen4exp")
         g.add("general.quantized_by", "Someone")
         g.add("qwen.block_count", N_LAYERS, "u32")
         g.add("qwen.rope.freqs", [0.5, 1.5], "array:f32")
@@ -74,13 +108,17 @@ class ConvertTest(unittest.TestCase):
         """A tiny qwen4exp dense GGUF, with optional expert tensors or metadata overrides."""
         g = GGUFWriter()
         g.add("general.architecture", "qwen4exp")
-        g.add("qwen4exp.block_count", 1, "u32")
-        g.add("qwen4exp.embedding_length", 8, "u32")
-        g.add("qwen4exp.attention.head_count", 1, "u32")
-        g.add("qwen4exp.attention.head_count_kv", 1, "u32")
-        for key, value in (kv or {}).items():
-            if isinstance(value, int) and not isinstance(value, bool):
+        meta = dense27b_kv()
+        meta.update(kv or {})
+        for key, value in meta.items():
+            if isinstance(value, bool):
+                g.add(key, value, "bool")
+            elif isinstance(value, int):
                 g.add(key, value, "i64" if value < 0 else "u32")
+            elif isinstance(value, float):
+                g.add(key, value, "f32")
+            elif isinstance(value, list):
+                g.add(key, value, "array:bool" if value and isinstance(value[0], bool) else "array:i32")
             else:
                 g.add(key, value, "string")
         g.add("tokenizer.ggml.tokens", TOKENS)
@@ -205,6 +243,15 @@ class ConvertTest(unittest.TestCase):
             convert.convert(self.args(gguf=[str(path)]))
         self.assertIn("qwen4exp.expert_count", str(cm.exception))
         self.assertFalse((self.t / "out.halo").exists())
+
+    def test_dense_27b_shape_is_checked_before_the_writer(self):
+        self._verify_tokenizer()
+        path = self._dense_model({"qwen4exp.block_count": 63})
+        with self.assertRaises(SystemExit) as cm:
+            convert.convert(self.args(gguf=[str(path)]))
+        self.assertIn("qwen4exp.block_count", str(cm.exception))
+        self.assertFalse((self.t / "out.halo").exists())
+        self.assertFalse((self.t / "out.halo.partial").exists())
 
     def test_sparse_expert_metadata_and_sections_are_preserved(self):
         self._verify_tokenizer()
@@ -356,7 +403,7 @@ class ConvertTest(unittest.TestCase):
 
     def test_router_not_bf16_is_refused(self):
         g = GGUFWriter()
-        g.add("general.architecture", "qwen")
+        g.add("general.architecture", "qwen4exp")
         g.add_f32("blk.0.ffn_gate_inp.weight", np.full((8, N_EXPERT), 0.10001, dtype=np.float32))
         for role, shape in (("gate", (3, 2, N_EXPERT)), ("up", (3, 2, N_EXPERT)), ("down", (2, 3, N_EXPERT))):
             g.add_f32(f"blk.0.ffn_{role}_exps.weight", np.zeros(shape, dtype=np.float32))
@@ -371,7 +418,7 @@ class ConvertTest(unittest.TestCase):
         # issue #57 option 3: a PLE table type the reader does not take dies at convert time, naming
         # the type, before a whole pack is written for nothing
         g = GGUFWriter()
-        g.add("general.architecture", "qwen")
+        g.add("general.architecture", "qwen4exp")
         g.add_f32("per_layer_token_embd.weight", self.ple)   # F32: the reader takes IQ4_NL, Q5_0, Q8_0, Q5_1 or BF16
         path = g.write(self.t / "bad-ple.gguf")
         with self.assertRaises(SystemExit) as cm:
@@ -424,7 +471,7 @@ class ConvertTest(unittest.TestCase):
         rng = np.random.default_rng(7)
         blk = {"Q5_K": 176, "Q6_K": 210}
         g = GGUFWriter()
-        g.add("general.architecture", "qwen")
+        g.add("general.architecture", "qwen4exp")
         g.add("qwen.block_count", len(gu_types), "u32")
         g.add("tokenizer.ggml.tokens", TOKENS)
         g.add_f32("token_embd.weight", self.embd)
@@ -459,7 +506,7 @@ class ConvertTest(unittest.TestCase):
     def test_gate_up_of_two_types_write_a_v7_layout(self):
         g = GGUFWriter()
         rng = np.random.default_rng(1)
-        g.add("general.architecture", "qwen")
+        g.add("general.architecture", "qwen4exp")
         g.add("qwen.block_count", 2, "u32")
         g.add("tokenizer.ggml.tokens", TOKENS)
         g.add_f32("token_embd.weight", self.embd)
@@ -850,6 +897,78 @@ class Q6KRequantTest(unittest.TestCase):
             self.assertEqual(g[tb["offset"]:tb["offset"] + tb["bytes"]], qb)
             deq = self.dequant(g[ta["offset"]:ta["offset"] + ta["bytes"]]).reshape(a.shape)
             self.assertLess(np.sqrt(((deq - a) ** 2).mean()), 0.03 * a.std())
+
+
+class Qwen4ExpCheckTest(unittest.TestCase):
+    def kv(self):
+        return {"general.architecture": "qwen4exp", **dense27b_kv(),
+                "qwen4exp.expert_count": 0, "qwen4exp.expert_used_count": 0}
+
+    def test_architecture_name_is_checked(self):
+        for arch in (None, "qwen", "qwen35", "llama"):
+            kv = {} if arch is None else {"general.architecture": arch}
+            with self.assertRaises(S.ConvertError) as cm:
+                S.QWEN.check(kv, {})
+            self.assertIn("architecture", str(cm.exception))
+
+    def test_sparse_flash_next_and_a3b_shapes_are_unchanged(self):
+        for count, used, layers, embd in ((512, 10, 48, 2560), (256, 8, 40, 2048)):
+            S.QWEN.check({
+                "general.architecture": "qwen4exp",
+                "qwen4exp.block_count": layers,
+                "qwen4exp.embedding_length": embd,
+                "qwen4exp.expert_count": count,
+                "qwen4exp.expert_used_count": used,
+            }, {})
+
+    def test_dense_27b_shape_passes(self):
+        S.QWEN.check(self.kv(), {})
+
+    def test_dense_27b_requires_and_checks_geometry(self):
+        keys = ("block_count", "embedding_length", "feed_forward_length", "attention.head_count",
+                "attention.head_count_kv", "attention.key_length", "embedding_length_per_layer_input",
+                "hyper_connection.low_rank", "ssm.group_count", "ssm.time_step_rank", "ssm.inner_size",
+                "full_attention_interval")
+        for name in keys:
+            key = "qwen4exp." + name
+            kv = self.kv()
+            del kv[key]
+            with self.assertRaises(S.ConvertError) as cm:
+                S.QWEN.check(kv, {})
+            self.assertIn(key, str(cm.exception))
+            kv = self.kv()
+            kv[key] = kv[key] + 1
+            with self.assertRaises(S.ConvertError) as cm:
+                S.QWEN.check(kv, {})
+            self.assertIn(key, str(cm.exception))
+
+    def test_dense_27b_refuses_bad_ple_constants_and_qsa_lists(self):
+        bad = [
+            ("qwen4exp.ple.ngram_size", 2),
+            ("qwen4exp.ple.heads_per_ngram", 4),
+            ("qwen4exp.ple.layer_multipliers", [1, 2]),
+            ("qwen4exp.ple.layer_multipliers", [1, -1, 3]),
+            ("qwen4exp.ple.head_vocab_sizes", [1] * 3),
+            ("qwen4exp.ple.head_vocab_sizes", [1] * 15 + [0]),
+            ("qwen4exp.ple.head_offsets", [0] * 16),
+            ("qwen4exp.attention.compress_ratios", [4] * 64),
+            ("qwen4exp.attention.recurrent_layers", [1] * 64),
+            ("qwen4exp.attention.compress_ratios", [4] * 63),
+        ]
+        for key, value in bad:
+            with self.subTest(key=key, value=value):
+                kv = self.kv()
+                kv[key] = value
+                with self.assertRaises(S.ConvertError) as cm:
+                    S.QWEN.check(kv, {})
+                self.assertIn(key, str(cm.exception))
+
+    def test_dense_27b_optional_shape_keys_are_checked_when_present(self):
+        kv = self.kv()
+        kv["qwen4exp.attention.indexer.top_k"] = 1024
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("qwen4exp.attention.indexer.top_k", str(cm.exception))
 
 
 class DefaultNameTest(unittest.TestCase):

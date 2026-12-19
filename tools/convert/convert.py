@@ -415,12 +415,12 @@ def convert(a) -> None:
         check_ple_type(tensors)
         kv.update(kv_patch)
         own = {n: model.where[n][1] for n in arch.own_sections if n in model.where}
-        if not arch.side_sections:
-            arch.check(kv, own)
         for k, v in arch.sampling_kv.items():
             kv.setdefault(k, v)
+        has_experts = normalize_expert_metadata(kv, model)
+        arch.check(kv, own)
         dense = S.Dense(model, a.compat_bf16, arch)
-        experts = S.Experts(model) if normalize_expert_metadata(kv, model) else None
+        experts = S.Experts(model) if has_experts else None
         mtp = S.Mtp(a.mtp_source, a.mtp_dense) if a.mtp_source else None
         n_vocab = len(kv.get("tokenizer.ggml.tokens") or []) or None
         draft_vocab = S.draft_vocab_bytes(a.draft_vocab, n_vocab) if a.draft_vocab else None
