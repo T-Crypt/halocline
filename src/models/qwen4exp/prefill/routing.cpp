@@ -14,6 +14,7 @@ namespace halo::prefill {
 using namespace detail;
 
 bool Prefill::Run::Chunk::moe(int64_t l, const core::LayerView& v) {
+    if (m.g->n_expert == 0) return dense_ffn(v);   // no routed experts: the layer's FFN is one SwiGLU
     // ======================= MoE =======================
     const core::WeightRef *wr = need(v, "ffn_gate_inp.weight", err),
                           *wgi = need(v, "ffn_gate_inp_shexp.weight", err),

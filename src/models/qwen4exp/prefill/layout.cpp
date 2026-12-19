@@ -156,6 +156,7 @@ struct MoeBufs { size_t gu, h, xq, hq; };
 // Rows of GU and H a group's products hold at once: MMQ indexes them by the layer's absolute row.
 size_t group_rows_cap(size_t T) { return T * K; }
 MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
+    if (n_expert == 0) return {0, 0, 0, 0};   // a dense pack: no expert groups (its FFN takes sgate / sup / sh_h)
     if (!fused) {
         const size_t gr = group_rows_cap(T);
         return {gr * 2 * FF, gr * FF, mmq::q8_bytes((int64_t) (T * K), N), mmq::q8_bytes((int64_t) (T * K), FF)};
@@ -253,7 +254,11 @@ bool Prefill::carve(size_t T, void* alloc) {
         }
         if (base == nullptr) ok = false;
     }
-    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
+    // the experts' dequantized blobs; a dense pack has none (its FFN projections dequantize through the GEMM scratch)
+    for (int i = 0; i < (NE > 0 ? DQ : 0); ++i) {
+        m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok);
+        m.dq_d[i] = o.take<uint16_t>(N * FF, ok);
+    }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         m.ids_identity = o.take<int32_t>(T * K, ok);
@@ -336,7 +341,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
                                        hc_set_bytes(T)}), ok);
-    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
+    for (int i = 0; i < (NE > 0 ? DQ : 0); ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         o.take<int32_t>(T * K, ok);

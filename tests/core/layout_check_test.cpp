@@ -1,5 +1,6 @@
 // check_all over a synthetic weight table (host only): the canonical shapes pass; a wrong dimension, a wrong
-// engine form, a missing tensor and a tensor of the wrong layer family each fail with a message naming it.
+// engine form, a missing tensor and a tensor of the wrong layer family each fail with a message naming it.  A dense
+// geometry (no routed experts, the 27B's widths) takes ffn_gate / ffn_up / ffn_down and no router or shared expert.
 #include "halo/models/qwen4exp/decode/layout.hpp"
 
 #include <cstdio>
@@ -37,13 +38,19 @@ static void build(WeightTable& t, const ModelGeometry& g) {
         m("hc_ffn_down.weight", g.hc_dim(), g.hc_lr);
         m("hc_ffn_up.weight", g.hc_lr, g.hc_dim());
         m("hc_ffn_inject.weight", g.hc_dim(), g.hc);
-        m("ffn_gate_inp.weight", g.n_embd, g.n_expert);
-        m("ffn_gate_shexp.weight", g.n_embd, g.n_ff);
-        m("ffn_up_shexp.weight", g.n_embd, g.n_ff);
-        m("ffn_down_shexp.weight", g.n_ff, g.n_embd);
+        if (g.n_expert > 0) {
+            m("ffn_gate_inp.weight", g.n_embd, g.n_expert);
+            m("ffn_gate_shexp.weight", g.n_embd, g.n_ff);
+            m("ffn_up_shexp.weight", g.n_embd, g.n_ff);
+            m("ffn_down_shexp.weight", g.n_ff, g.n_embd);
+            v("ffn_gate_inp_shexp.weight", g.n_embd, WeightKind::Bf16InF32);
+        } else {
+            m("ffn_gate.weight", g.n_embd, g.n_ff);
+            m("ffn_up.weight", g.n_embd, g.n_ff);
+            m("ffn_down.weight", g.n_ff, g.n_embd);
+        }
         v("hc_attn_norm.weight", g.hc_dim(), WeightKind::F32);
         v("hc_ffn_norm.weight", g.hc_dim(), WeightKind::F32);
-        v("ffn_gate_inp_shexp.weight", g.n_embd, WeightKind::Bf16InF32);
         if (qsa) {
             m("attn_q.weight", g.n_embd, 2 * g.n_head * g.head_dim);
             m("attn_k.weight", g.n_embd, g.n_head_kv * g.head_dim);
@@ -106,5 +113,28 @@ int main() {
     ModelGeometry other = g;
     other.n_ff = 512;
     check(!check_all(t, other, err), "a different geometry passed");
+
+    // the dense line: the 27B's predicted widths (docs/qwen4-27b.md), no routed experts
+    ModelGeometry q27;
+    q27.n_embd = 5120; q27.n_layers = 64; q27.hc = 4; q27.hc_lr = 640;
+    q27.n_expert = 0; q27.n_expert_used = 0; q27.n_ff = 17408;
+    q27.n_head = 24; q27.n_head_kv = 4; q27.ssm_v_heads = 48; q27.ssm_value_dim = 6144;
+    q27.ssm_conv_channels = 2 * q27.ssm_state_size * q27.ssm_k_heads + q27.ssm_value_dim;
+    WeightTable d;
+    build(d, q27);
+    check(check_all(d, q27, err), "the dense table was refused");
+    ModelGeometry routed = q27;
+    routed.n_expert = 256; routed.n_expert_used = 8;
+    check(!check_all(d, routed, err) && err.find("blk.0.ffn_gate_inp.weight") != std::string::npos,
+          "a dense table passed a routed-expert geometry");
+    check(!check_all(t, q27, err) && err.find("blk.0.") != std::string::npos, "a routed-expert table passed the dense geometry");
+    saved = *WeightTableFixture::row(d, "blk.9.ffn_down.weight");
+    WeightTableFixture::erase(d, "blk.9.ffn_down.weight");
+    check(!check_all(d, q27, err) && err.find("blk.9.ffn_down.weight") != std::string::npos,
+          "a dense layer without ffn_down passed");
+    WeightTableFixture::put(d, "blk.9.ffn_down.weight", saved.ne0, saved.ne1, saved.kind);
+    WeightTableFixture::row(d, "blk.3.ffn_up.weight")->ne1 = 17407;
+    check(!check_all(d, q27, err) && err.find("blk.3.ffn_up.weight") != std::string::npos && err.find("ne1") != std::string::npos,
+          "a dense FFN of the wrong width passed");
     std::puts("layout_check_test: passed");
 }

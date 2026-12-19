@@ -29,6 +29,7 @@ using namespace verify_detail;
 bool Verifier::dm_init(std::string& err) {
     using namespace halo::kernels;
     const ModelGeometry& g = *g_;
+    if (g.n_expert == 0) return true;   // a dense pack: no MoE tail to plan
     const auto& lay = halo::kernels::cpu::expert_layout();
     const char* why = nullptr;
     if (!lay.native) why = "the experts are not a native pack";

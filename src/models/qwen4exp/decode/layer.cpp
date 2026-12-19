@@ -383,6 +383,39 @@ bool moe_finish(const WeightTable& tables, const ModelGeometry& g, int64_t layer
     if (!moe_shared(tables, g, layer, b, x, stream, err)) return false;
     return moe_combine_parts(g, layer, k, b, parts, out, stream, err);
 }
+// A dense layer's FFN for one token (the 27B: ffn_gate, ffn_up, ffn_down at n_ff): the shared expert's projections
+// without its scalar gate (shared_expert_multi with no gate), the gate and up rows in the shared expert's scratch, the
+// q8_1 rows in the native matrices' workspace (sized for their widest input, n_ff).
+bool dense_ffn(const WeightTable& tables, const ModelGeometry& g, int64_t layer, const MoEBuffers& b, const float* x,
+               float* out, void* stream, std::string& err) {
+    using namespace halo::kernels;
+    const LayerView v(tables, layer);
+    const WeightRef* wg = v.get("ffn_gate.weight");
+    const WeightRef* wu = v.get("ffn_up.weight");
+    const WeightRef* wd = v.get("ffn_down.weight");
+    const char* missing = !wg ? "ffn_gate.weight" : !wu ? "ffn_up.weight" : !wd ? "ffn_down.weight" : nullptr;
+    if (missing) { err = v.name(missing) + " is missing"; return false; }
+    if (!wg->native_data || !wu->native_data || !wd->native_data || !wg->native_q8_1) {
+        err = v.name("ffn_gate.weight") + ": the dense FFN needs the native GGUF matrices (the model pack must carry them)";
+        return false;
+    }
+    NativeSharedWeights nw;
+    nw.gate_type = wg->native_type; nw.gate_data = wg->native_data;
+    nw.up_type = wu->native_type; nw.up_data = wu->native_data;
+    nw.down_type = wd->native_type; nw.down_data = wd->native_data;
+    nw.q8_1 = wg->native_q8_1;
+    // shared_expert_scratch_bytes(n_ff): gate, then up, each n_ff floats at a 16-byte boundary
+    const uint64_t a = ((uint64_t) g.n_ff * 4 + 15) & ~15ull;
+    float* gate = b.sh_scratch;
+    float* up = (float*) ((uint8_t*) b.sh_scratch + a);
+    try {
+        shared_expert_multi(1, x, nw, nullptr, gate, up, up + g.n_ff, out, g.n_embd, g.n_ff, stream);
+    } catch (const std::exception& error) {
+        err = v.name("dense FFN") + ": " + error.what();
+        return false;
+    }
+    return true;
+}
 bool layer_verify_compatible(std::string& why) {
     // the verify window reproduces exactly this configuration's per-token arithmetic.
     if (!g_fused_gr) {
@@ -1228,7 +1261,13 @@ st_begin(layer, 3, stream);
     }
     st_end(layer, 3, stream);        }
     if (run4) {
-    st_begin(layer, 4, stream);    {        const bool ok = moe_route(tables, g, layer, k, mb, bb.mixed, stream, err, db);        st_end(layer, 4, stream);        if (!ok) return false;    }
+    st_begin(layer, 4, stream);
+    if (g.n_expert == 0) {   // a dense layer: its FFN into the block output; no router, no doorbell
+        const bool ok = dense_ffn(tables, g, layer, mb, bb.mixed, bb.block_out, stream, err);
+        st_end(layer, 4, stream);
+        return ok;
+    }
+    {        const bool ok = moe_route(tables, g, layer, k, mb, bb.mixed, stream, err, db);        st_end(layer, 4, stream);        if (!ok) return false;    }
     // after the ring, so the GPU computes the shared expert while the host runs the pool.
     if (g_shared_early && !moe_shared(tables, g, layer, mb, bb.mixed, stream, err)) return false;
     }
@@ -1269,8 +1308,11 @@ bool block_layer_post(const WeightTable& tables, const ModelGeometry& g, int64_t
 // `bb.mixed` and `bb.inject` are what `block_layer_pre` left, and NOTHING between the two calls may touch
 // them - that is what makes `post[l]` safe to launch after the host has run the pool.
 st_begin(layer, 5, stream);
-    if (g_shared_early ? !moe_combine_parts(g, layer, k, mb, parts, bb.block_out, stream, err)
-                       : !moe_finish(tables, g, layer, k, mb, bb.mixed, parts, bb.block_out, stream, err)) return false;
+    // a dense layer's block output is its FFN's, written in block_layer_pre
+    if (g.n_expert > 0 && (g_shared_early ? !moe_combine_parts(g, layer, k, mb, parts, bb.block_out, stream, err)
+                                          : !moe_finish(tables, g, layer, k, mb, bb.mixed, parts, bb.block_out, stream,
+                                                        err)))
+        return false;
     st_end(layer, 5, stream);    dump_half(bb, g, layer, bb.block_out, (uint64_t) g.n_embd, g.n_embd, stream);    dump_half(bb, g, layer, bb.inject, (uint64_t) 2 * g.n_embd + g.hc, g.hc, stream);    st_begin(layer, 6, stream);
     const bool steer = halo::kernels::cvec().covers(layer);   // --control-vector-scaled: after this write
     try {
