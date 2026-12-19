@@ -36,13 +36,15 @@ halo::kernels::HcFusedArgs hcf_args(const halo::kernels::FusedGrArgs* fa, int T,
 }
 
 // The hidden input branch: h2_ <- fc_hidden(rms(R) * w) per stream, T rows.
-void MtpDrafter::record_hidden(const float* R, int T, uint8_t* xq, cudaStream_t cs) {
+// This branch reads staged R_ before the broadcast overwrites it. xn_ is free before the first mixer read
+// and after the last fused read. The unfused final mixer uses separate scratch (ss.block.gr).
+void MtpDrafter::record_hidden(int T, uint8_t* xq, cudaStream_t cs) {
     using namespace halo::kernels;
     const int64_t N = g_->n_embd, HC = g_->hc;
-    native_qsa_rms_norm_weighted(R, f32("pre_fc_norm_hidden.weight"), hn_, (int) (HC * N), T, EPS, cs);
+    native_qsa_rms_norm_weighted(R_, f32("pre_fc_norm_hidden.weight"), xn_, (int) (HC * N), T, EPS, cs);
     for (int c0 = 0; c0 < T * HC; c0 += 8) {
         const int nc = (int) std::min<int64_t>(8, T * HC - c0);
-        native_quantize_q8_1(hn_ + (size_t) c0 * N, xq, (int) N, nc, cs);
+        native_quantize_q8_1(xn_ + (size_t) c0 * N, xq, (int) N, nc, cs);
         native_mmvq(GGML_Q8_0, q8("fc_hidden.weight"), xq, h2_ + (size_t) c0 * N, (int) N, (int) N, nc, cs);
     }
 }
@@ -110,7 +112,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
             native_quantize_q8_1(en_, xqe, (int) N, T, ce);
             native_mmvq(GGML_Q8_0, q8("fc_embedding.weight"), xqe, e2_, (int) N, (int) N, T, ce);
             pscope_off();
-            if (!(have_pre_ && full)) record_hidden(Rin_, T, xq_, cs);
+            if (!(have_pre_ && full)) record_hidden(T, xq_, cs);
             if (par_) join(cs);
             // the round's catch-up brings the attention weights into L2; a chain step prefetches none, so with its
             // query and head weights streamed the layer's other weights stay in L2 from step to step
@@ -292,7 +294,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
         auto fork_next_hidden = [&] {
             if (!(pre_next_ && par_ && T == 1)) return;
             fork(cs);
-            record_hidden(R_, 1, xq2_, cs2_);
+            record_hidden(1, xq2_, cs2_);
             fork_open_ = true;
         };
         if (!fold_write) fork_next_hidden();

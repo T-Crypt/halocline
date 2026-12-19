@@ -155,17 +155,22 @@ public:
     bool snapshot_main(std::string& err) {
         return st_.kv_mode != 2 || n_stores_ == 0 || (use_main(err) && ring_to_host(err));
     }
-    /// `draft` for sequence `id` from the window rows `R_rows` (device, row 0 of the sequence's segment).
     /// Copies a verify window's rows (all slots) out of the buffer the draft graphs also use, so each slot's
     /// `draft_seq` / `defer_rows` reads its own rows intact; null on failure.
     const float* keep_rows(const float* R_rows, int rows, std::string& err);
+    /// Draft for sequence `id` from its segment of the separate snapshot returned by `keep_rows`.
     bool draft_seq(int id, const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts,
                    std::string& err, float* probs, int* n_drafts);
     /// The K/V cells [cell0, cell0 + n) of sequence `id` from window rows, no draft (`prefill` on that sequence).
     bool catch_up(int id, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err);
-    /// The same, later: the rows are kept and their cells are computed by the next `draft_seq` (or `flush`) of the
-    /// sequence, in one pass.  The copy runs on the drafter's stream: `idle` before the rows' buffer is reused.
+    /// Only batch slots defer rows until `draft_seq` or `flush`. The main store has no queue.
+    /// The copy runs on the drafter's stream: `idle` before the rows' buffer is reused.
     bool defer_rows(int id, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err);
+    /// After defer_rows succeeds: a full queue or exactly the first group requested for this window.
+    bool pending_ready(int id, int first) const {
+        const int rows = (int) pend_tok_[(size_t) id].size();
+        return rows == kPendRows || (first > 0 && rows == first);
+    }
     bool flush(int id, std::string& err);
     /// Diagnostic (gate spec_log): the top-k tokens and softmax probabilities of the last draft's step j, from the
     /// draft head's logits kept per step.  Returns the count written (0 when the diagnostic is off).
@@ -194,9 +199,8 @@ public:
 private:
     /// reuse_row: the full layer's row 0 from the catch-up's row *row_ (full, T == 1)
     bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err, bool reuse_row = false);
-    void record_hidden(const float* R, int T, uint8_t* xq, cudaStream_t cs);
+    void record_hidden(int T, uint8_t* xq, cudaStream_t cs);
     void end_branches();
-    bool capture_prefill(int T, std::string& err);
     bool capture_prefill_dev(int T, std::string& err);   ///< without the mapped staging (inputs copied on device)
     /// all_rows: copy every step / position record (the chain's too) and the threshold bits, for a graph without per-step
     /// copies
@@ -253,7 +257,6 @@ private:
     /// q8_1 row in xqr_); joined before the draft row's attention
     bool kv_defer_ = false, kv_open_ = false;
     uint8_t* xqr_ = nullptr;
-    cudaGraphExec_t prefill_exec_[9] = {};
     cudaGraphExec_t prefill_dev_exec_[9] = {};
     int32_t* pf_dev_ = nullptr;   ///< a prompt's rows' token / step / position records, uploaded at once
     int64_t pf_cap_ = 0;          ///< its capacity in ints
@@ -295,9 +298,7 @@ private:
     /// own window.  Waits for the drafter's stream; a no-op without a ring or stores.
     bool ring_to_host(std::string& err);
     int64_t dirty_lo_ = 0, dirty_hi_ = 0;   // empty when hi <= lo
-    static constexpr int kKeepRows = 16;
     float* rkeep_ = nullptr;    ///< a window's rows, kept while the slots draft one after another
-    float* rstage_ = nullptr;   ///< draft_seq's copy of the rows
     // the window rows live on another GPU than the drafter (a layer split's last stage): `relay_src_` is where
     // they are, `own_R_` takes the rows a round reads and `relay_` the blocks of a prompt's rows
     const float* relay_src_ = nullptr;
@@ -307,7 +308,7 @@ private:
     bool draft_rows(int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err, float* probs,
                     int* n_drafts);   ///< `draft` with the rows already in the window buffer
     static constexpr int kPendRows = 32;
-    std::vector<float*> pend_R_;                  ///< per sequence: the deferred rows
+    std::vector<float*> pend_R_;                  ///< per batch slot: the deferred rows
     std::vector<std::vector<int32_t>> pend_tok_;  ///< their next tokens
     std::vector<int64_t> pend_cell0_;              ///< the first one's cell
     void note_cells(int64_t lo, int64_t hi);
@@ -325,8 +326,8 @@ private:
     float* diag_ = nullptr;                         ///< spec_log: the draft head's logits per chain step (pinned)
     int64_t diag_stride_ = 0;
     std::vector<int32_t> diag_map_;                 ///< spec_log: the draft head's row -> token id
-    // the draft head: the main head's rows for a token subset (rt/draft_vocab.bin), or the whole head.  A Q6_K head
-    // reads its rows from the main head through dvocab_ (rows_mapped_); other formats keep a copy in dhead_.
+    // the draft head: the main head's rows for a token subset (rt/draft_vocab.bin), or the whole head.  Q6_K and Q8_0
+    // read subset rows from the main head through dvocab_ (rows_mapped_); other formats keep a copy in dhead_.
     uint8_t* dhead_ = nullptr;
     bool rows_mapped_ = false;
     int32_t* dvocab_ = nullptr;
@@ -356,14 +357,14 @@ private:
     float* probs_ = nullptr;
     // device
     int32_t *tok_ = nullptr, *step_ = nullptr, *pos_ = nullptr, *row_ = nullptr, *ident_ = nullptr;
-    float *Rin_ = nullptr, *R_ = nullptr, *emb_ = nullptr, *en_ = nullptr, *e2_ = nullptr, *hn_ = nullptr, *h2_ = nullptr;
+    float *R_ = nullptr, *emb_ = nullptr, *en_ = nullptr, *e2_ = nullptr, *h2_ = nullptr;
     float *mixed_ = nullptr, *inj_ = nullptr, *inj2_ = nullptr, *lo_ = nullptr, *rs_ = nullptr, *bo_ = nullptr;
     float* xn_ = nullptr;
     uint8_t* xq_ = nullptr;
     float *qfull_ = nullptr, *qcur_ = nullptr, *kcur_ = nullptr, *vcur_ = nullptr, *attn_ = nullptr, *attn32_ = nullptr;
     float* attn_scratch_ = nullptr;
     float *logits_ = nullptr, *w_ = nullptr, *shared_ = nullptr, *parts_ = nullptr, *y_ = nullptr, *sample_ = nullptr;
-    int32_t *ids_ = nullptr, *hit_slot_ = nullptr, *hit_dst_ = nullptr, *hit_count_ = nullptr, *out_ids_ = nullptr;
+    int32_t *ids_ = nullptr, *hit_slot_ = nullptr, *hit_dst_ = nullptr, *out_ids_ = nullptr;
     uint8_t* hit_xq_ = nullptr;
     unsigned long long* grp_ptr_ = nullptr;
     int32_t *grp_start_ = nullptr, *grp_counts_ = nullptr;

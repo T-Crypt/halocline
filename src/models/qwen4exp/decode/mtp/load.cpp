@@ -227,28 +227,32 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     if (!ok) { err = "mtp: mapped staging failed"; return false; }
     auto carve = [&](Bump& b) {
         tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(R2 * 4); pos_ = b.take<int32_t>(R2 * NH); row_ = b.take<int32_t>(4);
-        ident_ = b.take<int32_t>(T * (uint64_t) cap_);
-        Rin_ = b.take<float>(T * HC * N); R_ = b.take<float>(T * HC * N);
+        ident_ = b.take<int32_t>((uint64_t) cap_);
+        R_ = b.take<float>(T * HC * N);
+        // Attention runs after both input branches and the first mixer, before the MLP mixer reuses xn_.
+        Bump attention = b;
+        attn_scratch_ = attention.take<float>((uint64_t) attn_scratch_floats_);
         emb_ = b.take<float>(T * N); en_ = b.take<float>(T * N); e2_ = b.take<float>(T * N);
-        hn_ = b.take<float>(T * HC * N); h2_ = b.take<float>(T * HC * N);
-        mixed_ = b.take<float>(T * N); inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
-        lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); bo_ = b.take<float>(T * N);
+        h2_ = b.take<float>(T * HC * N);
         xn_ = b.take<float>(T * HC * N);
+        b.used = std::max(b.used, attention.used);
+        mixed_ = b.take<float>(T * N); inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(HC);
+        lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); bo_ = b.take<float>(N);
         xq_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) (NH * HD), 8));
         xq2_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) (NH * HD), 8));
         xqr_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) N, 1));
-        qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
+        // Catch-up appends T keys and values. Only a single full row runs attention and routes K experts.
+        qfull_ = b.take<float>(NH * 2 * HD); qcur_ = b.take<float>(NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
-        attn_ = b.take<float>(T * NH * HD); attn32_ = b.take<float>(T * NH * HD);
-        attn_scratch_ = b.take<float>((uint64_t) attn_scratch_floats_);   // the full layer runs one row at a time
-        logits_ = b.take<float>(T * (uint64_t) g.n_expert); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
-        shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); y_ = b.take<float>(T * N);
-        sample_ = b.take<float>(T * N);
-        hit_slot_ = b.take<int32_t>(T * K); hit_dst_ = b.take<int32_t>(T * K); hit_count_ = b.take<int32_t>(4);
-        grp_ptr_ = b.take<unsigned long long>(T * K); grp_start_ = b.take<int32_t>(T * K + 1);
+        attn_ = b.take<float>(NH * HD); attn32_ = b.take<float>(NH * HD);
+        logits_ = b.take<float>((uint64_t) g.n_expert); w_ = b.take<float>(K); ids_ = b.take<int32_t>(K);
+        shared_ = b.take<float>(N); parts_ = b.take<float>(K * N); y_ = b.take<float>(N);
+        sample_ = b.take<float>(N);
+        hit_slot_ = b.take<int32_t>(K); hit_dst_ = b.take<int32_t>(K);
+        grp_ptr_ = b.take<unsigned long long>(K); grp_start_ = b.take<int32_t>(K + 1);
         grp_counts_ = b.take<int32_t>(4);
-        hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
-        hit_scratch_ = b.take<uint8_t>(halo::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff));
+        hit_xq_ = b.take<uint8_t>((N / 32) * 34); hit_xs_ = b.take<float>(N / 32);
+        hit_scratch_ = b.take<uint8_t>(halo::kernels::moe_hit_grouped_scratch_bytes((int64_t) K, g.n_embd, g.n_ff));
         sh_scratch_ = (float*) b.take<uint8_t>(halo::kernels::shared_expert_scratch_bytes(g.n_ff));
         out_ids_ = b.take<int32_t>(T + 4);
         probs_ = b.take<float>(T + 4);
@@ -263,23 +267,24 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     carve(real);
     vram_ += count.used;
     if (n_stores_ > 0) {
-        if (cudaMalloc((void**) &rstage_, T * HC * N * sizeof(float)) != cudaSuccess) { err = "mtp: row staging"; return false; }
-        vram_ += T * HC * N * sizeof(float);
-        if (cudaMalloc((void**) &rkeep_, kKeepRows * HC * N * sizeof(float)) != cudaSuccess) { err = "mtp: row copy"; return false; }
-        vram_ += kKeepRows * HC * N * sizeof(float);
-        pend_R_.assign((size_t) n_stores_ + 1, nullptr);
-        pend_tok_.assign((size_t) n_stores_ + 1, std::vector<int32_t>{});
-        pend_cell0_.assign((size_t) n_stores_ + 1, 0);
+        const size_t snapshot = halo::kernels::kVerifyMaxT * HC * N * sizeof(float);
+        if (cudaMalloc((void**) &rkeep_, snapshot) != cudaSuccess) { err = "mtp: row copy"; return false; }
+        vram_ += snapshot;
+        pend_R_.assign((size_t) n_stores_, nullptr);
+        pend_tok_.assign((size_t) n_stores_, std::vector<int32_t>{});
+        pend_cell0_.assign((size_t) n_stores_, 0);
         for (float*& r : pend_R_) {
             if (cudaMalloc((void**) &r, (size_t) kPendRows * HC * N * sizeof(float)) != cudaSuccess) { err = "mtp: row staging"; return false; }
             vram_ += (uint64_t) kPendRows * HC * N * sizeof(float);
         }
     }
     {
-        std::vector<int32_t> id((size_t) (T * (uint64_t) cap_));
-        for (uint64_t t = 0; t < T; ++t)
-            for (int64_t i = 0; i < cap_; ++i) id[(size_t) (t * (uint64_t) cap_ + (uint64_t) i)] = (int32_t) i;
-        cudaMemcpy(ident_, id.data(), id.size() * 4, cudaMemcpyHostToDevice);
+        std::vector<int32_t> id((size_t) cap_);
+        for (int64_t i = 0; i < cap_; ++i) id[(size_t) i] = (int32_t) i;
+        if (cudaMemcpy(ident_, id.data(), id.size() * sizeof(int32_t), cudaMemcpyHostToDevice) != cudaSuccess) {
+            err = "mtp: cannot initialize attention indices";
+            return false;
+        }
     }
     const int prio = 0;
     if (cudaStreamCreateWithPriority(&cs_, cudaStreamNonBlocking, prio) != cudaSuccess) { err = "mtp: stream"; return false; }
