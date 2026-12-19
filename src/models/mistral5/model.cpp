@@ -21,6 +21,7 @@
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
 #include "state_slots.hpp"
+#include "reset_extents.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
@@ -874,7 +875,8 @@ struct Tok {
 class Session final : public model::ModelSession {
 public:
     Session(std::shared_ptr<Model> m, int64_t max_context, int spec, bool draft, bool kv_fp8)
-        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8) {
+        : m_(std::move(m)), max_ctx_(max_context), spec_(spec), kv_fp8_(kv_fp8), dirty_target_(max_ctx_),
+          dirty_drafter_(max_ctx_) {
         draft_ = draft && m_->mtp_present;
         const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
         profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
@@ -1126,11 +1128,12 @@ public:
                   std::to_string((unsigned long long) (free_b >> 20)) + " MiB free); lower --max-context";
             return false;
         }
-        if (cudaMemsetAsync(pick_zero_, 0, sizeof(int32_t), stream_) != cudaSuccess || !clear_state_gpu()) {
+        // The start clears everything once: the marks are still zero, so every later reset clears only its rows.
+        if (cudaMemsetAsync(pick_zero_, 0, sizeof(int32_t), stream_) != cudaSuccess ||
+            !clear_state_gpu(max_ctx_, max_ctx_) || cudaStreamSynchronize(stream_) != cudaSuccess) {
             err = "mistral5: clearing the session state failed";
             return false;
         }
-        cudaStreamSynchronize(stream_);
         return true;
     }
 
@@ -1344,6 +1347,7 @@ public:
                (size_t) kH * 4;
     }
     Result running_state(int64_t pos, bool save, core::RunningState& s) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (save) {
             if (Result r = settle(pos); !r.ok()) return r;
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: state sync failed");
@@ -1360,6 +1364,7 @@ public:
         return {};
     }
     Result running_restored(int64_t pos, const uint8_t* head) override {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         int64_t h[2];
         std::memcpy(h, head, sizeof h);
         if (h[0] != pos) return fail("mistral5: restoring the state failed: its head does not match the position");
@@ -1394,6 +1399,13 @@ public:
 private:
     static Result fail(const std::string& s) { return {model::Status::Error, s}; }
 
+    /// The guard's refusal for a session whose last reset did not finish: its caches may still hold a cell of the
+    /// previous sequence. See `reset_state` and branches/halo-mistral/RESET-EXTENTS.md.
+    static Result refuse_incomplete_reset() {
+        return fail("mistral5: the session reset is incomplete, so its caches may hold stale cells; "
+                    "start a new session");
+    }
+
     static double wall_ms_since(std::chrono::steady_clock::time_point t0) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -1404,29 +1416,47 @@ private:
         if (profile_) profiler_.end_phase((cudaStream_t) stream_);
     }
 
-    bool clear_state_gpu() {
-        const size_t kv_elems = (size_t) kSparseLayers * (size_t) max_ctx_ * kSparseHeadDim * 2;
-        bool ok = cudaMemsetAsync(gdp_state_, 0, (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4, stream_) == cudaSuccess &&
-                  cudaMemsetAsync(conv_state_, 0, (size_t) kGdpLayers * 3 * kConvCh * 4, stream_) == cudaSuccess;
-        if (ok && kv_fp8_) {
-            ok = cudaMemsetAsync(kv_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kKvRowBytes,
-                                 stream_) == cudaSuccess &&
-                 cudaMemsetAsync(ik_cache_fp8_, 0, (size_t) kSparseLayers * (size_t) max_ctx_ * f8::kIndexerRowBytes,
-                                 stream_) == cudaSuccess;
-        } else if (ok) {
-            ok = cudaMemsetAsync(kv_cache_, 0, kv_elems * 2, stream_) == cudaSuccess &&
-                 cudaMemsetAsync(ik_cache_, 0, (size_t) kSparseLayers * max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
+    // Zero the GDP and convolution state in full, rows [0, target_rows) of the target's sparse caches and rows
+    // [0, drafter_rows) of the drafter's. Every class keeps the capacity stride it was allocated with, so a short
+    // clear never reaches another layer's rows. init passes the whole capacity; a reset passes what its marks raised.
+    bool clear_state_gpu(int64_t target_rows, int64_t drafter_rows) {
+        CacheBuffer target[3];
+        int n_target = 0;
+        if (kv_fp8_) {
+            target[n_target++] = {kv_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kKvRowBytes,
+                                  (size_t) f8::kKvRowBytes};
+            target[n_target++] = {ik_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kIndexerRowBytes,
+                                  (size_t) f8::kIndexerRowBytes};
+        } else {
+            const size_t kv_stride = (size_t) 2 * max_ctx_ * kSparseHeadDim * 2;
+            target[n_target++] = {kv_cache_, kSparseLayers, kv_stride, (size_t) kSparseHeadDim * 2};
+            target[n_target++] = {kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, kSparseLayers, kv_stride,
+                                  (size_t) kSparseHeadDim * 2};
+            target[n_target++] = {ik_cache_, kSparseLayers, (size_t) max_ctx_ * kIdxDim * 2, (size_t) kIdxDim * 2};
         }
-        if (ok && draft_) {
-            ok = cudaMemsetAsync(mtp_kv_cache_, 0, (size_t) max_ctx_ * kSparseHeadDim * 2 * 2, stream_) == cudaSuccess;
-            if (ok) {
-                if (kv_fp8_)
-                    ok = cudaMemsetAsync(mtp_ik_cache_fp8_, 0, (size_t) max_ctx_ * f8::kIndexerRowBytes, stream_) == cudaSuccess;
-                else
-                    ok = cudaMemsetAsync(mtp_ik_cache_, 0, (size_t) max_ctx_ * kIdxDim * 2, stream_) == cudaSuccess;
-            }
+        CacheBuffer drafter[3];
+        int n_drafter = 0;
+        if (draft_) {
+            // Draft KV stays BF16; only its indexer rows follow --kv fp8.
+            drafter[n_drafter++] = {mtp_kv_cache_, 1, (size_t) max_ctx_ * kSparseHeadDim * 2,
+                                    (size_t) kSparseHeadDim * 2};
+            drafter[n_drafter++] = {mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, 1,
+                                    (size_t) max_ctx_ * kSparseHeadDim * 2, (size_t) kSparseHeadDim * 2};
+            if (kv_fp8_)
+                drafter[n_drafter++] = {mtp_ik_cache_fp8_, 1, (size_t) max_ctx_ * f8::kIndexerRowBytes,
+                                        (size_t) f8::kIndexerRowBytes};
+            else
+                drafter[n_drafter++] = {mtp_ik_cache_, 1, (size_t) max_ctx_ * kIdxDim * 2, (size_t) kIdxDim * 2};
         }
-        return ok;
+        const auto enqueue = [this](void* span, size_t bytes) {
+            return cudaMemsetAsync(span, 0, bytes, stream_) == cudaSuccess;
+        };
+        const size_t gdp_bytes = (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4;
+        const size_t conv_bytes = (size_t) kGdpLayers * 3 * kConvCh * 4;
+        return cudaMemsetAsync(gdp_state_, 0, gdp_bytes, stream_) == cudaSuccess &&
+               cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) == cudaSuccess &&
+               for_each_clear_span(target, n_target, target_rows, enqueue) &&
+               for_each_clear_span(drafter, n_drafter, drafter_rows, enqueue);
     }
 
     bool reset_state() {
@@ -1435,7 +1465,31 @@ private:
         tail_cell_ = -1;
         n_draft_ = 0;
         state_capture_T_ = 0;
-        return clear_state_gpu();
+        const int64_t target_rows = dirty_target_.end();
+        const int64_t drafter_rows = dirty_drafter_.end();
+        if (!clear_state_gpu(target_rows, drafter_rows)) {
+            reset_incomplete_ = true;
+            return false;
+        }
+        // The marks drop to zero here and nowhere else. A queued cudaMemsetAsync can still fail, so the stream must
+        // report success before the session calls these caches zeroed: a failure at this sync is an incomplete reset
+        // like a failed enqueue, and both marks keep the rows they covered.
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) {
+            reset_incomplete_ = true;
+            return false;
+        }
+        dirty_target_.cleared();
+        dirty_drafter_.cleared();
+        reset_incomplete_ = false;
+        return true;
+    }
+
+    /// The one hook a cache restore raises its rows through (PR #142's `restore_cells`): rows written back into the
+    /// sparse caches are dirty rows, and a restore touches the target layers and the drafter's. One call covers both
+    /// marks, it never lowers one, and it costs nothing to call it once per restored layer.
+    void raise_dirty_bounds(int64_t row_end) {
+        dirty_target_.raise(row_end);
+        dirty_drafter_.raise(row_end);
     }
 
     size_t gdp_total_floats() const { return (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK; }
@@ -1454,6 +1508,7 @@ private:
     }
 
     Result settle(int64_t pos) {
+        if (reset_incomplete_) return refuse_incomplete_reset();
         if (pend_T_ <= 0) return {};
         if (pos < pend_pos_ || pos - pend_pos_ > pend_T_)
             return fail("mistral5: position " + std::to_string((long long) pos) + " is not reachable from the last window");
@@ -1509,6 +1564,9 @@ private:
         rmsnorm_vec(mtp_x_, d.attn_norm, kH, kEps, mtp_normed_, stream_);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        // The drafter's KV and indexer rows of this cell are dirty from here on: raise before the store enqueues,
+        // so a store that fails to enqueue cannot hide a written row from the next reset.
+        dirty_drafter_.raise(cell + 1);
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
@@ -1782,6 +1840,7 @@ private:
         rmsnorm_vec(mtp_x_, d.attn_norm, kH, kEps, mtp_normed_, stream_);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        dirty_drafter_.raise(cell + 1);  // this cell's drafter KV and indexer rows, as above
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
@@ -1806,6 +1865,7 @@ private:
         proj(d.wq, mtp_normed_, mtp_q_, kH, 4096, 1);
         proj(d.wk, mtp_normed_, mtp_k_, kH, 256, 1);
         proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1);
+        dirty_drafter_.raise(cell + 1);  // this cell's drafter KV and indexer rows, as above
         store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) cell, mtp_k_, mtp_v_,
                         kSparseHeadDim, stream_);
         layernorm_vec(mtp_normed_, d.idx_qin_w, d.idx_qin_b, kH, kIdxEps, mtp_idx_qin_, stream_);
@@ -1963,6 +2023,9 @@ private:
                 proj(b.sa_wv, norm_, sa_v_, kH, 256, T);
                 pend();
                 pbegin(kProfSparseAttn, kProfBucketSparse);
+                // Rows [pos, pos + T) are dirty from here on, KV and indexer rows alike. Raise before the stores
+                // enqueue, so a store that fails to enqueue cannot hide a written row from the next reset.
+                dirty_target_.raise(pos + T);
                 for (int t = 0; t < T; ++t) {
                     if (kv_fp8_)
                         store_sparse_kv_fp8(kv8, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
@@ -2155,6 +2218,10 @@ private:
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
+    // The exclusive end of the sparse-cache rows written since the last full clear, and the guard for a reset that
+    // did not finish. See src/models/mistral5/reset_extents.hpp and branches/halo-mistral/RESET-EXTENTS.md.
+    CacheMarks dirty_target_, dirty_drafter_;
+    bool reset_incomplete_ = false;
     bool tc_enabled_ = false;
     bool tc_bf16_flag_set_ = false;
     cublasHandle_t tc_handle_ = nullptr;
