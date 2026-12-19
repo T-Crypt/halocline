@@ -107,6 +107,8 @@ public:
     /// The VRAM bind() will allocate for a native head of `head_row_bytes` per vocabulary row: the draft logits and
     /// the draft head over rt/draft_vocab.bin's subset.  The expert cache is sized before bind(), so it reserves this.
     uint64_t bind_bytes(uint64_t head_row_bytes, int head_type, int64_t n_vocab) const;
+    /// Bytes of a draft head's leading-rows 2-bit copy at this width: q80_proxy_bytes for Q8_0, q5k_proxy_bytes otherwise.
+    static uint64_t proxy_bytes(int head_type, int64_t n_cap, int64_t n_embd);
     /// The main model's embedding and head, and the verify window's final residuals (T rows, hc*n_embd each).
     bool bind(const WeightTable& wt, const NativeHead* head, const float* window_R, std::string& err);
 

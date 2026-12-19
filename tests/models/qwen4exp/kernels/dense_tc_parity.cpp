@@ -68,6 +68,13 @@ const Case CASES[] = {
     {"tail Q8_0", 8, 1024, 1000, 34, {0, -1}},
     {"tail2 Q8_0", 8, 1536, 999, 34, {0, -1}},
     {"kv IQ3_S", 21, 6144, 512, 110, {0, -1}},
+    // the dense 27B's widths: GDN/QSA projections at n_embd 5120 / 6144 and the dense FFN at 17,408
+    {"q27 qkv Q8_0", 8, 5120, 10240, 34, {0, -1}},
+    {"q27 q Q6_K", 14, 5120, 12288, 210, {208, -1}},
+    {"q27 out Q8_0", 8, 6144, 5120, 34, {0, -1}},
+    {"q27 FFN gate Q6_K", 14, 5120, 17408, 210, {208, -1}},
+    {"q27 FFN down Q6_K", 14, 17408, 5120, 210, {208, -1}},
+    {"q27 z Q6_K", 14, 5120, 6144, 210, {208, -1}},
 };
 
 uint16_t sane_half(std::mt19937& rng) {
@@ -298,6 +305,8 @@ void bench(cudaStream_t s, const char* pick, bool warm) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    int n_dev = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) { std::puts("no CUDA device: skipped"); return 77; }
     cudaStream_t s;
     cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking);
     bool only_bench = false, run_bench = false, warm = false;

@@ -11,6 +11,12 @@ namespace {
 bool draft_ctx_rows(int head_type) { return head_type == 13 || head_type == GGML_Q8_0; }
 bool draft_rows_mapped(int head_type) { return head_type == 14 || head_type == GGML_Q8_0; }
 bool draft_proxy(int head_type) { return head_type == 13 || head_type == 14 || head_type == GGML_Q8_0; }
+// At n_embd 5120 the Q8_0 copy has 80 uint4 per row (q80_proxy_bytes), twice the Q5_K/Q6_K copy's 40: the same
+// leading-row copy cannot be sized by q5k_proxy_bytes there.
+bool proxy_built(int head_type, int64_t n_embd) {
+    return draft_proxy(head_type) &&
+           (head_type == GGML_Q8_0 ? halo::kernels::q80p_supported((int) n_embd, 1) : n_embd == 2560);
+}
 }  // namespace
 
 uint64_t MtpDrafter::bind_bytes(uint64_t head_row_bytes, int head_type, int64_t n_vocab) const {
@@ -29,8 +35,9 @@ uint64_t MtpDrafter::bind_bytes(uint64_t head_row_bytes, int head_type, int64_t 
                     int64_t n_base = size / 4;
                     for (int64_t i = 1; i < size / 4; ++i)
                         if (ids[i] < ids[i - 1]) { n_base = i; break; }
-                    bytes += halo::kernels::q5k_proxy_bytes(n_base + (int64_t) xr) +
-                             halo::kernels::q5k_proxy_scratch_bytes(n_base + (int64_t) xr);
+                    if (proxy_built(head_type, g_ != nullptr ? g_->n_embd : 0))
+                        bytes += proxy_bytes(head_type, n_base + (int64_t) xr, g_->n_embd) +
+                                 halo::kernels::q5k_proxy_scratch_bytes(n_base + (int64_t) xr);
                 }
             }
         }
@@ -120,8 +127,8 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                 // the map, the copy unless mapped, the context rows' ids and the leading rows' 2-bit copy
                 uint64_t need = map.size() * 4 + (uint64_t) n_xcap_ * 4;
                 if (!mapped) need += (uint64_t) (n_dvocab_ * row_bytes);
-                if (draft_proxy(head->type()))
-                    need += halo::kernels::q5k_proxy_bytes(n_base + n_xcap_) +
+                if (proxy_built(head->type(), g_->n_embd))
+                    need += proxy_bytes(head->type(), n_base + n_xcap_, g_->n_embd) +
                             halo::kernels::q5k_proxy_scratch_bytes(n_base + n_xcap_);
                 draft_head_hint(n_dvocab_, need);
                 return false;
@@ -148,11 +155,10 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
             if (exp_flag("spec_log", 0) != 0) diag_map_ = map;
             n_tier1_ = n_base + n_xcap_;
             // the 2-bit copy of the leading rows: a fraction of the bytes (the Q5_K/Q6_K copies are built for n_in 2560;
-            // the Q8_0 one also for the A3B's 2048)
+            // the Q8_0 one also for the A3B's 2048 and the 27B's 5120, where it is q80_proxy_bytes)
             // (another width runs without the proxy: the full draft head is the same answer, slower)
-            if (draft_proxy(head->type()) &&
-                (head->type() == GGML_Q8_0 ? halo::kernels::q80p_supported((int) g_->n_embd, 1) : g_->n_embd == 2560)) {
-                const size_t pb = halo::kernels::q5k_proxy_bytes(n_tier1_);
+            if (proxy_built(head->type(), g_->n_embd)) {
+                const size_t pb = proxy_bytes(head->type(), n_tier1_, g_->n_embd);
                 const size_t sb = halo::kernels::q5k_proxy_scratch_bytes(n_tier1_);
                 if (cudaMalloc((void**) &proxy_, pb) == cudaSuccess && cudaMalloc(&proxy_scratch_, sb) == cudaSuccess) {
                     cudaMemset(proxy_, 0, pb);

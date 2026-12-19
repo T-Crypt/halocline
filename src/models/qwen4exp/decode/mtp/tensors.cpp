@@ -86,6 +86,11 @@ bool MtpDrafter::dense_tensors_ok(const std::vector<Tensor>& tensors, const Mode
     return true;
 }
 
+uint64_t MtpDrafter::proxy_bytes(int head_type, int64_t n_cap, int64_t n_embd) {
+    return head_type == mtp_detail::GGML_Q8_0 ? halo::kernels::q80_proxy_bytes(n_cap, (int) n_embd)
+                                              : halo::kernels::q5k_proxy_bytes(n_cap);
+}
+
 bool MtpDrafter::plan_bytes(const MtpFiles& files, const ModelGeometry& g, uint64_t& out, std::string& err) {
     const bool dense_pack = g.n_expert == 0;
     std::vector<Tensor> tensors;

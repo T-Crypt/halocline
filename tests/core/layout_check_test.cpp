@@ -3,6 +3,7 @@
 // geometry (no routed experts, the 27B's widths) takes ffn_gate / ffn_up / ffn_down and no router or shared expert.
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/decode/mtp.hpp"
+#include "halo/models/qwen4exp/kernels/q80_proxy.hpp"
 #include "halo/models/qwen4exp/prefill/kernels.hpp"
 #include "models/qwen4exp/prefill/layout.hpp"
 
@@ -223,6 +224,31 @@ int main() {
         check(!try_plan(wrong, bytes, mtp_err) && mtp_err.find("ffn_up.weight") != std::string::npos,
               "a dense drafter with a wrong FFN width passed plan_bytes");
         std::filesystem::remove_all(dir, ec);
+    }
+    // The draft head's 2-bit copy is sized by the head format: a Q8_0 head at 5120 has 160 blocks per row
+    // (q80_proxy_bytes), twice the Q5_K/Q6_K row's 40 uint4 (q5k_proxy_bytes); sizing it with the latter overruns it.
+    {
+        const int64_t cap = 1024;
+        const uint64_t q5 = halo::core::MtpDrafter::proxy_bytes(13, cap, 5120);
+        const uint64_t q8 = halo::core::MtpDrafter::proxy_bytes(8, cap, 5120);
+        const uint64_t q80 = halo::kernels::q80_proxy_bytes(cap, 5120);
+        check(q8 == q80 && q8 == 2 * q5,
+              "the Q8_0 draft head proxy at 5120 is not sized by q80_proxy_bytes");
+    }
+    // The dense 27B prompt path's buffer layout at the full geometry (5120 x 4 KV heads, dense FFN 17408):
+    // bytes_needed / layout_fits must count and carve the same buffers without a device.
+    {
+        halo::core::SessionState ss;
+        halo::core::QsaState q0;
+        q0.max_cells = 4096;
+        q0.n_pages = 1024;
+        q0.n_slots = 1024;
+        q0.kv_mode = 0;
+        ss.qsa_states = &q0;
+        ss.k = 0;
+        uint64_t used = 0, cap = 0;
+        const bool fits = halo::prefill::Prefill::layout_fits(q27, ss, 16, false, &used, &cap);
+        check(fits && used <= cap && used > 0, "the dense 27B prefill layout does not fit its own count");
     }
     std::puts("layout_check_test: passed");
 }
