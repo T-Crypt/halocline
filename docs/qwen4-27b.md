@@ -393,3 +393,40 @@ writes a quantized copy (about 18 to 25 GB for a tier at these widths), so quant
 7. **Speed items, after correctness (not blockers):** tuned 5120 versions of `hc_read_ada`, `mid_chain_ada`,
    `fused_gr`/`hc_fused_ada`, the `gdn_ab_multi` unrolled kernel, `q6k_vhead`/2-bit copies and proxies at 5120,
    `q5k_head_top1` at 5120, and the PLE host/kernel launch layout if measurement needs it.
+
+## Prefill KV append geometry and prompt buffers, 2026-12-18
+
+**KV append now takes the pack's head count and width.** `prefill/kernels.cu` keeps `kv_append_kernel` (2 x 256) and its
+dispatch path for Flash-Next and A3B, and adds `kv_append_kernel_geo` with `n_kv_heads` and `head_dim` kernel arguments
+for the 27B's 4 x 256. Host `kv_append` (`prefill/kernels.hpp`) takes `n_kv_heads` and `head_dim`, refuses a width not
+a multiple of 64, calls the narrow kernel at 2 x 256 and the geometry kernel otherwise; its grid is
+`(T, n_kv_heads, 2 * (head_dim / 64))`, the row stride is `n_kv_heads * head_dim`, and the INT8 scale stride is
+`head_dim / 64`. `prefill/qsa.cpp` passes `s.n_head_kv`/`s.head_dim` and uses those shapes for `rms_rows`, `rope`,
+`fwht256_inplace`, and the indexer's `s.idx_n_head`/`s.idx_dim`; `prefill/draft_kv.cpp` passes `g.n_head_kv`/
+`g.head_dim` (its other K/V steps were already geometry-driven). The PTX comparison against main `1d44365` is
+`gates/qwen4-27b-shape/ptx-prefill-kv.txt`: 29 functions identical (including `kv_append_kernel`, same normalized
+body hash), 0 differ or gone, 2 new (`kv_append_kernel_geo` and the earlier `gr_write_norm_rs_wide_kernel`). This host
+has no cuobjdump or nvdisasm, so SASS is unverified.
+
+**Kc/Vc buffers and other prompt-side checks.** `prefill/layout.cpp` sizes `m.Kc`/`m.Vc` as `T * n_head_kv * head_dim`
+floats (1024 per token at the 27B, 512 at Flash-Next/A3B), and `idx_raw`/`q_idx` from `s.idx_dim`/
+`s.idx_n_head * s.idx_dim`, in both `carve` and `qsa_set_bytes`. `layout_check_test` now links the prefill
+layout and checks that `qsa_set_bytes` grows by exactly the two extra K/V head rows per token from 2 to 4 KV heads
+(65,536 bytes at 16 tokens x 256 dim); it passes. `take_stage`, hybrid K8V4 and Q4_0 paths already used those shape
+fields. Other prompt-side paths checked at the 27B widths: `qsa_prompt_attn_batch` takes 4 KV heads and group 6
+(`grid.y = s.n_head_kv`, row index uses runtime `n_kv_heads`, group guards are the step 3(a) ones); there is no head
+call in the prefill path (the prompt ends at `load/prefill.cpp` decode handoff; the head path at 5120 is the decode
+one recorded earlier); PLE uses active `N` 5120 and `ple_hc_dim` 20480 with the 320-wide table (CPU selftest passes);
+dense FFN uses `FF` 17408 through the shared-expert path (CPU layout test passes).
+
+**What still waits for a GPU.**
+- `kv_append_kernel_geo` at 4 x 256 (and the narrow kernel at 2 x 256, to confirm unchanged values) against the
+  reference layout: no GPU here; only compilation and PTX comparison were checked.
+- QSA prompt attention at 4 KV heads and group 6 (`qsa_prompt_attn_batch` / `qsa_prompt_attn.cu`), including the
+  prompt-path parity or a synthetic 4-head test; `qsa_decode_attn_groups_parity` G 6 still skips with exit 77 here.
+- 5120 prefill: `layout_check_test` checks sizing math, not device buffers; the 5120 prefill run at dense FFN 17408,
+  PLE 320/5120 post-ops, GDN prompt sequence and the QSA prompt path waits for a card, as do `hc8_parity` Q27,
+  `q6k_head_parity --q27`, `q80_vhead_parity --q27`, `q80_proxy_parity --q27`, and end to end on a synthetic Q27 pack.
+- `k27BKernelsReady` stays false; converter dense support and the `q27` synthetic shape are still undone (audit
+  items 3 and 4). The earlier `gr_write_norm_rs` wide kernel and dense-pack loader fixes (`5268c22`, `be1c503`) also
+  wait on the same GPU prefill checks; SASS on a host with cuobjdump.
