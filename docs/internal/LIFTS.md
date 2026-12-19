@@ -31,3 +31,7 @@ results in the message and its hash files under `gates/`.
 ## Taken after the snapshot
 
 Nothing yet.
+
+- 2026-12-18: `basalt_ada` `8842831c` changed `kernel_ada` in `src/prefill/fp4_dense.cu` from f16 tensor cores to one
+  e4m3 mma per 16-value scale group. Halocline took that kernel and its comments; GPU parity, speed and SASS gates
+  remain open until a card is free.
