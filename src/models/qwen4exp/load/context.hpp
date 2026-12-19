@@ -57,7 +57,7 @@ struct Context {
     const int64_t* n_vocab = nullptr;
     std::optional<halo::program::grammar::PackVocab>* grammar_vocab = nullptr;
     halo::core::NativeHead* native_head = nullptr;
-    float ** d_logits = nullptr;
+    float* d_logits = nullptr;
     halo::core::FileExpertSource* src = nullptr;
     halo::core::ArenaExpertSource* arena_src = nullptr;
     halo::core::ExpertSource ** srcp = nullptr;
@@ -70,8 +70,6 @@ struct Context {
     Drive* drive = nullptr;
     std::FILE ** routing = nullptr;
     halo::core::SessionGraphs* gr = nullptr;
-    float ** d_emb = nullptr;
-    int ** d_next = nullptr;
     const halo::kernels::SamplerParams* sp = nullptr;
     std::vector<int64_t>* produced = nullptr;
     double* total_ms = nullptr;

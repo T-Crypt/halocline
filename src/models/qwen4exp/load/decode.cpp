@@ -18,15 +18,12 @@ int decode(Context& context) {
     auto& mtp = *context.mtp;
     auto& n_vocab = *context.n_vocab;
     auto& native_head = *context.native_head;
-    auto& d_logits = *context.d_logits;
     auto& src = *context.src;
     auto& srcp = *context.srcp;
     auto& xcache = *context.xcache;
     auto& drive = *context.drive;
     auto& routing = *context.routing;
     auto& gr = *context.gr;
-    auto& d_emb = *context.d_emb;
-    auto& d_next = *context.d_next;
     auto& sp = *context.sp;
     auto& produced = *context.produced;
     auto& total_ms = *context.total_ms;
@@ -349,9 +346,6 @@ int decode(Context& context) {
 
     halo::core::session_graphs_free(gr);
     halo::core::doorbell_free(db);
-    cudaFree(d_next);
-    cudaFree(d_logits);
-    cudaFree(d_emb);
     cudaFree(d_parts);
     cudaFree(sbuf);
     cudaFree(arena);

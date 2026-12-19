@@ -37,7 +37,6 @@ struct GpuModeContext {
     halo::core::SessionGraphs* gr = nullptr;
     void* stream = nullptr;                        ///< the main stream
     halo::core::Doorbell* db = nullptr;             ///< `--gpu-stages` frees it, as it did inline
-    void* d_next = nullptr;                        ///< `--gpu-stages` frees it, as it did inline
     std::function<bool(void*)> run_head;           ///< the LM head on a stream
     std::string* err = nullptr;
 };

@@ -2,6 +2,8 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
+#include <memory>
+
 namespace halo::models::qwen4exp::generate {
 
 int sessions(Context& context) {
@@ -234,14 +236,13 @@ int sessions(Context& context) {
                      (unsigned long long) native_head.weight_bytes(),
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - head_t0).count());
     }
-    std::vector<float> logits((size_t) n_vocab);
     float* d_logits = nullptr;
-    if (cudaMalloc(&d_logits, (size_t) n_vocab * 4) != cudaSuccess) {
+    if (o.gpu_only_full && cudaMalloc(&d_logits, (size_t) n_vocab * sizeof(float)) != cudaSuccess) {
         (void) cudaGetLastError();
         halo::log::error("halo generate", "the logits buffer failed%s", vram_free_note().c_str());
         return 1;
     }
-
+    std::unique_ptr<float, decltype(&cudaFree)> logits_owner(d_logits, &cudaFree);
 
     context.kv_floor = &kv_floor;
     context.bslot_ss = &bslot_ss;
@@ -254,7 +255,7 @@ int sessions(Context& context) {
     context.n_vocab = &n_vocab;
     context.grammar_vocab = &grammar_vocab;
     context.native_head = &native_head;
-    context.d_logits = &d_logits;
+    context.d_logits = d_logits;
     return sources(context);
 }
 

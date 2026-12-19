@@ -16,7 +16,7 @@ int token_path(Context& context) {
     auto& db = *context.db;
     auto& d_parts = *context.d_parts;
     auto& native_head = *context.native_head;
-    auto& d_logits = *context.d_logits;
+    auto* d_logits = context.d_logits;
     auto& srcp = *context.srcp;
     auto& xcache = *context.xcache;
 
@@ -130,20 +130,6 @@ int token_path(Context& context) {
         return halo::core::lm_head_mix(wt, g, ss.block, stream, err) &&
                native_head.run(ss.block.mixed, d_logits, stream, err);
     };
-    float* d_emb = nullptr;
-    if (cudaMalloc(&d_emb, (size_t) g.n_embd * 4) != cudaSuccess) {
-        halo::log::error("halo generate", "the embedding buffer failed");
-        return 1;
-    }
-    // **`sample_tokens` TAKES DEVICE POINTERS.**  It is a kernel launch; `logits` and `out` are both read and
-    // written on the device.  Passing `logits.data()` - the host vector - faults inside the kernel and the
-    // error surfaces at the NEXT synchronising call, which here was the next token's `embed_row`, reporting an
-    // illegal access on a weight plane.  Nothing in the parameter names said device.
-    int* d_next = nullptr;
-    if (cudaMalloc(&d_next, sizeof(int)) != cudaSuccess) {
-        halo::log::error("halo generate", "the sampler output buffer failed");
-        return 1;
-    }
 
     const auto sp = cli::sampling_options(o);
 
@@ -177,7 +163,6 @@ int token_path(Context& context) {
         mc.gr = &gr;
         mc.stream = main_cs;
         mc.db = &db;
-        mc.d_next = d_next;
         mc.run_head = run_head;
         mc.err = &err;
         const int rc = halo::models::qwen4exp::measure::run_gpu_modes(mc);
@@ -287,8 +272,6 @@ int token_path(Context& context) {
     context.drive = &drive;
     context.routing = &routing;
     context.gr = &gr;
-    context.d_emb = &d_emb;
-    context.d_next = &d_next;
     context.sp = &sp;
     context.produced = &produced;
     context.total_ms = &total_ms;
