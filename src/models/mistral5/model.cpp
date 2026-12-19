@@ -353,6 +353,8 @@ struct LayerW {
     int gdp_index = -1;
 
     const uint16_t *attn_norm = nullptr, *attn_read = nullptr, *attn_write = nullptr, *attn_ret = nullptr;
+    // Device gate factors for the row-batched kernels (9 floats: read 0..2, write 3..5, retention 6..8).
+    float* attn_gates = nullptr;
 
     const uint16_t *gdp_wq = nullptr, *gdp_wk = nullptr, *gdp_wv = nullptr, *gdp_wo_gate = nullptr, *gdp_wo = nullptr;
     const uint16_t *gdp_qconv = nullptr, *gdp_kconv = nullptr, *gdp_vconv = nullptr;
@@ -364,10 +366,12 @@ struct LayerW {
                    *idx_wproj = nullptr, *idx_kn_w = nullptr, *idx_kn_b = nullptr;
 
     const uint16_t *ffn_norm = nullptr, *ffn_read = nullptr, *ffn_write = nullptr, *ffn_ret = nullptr;
+    float* ffn_gates = nullptr;
     const uint16_t *dense_w1 = nullptr, *dense_w2 = nullptr;
     const uint16_t *moe_gate = nullptr, *moe_down = nullptr, *moe_up = nullptr, *moe_rnorm = nullptr;
     const uint16_t *moe_shared_w1 = nullptr, *moe_shared_w2 = nullptr;
     const uint16_t *shortcut_read = nullptr, *shortcut_norm = nullptr;
+    float* shortcut_gates = nullptr;
     const float* router_bias = nullptr;
     std::vector<float> router_bias_host;
 };
@@ -1024,6 +1028,27 @@ public:
         ok = ok && A(1, 4, pick_zero_);
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
         ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_state_);
+        // Static wide-residual gate factors, computed once here after weight resolution (WIDE-ROWS.md).
+        // Slot 0: the final readout; then 27 floats per layer: attention, shortcut (read only), FFN.
+        ok = ok && A((size_t) (m_->layers.size() * 3 + 1) * 9, 4, wide_gates_);
+        if (ok) {
+            kernels::wide_gates(m_->final_read, nullptr, nullptr, kMaxForget, wide_gates_, stream_);
+            for (size_t li = 0; li < m_->layers.size(); ++li) {
+                float* g = wide_gates_ + (1 + li * 3) * 9;
+                LayerW& b = m_->layers[li];
+                kernels::wide_gates(b.attn_read, b.attn_write, b.attn_ret, kMaxForget, g, stream_);
+                b.attn_gates = g;
+                if (b.shortcut_read != nullptr) {
+                    kernels::wide_gates(b.shortcut_read, nullptr, nullptr, kMaxForget, g + 9, stream_);
+                    b.shortcut_gates = g + 9;
+                }
+                if (b.ffn_kind != 0 && b.ffn_read != nullptr) {
+                    kernels::wide_gates(b.ffn_read, b.ffn_write, b.ffn_ret, kMaxForget, g + 18, stream_);
+                    b.ffn_gates = g + 18;
+                }
+            }
+            if (cudaGetLastError() != cudaSuccess) ok = false;
+        }
         if (draft_ && spec_ >= 2) {
             ok = ok && A((size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
             ok = ok && A((size_t) kMaxWindow * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
@@ -1867,23 +1892,19 @@ private:
             } else {
                 embed_row(m.tok_emb, tokens[t], kH, emb_ + (size_t) t * kH, stream_);
             }
-            wide_init(emb_ + (size_t) t * kH, kH, streams_ + (size_t) t * 3 * kH, stream_);
         }
+        wide_init_rows(emb_, kH, streams_, T, stream_);
         pend();
         for (const LayerW& b : m.layers) {
             const ProfBucket attn_bucket = b.mixer_kind == 0 ? kProfBucketGdp : kProfBucketSparse;
             const ProfBucket ffn_bucket = b.ffn_kind == 1 ? kProfBucketDense : kProfBucketMoe;
             pbegin(kProfWide, attn_bucket);
-            for (int t = 0; t < T; ++t)
-                wide_read_rms(streams_ + (size_t) t * 3 * kH, b.attn_read, b.attn_norm, kH, kEps, norm_ + (size_t) t * kH,
-                              stream_);
+            wide_read_rows(streams_, b.attn_gates, b.attn_norm, kH, kEps, norm_, T, stream_);
             pend();
             const bool moe = b.ffn_kind == 2;
             if (moe) {
                 pbegin(kProfWide, kProfBucketMoe);
-                for (int t = 0; t < T; ++t)
-                    wide_read_rms(streams_ + (size_t) t * 3 * kH, b.shortcut_read, b.shortcut_norm, kH, kEps,
-                                  shortcut_ + (size_t) t * kH, stream_);
+                wide_read_rows(streams_, b.shortcut_gates, b.shortcut_norm, kH, kEps, shortcut_, T, stream_);
                 pend();
                 // The routed branch depends only on the block-input shortcut: run its projections, router top-k
                 // and ids copy before the attention kernels, so the host wait lands while the GPU is in attention.
@@ -2030,15 +2051,11 @@ private:
                 pend();
             }
             pbegin(kProfWide, attn_bucket);
-            for (int t = 0; t < T; ++t)
-                wide_write(streams_ + (size_t) t * 3 * kH, update_ + (size_t) t * kH, b.attn_write, b.attn_ret, kH,
-                           kMaxForget, stream_);
+            wide_write_rows(streams_, update_, b.attn_gates, kH, T, stream_);
             pend();
             if (b.ffn_kind != 0) {
                 pbegin(kProfWide, ffn_bucket);
-                for (int t = 0; t < T; ++t)
-                    wide_read_rms(streams_ + (size_t) t * 3 * kH, b.ffn_read, b.ffn_norm, kH, kEps,
-                                  ffn_in_ + (size_t) t * kH, stream_);
+                wide_read_rows(streams_, b.ffn_gates, b.ffn_norm, kH, kEps, ffn_in_, T, stream_);
                 pend();
                 if (b.ffn_kind == 1) {
                     pbegin(kProfProj, kProfBucketDense);
@@ -2047,9 +2064,7 @@ private:
                     proj(b.dense_w2, b_, ffn_out_, kDenseHidden, kH, T);
                     pend();
                     pbegin(kProfWide, kProfBucketDense);
-                    for (int t = 0; t < T; ++t)
-                        wide_write(streams_ + (size_t) t * 3 * kH, ffn_out_ + (size_t) t * kH, b.ffn_write, b.ffn_ret, kH,
-                                   kMaxForget, stream_);
+                    wide_write_rows(streams_, ffn_out_, b.ffn_gates, kH, T, stream_);
                     pend();
                 } else {
                     pbegin(kProfProj, kProfBucketMoe);
@@ -2083,18 +2098,14 @@ private:
                     pend();
                     pbegin(kProfWide, kProfBucketMoe);
                     hk::add_inplace(shared_out_, routed_up_, (int64_t) T * kH, stream_);
-                    for (int t = 0; t < T; ++t)
-                        wide_write(streams_ + (size_t) t * 3 * kH, shared_out_ + (size_t) t * kH, b.ffn_write, b.ffn_ret,
-                                   kH, kMaxForget, stream_);
+                    wide_write_rows(streams_, shared_out_, b.ffn_gates, kH, T, stream_);
                     pend();
                 }
             }
         }
         if (need_logits || need_hidden) {
             pbegin(kProfWide, kProfBucketHead);
-            for (int t = 0; t < T; ++t)
-                wide_readout_rms(streams_ + (size_t) t * 3 * kH, m.final_read, m.final_norm, kH, kEps,
-                                 hid_ + (size_t) t * kH, stream_);
+            wide_read_rows(streams_, wide_gates_, m.final_norm, kH, kEps, hid_, T, stream_);
             pend();
             pbegin(kProfHead, kProfBucketHead);
             if (need_logits) hk::bf16_proj(m.out_head, hid_, logits_, kH, kVocab, T, stream_);
@@ -2119,6 +2130,7 @@ private:
     cudaStream_t stream_ = nullptr;
     std::vector<void*> owned_, pinned_;
     uint16_t* streams_ = nullptr;
+    float* wide_gates_ = nullptr;  // static wide-residual gate factors (WIDE-ROWS.md)
     float *emb_ = nullptr, *norm_ = nullptr, *shortcut_ = nullptr, *ffn_in_ = nullptr, *update_ = nullptr, *ffn_out_ = nullptr,
           *routed_up_ = nullptr, *shared_out_ = nullptr, *hid_ = nullptr, *tail_ = nullptr;
     float *a_ = nullptr, *b_ = nullptr, *moe_latent_in_ = nullptr, *moe_latent_out_ = nullptr, *latent_ = nullptr,

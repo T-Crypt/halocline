@@ -125,6 +125,83 @@ __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* _
     }
 }
 
+// ---- row-batched wide residual operations (branches/halo-mistral/WIDE-ROWS.md)
+// The per-row kernels above stay byte-identical: the gpu parity test compares the batched path against
+// them. The batched kernels keep the same thread counts, reduction trees, kEps use and shared buffers;
+// only the row index and the precomputed gate factors change.
+
+// gates[0..2]: read factors. The kernel's per-element expression, computed once per layer instead of per
+// element; the value is token-independent, so the per-element arithmetic below is bitwise unchanged.
+__global__ void wide_gate_kernel(const uint16_t* __restrict__ read_logit, const uint16_t* __restrict__ write_logit,
+                                 const uint16_t* __restrict__ retention_logit, float max_forget,
+                                 float* __restrict__ gates) {
+    const int s = (int) threadIdx.x;
+    if (s >= 3) return;
+    if (read_logit != nullptr) gates[s] = bf_round(silence_sigmoid(bf_to_f(read_logit[s])));
+    if (write_logit != nullptr) {
+        gates[3 + s] = bf_round(2.f * silence_sigmoid(bf_to_f(write_logit[s])));
+        gates[6 + s] = bf_round(1.f - max_forget * silence_sigmoid(-bf_to_f(retention_logit[s])));
+    }
+}
+
+__global__ void wide_init_rows_kernel(const float* __restrict__ embed, int H, uint16_t* __restrict__ streams, int T) {
+    const int t = (int) (blockIdx.x * (int64_t) blockDim.x + threadIdx.x) / H;
+    const int i = (int) (blockIdx.x * (int64_t) blockDim.x + threadIdx.x) % H;
+    if (t >= T) return;
+    const uint16_t v = f_to_bf(embed[(size_t) t * H + i]);
+    uint16_t* st = streams + (size_t) t * 3 * H;
+    st[(size_t) 0 * H + i] = v;
+    st[(size_t) 1 * H + i] = v;
+    st[(size_t) 2 * H + i] = v;
+}
+
+__global__ void wide_read_rows_kernel(const uint16_t* __restrict__ streams, const float* __restrict__ gates,
+                                      const uint16_t* __restrict__ norm_w, int H, float eps, float* __restrict__ out) {
+    extern __shared__ float smem[];
+    float* buf = smem;  // H floats, one row
+    __shared__ float red[8];
+    const int row = (int) blockIdx.y;
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const uint16_t* st = streams + (size_t) row * 3 * H;
+    float fac[3];
+    for (int s = 0; s < 3; ++s) fac[s] = gates[s];
+    float sq = 0.f;
+    for (int i = tid; i < H; i += nt) {
+        float v = 0.f;
+        for (int s = 0; s < 3; ++s) v += fac[s] * bf_to_f(st[(size_t) s * H + i]);
+        buf[i] = v;
+        sq += v * v;
+    }
+    // block sum (blockDim 256), the same tree as the per-row kernel
+    sq = warp_sum(sq);
+    const int warp = tid >> 5, lane = tid & 31;
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.f;
+        for (int w = 0; w < (int) (nt >> 5); ++w) total += red[w];
+        red[0] = rsqrtf(total / (float) H + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+    for (int i = tid; i < H; i += nt) out[(size_t) row * H + i] = buf[i] * inv * bf_to_f(norm_w[i]);
+}
+
+__global__ void wide_write_rows_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
+                                       const float* __restrict__ gates, int H, int T) {
+    const int64_t r = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    const int t = (int) (r / H), i = (int) (r % H);
+    if (t >= T) return;
+    const float up = bf_round(update[(size_t) t * H + i]);
+    uint16_t* st = streams + (size_t) t * 3 * H;
+    for (int s = 0; s < 3; ++s) {
+        const float w = gates[3 + s];
+        const float keep = gates[6 + s];
+        const float old = bf_to_f(st[(size_t) s * H + i]);
+        st[(size_t) s * H + i] = f_to_bf(up * w + old * keep);
+    }
+}
+
 // ---- clamped relu^2
 __global__ void clamped_relu2_kernel(const float* __restrict__ in, int n, float* __restrict__ out) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
@@ -409,6 +486,38 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
     const int threads = 256, blocks = (H + threads - 1) / threads;
     wide_write_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(streams, update, write_logit, retention_logit, H, max_forget);
     check("wide_write");
+}
+
+// Row-batched wrappers (WIDE-ROWS.md). gates: 9 floats per layer phase (read 0..2, write 3..5,
+// retention 6..8) prepared by wide_gates; max_forget is baked into the cached factors, so the rows
+// kernels take no max_forget: the engine always passes kMaxForget, and the cached value equals the
+// per-element expression the per-row kernel evaluates with the same constant.
+void wide_gates(const uint16_t* read_logit, const uint16_t* write_logit, const uint16_t* retention_logit,
+                float max_forget, float* gates, void* stream) {
+    wide_gate_kernel<<<1, 8, 0, (cudaStream_t) stream>>>(read_logit, write_logit, retention_logit, max_forget, gates);
+    check("wide_gates");
+}
+
+void wide_init_rows(const float* embed, int H, uint16_t* streams, int T, void* stream) {
+    const int threads = 256;
+    const int blocks = (int) (((int64_t) T * H + threads - 1) / threads);
+    wide_init_rows_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(embed, H, streams, T);
+    check("wide_init_rows");
+}
+
+void wide_read_rows(const uint16_t* streams, const float* gates, const uint16_t* norm_w, int H, float eps, float* out,
+                    int T, void* stream) {
+    wide_read_rows_kernel<<<dim3(1, (unsigned) T), 256, (size_t) H * sizeof(float), (cudaStream_t) stream>>>(streams, gates,
+                                                                                                             norm_w, H, eps,
+                                                                                                             out);
+    check("wide_read_rows");
+}
+
+void wide_write_rows(uint16_t* streams, const float* update, const float* gates, int H, int T, void* stream) {
+    const int threads = 256;
+    const int blocks = (int) (((int64_t) T * H + threads - 1) / threads);
+    wide_write_rows_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(streams, update, gates, H, T);
+    check("wide_write_rows");
 }
 
 void clamped_relu2(const float* in, int n, float* out, void* stream) {

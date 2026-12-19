@@ -31,6 +31,20 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
 void wide_readout_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, float eps, float* out,
                       void* stream);
 
+// Row-batched wide residual operations (branches/halo-mistral/WIDE-ROWS.md). streams holds T rows at the
+// row stride 3 * H; embed, update and out hold T rows at stride H. The batched kernels keep the per-row
+// thread count, reduction tree, eps and shared buffer, so one row through them is bitwise the per-row
+// result; the engine runs one launch per block of T rows.
+// wide_gates precomputes a phase's static factors on the device after weight resolution:
+// gates[0..2] read, gates[3..5] write, gates[6..8] retention (with max_forget folded in). They are
+// token-independent; caching them changes no value the per-row kernels computed per element.
+void wide_gates(const uint16_t* read_logit, const uint16_t* write_logit, const uint16_t* retention_logit,
+                float max_forget, float* gates, void* stream);
+void wide_init_rows(const float* embed, int H, uint16_t* streams, int T, void* stream);
+void wide_read_rows(const uint16_t* streams, const float* gates, const uint16_t* norm_w, int H, float eps, float* out,
+                    int T, void* stream);
+void wide_write_rows(uint16_t* streams, const float* update, const float* gates, int H, int T, void* stream);
+
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
 
