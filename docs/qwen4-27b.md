@@ -430,3 +430,41 @@ dense FFN uses `FF` 17408 through the shared-expert path (CPU layout test passes
 - `k27BKernelsReady` stays false; converter dense support and the `q27` synthetic shape are still undone (audit
   items 3 and 4). The earlier `gr_write_norm_rs` wide kernel and dense-pack loader fixes (`5268c22`, `be1c503`) also
   wait on the same GPU prefill checks; SASS on a host with cuobjdump.
+
+## Dense draft layer (MTP) for a dense pack, 2026-12-18
+
+The drafter reuses the main dense FFN path without a new kernel. The audit found routed-expert assumptions in the
+pack/drafter wiring, not in the draft head or in verify of drafted rows: `load/qfn_run.cpp` and
+`adapter.cpp planned_spec` only enabled a drafter when `mtp/experts` existed; `load/sessions.cpp` derived the draft
+geometry's expert count from `mtp/experts`; `decode/mtp/load.cpp` required `mtp/experts` and `mlp.shared_expert.*`
+weights; and `decode/mtp/forward.cpp` always ran the router (`mlp.gate.weight`), routed experts, combine and the
+scalar-gated shared expert, with `logits_`/`parts_`/`hit_*` buffers and `xqr_` sized for the 2560/2048 expert widths.
+The draft head (`head.cpp`) and the verifier's dense branch (`verify/lifecycle.cpp`, `record_layer.cpp`,
+`expert_resources.cpp`, `record_moe.cpp`) already take 5120 and `n_expert == 0`.
+
+Changes:
+- `load/qfn_run.cpp` and `adapter.cpp` enable `mtp/*` on a dense pack without `mtp/experts`; `load/sessions.cpp` keeps
+  `draft_geometry.n_expert == 0` and derives expert counts only for a sparse target.
+- `decode/mtp/load.cpp` skips the experts section and its allocation at `n_expert == 0`; the dense index is checked for
+  Q8_0 `fc_embedding`, `fc_hidden`, `self_attn.{q,k,v,o}_proj`, and dense FFN `ffn_gate/up/down.weight` (or the HF
+  `mlp.gate_proj/up_proj/down_proj.weight` names) with the 27B shapes; expert buffers and `moe_hit_grouped_scratch_bytes`
+  are not allocated, and `xqr_` is sized for `max(n_embd, n_ff) = 17,408`.
+- `decode/mtp/forward.cpp` runs `shared_expert_multi` with `gate_inp_bf16 = nullptr` and the dense Q8_0 FFN weights,
+  writing `y_` directly; no router, routed experts, combine or scalar gate. `decode/mtp/tensors.cpp plan_bytes` checks
+  the dense tensors and counts no experts. `decode/mtp/draft_kv` and K/V state sizing already use the pack geometry.
+- `layout_check_test` now covers `plan_bytes` for a dense MTP index: canonical and HF FFN names pass, a missing
+  `ffn_down` and a wrong FFN width fail with their names.
+
+PTX: no `.cu` or `.cuh` changed (`gates/qwen4-27b-shape/ptx-mtp-dense.txt`), so Flash-Next and A3B PTX is unchanged
+from `f77bea6` and the earlier main comparisons; the dense FFN reuses `shared_expert.cu` as recorded in
+`ptx-heads-refuse-and-dense-ffn.txt`. This host has no cuobjdump, so SASS is unverified.
+
+**What still waits for a GPU.**
+- `MtpDrafter::load` and dense graph capture/launch at 27B widths (`n_embd` 5120, `n_ff` 17,408, 4 KV heads, group 6
+  QSA, 4-source dense FFN) on a real card; only the host code compiled and the CPU file check ran here.
+- Draft head paths at 5120 on a dense pack (Q6_K/Q8_0/Q5_K heads and the Q5_K fallback), draft attention with 4 KV
+  heads and group 6, and verify windows containing drafted rows.
+- A dense 27B end-to-end run with an MTP section, including prefill-draft K/V, `--spec 8`, and the main dense FFN at
+  17,408; all GPU tests here skip with exit 77.
+- Converter and synthetic support (audit items 3 and 4) must write the dense `mtp/dense.index` contract above and put
+  the dense FFN tensors in `MTP_Q8`; `k27BKernelsReady` stays false.
