@@ -29,9 +29,9 @@ from model_file import (HEADER_BYTES, MAX_SECTIONS, SECTION_ALIGN, TENSOR_ALIGN,
 
 TOKENIZER_SECTIONS = ("tokenizer/vocab.json", "tokenizer/merges.txt", "tokenizer/token_type.json",
                       "tokenizer/tokenizer.json")
-QWEN4EXP_REQUIRED = ("qwen4exp.block_count", "qwen4exp.embedding_length", "qwen4exp.expert_count",
-                     "qwen4exp.expert_used_count", "qwen4exp.attention.head_count",
-                     "qwen4exp.attention.head_count_kv")
+QWEN4EXP_REQUIRED = ("qwen4exp.block_count", "qwen4exp.embedding_length",
+                     "qwen4exp.attention.head_count", "qwen4exp.attention.head_count_kv")
+QWEN4EXP_EXPERT_KEYS = ("qwen4exp.expert_count", "qwen4exp.expert_used_count")
 QWEN35_REQUIRED = ("qwen35.block_count", "qwen35.embedding_length", "qwen35.feed_forward_length",
                    "qwen35.attention.head_count", "qwen35.attention.head_count_kv", "qwen35.attention.key_length",
                    "qwen35.rope.dimension_count", "qwen35.ssm.state_size", "qwen35.ssm.group_count",
@@ -78,6 +78,19 @@ def _metadata(m: ModelFile, meta: dict, failures: list[str]) -> dict:
                 failures.append(f"meta.gguf_kv.{key}: missing required metadata key")
             elif not _is_num(kv[key]):
                 failures.append(f"meta.gguf_kv.{key}: not a number")
+        present = [k for k in QWEN4EXP_EXPERT_KEYS if k in kv]
+        if len(present) == 1:
+            other = next(k for k in QWEN4EXP_EXPERT_KEYS if k not in kv)
+            failures.append(f"meta.gguf_kv.{other}: missing partner of {present[0]}")
+        elif len(present) == 2:
+            count, used = kv["qwen4exp.expert_count"], kv["qwen4exp.expert_used_count"]
+            if not _is_num(count):
+                failures.append("meta.gguf_kv.qwen4exp.expert_count: not a number")
+            if not _is_num(used):
+                failures.append("meta.gguf_kv.qwen4exp.expert_used_count: not a number")
+            if _is_num(count) and _is_num(used) and count > 0 and not (1 <= used <= count):
+                failures.append(f"meta.gguf_kv.qwen4exp.expert_used_count: {used} is not between 1 and "
+                                f"expert_count {count}")
     elif arch == "qwen35":
         for key in QWEN35_REQUIRED:
             if key not in kv:

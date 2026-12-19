@@ -19,7 +19,7 @@ from model_file import ENTRY, HEADER, HEADER_BYTES, ModelFile, ModelWriter, TENS
 TOKENS = ["a", "b", "c", "d"]
 
 
-def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False):
+def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False, drop_expert_keys=False):
     w = ModelWriter(str(path))
     vocab = vocab if vocab is not None else TOKENS
     w.add_bytes("tokenizer/vocab.json", json.dumps({t: i for i, t in enumerate(vocab)}).encode())
@@ -41,6 +41,8 @@ def tiny_pack(path: Path, vocab=None, drop_key=None, bad_size=False):
     }
     if drop_key:
         del kv[drop_key]
+    if drop_expert_keys:
+        del kv["qwen4exp.expert_count"], kv["qwen4exp.expert_used_count"]
     meta = {
         "format": "halo", "version": 2, "name": "Tiny",
         "converter": {"tool": "tools/convert/convert.py"},
@@ -107,6 +109,17 @@ class VerifyPackTest(unittest.TestCase):
         patch_meta(path, lambda m: m["tensors"]["blk.0.ffn_up.weight"].update(offset=8192))
         bad = self.failures(path)
         self.assertTrue(any("blk.0.ffn_up.weight" in x and "past" in x for x in bad), bad)
+
+    def test_a_dense_pack_without_expert_keys_passes(self):
+        path = self.dir / "dense.halo"
+        tiny_pack(path, drop_expert_keys=True)
+        self.assertEqual(self.failures(path), [])
+
+    def test_only_one_expert_key_is_caught_by_name(self):
+        path = self.dir / "one-expert.halo"
+        tiny_pack(path, drop_key="qwen4exp.expert_used_count")
+        bad = self.failures(path)
+        self.assertTrue(any("qwen4exp.expert_used_count" in x and "missing" in x for x in bad), bad)
 
     def test_a_bad_tensor_size_is_caught_by_name(self):
         path = self.dir / "size.halo"
