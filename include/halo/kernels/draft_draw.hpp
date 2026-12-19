@@ -33,6 +33,19 @@ struct DraftDrawParams {
     int pad = 0;
 };
 
+/// The draw indices of one request's rounds: a round reserves `span` indices and its chain step j draws base + j (j <
+/// span), so no index repeats within the request whatever the rounds' lengths.  A rejected round's unused draws are
+/// never drawn again: a later round's draft cannot share a uniform with a draft whose chance an earlier round's state
+/// already read.  A new request (a new seed) starts over.
+struct DraftDrawIndex {
+    uint64_t next = 0;
+    uint64_t round(int span) {
+        const uint64_t base = next;
+        next += (uint64_t) (span > 0 ? span : 0);
+        return base;
+    }
+};
+
 /// One thread: from the n listed entries (rows[i], score(i); a negative row, a row whose map entry is negative and a
 /// score that is not finite are skipped) the draft's q into q_ids / q_p (kDraftQ slots, unused ones -1 and 0) and the
 /// draft drawn on the uniform u in [0, 1).  Returns the draft's token id, or -1 when no entry qualifies.

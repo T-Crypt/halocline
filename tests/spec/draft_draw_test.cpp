@@ -8,7 +8,9 @@
 //      than that cannot be hit at its own width by a float uniform);
 //   3. drafts drawn by this rule and verified by speculative_pick: the row's token has the target's law p exactly
 //      (exact enumeration, targets over 32 tokens that put mass inside and outside q's entries);
-//   4. a higher temperature flattens q; no qualifying entry returns -1.
+//   4. a higher temperature flattens q; no qualifying entry returns -1;
+//   5. DraftDrawIndex: over 20000 rounds of random chain lengths (up to the span each round reserves) no draw index is
+//      used twice, and a new request starts over.
 #include "halo/kernels/draft_draw.hpp"
 #include "halo/kernels/speculative_pick.hpp"
 
@@ -17,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <numeric>
+#include <unordered_set>
 #include <random>
 #include <vector>
 
@@ -221,6 +224,24 @@ int main() {
         List none = l;
         none.map = {-1, -1, -1};
         check(draw(none, 1.0f, 0.3f, qi, cold) == -1 && qi[0] == -1 && cold[0] == 0.0f, "no qualifying entry: -1");
+    }
+    {
+        constexpr int kSpan = 16;   // the drafter's kMtpChainMax
+        halo::kernels::DraftDrawIndex idx;
+        std::unordered_set<uint64_t> seen;
+        long drawn = 0, repeats = 0;
+        for (int r = 0; r < 20000; ++r) {
+            const int len = (int) (rng() % (kSpan + 1));   // the steps the round's chain ran
+            const uint64_t base = idx.round(kSpan);
+            for (int j = 0; j < len; ++j) {
+                ++drawn;
+                repeats += !seen.insert(base + (uint64_t) j).second;
+            }
+        }
+        std::printf("  draw indices: %ld drawn over 20000 rounds, %ld used twice\n", drawn, repeats);
+        check(repeats == 0, "no draw index is used twice within a request");
+        halo::kernels::DraftDrawIndex fresh;
+        check(fresh.round(kSpan) == 0 && fresh.round(kSpan) == (uint64_t) kSpan, "a new request starts over");
     }
     std::printf("%s\n", g_fail == 0 ? "PASS" : "FAIL");
     return g_fail == 0 ? 0 : 1;
