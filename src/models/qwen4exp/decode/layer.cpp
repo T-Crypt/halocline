@@ -409,7 +409,7 @@ bool dense_ffn(const WeightTable& tables, const ModelGeometry& g, int64_t layer,
     float* gate = b.sh_scratch;
     float* up = (float*) ((uint8_t*) b.sh_scratch + a);
     try {
-        shared_expert_multi(1, x, nw, nullptr, gate, up, up + g.n_ff, out, g.n_embd, g.n_ff, stream);
+        shared_expert_multi(1, x, nw, nullptr, gate, up, nullptr, out, g.n_embd, g.n_ff, stream);
     } catch (const std::exception& error) {
         err = v.name("dense FFN") + ": " + error.what();
         return false;

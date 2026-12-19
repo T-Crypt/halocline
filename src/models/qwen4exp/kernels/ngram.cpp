@@ -229,6 +229,17 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         close();
         return false;
     }
+    // the active shape's PLE width: 16 heads must fill its n_embd exactly
+    const uint64_t head_values = t->shape[0] * (uint64_t) PLE_N_HEADS;
+    const uint64_t active_values = (uint64_t) ple_n_embd();
+    if (head_values != active_values) {
+        err = "per_layer_token_embd.weight has a head of " + std::to_string(t->shape[0]) + " values (" +
+              std::to_string(head_values) + " with " + std::to_string(PLE_N_HEADS) + " heads); " +
+              shape_name(active_shape()) + " needs a head of " + std::to_string(active_values / PLE_N_HEADS) +
+              " values (n_embd " + std::to_string(active_values) + ")";
+        close();
+        return false;
+    }
     // IQ4_NL, Q5_0, Q8_0, Q5_1 or BF16 rows
     if (std::strcmp(t->type_name(), "IQ4_NL") == 0) impl_->fmt = PleFormat::IQ4_NL;
     else if (std::strcmp(t->type_name(), "Q5_0") == 0) impl_->fmt = PleFormat::Q5_0;

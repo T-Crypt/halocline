@@ -196,10 +196,10 @@ reads refuse the 27B by name.
   refuse the 27B by name; the 27B takes the 8-bit read, as the A3B does. Tuned reads at n_embd 5120 and rank 640 are a
   speed item.
 - **(d) The heads at n_in 5120: done for the Q6_K exact head and its fused argmax, and for the Q8_0 heads** (the
-  plane-layout exact and two-stage head, `q80_vhead.cu`, and the 2-bit draft copy, `q80_proxy.cu`). Not done: the Q6_K
-  2-bit copies (`q6k_proxy_*`, whose API takes no width) and the Q6_K verify head (`q6k_vhead`); both refuse any width
-  but 2560 only through `q6k_vhead_supported`, and `q6k_proxy_*` does not check the width. At 160 blocks the Q8_0
-  draft argmax's final kernel spills 120 bytes (ptxas): a speed item.
+  plane-layout exact and two-stage head, `q80_vhead.cu`, and the 2-bit draft copy, `q80_proxy.cu`). The Q6_K 2-bit
+  copies (`q6k_proxy_*`) and the Q6_K verify head (`q6k_vhead`) are 2560-only entries with no width argument: they
+  refuse the 27B by name (`refuse_active_shape`), and `q6k_vhead_supported` answers false (Step 2). At 160 blocks the
+  Q8_0 draft argmax's final kernel spills 120 bytes (ptxas): a speed item.
 - Every changed `.cu` compiles to main's PTX for Flash-Next and the A3B (`gates/qwen4-27b-shape/ptx-gr-rank640.txt`,
   `ptx-heads-5120.txt`). The parity tests at the 27B's widths (`hc8_parity`, `q6k_head_parity_q27`,
   `q80_vhead_parity_q27`, `q80_proxy_parity_q27`, `qsa_decode_attn_groups_parity`) wait for a GPU; they skip (exit 77)

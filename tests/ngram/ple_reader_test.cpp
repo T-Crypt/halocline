@@ -537,14 +537,40 @@ int ple_consts_check(const std::string& dir) {
     kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", 16));
     const std::string e = read(kv, c);
     CHECK(e == "qwen4exp.ple.heads_per_ngram is 16, the engine takes 8", "a structural key is not refused: '%s'", e.c_str());
-    {   // a table of 320-value heads (the 27B's n_embd / 16 = 320, 16 heads = 5120) opens and reads its rows
+    const k::Qwen4Shape shape_before = k::active_shape();
+    {   // 320 under Flash-Next: its 16 heads would fill 5120, not n_embd 2560: refused by the active width
         const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
         fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::FlashNext);
         k::PleTable t;
         std::string err;
         const bool opened = t.open(path.string(), err);
-        CHECK(opened && t.head_dim() == 320, "a 320-wide PLE head is refused or misread (hd %d%s%s): '%s'",
-              t.head_dim(), opened ? "" : " ", "", err.c_str());
+        CHECK(!opened && err.find("per_layer_token_embd.weight") != std::string::npos &&
+                  err.find("Qwen3.8-Flash-Next needs a head of 160") != std::string::npos,
+              "a 320-wide PLE head under Flash-Next is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    {   // 160 under the 27B: its 16 heads would fill 2560, not n_embd 5120: refused by the active width
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_narrow_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {160, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::Q27);
+        k::PleTable t;
+        std::string err;
+        const bool opened = t.open(path.string(), err);
+        CHECK(!opened && err.find("per_layer_token_embd.weight") != std::string::npos &&
+                  err.find("Qwen4-27B needs a head of 320") != std::string::npos,
+              "a 160-wide PLE head under the 27B is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    {   // a table of 320-value heads (the 27B's n_embd / 16 = 320, 16 heads = 5120) opens under the 27B and reads
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::Q27);
+        k::PleTable t;
+        std::string err;
+        const bool opened = t.open(path.string(), err);
+        CHECK(opened && t.head_dim() == 320, "a 320-wide PLE head under the 27B is refused or misread (hd %d): '%s'",
+              t.head_dim(), err.c_str());
         if (opened) {
             std::vector<uint32_t> rows(k::PLE_N_HEADS);
             for (int h = 0; h < k::PLE_N_HEADS; ++h) rows[(size_t) h] = (uint32_t) h;
@@ -569,12 +595,14 @@ int ple_consts_check(const std::string& dir) {
     {   // a head wider than the buffers hold is refused by its width
         const std::filesystem::path path = std::filesystem::path(dir) / "ple_too_wide.gguf";
         fx::write(path, {}, {{"per_layer_token_embd.weight", {640, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::FlashNext);
         k::PleTable t;
         std::string err;
         CHECK(!t.open(path.string(), err) && err.find("rows of 640 values; this build reads at most 320") != std::string::npos,
               "a 640-wide PLE head is not refused by its width: '%s'", err.c_str());
         std::filesystem::remove(path);
     }
+    k::set_active_shape(shape_before);
     std::printf("ple_consts_from: %s\n", g_fail != before ? "FAILED" : "OK");
     return g_fail != before ? 1 : 0;
 }
