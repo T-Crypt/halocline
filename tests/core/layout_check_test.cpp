@@ -2,6 +2,7 @@
 // engine form, a missing tensor and a tensor of the wrong layer family each fail with a message naming it.  A dense
 // geometry (no routed experts, the 27B's widths) takes ffn_gate / ffn_up / ffn_down and no router or shared expert.
 #include "halo/models/qwen4exp/decode/layout.hpp"
+#include "halo/models/qwen4exp/prefill/kernels.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -136,5 +137,20 @@ int main() {
     WeightTableFixture::row(d, "blk.3.ffn_up.weight")->ne1 = 17407;
     check(!check_all(d, q27, err) && err.find("blk.3.ffn_up.weight") != std::string::npos && err.find("ne1") != std::string::npos,
           "a dense FFN of the wrong width passed");
+
+    // the prefill gr_write_norm_rs kernel holds ceil(n_embd / 256) values per thread in registers: the bound is a
+    // compile-time kernel selection, and this checks every built shape picks a bound that covers its width.
+    for (const int64_t n : {int64_t{2048}, int64_t{2560}, int64_t{5120}}) {
+        const int per = halo::prefill::gr_write_norm_rs_per(n);
+        if (per * 256 < n) {
+            std::fprintf(stderr, "layout_check_test: gr_write_norm_rs bound %d does not cover n_embd %lld\n", per,
+                         (long long) n);
+            return 1;
+        }
+    }
+    check(halo::prefill::gr_write_norm_rs_per(2048) == halo::prefill::kGrWriteNormRsPer &&
+              halo::prefill::gr_write_norm_rs_per(2560) == halo::prefill::kGrWriteNormRsPer &&
+              halo::prefill::gr_write_norm_rs_per(5120) == halo::prefill::kGrWriteNormRsPerWide,
+          "gr_write_norm_rs does not select the bound for every built shape");
     std::puts("layout_check_test: passed");
 }

@@ -1,0 +1,11 @@
+# Step 3 remainder (item 1, 2026-12-18): prefill/kernels.cu gr_write_norm_rs_kernel against main 1d44365, per PTX
+# function.  Method as in ptx-qsa-g6.txt: the build's nvcc command with -arch=sm_89 -ptx, comments dropped, path-derived
+# names and $L__BB / __local_depot indices normalized, each .entry / .func body hashed and matched by name.  No
+# cuobjdump on this host.
+#
+# gr_write_norm_rs_kernel keeps its pre-5120 source body and shared array (PER 10: n_embd 2048 and 2560).  The new
+# gr_write_norm_rs_wide_kernel is the same body with 20 slots for the 27B's n_embd 5120; host gr_write_norm_rs picks
+# it through gr_write_norm_rs_per(n_embd) (prefill/kernels.hpp).  Every existing function in the file is identical.
+#
+# src/models/qwen4exp/prefill/kernels.cu: 29 identical, 0 differ, 0 gone, 1 new
+#   new _ZN4halo7prefill43ANON28gr_write_norm_rs_wide_kernelEPfPKfS4_lS4_fS2_PtS5_i

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "halo/kernels/gdn_prompt.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
 #include "halo/models/qwen4exp/kernels/rope_scaling.hpp"
 
@@ -32,6 +33,18 @@ constexpr int64_t kUpMixMinT = 33;
 bool gr_up_mix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
                float* mixed, uint16_t* mixed16, int64_t T, void* stream, uint16_t* mixed_h = nullptr,
                uint16_t* mixed16_lo = nullptr);
+/// The per-thread value slots gr_write_norm_rs holds for one row: ceil(n_embd / 256).  The narrow kernel holds
+/// kGrWriteNormRsPer (10: n_embd 2048 and 2560); the wide one holds kGrWriteNormRsPerWide (20: the 27B's 5120).
+inline constexpr int kGrWriteNormRsPer = 10;
+inline constexpr int kGrWriteNormRsPerWide = 20;
+inline constexpr int gr_write_norm_rs_per(int64_t n_embd) {
+    return n_embd > (int64_t) kGrWriteNormRsPer * 256 ? kGrWriteNormRsPerWide : kGrWriteNormRsPer;
+}
+static_assert(kGrWriteNormRsPer * 256 >= halo::kernels::qwen4exp_dims::FlashNext::N &&
+                  kGrWriteNormRsPer * 256 >= halo::kernels::qwen4exp_dims::A3B::N,
+              "gr_write_norm_rs narrow bound must cover the 2560 and 2048 shapes");
+static_assert(kGrWriteNormRsPerWide * 256 >= halo::kernels::qwen4exp_dims::Q27::N,
+              "gr_write_norm_rs wide bound must cover the 27B's 5120 shape");
 /// F-2: gr_write, then gr_norm_rs of the next half (its norm weights) over the rows just written - the same bits as
 /// the two calls, without reading R back.
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,

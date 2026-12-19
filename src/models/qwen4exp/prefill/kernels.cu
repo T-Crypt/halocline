@@ -273,7 +273,10 @@ __global__ void __launch_bounds__(256, 2) gr_up_mix_kernel(const uint16_t* __res
 // F-2: gr_write_kernel for one row (t, c), then gr_norm_rs_kernel's reduction over it with the next half's norm
 // weights - the same thread-to-element mapping (256 threads, stride 256) and block_sum, so rs and the BF16 image are
 // the same bits, and R is not read back
-constexpr int GRW_PER = (2560 + 255) / 256;   // the widest n_embd / 256, held in registers
+// The narrow build holds kGrWriteNormRsPer values of a row per thread (n_embd 2560 and 2048); the wide build holds
+// kGrWriteNormRsPerWide for the 27B's 5120 (both in kernels.hpp).  Each kernel keeps its own __shared__ array and
+// body: the 2560/2048 kernel's source is the one it had before this width, so its PTX is unchanged.
+constexpr int GRW_PER = kGrWriteNormRsPer;
 __global__ void __launch_bounds__(256) gr_write_norm_rs_kernel(float* __restrict__ R, const float* __restrict__ bo,
                                                                const float* __restrict__ inj, int64_t inj_ld,
                                                                const float* __restrict__ w, float eps,
@@ -286,6 +289,39 @@ __global__ void __launch_bounds__(256) gr_write_norm_rs_kernel(float* __restrict
     float* r = R + row * n;
     const float sc = 2.0f * sigm(inj[t * inj_ld + c] / (float) HC);
     float v[GRW_PER];
+    float ss = 0.0f;
+    int k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < n; d += 256, ++k) {
+        const float x = fmaf(bo[t * n + d], sc, r[d]);
+        r[d] = x;
+        v[k] = x;
+        ss += x * x;
+    }
+    const float rs = rsqrtf(block_sum(ss, sh) / (float) n + eps);
+    if (threadIdx.x == 0) rs_out[row] = rs;
+    k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < n; d += 256, ++k) {
+        const float x = v[k] * rs * w[c * n + d];
+        const uint16_t h = bf(x);
+        xn16[row * n + d] = h;
+        if (xn16_lo) xn16_lo[row * n + d] = bf_lo(x, h);
+    }
+}
+__global__ void __launch_bounds__(256) gr_write_norm_rs_wide_kernel(float* __restrict__ R, const float* __restrict__ bo,
+                                                                    const float* __restrict__ inj, int64_t inj_ld,
+                                                                    const float* __restrict__ w, float eps,
+                                                                    float* __restrict__ rs_out,
+                                                                    uint16_t* __restrict__ xn16,
+                                                                    uint16_t* __restrict__ xn16_lo, int n) {
+    __shared__ float sh[32];
+    const int64_t row = blockIdx.x;                 // t * 4 + c
+    const int64_t t = row / HC;
+    const int c = (int) (row % HC);
+    float* r = R + row * n;
+    const float sc = 2.0f * sigm(inj[t * inj_ld + c] / (float) HC);
+    float v[kGrWriteNormRsPerWide];
     float ss = 0.0f;
     int k = 0;
 #pragma unroll
@@ -627,8 +663,18 @@ bool gr_up_mix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const
 }
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,
                       float* rs, uint16_t* xn16, int64_t T, void* stream, uint16_t* xn16_lo) {
-    gr_write_norm_rs_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps,
-                                                                                      rs, xn16, xn16_lo, (int) detail::N);
+    if (detail::N > (int64_t) kGrWriteNormRsPerWide * 256) {
+        halo::log::error("halo", "prefill gr_write_norm_rs: n_embd %lld needs more than the %d row slots this build has",
+                     (long long) detail::N, kGrWriteNormRsPerWide);
+        std::exit(1);
+    }
+    const unsigned grid = (unsigned) (T * HC);
+    if (gr_write_norm_rs_per(detail::N) == kGrWriteNormRsPer)
+        gr_write_norm_rs_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps, rs, xn16,
+                                                                         xn16_lo, (int) detail::N);
+    else
+        gr_write_norm_rs_wide_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps, rs,
+                                                                              xn16, xn16_lo, (int) detail::N);
     check("gr_write_norm_rs");
 }
 void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t* lo16_lo) {
