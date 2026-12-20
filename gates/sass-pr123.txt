@@ -1,0 +1,19 @@
+QSA index queries: SASS for the changed CUDA sources
+Base 086fb2ee037e96343cbd3bfbd971d06f557e602d
+Head 467a1e1a1f1939104751f69f419f205cead2cd18
+CUDA 13.5.79, sm_89, Release, WERROR=ON. Ninja built each object separately.
+
+src/kernels/cuda/native_bf16.cu.o (2.366 s)
+Object hash (base -> head): a6ffd5e493da7277 -> b101877361a664b3
+Functions: 24 identical, 0 differ, 0 gone, 2 new.
+New: mmvf_multi_if_kernel<4> da22da85e7f409de
+New: mmvf_multi_if_kernel<8> e3bc586f7104c5cd
+
+src/models/qwen4exp/kernels/qsa_dec_fused.cu.o (1.966 s)
+Object hash (base -> head): afa1fd9480db9dc6 -> 4391b7c88c95fdab
+Functions: 4 identical, 2 differ, 0 gone, 0 new.
+Changed: q_post_kernel<false> fef2e41b435939af -> 89f504fb1be707ff
+Changed: q_post_kernel<true> 9c92d09821296b86 -> 0ac5198b75012319
+
+Run tools/halocline/sass_gate.py hash and funcs on each build.
+Compare the rows for these objects with compare and compare-funcs.

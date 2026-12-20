@@ -47,7 +47,15 @@ struct QsaDecQPost {
     const int32_t* pos_i = nullptr;     ///< [n][idx_n_head]
     const float* idx_q_norm = nullptr;  ///< [idx_dim]
     float eps = 1e-6f;
+    const int32_t* idx_enabled = nullptr;   ///< device word shared with the projection; null: unconditional
 };
+
+/// Stage one word with the host steps. Segmented scoring reads all queries if any selection is sparse.
+inline int32_t qsa_needs_index_query(const int32_t* steps, int n) {
+    for (int i = 0; i < n; ++i)
+        if (steps[i * kStepCount + kStepNKv] > steps[i * kStepCount + kStepWidth]) return 1;
+    return 0;
+}
 
 bool qsa_dec_fused_supported(const QsaShapes& s);
 void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream);

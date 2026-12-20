@@ -1,5 +1,6 @@
 #pragma once
 #include "halo/kernels/f16_bits.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
 
 namespace halo::kernels {
@@ -12,7 +13,8 @@ __device__ __forceinline__ void append_f16_cell(uint16_t* k_pool, uint16_t* v_po
     const long long page = table[block];
     const long long stride = (long long) kv_heads * page_size * head_dim;
     const long long offset = (h * page_size + pos % page_size) * head_dim + d;
-    const uint16_t k = f16_from_f32(key), v = f16_from_f32(value);
+    // held to the finite half range, as the INT8 appends hold their values: past fp16's max it would store inf
+    const uint16_t k = f16_from_f32(q8_1_finite(key)), v = f16_from_f32(q8_1_finite(value));
     if (page >= 0) {
         k_pool[page * stride + offset] = k;
         v_pool[page * stride + offset] = v;

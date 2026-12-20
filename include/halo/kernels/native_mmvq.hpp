@@ -78,8 +78,9 @@ void native_iq4_xs_mmvq(const void* weights, const void* x_q8_1, float* y,
 void native_q4_k_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream);
 
+/// stage_eight enables staging for eight-block rows at 5..8 exact columns on caller-qualified matrices.
 void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
-                      int n_in, int n_out, int ncols, void* stream);
+                      int n_in, int n_out, int ncols, void* stream, bool stage_eight);
 /// One column of native_q6_k_mmvq over selected rows: y[r] is weight row rows[r] (>= 0) times x, the same bits as that
 /// row's output of native_q6_k_mmvq.
 void native_q6_k_mmvq_rows(const void* weights, const int32_t* rows, const void* x_q8_1, float* y, int n_in, int n_out,

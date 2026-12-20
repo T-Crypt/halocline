@@ -122,6 +122,26 @@ int main() {
         check(d.n_layers == 40 && d.n_embd == 2048 && d.n_expert == 256 && d.n_expert_used == 8 && d.n_ff_exp == 512,
               "describe reads the A3B geometry from the pack");
     }
+    for (bool a3b : {false, true}) {
+        const int k = a3b ? 8 : 10;
+        const int limit = a3b ? 256 : 512;
+        for (int experts : {k - 1, k, limit / 2, limit + 1}) {
+            const auto keys = a3b ? qwen4exp_keys(40, 2048, experts, k, 512, 16, 32, 4096, 256)
+                                  : qwen4exp_keys(48, 2560, experts, k, 640, 24, 48, 6144, 320);
+            write(dir / "width.gguf", keys, {});
+            const GgufFile pack((dir / "width.gguf").string());
+            const std::string e = model::check_architecture(pack);
+            if (experts < k || experts > limit) {
+                check(e.find("expert_count " + std::to_string(experts) + " ") != std::string::npos,
+                      "reject expert counts outside the routed width and kernel limit");
+            } else {
+                core::ModelGeometry g;
+                check(e.empty() && models::qwen4exp::read_geometry(pack, g).empty() &&
+                          models::qwen4exp::is_a3b_shape(g) == a3b,
+                      "pruning preserves the model family down to the routed width");
+            }
+        }
+    }
     // the A3B size with another gated-residual rank: refused with the dimensions that differ from the prediction
     write(dir / "a3b_lr.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 320), {});
     {
