@@ -60,6 +60,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                    std::string& err) {
     const std::function<void()> served = std::move(served_hook_);
     served_hook_ = nullptr;
+    head_sampling_ = out != nullptr;
     if (!run_begin(T, tokens, pos0, err) || !run_serve(pool, user, err)) return false;
     if (served) served();
     return run_end(out, err);
@@ -118,6 +119,14 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     std::atomic_thread_fence(std::memory_order_seq_cst);
     set_head_keep(head_keep());
     const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
+    if (le == cudaSuccess && head_sampling_ && projection_exec_[T]) {
+        const cudaError_t pe = cudaGraphLaunch(projection_exec_[T], cs_);
+        if (pe != cudaSuccess) {
+            // The window is already running and can be waiting for the host to serve its rings.
+            err = std::string("verify: projection launch: ") + cudaGetErrorString(pe) + released_note(release_gpu_waits(5000));
+            return false;
+        }
+    }
     dev.record(DecodeEvents::kVerifyPost, cs_);
     ms_launch += ms_since(tl);
     if (le != cudaSuccess) { err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
@@ -280,7 +289,7 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
             w.arrive.store(0, std::memory_order_relaxed);
             w.ready.store(0, std::memory_order_relaxed);
             w.blob = nullptr;
-            warm_pool_->idle_start(&warm_job, &w);
+            warm_pool_->idle_start(&warm_job, &w, 2 * warm_pool_->active_workers());
         }
         ms_wait += std::chrono::duration<double, std::milli>(b - a).count();
         ms_pool += ms_since(b);
@@ -374,7 +383,8 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
         }
     }
     gm.mark(2);
-    for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
+    if (out != nullptr)
+        for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
     gm.mark(3);
     ++windows;
     progress_at("decode");

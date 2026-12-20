@@ -92,8 +92,9 @@ __global__ void kv_gather_q4_kernel(const uint8_t* __restrict__ k_q4, const uint
 
     const block_q4_0* k_blk = reinterpret_cast<const block_q4_0*>(k_q4 + row * bytes_per_head) + b;
     const block_q4_0* v_blk = reinterpret_cast<const block_q4_0*>(v_q4 + row * bytes_per_head) + b;
-    const float kd = f32_from_f16(k_blk->d);
-    const float vd = f32_from_f16(v_blk->d);
+    // a block written before the clamp or by a corrupt cache holds an inf or NaN scale: read it as 0
+    const float kd = f16_finite_scale(k_blk->d);
+    const float vd = f16_finite_scale(v_blk->d);
     const int j = t < 16 ? t : (t - 16);
     const uint8_t k_byte = k_blk->qs[j];
     const uint8_t v_byte = v_blk->qs[j];

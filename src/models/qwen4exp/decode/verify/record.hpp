@@ -27,6 +27,7 @@ struct Verifier::WindowRecorder {
     bool post(int64_t l);
     void l2_ahead(int64_t l);
     bool head();
+    bool project();
     float* Rt(int t) const { return v_.R_ + (size_t) t * HC * N; }
     void stamp(int64_t l, int i) const {
         if (v_.prof_on_) kernels::gpu_stamp(v_.prof_, (int) (l * kProfPer + i), cs);

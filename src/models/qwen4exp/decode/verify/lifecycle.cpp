@@ -56,6 +56,8 @@ Verifier::~Verifier() {
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& e : projection_exec_)
+        if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
     for (auto& kv : solo_sets_) {
         for (auto& e : kv.second.exec)
@@ -182,8 +184,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const bool ple_on = ss.ple.ready();
 
     // ---- mapped staging
+    const uint64_t step_words = T * halo::kernels::kStepCount + 1;   // batch indexer decision after the active rows
     bool ok = mapped(T * 4, (void**) &h_tok_, (void**) &m_tok_) &&
-              mapped(T * halo::kernels::kStepCount * 4, (void**) &h_step_, (void**) &m_step_) &&
+              mapped(step_words * 4, (void**) &h_step_, (void**) &m_step_) &&
               mapped(T * (NH + NKV + IQ) * 4, (void**) &h_pos_, (void**) &m_pos_) &&
               mapped((2 + T) * 4 + 16, (void**) &h_commit_, (void**) &m_commit_) &&
               mapped(64, (void**) &h_pend_, (void**) &m_pend_) &&
@@ -227,7 +230,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 
     // ---- the device arena: the same sequence counted, then carved
     auto carve = [&](Bump& b) {
-        tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(T * halo::kernels::kStepCount);
+        tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(step_words);
         pos_ = b.take<int32_t>(T * (NH + NKV + IQ)); commit_ = b.take<int32_t>(2 + T);
         if (ple_on) ple_ = b.take<float>(T * N);
         emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
