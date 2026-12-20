@@ -195,6 +195,13 @@ int main() {
             ck(cudaMemcpy(vcur, vv.data(), vv.size() * 4, cudaMemcpyHostToDevice), "v");
             k::kv_append_q8_step(ke, ve, kse, vse, d_table, step, kcur, vcur, s, nullptr);
             ck(cudaDeviceSynchronize(), "extreme append");
+            // the cache lives on the device: read the appended rows and scales through host copies
+            std::vector<int8_t> hke((size_t) cells * H * D), hve(hke.size());
+            std::vector<uint16_t> hkse((size_t) cells * H * G), hvse(hkse.size());
+            ck(cudaMemcpy(hke.data(), ke, hke.size(), cudaMemcpyDeviceToHost), "d2h ke");
+            ck(cudaMemcpy(hve.data(), ve, hve.size(), cudaMemcpyDeviceToHost), "d2h ve");
+            ck(cudaMemcpy(hkse.data(), kse, hkse.size() * 2, cudaMemcpyDeviceToHost), "d2h kse");
+            ck(cudaMemcpy(hvse.data(), vse, hvse.size() * 2, cudaMemcpyDeviceToHost), "d2h vse");
             for (int kvsel = 0; kvsel < 2; ++kvsel)
                 for (int h = 0; h < H; ++h)
                     for (int g = 0; g < G; ++g) {
@@ -206,7 +213,7 @@ int main() {
                         }
                         const group_ref r = group_quant_ref(amax);
                         const long long row = ((long long) table[pos / P] * H + h) * P + pos % P;
-                        const uint16_t sbits = (kvsel ? vse : kse)[row * G + g];
+                        const uint16_t sbits = (kvsel ? hvse : hkse)[(size_t) (row * G + g)];
                         if (sbits != r.sbits) ++bad_ref;
                         if (!std::isfinite(k::f32_from_f16(sbits)) || !std::isfinite(r.sf)) ++bad_finite;
                         for (int i = 0; i < 64; ++i) {
@@ -216,7 +223,7 @@ int main() {
                                 if (std::isfinite(d)) q = (int) std::nearbyint(d);
                             }
                             q = std::clamp(q, -r.qcap, r.qcap);
-                            if ((kvsel ? ve : ke)[row * D + g * 64 + i] != (int8_t) q) ++bad_ref;
+                            if ((kvsel ? hve : hke)[(size_t) (row * D + g * 64 + i)] != (int8_t) q) ++bad_ref;
                             const float deq = (float) q * r.sf;
                             if (!std::isfinite(deq) || std::fabs(deq) > 65504.0f) ++bad_finite;
                         }
