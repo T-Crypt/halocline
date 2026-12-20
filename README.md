@@ -234,4 +234,4 @@ records the snapshot. Halocline is MIT.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
-<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-17. The repository holds the runs.</sub></p>
+<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-20. The repository holds the runs.</sub></p>
