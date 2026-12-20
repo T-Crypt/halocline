@@ -1,0 +1,13 @@
+09:58:31 start gpu-suite
+10:06:10 end gpu-suite rc=0
+10:06:10 start identity-rc-main
+10:10:45 end identity-rc-main rc=0
+10:10:45 start identity-v052-main
+10:15:19 end identity-v052-main rc=0
+10:15:19 start identity-self-spec
+10:19:22 end identity-self-spec rc=0
+10:19:22 start kld
+10:42:05 end kld rc=0
+10:42:05 start speed
+10:55:44 end speed rc=0
+10:55:44 all done
