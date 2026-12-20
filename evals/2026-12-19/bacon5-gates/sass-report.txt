@@ -1,0 +1,23 @@
+SASS identity, base main 4275fc5 vs bacon5 (PRs #186, #187, #188, #190, #193)
+Tools: /opt/cuda/bin/cuobjdump, tools/halocline/sass_gate.py funcs and compare-funcs
+Trees: /home/tcrypt/halo-gates/main-4275fc5/build and /home/tcrypt/halo-gates/bacon5/build
+
+Objects: 107 in each tree.
+Functions: 2758 in base, 2764 in bacon5; 2756 identical, 2 differ, 0 gone, 6 new.
+
+Changed functions (2):
+- CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_dec_fused.cu.o
+  q_post_kernel<false>, q_post_kernel<true> (RopeArgs) -> PR #193, qsa_dec_fused.cu
+
+New functions (6):
+- CMakeFiles/kernels.dir/src/kernels/cuda/native_mmvq.cu.o
+  native_q6_k_staged_kernel<5,8>, <6,8>, <7,8>, <8,8> -> PR #190, native_mmvq.cu
+- CMakeFiles/kernels.dir/src/kernels/cuda/native_bf16.cu.o
+  mmvf_multi_if_kernel<4>, <8> -> PR #193, native_bf16.cu
+
+No changed, added or removed function lies in a source that none of the five PRs touches.
+PR #186 prefill/kernels.cu.o: all 29 functions identical.
+PR #187 and #188: no CUDA source.
+PR #190 q6k_head.cu.o: all 22 functions identical; object hash differs at object level only.
+Object-level compare: 103 identical, 4 differ, 0 gone, 0 new (sass-compare.txt).
+Function-level compare: sass-compare.funcs.txt.

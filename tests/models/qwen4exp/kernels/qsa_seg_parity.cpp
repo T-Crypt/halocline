@@ -4,6 +4,8 @@
 // mixed row counts at different positions, segment order shuffled against slot order; INT8 and FP16 pools; then a
 // microbench line per kernel (one segment call vs one call per segment).
 //   qsa_seg_parity [iters]
+#include "halo/kernels/bf16_bits.hpp"
+#include "halo/kernels/bf16_gemv.hpp"
 #include "halo/models/qwen4exp/kernels/native_qsa_indexer.hpp"
 #include "halo/models/qwen4exp/kernels/native_qsa.hpp"
 #include "halo/models/qwen4exp/kernels/native_rope.hpp"
@@ -59,6 +61,8 @@ const k::QsaShapes S_ = k::qsa_real_shapes();
 const int NKV = (int) S_.n_head_kv, HD = (int) S_.head_dim, NH = (int) S_.n_head, IQ = (int) S_.idx_n_head,
           ID = (int) S_.idx_dim, P = (int) S_.page_size, TS = (int) (S_.idx_block - 1) * ID;
 const int PAGES = MAX_CELLS / P, MAXB = MAX_CELLS / 4 + 2;
+// Replay the wide top-k dispatch at the serving capacity without allocating unused KV pages.
+const int WIDE = 262144 / (int) S_.idx_block + 2;
 const size_t ROWS = (size_t) PAGES * NKV * P;
 
 // one slot's state of one layer
@@ -185,7 +189,7 @@ int main(int argc, char** argv) {
     float *raw = dalloc<float>((size_t) MAXROWS * ID), *qfull = dalloc<float>((size_t) MAXROWS * NH * 2 * HD);
     float* qidx0 = dalloc<float>((size_t) MAXROWS * IQ * ID);
     float *knorm = dalloc<float>(HD), *iknorm = dalloc<float>(ID), *qnorm = dalloc<float>(HD), *iqnorm = dalloc<float>(ID);
-    int32_t* steps = dalloc<int32_t>((size_t) MAXROWS * k::kStepCount);
+    int32_t* steps = dalloc<int32_t>((size_t) MAXROWS * k::kStepCount + 1);
     int32_t* pos_q = dalloc<int32_t>((size_t) MAXROWS * NH);
     int32_t* pos_k = dalloc<int32_t>((size_t) MAXROWS * NKV);
     int32_t* pos_i = dalloc<int32_t>((size_t) MAXROWS * IQ);
@@ -201,7 +205,7 @@ int main(int argc, char** argv) {
     Out O[2];   // 0 solo, 1 segment
     for (Out& o : O) {
         o.kcur = dalloc<float>((size_t) MAXROWS * NKV * HD); o.qcur = dalloc<float>((size_t) MAXROWS * NH * HD);
-        o.qidx = dalloc<float>((size_t) MAXROWS * IQ * ID); o.scores = dalloc<float>((size_t) MAXROWS * MAXB);
+        o.qidx = dalloc<float>((size_t) MAXROWS * IQ * ID); o.scores = dalloc<float>((size_t) MAXROWS * WIDE);
         o.attn = dalloc<float>((size_t) MAXROWS * NH * HD); o.gated = dalloc<float>((size_t) MAXROWS * NH * HD);
         o.scratch = dalloc<float>(sf * MAXROWS); o.ids = dalloc<int32_t>((size_t) MAXROWS * cap);
         o.xq = dalloc<uint8_t>(q8b);
@@ -212,7 +216,7 @@ int main(int argc, char** argv) {
         int slot[NSLOT], first[NSLOT], len[NSLOT];
     };
     // the steps / positions of a window's rows from the slots' positions
-    auto stage = [&](const Window& w, const std::vector<int>& pos0, bool commit_keep) {
+    auto stage = [&](const Window& w, const std::vector<int>& pos0, bool commit_keep, bool guard = false) {
         std::vector<int32_t> hs((size_t) MAXROWS * k::kStepCount), hq((size_t) MAXROWS * NH), hk((size_t) MAXROWS * NKV),
             hi((size_t) MAXROWS * IQ), hc((size_t) NSLOT * CB, -1);
         std::vector<k::QsaSeg> rows(MAXROWS), segs(NSLOT, k::QsaSeg{-1, 0, 0, 0});   // unused entries: negative slot
@@ -229,6 +233,10 @@ int main(int argc, char** argv) {
                 hc[w.slot[j] * CB + t] = t < keep ? p : -1;
             }
         }
+        if (guard) {
+            hs.resize((size_t) w.R * k::kStepCount);
+            hs.push_back(k::qsa_needs_index_query(hs.data(), w.R));
+        }
         up(steps, hs); up(pos_q, hq); up(pos_k, hk); up(pos_i, hi); up(cpos, hc);
         up(d_rows, rows); up(d_segs, segs);
         rnd(kcur0, (size_t) w.R * NKV * HD, 1.5f);
@@ -240,6 +248,7 @@ int main(int argc, char** argv) {
             cpy(o.kcur, kcur0, (size_t) w.R * NKV * HD);
             cpy(o.qidx, qidx0, (size_t) w.R * IQ * ID);
         }
+        return guard ? hs.back() : -1;
     };
     auto kv_args = [&](Out& o, bool snap, int f) {
         k::QsaDecKvPost a;
@@ -277,13 +286,13 @@ int main(int argc, char** argv) {
         a.tail = x.tail; a.dead = x.dead; a.pooled = x.pooled; a.block_pos = x.bpos; a.tail_snap = x.snap;
         k::qsa_dec_kv_post(a, w.len[j], S_, sc, cs);
     };
-    auto solo_rest = [&](const Window& w, int j, int l, bool int8) {
+    auto solo_rest = [&](const Window& w, int j, int l, bool int8, int blocks = MAXB) {
         Slot& x = A[l][w.slot[j]];
         const int f = w.first[j], n = w.len[j];
         k::qsa_dec_q_post(q_args(O[0], f), n, S_, sc, cs);
-        k::qsa_block_scores(x.pooled, x.dead, O[0].qidx + (size_t) f * IQ * ID, steps + f * k::kStepCount, n, MAXB, S_,
-                            O[0].scores + (size_t) f * MAXB, cs);
-        k::qsa_block_topk(O[0].scores + (size_t) f * MAXB, steps + f * k::kStepCount, n, MAXB, cap, S_,
+        k::qsa_block_scores(x.pooled, x.dead, O[0].qidx + (size_t) f * IQ * ID, steps + f * k::kStepCount, n, blocks, S_,
+                            O[0].scores + (size_t) f * blocks, cs);
+        k::qsa_block_topk(O[0].scores + (size_t) f * blocks, steps + f * k::kStepCount, n, blocks, cap, S_,
                           O[0].ids + (size_t) f * cap, cs);
         k::qsa_dec_attn(O[0].qcur + (size_t) f * NH * HD, pools_of(x, int8), O[0].ids + (size_t) f * cap,
                         steps + f * k::kStepCount, cap, S_, O[0].scratch + sf * f, O[0].attn + (size_t) f * NH * HD, n, cs,
@@ -297,11 +306,14 @@ int main(int argc, char** argv) {
     auto seg_kv = [&](const Window& w, int l) {
         k::qsa_dec_kv_post_seg(kv_args(O[1], true, 0), seg_table(w, l), w.R, S_, sc, cs);
     };
-    auto seg_rest = [&](const Window& w, int l, bool int8) {
+    auto seg_rest = [&](const Window& w, int l, bool int8, const int32_t* enabled = nullptr) {
         const k::QsaSegTable t = seg_table(w, l);
-        k::qsa_dec_q_post(q_args(O[1], 0), w.R, S_, sc, cs);
-        k::qsa_block_scores_seg(t, O[1].qidx, steps, w.R, MAXB, S_, O[1].scores, cs);
-        k::qsa_block_topk(O[1].scores, steps, w.R, MAXB, cap, S_, O[1].ids, cs);
+        auto q = q_args(O[1], 0);
+        q.idx_enabled = enabled;
+        k::qsa_dec_q_post(q, w.R, S_, sc, cs);
+        const int blocks = enabled ? WIDE : MAXB;
+        k::qsa_block_scores_seg(t, O[1].qidx, steps, w.R, blocks, S_, O[1].scores, cs, enabled != nullptr);
+        k::qsa_block_topk(O[1].scores, steps, w.R, blocks, cap, S_, O[1].ids, cs);
         k::qsa_dec_attn_seg(O[1].qcur, t, int8, O[1].ids, steps, cap, S_, O[1].scratch, O[1].attn, w.R, cs, qfull,
                             O[1].gated, O[1].xq);
     };
@@ -420,6 +432,115 @@ int main(int argc, char** argv) {
     }
 
     set_format(true);
+    // Reuse one graph across the identity boundary in both directions. The last row alone can require scores.
+    auto replay = [&](int R, int N, int slots) {
+        Window w{};
+        w.S = slots;
+        for (int j = 0; j < slots; ++j) {
+            w.slot[j] = slots - 1 - j;
+            w.first[j] = w.R;
+            w.len[j] = R / slots + (j < R % slots);
+            w.R += w.len[j];
+        }
+        const int D = IQ * ID;
+        float* x = dalloc<float>((size_t) R * N);
+        std::vector<uint16_t> weights((size_t) D * N);
+        for (auto& v : weights) v = k::bf16_from_f32(0.02f * nd(rng));
+        uint16_t* dw = dalloc<uint16_t>(weights.size());
+        up(dw, weights);
+        const int32_t* enabled = steps + R * k::kStepCount;
+        cudaGraph_t graph;
+        cudaGraphExec_t exec;
+        ck(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal), "begin capture");
+        for (int l = 0; l < NL; ++l) {
+            ck(cudaMemcpyAsync(O[1].kcur, kcur0, (size_t) R * NKV * HD * sizeof(float), cudaMemcpyDeviceToDevice, cs), "K");
+            seg_kv(w, l);
+            k::bf16_gemv_fp32_mmvf_multi_if(x, N, dw, O[1].qidx, D, N, D, R, enabled, cs);
+            seg_rest(w, l, true, enabled);
+        }
+        commit_seg(w);
+        ck(cudaStreamEndCapture(cs, &graph), "end capture");
+        ck(cudaGraphInstantiate(&exec, graph, 0), "instantiate");
+        ck(cudaGraphDestroy(graph), "graph");
+        size_t tot = 0;
+        constexpr int cells[] = {37, 2051, 2051, 4097, 17};
+        for (int wi = 0; wi < 5; ++wi) {
+            std::vector<int> pos0(NSLOT);
+            for (int j = 0; j < slots; ++j) pos0[w.slot[j]] = cells[wi] - w.len[j];
+            if (wi == 2) ++pos0[w.slot[slots - 1]];
+            const bool need = wi == 2 || wi == 3;
+            const int staged = stage(w, pos0, false, true);
+            cmp("query guard", staged != need, tot);
+            rnd(x, (size_t) R * N, 1.f);
+            for (Out& o : O) {
+                ck(cudaMemset(o.ids, 0xff, (size_t) R * cap * sizeof(int32_t)), "ids");
+                ck(cudaMemset(o.scores, 0xff, (size_t) R * WIDE * sizeof(float)), "scores");
+            }
+            for (int l = 0; l < NL; ++l) {
+                cpy(O[0].kcur, kcur0, (size_t) R * NKV * HD);
+                k::bf16_gemv_fp32_mmvf_multi(x, N, dw, O[0].qidx, D, N, D, R, cs);
+                for (int j = 0; j < slots; ++j) { solo_kv(w, j, l, true); solo_rest(w, j, l, true, WIDE); }
+            }
+            for (int j = 0; j < slots; ++j) commit_solo(w, j);
+            ck(cudaGraphLaunch(exec, cs), "replay");
+            ck(cudaStreamSynchronize(cs), "guarded query");
+            // stage poisoned the guarded buffer with a fresh random qidx0. Neither skipped kernel may touch it.
+            cmp(need ? "query" : "skipped query", bad(need ? O[0].qidx : qidx0, O[1].qidx, (size_t) R * D), tot);
+            if (need) cmp("scores", bad(O[0].scores, O[1].scores, (size_t) R * WIDE), tot);
+            else {
+                const auto scores = down(reinterpret_cast<const uint32_t*>(O[1].scores), (size_t) R * WIDE);
+                cmp("skipped scores", std::count_if(scores.begin(), scores.end(), [](uint32_t v) { return v != 0xffffffffu; }), tot);
+            }
+            cmp("qcur", bad(O[0].qcur, O[1].qcur, (size_t) R * NH * HD), tot);
+            cmp("ids", bad(O[0].ids, O[1].ids, (size_t) R * cap), tot);
+            cmp("attn", bad(O[0].attn, O[1].attn, (size_t) R * NH * HD), tot);
+            cmp("gated", bad(O[0].gated, O[1].gated, (size_t) R * NH * HD), tot);
+            cmp("q8_1 rows", bad(O[0].xq, O[1].xq, (size_t) R * q8row), tot);
+            cmp_state(tot, false);
+        }
+        ck(cudaGraphExecDestroy(exec), "exec");
+        // Isolate projection + query post, not the part hidden by concurrent K/V work in the engine.
+        if (!tot && !g_fail && N == 2560 && slots == 4 && (R == 4 || R == 8) && iters > 0) {
+            cudaGraphExec_t pair[2];
+            for (int i = 0; i < 2; ++i) {
+                auto q = q_args(O[i], 0);
+                ck(cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal), "query capture");
+                if (i) {
+                    q.idx_enabled = enabled;
+                    k::bf16_gemv_fp32_mmvf_multi_if(x, N, dw, q.q_idx, D, N, D, R, enabled, cs);
+                } else {
+                    k::bf16_gemv_fp32_mmvf_multi(x, N, dw, q.q_idx, D, N, D, R, cs);
+                }
+                k::qsa_dec_q_post(q, R, S_, sc, cs);
+                ck(cudaStreamEndCapture(cs, &graph), "query graph");
+                ck(cudaGraphInstantiate(&pair[i], graph, 0), "query instantiate");
+                ck(cudaGraphDestroy(graph), "query destroy");
+            }
+            cudaEvent_t begin, end;
+            ck(cudaEventCreate(&begin), "begin"); ck(cudaEventCreate(&end), "end");
+            for (int cells_n : {37, 4097}) {
+                stage(w, std::vector<int>(NSLOT, cells_n - 1), false, true);
+                for (int i : {0, 1, 1, 0}) {
+                    ck(cudaGraphLaunch(pair[i], cs), "query warm");
+                    ck(cudaEventRecord(begin, cs), "start");
+                    for (int j = 0; j < iters; ++j) ck(cudaGraphLaunch(pair[i], cs), "query run");
+                    ck(cudaEventRecord(end, cs), "finish");
+                    ck(cudaEventSynchronize(end), "query sync");
+                    float ms;
+                    ck(cudaEventElapsedTime(&ms, begin, end), "elapsed");
+                    std::printf("query R %d first cells %d guard %d: %.3f us\n", R, cells_n, i, 1000.f * ms / iters);
+                }
+            }
+            for (auto e : pair) ck(cudaGraphExecDestroy(e), "query exec");
+            ck(cudaEventDestroy(begin), "begin"); ck(cudaEventDestroy(end), "end");
+        }
+        ck(cudaFree(dw), "weights"); ck(cudaFree(x), "x");
+        if (tot) ++g_fail;
+        std::printf("guarded query S %d R %d N %d, 5 replays: %s\n", slots, R, N, tot ? "FAIL" : "bitwise");
+    };
+    replay(2, 2048, 2); replay(8, 2048, 8);
+    for (int r = 3; r <= 8; ++r) replay(r, 2560, std::min(r, 4));
+
     // ---- microbench: a fixed window of 5 segments (8 rows) and of 8 segments (8 rows), one call vs one per segment
     for (int nseg : {2, 5, 8}) {
         Window w;
@@ -453,6 +574,10 @@ int main(int argc, char** argv) {
                                     steps + w.first[j] * k::kStepCount, w.len[j], MAXB, S_, O[0].scores + (size_t) w.first[j] * MAXB, cs);
         });
         const double sc_g = time([&] { k::qsa_block_scores_seg(t, O[1].qidx, steps, w.R, MAXB, S_, O[1].scores, cs); });
+        // Rebuild queries and selected IDs for this window, not the last short replay.
+        for (int j = 0; j < nseg; ++j) solo_rest(w, j, 0, true);
+        seg_rest(w, 0, true);
+        ck(cudaStreamSynchronize(cs), "attention inputs");
         const double at_s = time([&] {
             for (int j = 0; j < nseg; ++j) {
                 const int f = w.first[j];

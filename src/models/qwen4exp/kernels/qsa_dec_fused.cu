@@ -221,6 +221,7 @@ __device__ __forceinline__ void q_post_dev(const QsaDecQPost& a, int n, int n_he
         a.qcur[(size_t) b * HD + d] = row[d];
         return;
     }
+    if (a.idx_enabled && !*a.idx_enabled) return;
     b -= n * n_head;
     float* qp = a.q_idx + (size_t) b * ID;
     const float x = d < ID ? qp[d] : 0.0f;

@@ -7,8 +7,13 @@
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/models/qwen4exp/kernels/dims.hpp"
+#include "halo/models/qwen4exp/kernels/ngram.hpp"
+#include "halo/models/qwen4exp/kernels/qsa.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
+#include <vector>
 
 namespace halo::models::qwen4exp {
 
@@ -131,6 +136,166 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
     return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
+
+// Every optional Qwen4 key llama.cpp writes is checked against the compiled value it would otherwise be read as.
+// Absent keys take the compiled default; a present key that differs is refused by its own name before any weight moves.
+inline std::string validate_optional_keys(const GgufFile& f, const core::ModelGeometry& g) {
+    auto fail = [](const char* key, const std::string& have, const std::string& want) {
+        return std::string(key) + " is " + have + "; this build runs " + want;
+    };
+    auto exact = [&](const char* key, int64_t want) -> std::string {
+        const MetaValue* v = f.get(key);
+        if (v == nullptr) return {};
+        if (!v->is_num()) return fail(key, "not a number", std::to_string(want));
+        const MetaValue* k = v;
+        if (k->type == MetaType::F32 || k->type == MetaType::F64) {
+            if ((double) k->f != (double) want)
+                return fail(key, std::to_string(k->f), std::to_string(want));
+        } else if ((int64_t) k->u != want) {
+            return fail(key, std::to_string((int64_t) k->u), std::to_string(want));
+        }
+        return {};
+    };
+    auto number_is = [&](const char* key, double want, const char* want_text) -> std::string {
+        const MetaValue* v = f.get(key);
+        if (v == nullptr) return {};
+        if (!v->is_num()) return fail(key, "not a number", want_text);
+        if ((double) v->num() != want) return fail(key, std::to_string(v->num()), want_text);
+        return {};
+    };
+    auto boolean = [&](const char* key, bool want) -> std::string {
+        const MetaValue* v = f.get(key);
+        if (v == nullptr) return {};
+        if (!v->is_num() && v->type != MetaType::BOOL) return fail(key, "not a boolean", want ? "true" : "false");
+        if (((v->u != 0) ? true : false) != want) return fail(key, v->u ? "true" : "false", want ? "true" : "false");
+        return {};
+    };
+    const int64_t top_k = halo::kernels::qsa_real_shapes().idx_top_k;
+    const int64_t block = halo::kernels::qsa_real_shapes().idx_block;
+    if (std::string e = exact("qwen4exp.attention.indexer.top_k", top_k); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.block_size", block); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.local_blocks", 0); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.kpool", block); !e.empty()) return e;
+    if (std::string e = boolean("qwen4exp.attention.indexer.kpool_select_tail", true); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.candidate_source_layer", -1); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.candidate_top_k_blocks", 0); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.attention.indexer.candidate_block_size", 0); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.hyper_connection.sinkhorn_iterations", 0); !e.empty()) return e;
+    if (std::string e = number_is("qwen4exp.hyper_connection.epsilon", 0.0, "0 or 1e-6"); !e.empty()) {
+        if (const MetaValue* v = f.get("qwen4exp.hyper_connection.epsilon");
+            !(v && v->is_num() && (double) v->num() == (double) halo::kernels::NG_RMS_EPS))
+            return e;
+    }
+    if (std::string e = number_is("qwen4exp.hyper_connection.magnitude", 0.0, "0 or 2"); !e.empty()) {
+        if (const MetaValue* v = f.get("qwen4exp.hyper_connection.magnitude");
+            !(v && v->is_num() && (double) v->num() == 2.0))
+            return e;
+    }
+    if (std::string e = boolean("qwen4exp.hyper_connection.single_pass", false); !e.empty()) return e;
+    // A source GGUF counts its MTP drafter layer in block_count and appends it to the per-layer arrays; the converter
+    // lowers block_count to the main layers and leaves nextn_predict_layers and those arrays as the source wrote them.
+    // The build's one drafter layer is QSA (dense attention over its window), so its entries are the QSA pattern.
+    const int64_t n_layers = std::max<int64_t>(g.n_layers, 0);
+    int64_t nextn = 0;
+    if (const MetaValue* v = f.get("qwen4exp.nextn_predict_layers"); v != nullptr) {
+        if (!v->is_num() || v->type == MetaType::F32 || v->type == MetaType::F64 || v->type == MetaType::BOOL ||
+            (int64_t) v->u < 0 || (int64_t) v->u > 1)
+            return fail("qwen4exp.nextn_predict_layers",
+                        v->is_num() ? std::to_string((int64_t) v->num()) : "not a number", "0 or 1 drafter layer");
+        nextn = (int64_t) v->u;
+    }
+    const uint64_t n_main = (uint64_t) n_layers;
+    auto layer_array = [&](const MetaValue* v) {
+        return v->type == MetaType::ARRAY && v->count <= v->items.size() &&
+               (v->count == n_main || (nextn > 0 && v->count == n_main + (uint64_t) nextn));
+    };
+    // per-layer lists must match the one attention interval the pack states
+    const int64_t interval = g.qsa_interval > 0 ? g.qsa_interval : 4;
+    auto is_qsa_layer = [&](uint64_t i) {
+        if (i >= n_main) return true;   // the MTP drafter layer
+        return interval > 0 && (int64_t) ((i + 1) % (uint64_t) interval) == 0;
+    };
+    if (const MetaValue* v = f.get("qwen4exp.attention.types"); v != nullptr) {
+        auto bad = [&](const std::string& have) { return fail("qwen4exp.attention.types", have, "0 or the QSA layer pattern"); };
+        if (v->is_num()) {
+            if ((int64_t) v->u != 0) return bad(std::to_string((int64_t) v->u));
+        } else if (layer_array(v)) {
+            bool zero = true, qsa = true;
+            for (uint64_t i = 0; i < v->count; ++i) {
+                const uint64_t x = v->items[(size_t) i].u;
+                zero = zero && x == 0;
+                qsa = qsa && ((x != 0) == is_qsa_layer(i));
+            }
+            if (!zero && !qsa) return bad("an array that is neither all zero nor the QSA layer pattern");
+        } else {
+            return bad("an array not of block_count entries");
+        }
+    }
+    if (const MetaValue* v = f.get("qwen4exp.attention.indexer.source_layers"); v != nullptr) {
+        if (v->type != MetaType::ARRAY) return fail("qwen4exp.attention.indexer.source_layers", "not an array", "QSA layers or all layers");
+        if (v->count == 0) return {};   // no shared indexer layers: every QSA layer owns its keys
+        bool all = layer_array(v);
+        bool qsa = all;
+        for (uint64_t i = 0; i < v->count && all; ++i) {
+            const uint64_t x = v->items[(size_t) i].u;
+            all = all && x == i;
+            qsa = qsa && x == i && is_qsa_layer(i);
+        }
+        if (!qsa && !all) return fail("qwen4exp.attention.indexer.source_layers", "not this model's own layer list", "QSA layers or all layers");
+    }
+    // the compress ratio is the indexer's pooling width (`idx_block`), not the QSA layer interval: both are 4 today.
+    if (const MetaValue* v = f.get("qwen4exp.attention.compress_ratios"); v != nullptr) {
+        if (!layer_array(v))
+            return fail("qwen4exp.attention.compress_ratios", "not a block_count array",
+                        std::to_string(block) + " on QSA layers and 0 on GDN layers");
+        for (uint64_t i = 0; i < v->count; ++i) {
+            const uint64_t want = is_qsa_layer(i) ? (uint64_t) block : 0;
+            if (v->items[(size_t) i].u != want)
+                return fail("qwen4exp.attention.compress_ratios", "entry " + std::to_string(i), std::to_string(want));
+        }
+    }
+    if (const MetaValue* v = f.get("qwen4exp.attention.recurrent_layers"); v != nullptr) {
+        if (!layer_array(v))
+            return fail("qwen4exp.attention.recurrent_layers", "not a block_count array", "true on GDN layers and false on QSA layers");
+        for (uint64_t i = 0; i < v->count; ++i) {
+            const bool want = !is_qsa_layer(i);
+            if ((v->items[(size_t) i].u != 0) != want)
+                return fail("qwen4exp.attention.recurrent_layers", "entry " + std::to_string(i), want ? "true" : "false");
+        }
+    }
+    // PLE structure: one head set of 16 at layer 1; the hash constants and vocabularies themselves are read from the
+    // pack, so only their lengths and the compiled n-gram shape are checked here.
+    if (const MetaValue* v = f.get("qwen4exp.ple.layers"); v != nullptr) {
+        if (v->type != MetaType::ARRAY || v->count != 1 || v->items.empty() || v->items[0].u != 1)
+            return fail("qwen4exp.ple.layers", "not [1]", "[1]");
+    }
+    if (std::string e = exact("qwen4exp.ple.ngram_size", halo::kernels::NGRAM_SIZE); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.ple.heads_per_ngram", halo::kernels::HEADS_PER_NGRAM); !e.empty()) return e;
+    if (std::string e = exact("qwen4exp.ple.conv_kernel", halo::kernels::PLE_CONV_KERNEL); !e.empty()) return e;
+    auto ple_array = [&](const char* key, uint64_t n) -> std::string {
+        const MetaValue* v = f.get(key);
+        if (v == nullptr) return {};
+        if (v->type != MetaType::ARRAY || v->count != n || v->items.size() != n)
+            return fail(key, "not " + std::to_string(n) + " entries", std::to_string(n) + " entries");
+        return {};
+    };
+    if (std::string e = ple_array("qwen4exp.ple.layer_multipliers", halo::kernels::NGRAM_SIZE); !e.empty()) return e;
+    if (std::string e = ple_array("qwen4exp.ple.head_vocab_sizes", halo::kernels::PLE_N_HEADS); !e.empty()) return e;
+    if (std::string e = ple_array("qwen4exp.ple.head_offsets", halo::kernels::PLE_N_HEADS); !e.empty()) return e;
+    if (const MetaValue* v = f.get("qwen4exp.ple.head_offsets"); v != nullptr) {
+        const MetaValue* sz = f.get("qwen4exp.ple.head_vocab_sizes");
+        if (sz != nullptr) {
+            uint64_t at = 0;
+            for (size_t i = 0; i < v->items.size() && i < sz->items.size(); ++i) {
+                if (v->items[i].u != at)
+                    return fail("qwen4exp.ple.head_offsets", "entry " + std::to_string(i), std::to_string(at));
+                at += sz->items[i].u;
+            }
+        }
+    }
+    return {};
+}
+
 // The attention output gate: transformers' Qwen4 config key `output_gate_type`, falling back to
 // `hidden_act` when unset (configuration_qwen4_exp.py:192-194).  A GGUF carries `qwen4exp.output_gate_type`
 // when the converter knows it, or llama.cpp's generic `qwen4exp.hidden_activation` (LLM_KV_HIDDEN_ACT,
@@ -167,6 +332,7 @@ inline std::string validate_meta(const GgufFile& f) {
     if (arch->s != "qwen4exp") return "architecture is '" + arch->s + "', this adapter requires 'qwen4exp'";
     core::ModelGeometry g;
     if (std::string e = read_geometry(f, g); !e.empty()) return e;
+    if (std::string e = validate_optional_keys(f, g); !e.empty()) return e;
     if (std::string e = unsupported_geometry(g); !e.empty()) return e;
     return validate_output_gate(f);
 }

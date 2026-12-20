@@ -10,6 +10,7 @@
 #include "halo/kernels/pdl.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
 #include "halo/models/qwen4exp/kernels/qsa.hpp"
+#include "halo/models/qwen4exp/kernels/qsa_dec_fused.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/core/progress.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -96,6 +97,7 @@ bool Verifier::stage_batch(const int* slots, const int* lens, int S, int hbase, 
         last_seg_len_[sg] = n;
         r0 += n;
     }
+    h_step_[R * kStepCount] = qsa_needs_index_query(h_step_, R);
     if (do_ple && !ss_->ple.table->gather_batch(ple_rows, (size_t) R, h_ple_, err)) return false;
     *(volatile uint32_t*) h_seq_ = 0;
     *(volatile uint32_t*) h_flag_ = 0;
