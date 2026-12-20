@@ -1,3 +1,4 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
@@ -199,7 +200,10 @@ int sessions(Context& context) {
     // head, and the head is not refused after the expert arena has registered tens of GiB of host pages, like the
     // drafter above.
     const halo::core::WeightRef* wo = wt.find("output.weight");
-    if (wo == nullptr) { halo::log::error("halo generate", "output.weight is missing"); return 1; }
+    if (wo == nullptr) {
+        halo::log::error("halo generate", "%s", halo::core::refuse_settings("output.weight is missing").c_str());
+        return 1;
+    }
     const int64_t n_vocab = wo->ne1;
     // --grammar on: the token texts the grammar walks, read from the pack's tokenizer files
     std::optional<halo::program::grammar::PackVocab> grammar_vocab;
@@ -209,13 +213,13 @@ int sessions(Context& context) {
         halo::program::grammar::PackVocab pv;
         if (!halo::core::read_range(model_file.range("tokenizer/vocab.json"), vj, gerr) ||
             !halo::core::read_range(model_file.range("tokenizer/token_type.json"), tj, gerr))
-            return fatal_start_error("--grammar on: the pack has no tokenizer files: " + gerr);
+            return fatal_start_error(halo::core::refuse_settings("--grammar on: the pack has no tokenizer files: " + gerr));
         std::vector<int32_t> ends;
         for (int64_t e : o.eos_ids) ends.push_back((int32_t) e);
         if (!halo::program::grammar::vocab_from_pack(std::string_view((const char*) vj.data(), vj.size()),
                                                        std::string_view((const char*) tj.data(), tj.size()),
                                                        (size_t) n_vocab, ends, pv, gerr))
-            return fatal_start_error("--grammar on: " + gerr);
+            return fatal_start_error(halo::core::refuse_settings("--grammar on: " + gerr));
         grammar_vocab = std::move(pv);
     }
     halo::core::NativeHead native_head;

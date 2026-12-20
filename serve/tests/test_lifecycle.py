@@ -3,6 +3,7 @@ import json
 import io
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from serve.frontend import ChatTemplate
-from serve.engine.errors import EngineDied, EngineStuck
+from serve.engine.errors import EngineDied, EngineStartError, EngineStuck
 from serve.engine.mock import MockEngine
 from serve.engine.process import ProcessEngine
 from serve.handler import serve
@@ -88,6 +89,225 @@ class Lifecycle(unittest.TestCase):
         proc.terminate.assert_called_once()
         proc.kill.assert_not_called()
         self.assertIsNone(engine.proc)
+
+    def test_close_raises_engine_stuck_when_terminate_and_kill_raise_permission_error(self):
+        # Windows raises PermissionError (WinError 5) when terminating a child stuck in ExitProcess;
+        # close() must still wait, escalate to kill, and raise EngineStuck rather than silently returning.
+        engine = ProcessEngine("missing-executable", [], lazy=True)
+        proc = mock.Mock()
+        proc.stdin, proc.stdout = io.StringIO(), io.StringIO()
+        proc.poll.return_value = None
+        proc.terminate.side_effect = PermissionError(13, "Access is denied")
+        proc.kill.side_effect = PermissionError(13, "Access is denied")
+        proc.wait.side_effect = subprocess.TimeoutExpired("engine", 20)
+        engine.proc = proc
+        with self.assertRaisesRegex(EngineStuck, "still releasing"):
+            engine.close()
+        self.assertIs(engine.proc, proc)
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+
+    def test_close_handles_permission_error_when_child_already_exited(self):
+        # Benign exit race: terminate() raises PermissionError because the child exited concurrently,
+        # then wait() completes immediately and poll() reports the exit code.
+        engine = ProcessEngine("missing-executable", [], lazy=True)
+        proc = mock.Mock()
+        proc.stdin, proc.stdout = io.StringIO(), io.StringIO()
+        proc.poll.side_effect = [None, 0]
+        proc.terminate.side_effect = PermissionError(13, "Access is denied")
+        proc.wait.side_effect = [subprocess.TimeoutExpired("engine", 20), 0]
+        engine.proc = proc
+        engine.close()
+        proc.terminate.assert_called_once()
+        proc.kill.assert_not_called()
+        self.assertIsNone(engine.proc)
+
+    def test_close_escalates_to_kill_on_post_terminate_oserror_and_handles_already_exited(self):
+        engine = ProcessEngine("missing-executable", [], lazy=True)
+        proc = mock.Mock()
+        proc.stdin, proc.stdout = io.StringIO(), io.StringIO()
+        proc.poll.side_effect = [None, 0]
+        proc.wait.side_effect = [
+            subprocess.TimeoutExpired("engine", 20),
+            OSError("wait interrupted"),
+            OSError("child already reaped"),
+        ]
+        engine.proc = proc
+        engine.close()
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+        self.assertIsNone(engine.proc)
+
+    def test_close_skips_closing_streams_held_by_stuck_pump_threads(self):
+        release = threading.Event()
+        stdout_started = threading.Event()
+        stderr_started = threading.Event()
+
+        def hold(ev):
+            ev.set()
+            release.wait(timeout=10)
+
+        engine = ProcessEngine("missing-executable", [], lazy=True)
+        proc = mock.Mock()
+        proc.stdin = io.StringIO()
+        proc.stdout = mock.Mock()
+        proc.stderr = mock.Mock()
+        proc.poll.side_effect = [None, 0]
+        fake_log = mock.Mock()
+        engine.proc = proc
+        engine.log = fake_log
+        engine.pump = threading.Thread(target=hold, args=(stdout_started,), daemon=True)
+        engine.err_pump = threading.Thread(target=hold, args=(stderr_started,), daemon=True)
+        engine.pump.start()
+        engine.err_pump.start()
+        stdout_started.wait(timeout=2)
+        stderr_started.wait(timeout=2)
+        try:
+            engine.close()
+            self.assertIsNone(engine.proc)
+            self.assertTrue(proc.stdin.closed)
+            proc.stdout.close.assert_not_called()
+            proc.stderr.close.assert_not_called()
+            fake_log.close.assert_not_called()
+        finally:
+            release.set()
+            engine.pump.join(timeout=2)
+            engine.err_pump.join(timeout=2)
+
+    def test_restart_refuses_duplicate_spawn_when_close_raises_engine_stuck(self):
+        engine = ProcessEngine("missing-executable", [], lazy=True)
+        proc = mock.Mock()
+        proc.stdin, proc.stdout = io.StringIO(), io.StringIO()
+        proc.poll.return_value = None
+        proc.terminate.side_effect = PermissionError(13, "Access is denied")
+        proc.kill.side_effect = PermissionError(13, "Access is denied")
+        proc.wait.side_effect = subprocess.TimeoutExpired("engine", 20)
+        engine.proc = proc
+        with mock.patch("serve.engine.lifeline.popen") as popen_mock:
+            with self.assertRaisesRegex(EngineStuck, "still releasing"):
+                engine.restart(tries=2)
+            popen_mock.assert_not_called()
+        self.assertFalse(engine.loading)
+        self.assertFalse(engine.starting)
+        self.assertIs(engine.proc, proc)
+
+    def test_start_timeout_skips_closing_streams_held_by_stuck_pump_threads(self):
+        # Calling stream.close() while a reader thread is still blocked in the pipe can deadlock on the stream lock.
+        real_open = open
+        for mode in ("sink", "log"):
+            with self.subTest(mode=mode):
+                release = threading.Event()
+                stdout_reading = threading.Event()
+                stdout_done = threading.Event()
+
+                class StuckPipe:
+                    def __init__(self):
+                        self.close_called = False
+
+                    def __iter__(self):
+                        stdout_reading.set()
+                        release.wait(timeout=10)
+                        stdout_done.set()
+                        return iter(())
+
+                    def close(self):
+                        self.close_called = True
+                        if not release.is_set():
+                            raise AssertionError("close() called while reader thread still blocked")
+
+                proc = mock.Mock()
+                proc.stdin = io.StringIO()
+                proc.stdout = StuckPipe()
+                proc.stderr = None
+                proc.kill.side_effect = PermissionError(13, "Access is denied")
+                proc.wait.side_effect = subprocess.TimeoutExpired("engine", 5)
+
+                fake_log = mock.Mock()
+                fake_log.close.side_effect = AssertionError("log.close() called while reader thread alive")
+                try:
+                    with tempfile.TemporaryDirectory() as td:
+                        log_path = str(Path(td) / "engine.log") if mode == "log" else None
+                        if log_path:
+                            Path(log_path).write_text("", encoding="utf-8")
+                        sink_val = (lambda _line: None) if mode == "sink" else None
+
+                        def fake_open(path, fmode="r", *a, **kw):
+                            if log_path and str(path) == log_path and "a" in fmode:
+                                return fake_log
+                            return real_open(path, fmode, *a, **kw)
+
+                        with (
+                            mock.patch.object(ProcessEngine, "stderr_sink", sink_val),
+                            mock.patch("serve.engine.lifeline.popen", return_value=proc),
+                            mock.patch("serve.engine.process.frame_pipes", lambda *a, **k: None),
+                            mock.patch("serve.engine.process.ENGINE_READY_S", 0.05),
+                            mock.patch("serve.engine.process.narrate_start", lambda *a, **k: None),
+                            mock.patch("serve.engine.process.open", side_effect=fake_open, create=True),
+                        ):
+                            with self.assertRaisesRegex(EngineStartError, "did not report READY"):
+                                ProcessEngine("fake-engine", [], log=log_path)
+                    self.assertTrue(stdout_reading.is_set())
+                    self.assertTrue(proc.stdin.closed)
+                    self.assertFalse(proc.stdout.close_called)
+                finally:
+                    release.set()
+                    stdout_done.wait(timeout=2)
+
+    def test_restart_stuck_ready_pump_clears_loading_and_preserves_pump_for_later_close(self):
+        release = threading.Event()
+        stdout_reading = threading.Event()
+        stdout_done = threading.Event()
+
+        class StuckStdout:
+            def __init__(self):
+                self.close_called = False
+
+            def __iter__(self):
+                stdout_reading.set()
+                release.wait(timeout=10)
+                stdout_done.set()
+                return iter(())
+
+            def close(self):
+                self.close_called = True
+                if not release.is_set():
+                    raise AssertionError("stdout.close() called while ready_pump still blocked")
+
+        proc = mock.Mock()
+        proc.stdin = io.StringIO()
+        proc.stdout = StuckStdout()
+        proc.stderr = None
+        proc.kill.side_effect = PermissionError(13, "Access is denied")
+        proc.wait.side_effect = subprocess.TimeoutExpired("engine", 5)
+        proc.poll.return_value = None
+
+        engine = ProcessEngine("fake-engine", [], lazy=True)
+        try:
+            with (
+                mock.patch.object(ProcessEngine, "stderr_sink", None),
+                mock.patch("serve.engine.lifeline.popen", return_value=proc),
+                mock.patch("serve.engine.process.frame_pipes", lambda *a, **k: None),
+                mock.patch("serve.engine.process.ENGINE_READY_S", 0.05),
+                mock.patch("serve.engine.process.narrate_start", lambda *a, **k: None),
+            ):
+                with self.assertRaises(EngineStuck):
+                    engine.restart(tries=2)
+            self.assertFalse(engine.loading)
+            self.assertFalse(engine.starting)
+            self.assertIsNotNone(engine.pump)
+            self.assertTrue(engine.pump.is_alive())
+            self.assertTrue(stdout_reading.is_set())
+            self.assertFalse(proc.stdout.close_called)
+
+            proc.poll.side_effect = [None, 0]
+            proc.wait.side_effect = None
+            proc.wait.return_value = 0
+            engine.close()
+            self.assertIsNone(engine.proc)
+            self.assertFalse(proc.stdout.close_called)
+        finally:
+            release.set()
+            stdout_done.wait(timeout=2)
 
     def test_native_lazy_constructor_does_not_start_a_process(self):
         engine = ProcessEngine("missing-executable", ["--max-context", "16384"], lazy=True)

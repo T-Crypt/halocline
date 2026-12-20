@@ -9,6 +9,7 @@
 #include "halo/kernels/logprobs.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/log.hpp"
+#include "halo/platform/memory.hpp"
 #include "halo/program/expert_spill.hpp"
 #include "halo/vision/encoder_cpu.hpp"
 #include "halo/vision/encoder_cuda.hpp"
@@ -71,20 +72,42 @@ bool init_state(Model& m, SessionState& st, std::string& err) {
     const bool int8 = m.o.kv == KvFormat::Int8, k8v4f = m.o.kv == KvFormat::K8V4, q4f = m.o.kv == KvFormat::Q4;
     const size_t n_near = (size_t) near_cells * g.n_kv * g.head_dim, n_far = cells - n_near;
     uint8_t* host = nullptr;
+    bool far_on_device = false;
     if (n_far > 0 && m.n_attn > 0) {
         const uint64_t hb = session_host_bytes(g, m.o.max_context, m.o.kv, m.o.kv_resident) / (uint64_t) g.attn_layers() * m.n_attn;
-        if (cudaHostAlloc(&st.far_host, hb, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
-            cudaGetLastError();
+        uint64_t pin_room = 0;
+        std::string pin_why;
+        const bool pin_try = halo::platform::pin_budget_allows(hb, pin_room, pin_why);
+        bool pinned = false;
+        if (pin_try && cudaHostAlloc(&st.far_host, hb, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) {
+            pinned = true;
+        } else {
+            const cudaError_t e = cudaGetLastError();
+            if (pin_try) pin_why = e == cudaSuccess ? "cudaHostAlloc failed" : cudaGetErrorString(e);
             st.far_host = nullptr;
-            err = m.o.arch + ": out of page-locked memory for the streamed K/V (" + std::to_string((unsigned long long) (hb >> 20)) +
-                  " MiB); raise --kv-resident or lower --max-context or --parallel";
-            return false;
         }
-        host = (uint8_t*) st.far_host;
+        if (pinned) {
+            host = (uint8_t*) st.far_host;
+        } else {
+            // pageable fallback: the attention kernels read and write the far cells directly through the KvFar
+            // pointers, so pageable host memory has no device address for them; the far region is kept in VRAM
+            const halo::platform::PinVerdict pv = halo::platform::pin_verdict("streamed K/V", hb, 0, pin_room, pin_why);
+            if (!pv.line.empty()) halo::log::warn("halo", "%s", pv.line.c_str());
+            if (cudaMalloc(&st.far_dev, (size_t) hb) != cudaSuccess) {
+                (void) cudaGetLastError();
+                st.far_dev = nullptr;
+                err = m.o.arch + ": out of page-locked memory for the streamed K/V (" + std::to_string((unsigned long long) (hb >> 20)) +
+                      " MiB) and its VRAM fallback failed; raise --kv-resident or lower --max-context or --parallel";
+                return false;
+            }
+            host = (uint8_t*) st.far_dev;
+            far_on_device = true;
+        }
     }
-    // the far cells of one layer, carved from the host block (device-mapped: the same address on the card)
+    // the far cells of one layer, carved from the host (or VRAM fallback) block (device-mapped: the same address on the card)
     const auto far_view = [&](kernels::KvFar& f) {
         f.at = near_cells;
+        f.device = far_on_device;
         if (int8) {
             f.q8.k = (int8_t*) host;
             f.q8.v = f.q8.k + n_far;
@@ -213,6 +236,7 @@ void free_state(SessionState& st) {
     if (st.fork) cudaEventDestroy(st.fork);
     if (st.join) cudaEventDestroy(st.join);
     if (st.far_host) cudaFreeHost(st.far_host);
+    if (st.far_dev) cudaFree(st.far_dev);
 }
 
 namespace {

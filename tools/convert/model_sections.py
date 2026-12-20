@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import ggufq  # noqa: E402
 from arch import for_architecture  # noqa: E402
-from gguf_reader import GGUFFile  # noqa: E402
+from gguf_reader import BLOCK_GEOMETRY, GGUFFile  # noqa: E402
 
 
 class ConvertError(Exception):
@@ -95,6 +95,9 @@ class SourceModel:
         self.short: set[str] = set()
         for p, g, size in zip(self.paths, self.files, self.sizes):
             for t in g.tensors:
+                row_err = t.row_geometry_error()
+                if row_err is not None:
+                    raise ConvertError(f"{p.name}: {row_err}")
                 n = t.expected_bytes()
                 if n is not None and g.data_start + t.offset + n > size and t.name in described:
                     self.short.add(t.name)
@@ -217,6 +220,11 @@ class Dense:
                 continue
             if len(t.shape) > 2:
                 raise ConvertError(f"tensor {name} has {len(t.shape)} dimensions; the index holds two")
+            if len(t.shape) == 2:
+                geom = BLOCK_GEOMETRY.get(t.type_name)
+                if geom is not None and int(t.shape[0]) % geom[0]:
+                    raise ConvertError(f"{name}: {t.type_name} row length {t.shape[0]} is not whole blocks "
+                                       f"of {geom[0]}")
             form = arch.form_of(name)
             # quantized tensors are served from the source unless the pool needs them dequantized (--compat-bf16)
             native = t.type_name not in FLOAT and arch.native(name, t.type_name)
@@ -233,7 +241,9 @@ class Dense:
             ne0 = int(t.shape[0])
             ne1 = int(t.shape[1]) if len(t.shape) > 1 else 0
             if native:
-                self.rows.append([name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1), "8", "0", "32"] + ["0"] * 7)
+                code_bits, code_bias, group = self.arch.native_row(name, t.type_name)
+                self.rows.append([name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1),
+                                  code_bits, code_bias, group] + ["0"] * 7)
                 continue
             raw = self.model.bytes(name)
             try:

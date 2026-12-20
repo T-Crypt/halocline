@@ -275,7 +275,7 @@ std::string gpu_identity(size_t n) {
 
 std::string gpu_plan_json(const std::vector<GpuCard>& visible, const GpuChoice& c, const std::string& arch,
                           const std::string& quality_flags, int quality_window, int spec, int64_t max_context,
-                          const std::string& model_name, const std::string& lossy) {
+                          const std::string& model_name, const std::string& lossy, const std::string& memory) {
     std::string devices, cards;
     for (int i : c.cards) {
         const GpuCard g = (size_t) i < visible.size() ? visible[(size_t) i] : unknown_card(i);
@@ -288,7 +288,8 @@ std::string gpu_plan_json(const std::vector<GpuCard>& visible, const GpuChoice& 
     return "{" + (arch.empty() ? std::string() : "\"arch\":" + json_str(arch) + ",\"model\":" + json_str(model_name) + ",\"quality_flags\":" + json_str(quality_flags) +
                                      ",\"quality_window\":\"" + std::to_string(quality_window) + "\",\"lossy\":" + json_str(lossy) + ",\"spec\":" +
                                      std::to_string(spec) + ",\"max_context\":" + std::to_string(max_context) + ",") + "\"devices\":" + json_str(devices) + ",\"cards\":[" + cards + "],\"notes\":[" + notes +
-           "],\"warning\":" + json_str(c.warning) + ",\"error\":" + json_str(c.error) + "}";
+           "],\"warning\":" + json_str(c.warning) + ",\"error\":" + json_str(c.error) +
+           (memory.empty() ? std::string() : ",\"memory\":" + memory) + "}";
 }
 
 bool select_gpus(const std::string& text, const char* label, std::string& engine_value, std::vector<GpuCard>& used,

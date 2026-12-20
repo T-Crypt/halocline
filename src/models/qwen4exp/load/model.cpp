@@ -1,3 +1,4 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/model/rope_flags.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "../meta.hpp"
@@ -28,7 +29,7 @@ int model(Context& context) {
                 std::string ge = read_geometry(model_gguf, g);
                 if (ge.empty()) ge = unsupported_geometry(g);
                 if (!ge.empty()) {
-                    halo::log::error("halo generate", "%s: %s", o.model.c_str(), ge.c_str());
+                    halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + ": " + ge).c_str());
                     return 2;
                 }
                 K = g.n_expert_used;
@@ -43,7 +44,7 @@ int model(Context& context) {
             }
         }
         if (!halo::model::resolve_rope_scaling(o.rope, keys, o.max_context, "halo generate", rope_cfg, err)) {
-            halo::log::error("halo generate", "%s: %s", o.model.c_str(), err.c_str());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + ": " + err).c_str());
             return 2;
         }
         halo::kernels::rope_scaling_set(rope_cfg);
@@ -51,8 +52,8 @@ int model(Context& context) {
     halo::core::NativeEmbed native_embed;
     {
         if ((o.spec < 2 && !no_spec) || (o.prefill_chunk <= 0 && o.tokens.size() > 1)) {
-            halo::log::error("halo generate", "%s runs its experts in verify windows: it needs --spec T (T >= 2; "
-                                 "--serve also takes 0) and --prefill CHUNK", o.model.c_str());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + " runs its experts in verify windows: it needs --spec T (T >= 2; "
+                                 "--serve also takes 0) and --prefill CHUNK").c_str());
             return 2;
         }
         const auto embed_t0 = std::chrono::steady_clock::now();

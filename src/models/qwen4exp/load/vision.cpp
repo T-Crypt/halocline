@@ -1,5 +1,8 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+
+#include <cstdio>
 
 namespace halo::models::qwen4exp::generate {
 
@@ -65,7 +68,7 @@ int vision(Context& context) {
         const halo::core::WeightRef* wnc = wt.find("blk.1.ple_norm_conv.weight");
         const halo::core::WeightRef* wc = wt.find("blk.1.ple_conv1d.weight");
         if (!wk || !wv || !wnk || !wnq || !wnc || !wc) {
-            halo::log::error("halo generate", "the model has no blk.1.ple_* tensors, so the PLE cannot be wired");
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings("the model has no blk.1.ple_* tensors, so the PLE cannot be wired").c_str());
             return 1;
         }
         // `ple_key` is S2 and the loader has already widened its scales to f32, so the two planes are located
@@ -80,7 +83,7 @@ int vision(Context& context) {
         if (wk->quantized()) {
             if (!wk->native_data || (wk->native_type != 42 && wk->native_type != 18 && wk->native_type != 23 &&
                                      wk->native_type != 8) || !wk->native_q8_1) {
-                halo::log::error("halo generate", "native PLE key is absent or incompatible");
+                halo::log::error("halo generate", "%s", halo::core::refuse_settings("native PLE key is absent or incompatible").c_str());
                 return 1;
             }
             ss.ple.w.key_native_data = wk->native_data;
@@ -98,10 +101,12 @@ int vision(Context& context) {
         const bool f16 = wc->kind == halo::core::WeightKind::F16InF32 ||
                          (wc->kind == halo::core::WeightKind::Verbatim && wc->code_bits == 0);
         if (!f16 || wc->bytes != (uint64_t) wc->elements * 2) {
-            halo::log::error("halo generate", "blk.1.ple_conv1d.weight is not stored as F16 (index kind %d, "
-                                 "%llu B for %lld values); the PLE conv1d kernel reads F16 - convert the model again "
-                                 "with tools/convert/convert.py",
-                         (int) wc->kind, (unsigned long long) wc->bytes, (long long) wc->elements);
+            char msg[256];
+            std::snprintf(msg, sizeof msg, "blk.1.ple_conv1d.weight is not stored as F16 (index kind %d, "
+                          "%llu B for %lld values); the PLE conv1d kernel reads F16 - convert the model again "
+                          "with tools/convert/convert.py",
+                          (int) wc->kind, (unsigned long long) wc->bytes, (long long) wc->elements);
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings(msg).c_str());
             return 1;
         }
         ss.ple.w.conv1d_f16 = (const uint16_t*) wc->data;
@@ -114,7 +119,7 @@ int vision(Context& context) {
                 ce = e.what();
             }
             if (!ce.empty()) {
-                halo::log::error("halo generate", "%s: the PLE constants: %s", o.model.c_str(), ce.c_str());
+                halo::log::error("halo generate", "%s", halo::core::refuse_settings(o.model + ": the PLE constants: " + ce).c_str());
                 return 1;
             }
         }
