@@ -1,0 +1,11 @@
+Pruned routing: SASS for the changed CUDA source
+Base 086fb2ee037e96343cbd3bfbd971d06f557e602d
+Head 461d55ce45304615af6c2c9c3445902578999380
+CUDA 13.5.79, sm_89, Release, WERROR=ON. Ninja built this object alone in 5.422 s.
+
+src/models/qwen4exp/prefill/kernels.cu.o
+Object hash (base -> head): 4e399ad33c95ddd2 -> 4e399ad33c95ddd2
+Functions: 29 identical, 0 differ, 0 gone, 0 new.
+
+Run tools/halocline/sass_gate.py hash and funcs on each build.
+Compare the rows for this object with compare and compare-funcs.

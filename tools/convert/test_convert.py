@@ -1224,6 +1224,29 @@ class Qwen4ExpCheckTest(unittest.TestCase):
     def test_dense_27b_shape_passes(self):
         S.QWEN.check(self.kv(), {})
 
+    def test_output_gate_type_is_carried_and_unknown_values_refused(self):
+        kv = self.kv()
+        S.QWEN.check(kv, {})
+        self.assertEqual(kv["qwen4exp.output_gate_type"], "sigmoid")
+        for key, value in (("qwen4exp.output_gate_type", "silu"),
+                           ("qwen4exp.hidden_activation", "silu"),
+                           ("qwen4exp.output_gate_type", "gelu")):
+            with self.subTest(key=key, value=value):
+                kv = self.kv()
+                kv[key] = value
+                if value == "gelu":
+                    with self.assertRaises(S.ConvertError) as cm:
+                        S.QWEN.check(kv, {})
+                    self.assertIn("gelu", str(cm.exception))
+                else:
+                    S.QWEN.check(kv, {})
+                    self.assertEqual(kv["qwen4exp.output_gate_type"], value)
+        kv = self.kv()
+        kv["qwen4exp.output_gate_type"] = "sigmoid"
+        kv["qwen4exp.hidden_activation"] = "silu"
+        S.QWEN.check(kv, {})
+        self.assertEqual(kv["qwen4exp.output_gate_type"], "sigmoid")
+
     def test_dense_small_layer_count_requires_matching_arrays_and_widths(self):
         kv = self.kv()
         kv["qwen4exp.block_count"] = 4

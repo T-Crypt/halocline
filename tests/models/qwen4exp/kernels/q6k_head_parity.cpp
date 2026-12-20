@@ -42,6 +42,63 @@ namespace {
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
+
+// Bitwise parity alone cannot tell whether the head used the staged kernel. Inspect each launch without replay.
+bool check_dispatch(cudaStream_t s) {
+    int dev, sms;
+    ck(cudaGetDevice(&dev), "device");
+    ck(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev), "SM count");
+    void *w = nullptr, *x = nullptr;
+    float* y = nullptr;
+    ck(cudaMalloc(&w, k::native_mmvq_weight_bytes(14, 2304, 248321)), "dispatch weights");
+    ck(cudaMalloc(&x, k::native_q8_1_bytes(2304, 8)), "dispatch activations");
+    ck(cudaMalloc(&y, 248321 * 8 * sizeof(float)), "dispatch logits");
+    const bool saved = k::native_mmvq_multi_exact();
+    int count = 0, heads = 0;
+    auto capture = [&](bool model, bool exact, int n, int rows, int t) {
+        ck(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal), "begin dispatch");
+        if (model) k::q6k_head_mmvq(w, x, y, n, rows, t, s);
+        else k::native_mmvq(14, w, x, y, n, rows, t, s);
+        cudaGraph_t graph;
+        ck(cudaStreamEndCapture(s, &graph), "end dispatch");
+        size_t nodes = 0;
+        ck(cudaGraphGetNodes(graph, nullptr, &nodes), "dispatch count");
+        cudaKernelNodeParams p{};
+        if (nodes == 1) {
+            cudaGraphNode_t node;
+            ck(cudaGraphGetNodes(graph, &node, &nodes), "dispatch node");
+            ck(cudaGraphKernelNodeGetParams(node, &p), "dispatch kernel");
+        }
+        ck(cudaGraphDestroy(graph), "destroy dispatch");
+        const bool head = model && n == 2048 && rows == 248320 && t >= 5;
+        const bool staged = exact && t > 1 && sms > 0 && rows >= 16 * sms && (n < 2048 || head);
+        const unsigned warps = staged ? 8 : (!exact && t > 4 ? 2 : 4);
+        const unsigned grid = staged ? (rows + 15) / 16 : (!exact && t > 1 ? (rows + 1) / 2 : rows);
+        if (nodes != 1 || p.blockDim.x != 32 || p.blockDim.y != warps || p.blockDim.z != 1 ||
+            p.gridDim.x != grid || p.gridDim.y != 1 || p.gridDim.z != 1) {
+            std::printf("dispatch FAIL %s exact=%d n=%d rows=%d T=%d: %zu nodes, block %ux%ux%u grid %ux%ux%u; "
+                        "expected one node, block 32x%ux1 grid %ux1x1\n", model ? "head" : "native", exact, n, rows,
+                        t, nodes, p.blockDim.x, p.blockDim.y, p.blockDim.z, p.gridDim.x, p.gridDim.y, p.gridDim.z,
+                        warps, grid);
+            return;
+        }
+        ++count;
+        if (head && staged) ++heads;
+    };
+    for (bool exact : {true, false}) {
+        k::native_mmvq_set_multi_exact(exact);
+        for (int n : {1280, 1792, 2048, 2304})
+            for (int rows : {512, 8187, 248319, 248320, 248321})
+                for (int t = 1; t <= 8; ++t)
+                    for (bool model : {true, false}) capture(model, exact, n, rows, t);
+    }
+    k::native_mmvq_set_multi_exact(saved);
+    ck(cudaFree(y), "free dispatch logits");
+    ck(cudaFree(x), "free dispatch activations");
+    ck(cudaFree(w), "free dispatch weights");
+    std::printf("dispatch %d head %d\n", count, heads);
+    return count == 640 && heads == 4;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -75,6 +132,7 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&y1, (size_t) MT * rows * 4), "y1");
     cudaStream_t s;
     ck(cudaStreamCreate(&s), "stream");
+    if (!check_dispatch(s)) return 1;
     k::native_quantize_q8_1(x, xq, n_in, MT, s);
     int fail = 0;
     cudaEvent_t e0, e1;
