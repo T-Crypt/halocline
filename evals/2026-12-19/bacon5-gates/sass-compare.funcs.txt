@@ -1,0 +1,9 @@
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_bf16.cu.o _ZN4halo7kernels47_ANON_20mmvf_multi_if_kernelILi4EEEvPKflPKtPfliiPKi
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_bf16.cu.o _ZN4halo7kernels47_ANON_20mmvf_multi_if_kernelILi8EEEvPKflPKtPfliiPKi
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_mmvq.cu.o _ZN4halo7kernels47_ANON_25native_q6_k_staged_kernelILi5ELi8EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_mmvq.cu.o _ZN4halo7kernels47_ANON_25native_q6_k_staged_kernelILi6ELi8EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_mmvq.cu.o _ZN4halo7kernels47_ANON_25native_q6_k_staged_kernelILi7ELi8EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+only in new: CMakeFiles/kernels.dir/src/kernels/cuda/native_mmvq.cu.o _ZN4halo7kernels47_ANON_25native_q6_k_staged_kernelILi8ELi8EEEvPKNS1_8Q6KBlockEPKNS1_8Q81BlockEPfi
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_dec_fused.cu.o _ZN4halo7kernels49_ANON_13q_post_kernelILb0EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa_dec_fused.cu.o _ZN4halo7kernels49_ANON_13q_post_kernelILb1EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+2756 identical, 2 differ, 0 gone, 6 new

@@ -1,7 +1,7 @@
 // include/halo/models/qwen4exp/decode/verify.hpp - the speculative VERIFY window.
 //
-// T tokens at consecutive positions p0 .. p0+T-1 - the last accepted token and T-1 drafts - go through all 48
-// layers in ONE captured graph, and the head's argmax is produced for every one of them.  Token t's argmax is
+// T tokens at consecutive positions p0 .. p0+T-1 - the last accepted token and T-1 drafts - go through all
+// layers in one graph. A separate native projection can then score the rows. Token t's argmax is
 // what plain greedy decode would produce after token t, BIT FOR BIT: every kernel here is either the single-token
 // kernel applied per token, or a multi-token kernel whose per-token arithmetic is the single-token kernel's
 // (multi-column MMVQ in exact mode, the T-token GDN kernels, the per-token hit activation, the multi-token CPU
@@ -153,13 +153,15 @@ public:
     /// kVerifyMaxT only bounds the graphs, not this verifier.
     int max_t() const { return max_t_; }
 
-    /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
-    /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
+    /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` is the pick after token t.
+    /// Pass null for `out` when all prompt tokens are known and only the residuals are needed.
+    /// In that case the window skips the separate projection and leaves no valid picks or logits.
+    /// The PLE rows are gathered here from `ss.ple_prev` and the tokens. Captures the graphs on first use.
     bool run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
-    /// Row `t` of the last window's head logits (n_vocab floats) to the host, every one exact. Valid after run().
+    /// Row `t` of the last window's head logits (n_vocab floats) to the host. Requires a run with output.
     bool copy_logits(int t, float* host) const;
     /// Rows t0..t0+n of the last window's head: picks[t]'s log probability and the row's `top` likeliest tokens,
-    /// kernels::kLogprobStride floats a row to `host` (halo/kernels/logprobs.hpp). Valid after run().
+    /// kernels::kLogprobStride floats a row to `host` (halo/kernels/logprobs.hpp). Requires a run with output.
     bool row_logprobs(int t0, int n, const int32_t* picks, int top, float* host);
     int64_t vocab() const { return n_vocab_; }
     /// The sampling the verify window's head applies (temperature / top_p / top_k / seed).  Set per
@@ -195,10 +197,6 @@ public:
         hist_d_ = history;
         hist_len_ = history_len;
     }
-    /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose picks are
-    /// discarded - a prompt read through windows commits every token - so they cost no sampler launch or sync and
-    /// never read a history staged for another position.
-    void set_head_sampling(bool on) { head_sampling_ = on; }
     /// Skip exact head scoring below this row for the next window.
     void set_head_from(int t) { head_from_ = t; }
     /// On: a sampled window also leaves draft_prob(t), the probability row t's final distribution gives the window's
@@ -348,6 +346,7 @@ private:
     bool dm_stage_places(std::string& err);            ///< the staged share's RAM addresses, read again when they moved
     void dm_free();
     bool capture(int T, std::string& err);
+    bool capture_projection(int T, std::string& err);
     // run(), in three parts: the launch, the host's serving of the rings, the finish
     bool run_begin(int T, const int32_t* tokens, int64_t pos0, std::string& err, cudaEvent_t after = nullptr);
     bool run_serve(PoolMultiFn pool, void* user, std::string& err);
@@ -439,7 +438,7 @@ private:
     int hist_len_ = 0;
     int head_from_ = 0;
     int32_t* h_head_from_ = nullptr; int32_t* m_head_from_ = nullptr;
-    bool head_sampling_ = true;          ///< set_head_sampling
+    bool head_sampling_ = true;          ///< the current solo window requests output
     bool draft_probe_ = false;           ///< set_draft_probe
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
@@ -499,6 +498,7 @@ private:
     bool ple_side_ = false;          // the window's graph computes them there (the host raises h_flag_[8] with the rows)
     cudaGraphExec_t exec_[9] = {};
     cudaGraphExec_t exec_nr_[9] = {};   // the doorbell variant of a stage that is all-resident otherwise
+    cudaGraphExec_t projection_exec_[9] = {};   // shared across solo sessions and both residency variants
     cudaGraphExec_t commit_exec_ = nullptr;
     struct SoloGraphs {
         cudaGraphExec_t exec[9] = {}, exec_nr[9] = {}, commit = nullptr;

@@ -188,7 +188,7 @@ __device__ __forceinline__ void dec_load_kv(__half (*ks)[HD + 8], __half (*vs)[H
                 const int64_t off = row * (int64_t) kv_q4_head_bytes(HD);
                 const KvQ4Block* kb = reinterpret_cast<const KvQ4Block*>(q4.k + off) + (d8 >> 5);
                 const KvQ4Block* vb = reinterpret_cast<const KvQ4Block*>(q4.v + off) + (d8 >> 5);
-                const float kd = f32_from_f16(kb->d), vd = f32_from_f16(vb->d);
+                const float kd = f16_finite_scale(kb->d), vd = f16_finite_scale(vb->d);
                 int kq[8], vq[8];
                 kv_q4_codes8(kb->qs, d8, kq);
                 kv_q4_codes8(vb->qs, d8, vq);
@@ -202,8 +202,8 @@ __device__ __forceinline__ void dec_load_kv(__half (*ks)[HD + 8], __half (*vs)[H
                 vw = *reinterpret_cast<uint4*>(vh);
             } else if (q8.k) {
                 const KvInt8& c8 = far_kv ? fr.q8 : q8;
-                const float sk = __half2float(__ushort_as_half(c8.ks[row * (HD / 64) + d8 / 64]));
-                const float sv = __half2float(__ushort_as_half(c8.vs[row * (HD / 64) + d8 / 64]));
+                const float sk = f16_finite_scale(c8.ks[row * (HD / 64) + d8 / 64]);
+                const float sv = f16_finite_scale(c8.vs[row * (HD / 64) + d8 / 64]);
                 int8_t kb[8], vb[8];
                 *reinterpret_cast<int2*>(kb) = *reinterpret_cast<const int2*>(c8.k + row * HD + d8);
                 *reinterpret_cast<int2*>(vb) = *reinterpret_cast<const int2*>(c8.v + row * HD + d8);
@@ -217,7 +217,7 @@ __device__ __forceinline__ void dec_load_kv(__half (*ks)[HD + 8], __half (*vs)[H
                 vw = *reinterpret_cast<uint4*>(vh);
             } else if (k8v4.k) {
                 // K8V4: K as the int8 cache holds it, V as the rotated q4_0 block that covers these 8 dims
-                const float sk = __half2float(__ushort_as_half(k8v4.ks[row * (HD / 64) + d8 / 64]));
+                const float sk = f16_finite_scale(k8v4.ks[row * (HD / 64) + d8 / 64]);
                 int8_t kb[8];
                 *reinterpret_cast<int2*>(kb) = *reinterpret_cast<const int2*>(k8v4.k + row * HD + d8);
                 __half2 kh[4], vh[4];
@@ -227,7 +227,7 @@ __device__ __forceinline__ void dec_load_kv(__half (*ks)[HD + 8], __half (*vs)[H
                 kw = *reinterpret_cast<uint4*>(kh);
                 const KvQ4Block* blk =
                     reinterpret_cast<const KvQ4Block*>(k8v4.vq + row * (int64_t) kv_q4_head_bytes(HD)) + (d8 >> 5);
-                const float vd = f32_from_f16(blk->d);
+                const float vd = f16_finite_scale(blk->d);
                 int codes[8];
                 kv_q4_codes8(blk->qs, d8, codes);
 #pragma unroll
@@ -696,7 +696,7 @@ __device__ __forceinline__ void dec_k8_dequant(__half (*ks)[HD + 8], __half (*vs
             if (c0 + cell < hi_max) {
                 const KvQ4Block* kb = reinterpret_cast<const KvQ4Block*>(rawK + cell * kQ4B) + (d8 >> 5);
                 const KvQ4Block* vb = reinterpret_cast<const KvQ4Block*>(rawV + cell * kQ4B) + (d8 >> 5);
-                const float kd = f32_from_f16(kb->d), vd = f32_from_f16(vb->d);
+                const float kd = f16_finite_scale(kb->d), vd = f16_finite_scale(vb->d);
                 int kq[8], vq[8];
                 kv_q4_codes8(kb->qs, d8, kq);
                 kv_q4_codes8(vb->qs, d8, vq);
@@ -718,15 +718,15 @@ __device__ __forceinline__ void dec_k8_dequant(__half (*ks)[HD + 8], __half (*vs
             if (cell < from || cell >= to) continue;
             uint4 kw = make_uint4(0, 0, 0, 0), vw = make_uint4(0, 0, 0, 0);
             if (c0 + cell < hi_max) {
-                const float sk = __half2float(
-                    __ushort_as_half(*reinterpret_cast<const uint16_t*>(rawS + cell * (HD / 64) * 2 + (d8 >> 6) * 2)));
+                const float sk = f16_finite_scale(
+                    *reinterpret_cast<const uint16_t*>(rawS + cell * (HD / 64) * 2 + (d8 >> 6) * 2));
                 const int8_t* kb = reinterpret_cast<const int8_t*>(rawK + cell * HD + d8);
                 __half2 kh[4], vh[4];
 #pragma unroll
                 for (int e = 0; e < 4; ++e) kh[e] = __floats2half2_rn((float) kb[2 * e] * sk, (float) kb[2 * e + 1] * sk);
                 kw = *reinterpret_cast<uint4*>(kh);
                 const KvQ4Block* blk = reinterpret_cast<const KvQ4Block*>(rawV + cell * kQ4B) + (d8 >> 5);
-                const float vd = f32_from_f16(blk->d);
+                const float vd = f16_finite_scale(blk->d);
                 int codes[8];
                 kv_q4_codes8(blk->qs, d8, codes);
 #pragma unroll
@@ -1031,7 +1031,9 @@ __device__ __forceinline__ unsigned pack_h2(float lo, float hi) {
     const __half2 h = __floats2half2_rn(lo, hi);
     return *reinterpret_cast<const unsigned*>(&h);
 }
-__device__ __forceinline__ float h2f(uint16_t u) { return __half2float(__ushort_as_half(u)); }
+__device__ __forceinline__ float h2f(uint16_t u) { return f16_finite_scale(u); }
+// A stored fp16 scale as half, with a non-finite encoding read as zero.
+__device__ __forceinline__ __half h2f_scale_half(uint16_t u) { return __ushort_as_half(f16_finite_bits(u)); }
 __device__ __forceinline__ float ex2(float x) {   // 2^x, -inf -> 0
     float y;
     asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
@@ -1430,9 +1432,10 @@ __global__ void __launch_bounds__(W * 32, 1) prompt_i8_kernel(const IO* __restri
 #pragma unroll
             for (int j = 0; j < KS; ++j) {
                 const int key = j * 16 + 2 * tq;
-                const __half2 lo = __halves2half2(__ushort_as_half(vs_s[key * G4 + grp]), __ushort_as_half(vs_s[(key + 1) * G4 + grp]));
-                const __half2 hi = __halves2half2(__ushort_as_half(vs_s[(key + 8) * G4 + grp]),
-                                                  __ushort_as_half(vs_s[(key + 9) * G4 + grp]));
+                const __half2 lo = __halves2half2(h2f_scale_half(vs_s[key * G4 + grp]),
+                                                  h2f_scale_half(vs_s[(key + 1) * G4 + grp]));
+                const __half2 hi = __halves2half2(h2f_scale_half(vs_s[(key + 8) * G4 + grp]),
+                                                  h2f_scale_half(vs_s[(key + 9) * G4 + grp]));
                 prod[j][0] = __hmul2(*reinterpret_cast<const __half2*>(&pa[j][0]), lo);
                 prod[j][1] = __hmul2(*reinterpret_cast<const __half2*>(&pa[j][1]), lo);
                 prod[j][2] = __hmul2(*reinterpret_cast<const __half2*>(&pa[j][2]), hi);
@@ -1643,7 +1646,7 @@ __global__ void __launch_bounds__(W * 32, 1) prompt_v4_kernel(const IO* __restri
                 const bool ok = key < valid;
                 const int64_t cell = (int64_t) kb * I8BC + (ok ? key : 0);
                 const int64_t row = cell * n_kv + kvh;
-                ks_s[i] = ok ? k8v4.ks[row * G4 + g] : (uint16_t) 0;
+                ks_s[i] = ok ? f16_finite_bits(k8v4.ks[row * G4 + g]) : (uint16_t) 0;
             }
         }
         for (int i = tid; i < I8BC * NG; i += Threads) {
@@ -1654,7 +1657,7 @@ __global__ void __launch_bounds__(W * 32, 1) prompt_v4_kernel(const IO* __restri
             const KvQ4Block* blk =
                 reinterpret_cast<const KvQ4Block*>(K4 ? q4.v + row * (int64_t) kv_q4_head_bytes(HD)
                                                      : k8v4.vq + row * (int64_t) kv_q4_head_bytes(HD)) + b;
-            vs_s[i] = ok ? (uint16_t) (blk->d & 0x7FFFu) : (uint16_t) 0;   // |d|: the codes carry the sign (issue_tile)
+            vs_s[i] = ok ? (uint16_t) (f16_finite_bits(blk->d) & 0x7FFFu) : (uint16_t) 0;   // |d|: the codes carry the sign
         }
         asm volatile("cp.async.commit_group;\n" ::: "memory");
     };
@@ -1713,7 +1716,7 @@ __global__ void __launch_bounds__(W * 32, 1) prompt_v4_kernel(const IO* __restri
         for (int i = tid; i < I8BC * NG; i += Threads) {
             const int key = i / NG, b = i % NG;
             const uint16_t d = *reinterpret_cast<const uint16_t*>(raw_s + (I8BC + key) * CELL + b * (int) sizeof(KvQ4Block));
-            vs_s[i] = key < valid ? (uint16_t) (d & 0x7FFFu) : (uint16_t) 0;
+            vs_s[i] = key < valid ? (uint16_t) (f16_finite_bits(d) & 0x7FFFu) : (uint16_t) 0;
         }
     };
     // after a tile's compute (PF): tile kb + 1's raw cells are in, every warp is done with stage 0, unpack into it

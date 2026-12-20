@@ -2,6 +2,8 @@
 //
 // Built with --use_fast_math like native_mmvq.cu, whose Q6_K x q8_1 dot this repeats.
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
+#include "halo/kernels/native_mmvq.hpp"
 #include "halo/kernels/dp4a.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "head_proxy.cuh"
@@ -657,8 +659,6 @@ void vscore_launch(const void* proxy, const void* x, float* y, int n_out, VScrat
 
 }  // namespace
 
-bool q6k_head_supported(int n_in, int ncols) { return n_in == BPR * QK && ncols >= 1 && ncols <= 8; }
-
 size_t q6k_head_top1_scratch_bytes() { return 4096 * 3 * sizeof(float) + 256; }
 
 bool q6k_head_top1(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, const int32_t* map,
@@ -690,7 +690,12 @@ bool q6k_head_top1(const void* weights, const void* x_q8_1, float* y, int n_in, 
 }
 
 void q6k_head_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {
-    if (!q6k_head_supported(n_in, ncols) || n_out <= 0 || !weights || !x_q8_1 || !y) {
+    if (n_in != BPR * QK) {
+        const bool stage_eight = n_in == qwen4exp_dims::A3B::N && n_out == 248320;
+        native_q6_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream, stage_eight);
+        return;
+    }
+    if (ncols < 1 || ncols > 8 || n_out <= 0 || !weights || !x_q8_1 || !y) {
         halo::log::error("halo", "q6k_head_mmvq: unsupported shape (n_in %d, ncols %d)", n_in, ncols);
         std::exit(1);
     }
