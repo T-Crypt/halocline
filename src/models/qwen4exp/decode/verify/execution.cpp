@@ -86,7 +86,7 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     if (!staged_) stage_inputs(T, tokens, pos0);
     staged_ = false;
     const bool do_ple = ss.ple.ready();
-    fl_.ple_rows.resize((size_t) kVerifyMaxT * PLE_N_HEADS);
+    if (do_ple) fl_.ple_rows.resize((size_t) kVerifyMaxT * PLE_N_HEADS);
     uint32_t* const ple_rows = fl_.ple_rows.data();
     if (do_ple) {
         int32_t prev[2] = {ss.ple_prev[0], ss.ple_prev[1]};

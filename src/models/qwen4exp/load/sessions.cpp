@@ -34,12 +34,12 @@ int sessions(Context& context) {
     {
         const halo::core::OnDevice on0(0);
         const int64_t hi0 = -1;
-        if (cudaMalloc(&sbuf, halo::core::session_bytes(g, o.max_context, K, 0, hi0)) != cudaSuccess) {
+        if (cudaMalloc(&sbuf, halo::core::session_bytes(g, o.max_context, K, 0, hi0, context.ple_optional)) != cudaSuccess) {
             halo::log::error("halo generate", "session state allocation failed");
             return 1;
         }
-        solo_kv_bytes = halo::core::session_bytes(g, o.max_context, K, 0, hi0);
-        if (halo::core::session_init(g, o.max_context, K, sbuf, ss, 0, hi0) == 0) {
+        solo_kv_bytes = halo::core::session_bytes(g, o.max_context, K, 0, hi0, context.ple_optional);
+        if (halo::core::session_init(g, o.max_context, K, sbuf, ss, 0, hi0, context.ple_optional) == 0) {
             halo::log::error("halo generate", "session_init failed");
             return 1;
         }
@@ -57,12 +57,13 @@ int sessions(Context& context) {
             halo::log::error("halo generate", "zeroing the session state failed");
             return 1;
         }
-        if (!ss.ple.ready()) {
+        if (!context.ple_optional && !ss.ple.ready()) {
             halo::log::error("halo generate", "the PLE run is not ready after construction");
             return 1;
         }
-        halo::log::info("halo generate", "PLE on, table %llu rows of %s",
-                     (unsigned long long) ple_table.rows(), o.model.c_str());
+        if (ss.ple.ready())
+            halo::log::info("halo generate", "PLE on, table %llu rows of %s",
+                         (unsigned long long) ple_table.rows(), o.model.c_str());
     }
 
     // --batch: o.batch more sessions like the solo one (same context), one per slot of the batch windows.  Before the expert cache is sized, so `--expert-cache auto` leaves them room.
@@ -95,7 +96,7 @@ int sessions(Context& context) {
             const halo::core::OnDevice on_k(dev);
             uint64_t total = 0;
             for (int b = 0; b < fit; ++b) {
-                const uint64_t bytes = halo::core::session_bytes(g, slot_cap[(size_t) b], K, lo, hi);
+                const uint64_t bytes = halo::core::session_bytes(g, slot_cap[(size_t) b], K, lo, hi, context.ple_optional);
                 if (k == 0 && b == 0 && slot0_is_solo) {
                     bslot_ss[0].push_back(SlotSession(&ss, SlotDelete{false}));
                     halo::log::info("halo generate", "--batch: slot 0 on CUDA%d is the solo session (%.2f GiB)", dev,
@@ -104,7 +105,7 @@ int sessions(Context& context) {
                 }
                 SlotSession u(new halo::core::SessionState());
                 void* buf = nullptr;
-                if (cudaMalloc(&buf, bytes) != cudaSuccess || halo::core::session_init(g, slot_cap[(size_t) b], K, buf, *u, lo, hi) == 0) {
+                if (cudaMalloc(&buf, bytes) != cudaSuccess || halo::core::session_init(g, slot_cap[(size_t) b], K, buf, *u, lo, hi, context.ple_optional) == 0) {
                     cudaGetLastError();
                     if (buf != nullptr) cudaFree(buf);
                     size_t fb = 0, tb = 0;
@@ -140,7 +141,7 @@ int sessions(Context& context) {
             for (size_t k = 0; k < bslot_ss.size(); ++k)   // every slot session allocated, solo state included
                 for (int b = 0; b < o.batch; ++b)
                 {
-                    const uint64_t sb = halo::core::session_bytes(g, slot_cap[(size_t) b], K);
+                    const uint64_t sb = halo::core::session_bytes(g, slot_cap[(size_t) b], K, 0, -1, context.ple_optional);
                     const halo::core::SessionState& u = *bslot_ss[k][(size_t) b];
                     halo::core::LoadProgress::kv(
                         halo::core::LoadProgress::cuda(0),
@@ -151,9 +152,9 @@ int sessions(Context& context) {
             // the sessions' VRAM is the expert cache's: say what it costs
             uint64_t kept = 0;
             for (int b = slot0_is_solo ? 1 : 0; b < o.batch; ++b)
-                kept += halo::core::session_bytes(g, slot_cap[(size_t) b], K);
+                kept += halo::core::session_bytes(g, slot_cap[(size_t) b], K, 0, -1, context.ple_optional);
             slot_kv_cuda0 = kept;
-            const uint64_t per_slot = halo::core::session_bytes(g, slot_cap[0], K);
+            const uint64_t per_slot = halo::core::session_bytes(g, slot_cap[0], K, 0, -1, context.ple_optional);
             halo::log::info("halo generate", "--batch %d: %.2f GiB of KV cache and state per slot (%lld tokens), "
                                  "%.2f GiB in all; the slots beyond the solo one take %.2f GiB of VRAM on CUDA0 that "
                                  "the expert cache would otherwise hold", o.batch, (double) per_slot / 1073741824.0,

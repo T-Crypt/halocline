@@ -18,6 +18,7 @@ using namespace verify_detail;
 // joins it before its PLE window
 bool Verifier::WindowRecorder::ple_fork() {
     using namespace halo::kernels;
+    if (!ple_on) return true;
     try {
         cudaEventRecord(v_.ev_ple_fork_, cs);
         cudaStreamWaitEvent(v_.ple_s_, v_.ev_ple_fork_, 0);

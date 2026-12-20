@@ -111,8 +111,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             }
         }
     }
-    // the PLE rows' host buffers, for a stage that runs layer 1
-    for (int b = 0; stage_lb_ <= 1 && 1 < stage_le_ && b < 2; ++b) {
+    // the PLE rows' host buffers, for a stage that runs layer 1 with a PLE module
+    for (int b = 0; ss.ple.ready() && stage_lb_ <= 1 && 1 < stage_le_ && b < 2; ++b) {
         if (!m.ple_emb_host[b] &&
             core::host_alloc((void**) &m.ple_emb_host[b], (size_t) T * N * 4, cudaHostAllocDefault) != cudaSuccess) {
             cudaGetLastError();

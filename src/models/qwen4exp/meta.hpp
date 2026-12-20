@@ -152,6 +152,54 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
     return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
+// A Qwen4 pack may carry no PLE module: no `per_layer_token_embd.weight` table and no `blk.*.ple_*`
+// tensors.  Then the engine loads the pack and skips layer 1's PLE add.  A table without the tensors, or
+// tensors without the table, is a broken pack and refused by name.
+inline bool is_ple_tensor_name(const std::string& name) {
+    if (name.rfind("blk.", 0) != 0) return false;
+    size_t p = 4;
+    while (p < name.size() && name[p] >= '0' && name[p] <= '9') ++p;
+    return p > 4 && name.compare(p, 5, ".ple_") == 0;
+}
+
+struct PlePack {
+    bool table = false;    // per_layer_token_embd.weight
+    bool tensors = false;  // any blk.*.ple_* tensor
+};
+
+inline PlePack ple_pack(const GgufFile& g) {
+    PlePack p;
+    p.table = g.find("per_layer_token_embd.weight") != nullptr;
+    for (const TensorInfo& t : g.tensors()) p.tensors = p.tensors || is_ple_tensor_name(t.name);
+    return p;
+}
+
+inline PlePack ple_pack(const GgufModel& m) {
+    PlePack p;
+    for (size_t i = 0; i < m.size(); ++i) {
+        const PlePack q = ple_pack(m.shard(i));
+        p.table = p.table || q.table;
+        p.tensors = p.tensors || q.tensors;
+    }
+    return p;
+}
+
+inline std::string check_ple_pack(const PlePack& p, bool& optional) {
+    optional = !p.table && !p.tensors;
+    if (p.tensors && !p.table) return "has blk.*.ple_* tensors but no per_layer_token_embd.weight";
+    if (p.table && !p.tensors) return "has per_layer_token_embd.weight but no blk.*.ple_* tensors";
+    return {};
+}
+
+// Empty when the pack is consistent, else what is missing.  `optional` is true for a shape without PLE.
+inline std::string check_ple_pack(const GgufModel& m, bool& optional) {
+    return check_ple_pack(ple_pack(m), optional);
+}
+
+inline std::string check_ple_pack(const GgufFile& g, bool& optional) {
+    return check_ple_pack(ple_pack(g), optional);
+}
+
 
 // Every optional Qwen4 key llama.cpp writes is checked against the compiled value it would otherwise be read as.
 // Absent keys take the compiled default; a present key that differs is refused by its own name before any weight moves.

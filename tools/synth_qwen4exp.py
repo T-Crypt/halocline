@@ -9,7 +9,10 @@ under test, convert it with tools/convert/convert.py, and score the pack with to
 `llama-perplexity --kl-divergence-base` run on the same GGUF.
 
   python3 tools/synth_qwen4exp.py --pack SHIPPED.halo --gguf-py LLAMA_CPP/gguf-py --out a3b.gguf \\
-      [--shape a3b] [--experts 16] [--ple-vocab 2003] [--seed 7]
+      [--shape a3b] [--experts 16] [--ple-vocab 2003] [--no-ple] [--seed 7]
+
+`--no-ple` drops `per_layer_token_embd.weight`, every `blk.*.ple_*` tensor and the PLE keys, for a pack
+whose model runs without the layer-1 PLE add.
 
 Shapes: a3b (docs/qwen4-a3b.md: n_embd 2048, 40 layers, 256 experts x 512 of which --experts are kept, top 8,
 16 query heads, 32 GDN value heads, gated-residual rank 256, PLE heads of 128); dense27b (docs/qwen4-27b.md:
@@ -263,6 +266,7 @@ def main() -> int:
     ap.add_argument("--layers", type=int, help="test build: write only the first N layers (default: the shape's layers)")
     ap.add_argument("--experts", type=int, default=16, help="routed experts kept per layer (a pruned pack)")
     ap.add_argument("--ple-vocab", type=int, default=2003, help="rows of each PLE head (the shipped heads hold 20M)")
+    ap.add_argument("--no-ple", action="store_true", help="drop the PLE table and every blk.*.ple_* tensor and key")
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
     sys.path.insert(0, str(Path(a.gguf_py).resolve()))
@@ -326,6 +330,11 @@ def main() -> int:
         kv["qwen4exp.ple.layers"] = sorted(ple_layers)
     kv["general.name"] = "synthetic qwen4exp %s (random weights)" % a.shape
     kv["general.size_label"] = "dense27b" if dense else "%dx%s" % (a.experts, a.shape)
+    if a.no_ple:
+        for k in list(kv):
+            if k.startswith("qwen4exp.ple.") or k == "qwen4exp.embedding_length_per_layer_input":
+                kv.pop(k)
+        ple_layers = set()
 
     # one tensor template per (layer kind, name): GDN layer 0, the PLE layer, QSA layer 3, and the globals
     T = meta["tensors"]
@@ -411,6 +420,8 @@ def main() -> int:
 
     names: list[tuple[str, list[int]]] = []
     for name, shape in sorted(globals_.items()):
+        if a.no_ple and name == "per_layer_token_embd.weight":
+            continue
         names.append((name, scale_tensor(name, shape)))
     for l in range(n_layers):
         kind = "qsa" if is_qsa(l) else "gdn"
@@ -452,8 +463,9 @@ def main() -> int:
             w.write_tensor_data(arr.astype(np.float16))
     w.close()
     kind_label = "dense FFN (0 routed experts)" if dense else "%d experts of %d" % (a.experts, n_ff)
-    print("%s: %d tensors, %d layers, n_embd %d, %s, PLE %d rows" %
-          (a.out, len(names), n_layers, n_embd, kind_label, ple_rows))
+    print("%s: %d tensors, %d layers, n_embd %d, %s, %s" %
+          (a.out, len(names), n_layers, n_embd, kind_label,
+           "PLE off" if a.no_ple else "PLE %d rows" % ple_rows))
     return 0
 
 

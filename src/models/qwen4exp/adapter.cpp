@@ -88,9 +88,11 @@ public:
             return false;
         }
         core::ModelGeometry g;
+        bool ple_optional = false;
         {
             const GgufFile meta(path);   // register_gguf_view answers with meta.gguf_kv
             if (std::string e = read_geometry(meta, g); !e.empty()) { err = e; return false; }
+            if (std::string e = check_ple_pack(meta, ple_optional); !e.empty()) { err = e; return false; }
         }
         const core::PackFiles pf = core::PackFiles::from(srcs);
         uint64_t dense_bytes = 0, head_bytes = 0, mtp_bytes = 0;
@@ -115,7 +117,7 @@ public:
         out.kv_format = co.kv;
         out.context = co.max_context;
         out.weights = {{"dense", dense_bytes}, {"head", head_bytes}, {"drafter", mtp_bytes}, {"hc8", hc8_bytes}};
-        out.kv = core::session_bytes(g, co.max_context, K, 0, -1);   // KV cache and recurrent state of one session
+        out.kv = core::session_bytes(g, co.max_context, K, 0, -1, ple_optional);   // KV cache and recurrent state of one session
         out.sparse = true;
         out.experts_total = g.n_layers * g.n_expert;
         out.expert_blob = blob;

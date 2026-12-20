@@ -104,6 +104,34 @@ int main() {
                   "an unknown output_gate_type is refused by value");
         }
     }
+    // optional PLE: no table and no blk.*.ple_* tensors is a valid pack; a lone half is refused by name
+    {
+        auto ple_pack = [&](std::vector<Tensor> extra) {
+            write(dir / "ple.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320), extra);
+            const GgufModel m({(dir / "ple.gguf").string()});
+            bool optional = false;
+            const std::string e = models::qwen4exp::check_ple_pack(m, optional);
+            return std::make_pair(e, optional);
+        };
+        auto [e0, optional0] = ple_pack({});
+        check(e0.empty() && optional0, "a pack without PLE is accepted as optional");
+        auto [e1, optional1] = ple_pack({{"blk.1.ple_key.weight", {1}, 0, 1}});
+        check(!optional1 && e1.find("blk.*.ple_*") != std::string::npos &&
+                  e1.find("per_layer_token_embd.weight") != std::string::npos,
+              "PLE tensors without the table are refused by name");
+        auto [e2, optional2] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1}});
+        check(!optional2 && e2.find("per_layer_token_embd.weight") != std::string::npos,
+              "the PLE table without its tensors is refused by name");
+        auto [e3, optional3] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1},
+                                        {"blk.1.ple_key.weight", {1}, 0, 1},
+                                        {"blk.1.ple_value.weight", {1}, 0, 1}});
+        check(e3.empty() && !optional3, "a pack with the table and PLE tensors enables the PLE");
+        check(models::qwen4exp::is_ple_tensor_name("blk.27.ple_conv1d.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.1.pleasure.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.ple_key.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("per_layer_token_embd.weight"),
+              "only blk.<layer>.ple_* names count as PLE tensors");
+    }
     write(dir / "pruned.gguf", qwen4exp_keys(48, 2560, 384, 10, 640, 24, 48, 6144, 320), {});
     check(model::check_architecture(GgufFile((dir / "pruned.gguf").string())).empty(),
           "a pruned pack with fewer experts is accepted");

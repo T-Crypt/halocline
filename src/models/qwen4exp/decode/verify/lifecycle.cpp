@@ -181,6 +181,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t HS = (uint64_t) halo::kernels::NG_HIST * halo::kernels::ple_hc_dim();
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
     const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
+    const bool ple_on = ss.ple.ready();
 
     // ---- mapped staging
     const uint64_t step_words = T * halo::kernels::kStepCount + 1;   // batch indexer decision after the active rows
@@ -189,7 +190,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
               mapped(T * (NH + NKV + IQ) * 4, (void**) &h_pos_, (void**) &m_pos_) &&
               mapped((2 + T) * 4 + 16, (void**) &h_commit_, (void**) &m_commit_) &&
               mapped(64, (void**) &h_pend_, (void**) &m_pend_) &&
-              mapped(T * N * 4, (void**) &h_ple_, (void**) &m_ple_) &&
+              (!ple_on || mapped(T * N * 4, (void**) &h_ple_, (void**) &m_ple_)) &&
               mapped(T * 4 + 16, (void**) &h_out_, (void**) &m_out_) &&
               mapped(T * 4 + 16, (void**) &h_q_, (void**) &m_q_) &&
               mapped(T * 4 + 16, (void**) &h_qp_, (void**) &m_qp_) &&
@@ -231,7 +232,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     auto carve = [&](Bump& b) {
         tok_ = b.take<int32_t>(T); step_ = b.take<int32_t>(step_words);
         pos_ = b.take<int32_t>(T * (NH + NKV + IQ)); commit_ = b.take<int32_t>(2 + T);
-        ple_ = b.take<float>(T * N); emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
+        if (ple_on) ple_ = b.take<float>(T * N);
+        emb_ = b.take<float>(T * N); R_ = b.take<float>(T * HC * N);
         mixed_ = b.take<float>(T * N); bo_ = b.take<float>(T * N);
         inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
@@ -270,10 +272,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             vhead_scratch_ = b.take<uint8_t>(halo::kernels::q80p_vhead_scratch_bytes());
             head_keep_d_ = b.take<int32_t>(1);
         }
-        hist_snap_ = b.take<float>(T * HS);
-        ple_win_ = b.take<float>(2 * T * HC * N);
-        ple_key_ = b.take<float>(T * HC * N); ple_val_ = b.take<float>(T * N);
-        ple_q8_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) N, (int) T));
+        if (ple_on) {
+            hist_snap_ = b.take<float>(T * HS);
+            ple_win_ = b.take<float>(2 * T * HC * N);
+            ple_key_ = b.take<float>(T * HC * N); ple_val_ = b.take<float>(T * N);
+            ple_q8_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) N, (int) T));
+        }
     };
     Bump count;
     carve(count);

@@ -156,7 +156,7 @@ int cache_size(Context& context) {
                                    ((int64_t) prefill_mib << 20) + mtp_bind + late_b + min_slots * blob;
             const int64_t short_mib = std::max<int64_t>(1, (need_b - (int64_t) free_b + (1 << 20) - 1) >> 20);
             const int64_t session_mib =
-                (int64_t) (halo::core::session_bytes(g, o.max_context, K, 0, g.n_layers) >> 20);
+                (int64_t) (halo::core::session_bytes(g, o.max_context, K, 0, g.n_layers, context.ple_optional) >> 20);
             const std::string reserve_tip =
                 o.vram_reserve_given && o.vram_reserve_mib > kSmallReserveMib
                     ? ", a smaller --vram-reserve-mib (" + std::to_string(o.vram_reserve_mib) + " now; " +
