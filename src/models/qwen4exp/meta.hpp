@@ -115,9 +115,25 @@ inline std::string geometry_diff(const core::ModelGeometry& g, const core::Model
     return diff;
 }
 
+
+/// Flash-Next with its indexer widened to 16 query heads of 256 dims, nothing else changed.  The production
+/// build refuses this shape by name; HALO_TEST_16X256_CHAIN lifts that refusal for the synthetic pack run.
+inline core::ModelGeometry indexer16x256_geometry() {
+    core::ModelGeometry g;
+    g.idx_q_heads = 16;
+    g.idx_key_dim = 256;
+    return g;
+}
+inline bool is_16x256_indexer_shape(const core::ModelGeometry& g) {
+    return geometry_diff(g, indexer16x256_geometry()).empty();
+}
+
 /// The compiled shape geometry `g` is, or false when it is neither.
 inline bool shape_of(const core::ModelGeometry& g, halo::kernels::Qwen4Shape& out) {
     if (geometry_diff(g, core::ModelGeometry{}).empty()) { out = halo::kernels::Qwen4Shape::FlashNext; return true; }
+#ifdef HALO_TEST_16X256_CHAIN
+    if (is_16x256_indexer_shape(g)) { out = halo::kernels::Qwen4Shape::FlashNext; return true; }
+#endif
     if (geometry_diff(g, a3b_geometry()).empty()) { out = halo::kernels::Qwen4Shape::A3B; return true; }
     return false;
 }

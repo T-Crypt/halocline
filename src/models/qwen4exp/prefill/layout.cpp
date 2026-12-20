@@ -103,7 +103,9 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
                        const halo::kernels::QsaShapes& s) {
     Alloc a; a.count_only = true; bool ok = true;
     a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * 2 * QD, ok); a.take<float>(T * QD, ok);
-    a.take<float>(T * 128, ok); a.take<float>(T * 512, ok); a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
+    a.take<float>(T * (size_t) s.idx_dim, ok);
+    a.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
+    a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
@@ -230,7 +232,8 @@ bool Prefill::carve(size_t T, void* alloc) {
         Alloc b;
         b.base = base; b.cap = region; b.owned = &m.owned;
         m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
-        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * 128, ok); m.q_idx = b.take<float>(T * 512, ok);
+        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
+        m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
         m.attn = b.take<float>(T * QD, ok); m.attn_h = b.take<uint16_t>(T * QD, ok);
         m.sel_ids = b.take<int32_t>(T * (size_t) m.cap, ok);
         m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
