@@ -1,5 +1,8 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+
+#include <cstdio>
 
 namespace halo::models::qwen4exp::generate {
 
@@ -26,10 +29,12 @@ int weights(Context& context) {
         bool known = false;
         const uint64_t budget = halo::platform::ram_budget(&known);
         if (known && expert_total_bytes > budget) {
-            halo::log::error("halo", "the experts need %.1f GiB of RAM, %.1f GiB is available; use "
-                                 "--resident-experts or --mmap-experts",
-                         (double) expert_total_bytes / 1073741824.0,
-                         (double) halo::platform::available_memory() / 1073741824.0);
+            char msg[256];
+            std::snprintf(msg, sizeof msg, "the experts need %.1f GiB of RAM, %.1f GiB is available; use "
+                          "--resident-experts or --mmap-experts",
+                          (double) expert_total_bytes / 1073741824.0,
+                          (double) halo::platform::available_memory() / 1073741824.0);
+            halo::log::error("halo", "%s", halo::core::refuse_settings(msg).c_str());
             return 1;
         }
     }
@@ -83,7 +88,7 @@ int weights(Context& context) {
     }
     // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata)
     if (!halo::core::check_all(wt, g, err)) {
-        return fatal_start_error(o.model + ": " + err);
+        return fatal_start_error(halo::core::refuse_settings(o.model + ": " + err));
     }
     halo::log::info("halo generate", "%llu MiB of weights loaded from %s in %.1f s (%zu tensors "
                          "skipped: served from the source tensors)",
@@ -145,13 +150,15 @@ int weights(Context& context) {
     if (!o.cvec_files.empty()) {
         std::string ce;
         if (!cli::load_control_vectors(o, g, cvec_summary, ce)) {
-            halo::log::error("halo generate", "control vector: %s", ce.c_str());
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings("control vector: " + ce).c_str());
             return 2;
         }
     }
     if (o.max_context < (int64_t) o.tokens.size() + o.max_new) {
-        halo::log::error("halo generate", "--max-context %lld cannot hold %zu prompt + %lld new tokens",
-                     (long long) o.max_context, o.tokens.size(), (long long) o.max_new);
+        char msg[192];
+        std::snprintf(msg, sizeof msg, "--max-context %lld cannot hold %zu prompt + %lld new tokens",
+                      (long long) o.max_context, o.tokens.size(), (long long) o.max_new);
+        halo::log::error("halo generate", "%s", halo::core::refuse_settings(msg).c_str());
         return 2;
     }
 

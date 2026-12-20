@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "halo/models/qwen4exp/mtp_router.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/models/qwen4exp/kernels/hc_fused_ada.hpp"
 #include "halo/models/qwen4exp/kernels/q80_vhead.hpp"
@@ -58,6 +59,10 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
     if (full && T != 1) { err = "mtp: the full layer runs one row at a time (its attention scratch is sized for one)"; return false; }
     if (reuse_row && !full) { err = "mtp: only the full layer reuses a catch-up row"; return false; }
     const int64_t N = g.n_embd, HC = g.hc, K = ss.k, NH = g.n_head, HD = g.head_dim, NKV = g.n_head_kv;
+    if (const std::string e = halo::models::qwen4exp::mtp_router_refusal(g.n_expert, K); !e.empty()) {
+        err = "mtp: " + e;
+        return false;
+    }
     const QsaShapes s = shapes_of(g);
     const GrShapes gs{g.n_embd, g.hc, g.hc_lr};
     const int32_t* step = step_ + row0 * 4;
@@ -249,7 +254,7 @@ bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::stri
             }
         }
         pscope_off();
-        // ---- MoE: router, the 512 resident experts, the shared expert, the combine, the write
+        // ---- MoE: router, the resident experts (512 or 256), the shared expert, the combine, the write
         // par_: the shared expert on the second stream, beside the router and the routed experts
         const bool sh_par = par_;
         if (sh_par) fork(cs);

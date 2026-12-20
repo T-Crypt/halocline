@@ -198,7 +198,8 @@ struct SessionState {
     // per attention layer, with K/V streaming: the cells from Options::kv_resident on, in page-locked host memory
     // (device-mapped); {} without.  kc/vc/kq then hold only the first kv_resident cells
     std::vector<kernels::KvFar> far_kv;
-    void* far_host = nullptr;
+    void* far_host = nullptr;                    // page-locked mapped host fallback for the far cells (null on VRAM fallback)
+    void* far_dev = nullptr;                     // VRAM fallback when the pinned host allocation was refused
     // the last window's rows per GDN layer, until its commit
     float *rec_qkv = nullptr, *rec_h = nullptr, *rec_gate = nullptr, *rec_beta = nullptr;
     int32_t* n_keep = nullptr;                   // device

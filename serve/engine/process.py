@@ -50,7 +50,7 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, engine_key as logpro
     token as logprob_token
 from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
-from serve.engine.errors import EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
+from serve.engine.errors import SETTINGS_REFUSED_EXIT, EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
 from serve.engine.slots import AdmissionQueue
 from serve.prompt import ExceedsContext, PromptBudget, PromptText
 from serve.util.console import tagged
@@ -98,6 +98,22 @@ def info_facts(line: str) -> dict:
         k, _, v = kv.partition("=")
         facts[k] = int(v) if v.lstrip("-").isdigit() else v
     return facts
+
+
+LOW_VRAM = re.compile(r"LOW-VRAM: (\d+) MiB free at READY, below the (\d+) MiB floor")
+VRAM_OK = re.compile(r"VRAM ok: (\d+) MiB free at READY, floor (\d+) MiB")
+
+
+def vram_verdict(line: str) -> dict | None:
+    """The post-capture VRAM facts of an engine `LOW-VRAM:` warning or `VRAM ok:` info line.
+
+    The stable marker in the engine line decides, not the log level word in front of it. The facts are the free
+    MiB at READY, the floor it was compared with, and whether VRAM is low."""
+    if m := LOW_VRAM.search(line):
+        return {"low": True, "free_mib": int(m[1]), "floor_mib": int(m[2])}
+    if m := VRAM_OK.search(line):
+        return {"low": False, "free_mib": int(m[1]), "floor_mib": int(m[2])}
+    return None
 
 
 AUTO_FLAGS = "auto flags: "
@@ -148,6 +164,8 @@ def frame_pipes(proc, stderr_pipe: bool) -> None:
 
 def pump_lines(stream, sink) -> None:
     """Pass each line of a child's pipe to `sink` until it closes."""
+    if stream is None:
+        return
     try:
         for line in stream:
             sink(engine_line(line))
@@ -241,9 +259,11 @@ class ProcessEngine:
         self.model_path = flag_value(args, "--model") or ""
         self.quit_s = QUIT_DISK_S if (flag_value(args, "--conversation-cache-disk-mib") or "0") != "0" else QUIT_S
         self.log_path = log
-        self.proc, self.pump, self.log = None, None, None
+        self.proc, self.pump, self.err_pump, self.log = None, None, None, None
         if "slot_cv" not in self.__dict__:               # restart() wakes waiters even when the start failed
             self.slot_cv = threading.Condition()
+        if "wlock" not in self.__dict__:
+            self.wlock = threading.Lock()                # serializes stdin writes and closes, across restarts
         if "sleep_lock" not in self.__dict__:            # sleep, wake and close never overlap, across restarts too
             self.sleep_lock = threading.RLock()
         self.ended, self.unloaded = True, True
@@ -256,6 +276,7 @@ class ProcessEngine:
         self.last = {}
         self.slot_drafts = {}
         self.info = {}                   # INFO key=value facts
+        self.vram_check = None           # the post-capture VRAM verdict: {low, free_mib, floor_mib}, this process's only
         self.video = None                # the in-engine encoder's VIDEO line: "on ..." or "off <reason>"
         self.conversation = {}           # the cache's figures from the engine's CONV lines; this process's only
         self.prefill_tok_s_mean = None
@@ -292,11 +313,19 @@ class ProcessEngine:
             raise EngineStartError(f"the engine could not be started: {e}", log) from e
         frame_pipes(self.proc, sink is not None)
         proc = self.proc
+        self.err_pump = None
         if sink:
-            threading.Thread(target=pump_lines, args=(proc.stderr, sink), daemon=True).start()
+            def receive(line, proc=proc):
+                if self.proc is proc:
+                    self._note_vram_line(line)
+                sink(line)
+            self.err_pump = threading.Thread(target=pump_lines, args=(proc.stderr, receive), daemon=True)
+            self.err_pump.start()
         # the lines come from a thread up to READY, so the read can time out and the rest of the stream stays for _pump
         ready_q: queue.Queue = queue.Queue()
-        threading.Thread(target=self._ready_pump, args=(self.proc, ready_q, self.log), daemon=True).start()
+        ready_pump = threading.Thread(target=self._ready_pump, args=(self.proc, ready_q, self.log), daemon=True)
+        self.pump = ready_pump
+        ready_pump.start()
         ready_deadline = time.monotonic() + ENGINE_READY_S
         timed_out = False
         while True:
@@ -324,20 +353,43 @@ class ProcessEngine:
         loading.set()
         if log:
             narrator.join(2)                            # its lines precede what follows READY
+            self._read_vram_log(log, log_start)
         if self.max_context <= 0:
             if timed_out:                               # still loading, or hung: end it so the turn is not held
                 try:
                     self.proc.kill()
                 except OSError:
                     pass
-            try:                                        # close its pipes and our log handle
+            try:
                 self.proc.wait(timeout=5)
-                self.proc.stdin.close()
-                self.proc.stdout.close()
-                if log:
-                    self.log.close()
             except (OSError, subprocess.TimeoutExpired):
                 pass
+            ready_pump.join(timeout=2)
+            if self.err_pump is not None:
+                self.err_pump.join(timeout=2)
+            ready_alive = ready_pump.is_alive()
+            err_alive = self.err_pump is not None and self.err_pump.is_alive()
+            stdin = getattr(self.proc, "stdin", None)
+            if stdin is not None and hasattr(stdin, "close"):
+                with self._wlock():
+                    try:
+                        stdin.close()
+                    except (OSError, ValueError):
+                        pass
+            streams = []
+            if not ready_alive:
+                streams.append(getattr(self.proc, "stdout", None))
+            if not err_alive:
+                streams.append(getattr(self.proc, "stderr", None))
+            if self.log not in (None, subprocess.DEVNULL) and not ready_alive and not err_alive:
+                streams.append(self.log)
+            for stream in streams:
+                if stream is not None and hasattr(stream, "close"):
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+            self.log = None
             if timed_out:
                 reason = f"the engine did not report READY within {ENGINE_READY_S:.0f} s"
             elif errors := start_errors(log, log_start):   # the engine's own reason
@@ -383,12 +435,28 @@ class ProcessEngine:
         self.gen = self.__dict__.get("gen", 0) + 1      # which engine process this is
         self._yielded = None                            # (slot, tokens read) of a read that gave way
         self._ctl_erred = False                         # the control lines ended on an ERR
-        self.wlock = threading.Lock()                   # serializes stdin writes
+        self.wlock = self._wlock()                      # serializes stdin writes
         self.pump = threading.Thread(target=self._pump, daemon=True)
         self.pump.start()
 
     def _note_load(self, status: dict) -> None:
         self.load_status = status
+
+    def _note_vram_line(self, line: str) -> None:
+        verdict = vram_verdict(line)
+        if verdict is not None:
+            self.vram_check = verdict
+
+    def _read_vram_log(self, log: str, offset: int) -> None:
+        """Read this start's log lines up to READY for the post-capture VRAM verdict."""
+        try:
+            with open(log, "rb") as f:
+                f.seek(offset)
+                text = f.read().decode("utf-8", "replace")
+        except (OSError, ValueError):
+            return
+        for line in text.splitlines():
+            self._note_vram_line(line)
 
     @staticmethod
     def _ready_pump(proc, out: queue.Queue, log=None) -> None:
@@ -412,46 +480,50 @@ class ProcessEngine:
         proc, lines, log = self.proc, self.lines, self.log   # a restart replaces all three
         slot_q, prompt_q = self.slot_q, self.prompt_q
         line = None
-        for line in proc.stdout:
-            line = engine_line(line)
-            log_unparsed(line, log)
-            if line.startswith(AUTO_FLAGS):             # printed once, before READY; never a reply line
-                continue
-            if line.startswith("INFO "):                # a fact the engine updates as it runs; never a reply line
-                if self.proc is proc:
-                    self.info.update(info_facts(line))
-                continue
-            if line.startswith("CONV "):                # the conversation cache's figures; never a reply line
-                if self.proc is proc:
-                    self.conversation = {**self.conversation, **conversation_facts(line)}
-                continue
-            if line.startswith(FATAL_PREFIXES):         # before batch routing
-                if self.proc is proc:
-                    self.silent_note = "unrecoverable verification failure: " + line[4:].strip()
-                    self.ended = True
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-                break                                   # publish EOF, never the trailing DONE
-            if line.startswith("PROMPT "):              # the answer to a held prompt, for whoever sent it
-                prompt_q.put(line)
-                continue
-            if line.startswith(("BT ", "BP ", "BDONE ")) and slot_q:   # a batch slot's own lines (BT <slot> <id> [<id> ..])
-                try:
-                    slot_q[int(line.split()[1])].put(line)
+        try:
+            for line in proc.stdout:
+                line = engine_line(line)
+                log_unparsed(line, log)
+                if line.startswith(AUTO_FLAGS):             # printed once, before READY; never a reply line
                     continue
-                except (IndexError, ValueError):
-                    pass
-            lines.put(line)
-        if self.proc is proc:                           # a killed engine's pump must not mark its successor
-            self.ended = True                           # output closed: it is gone
-            if line and line.startswith("ERR"):         # why it exited, when no request read it
-                self.last_err = line[4:].strip()
-        lines.put(None)
-        prompt_q.put(None)
-        for q in slot_q:
-            q.put(None)
+                if line.startswith("INFO "):                # a fact the engine updates as it runs; never a reply line
+                    if self.proc is proc:
+                        self.info.update(info_facts(line))
+                    continue
+                if line.startswith("CONV "):                # the conversation cache's figures; never a reply line
+                    if self.proc is proc:
+                        self.conversation = {**self.conversation, **conversation_facts(line)}
+                    continue
+                if line.startswith(FATAL_PREFIXES):         # before batch routing
+                    if self.proc is proc:
+                        self.silent_note = "unrecoverable verification failure: " + line[4:].strip()
+                        self.ended = True
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    break                                   # publish EOF, never the trailing DONE
+                if line.startswith("PROMPT "):              # the answer to a held prompt, for whoever sent it
+                    prompt_q.put(line)
+                    continue
+                if line.startswith(("BT ", "BP ", "BDONE ")) and slot_q:   # a batch slot's own lines (BT <slot> <id> [<id> ..])
+                    try:
+                        slot_q[int(line.split()[1])].put(line)
+                        continue
+                    except (IndexError, ValueError):
+                        pass
+                lines.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if self.proc is proc:                       # a killed engine's pump must not mark its successor
+                self.ended = True                       # output closed: it is gone
+                if line and line.startswith("ERR"):     # why it exited, when no request read it
+                    self.last_err = line[4:].strip()
+            lines.put(None)
+            prompt_q.put(None)
+            for q in slot_q:
+                q.put(None)
 
     def death_note(self) -> str:
         """What is known of why the engine ended: its exit code or signal and its last error line, never a guess."""
@@ -527,15 +599,17 @@ class ProcessEngine:
                         self.proc.wait(timeout=60)
                     except (subprocess.TimeoutExpired, OSError):
                         pass
-                    if i == tries - 1:
+                    if self.proc.poll() is None:
+                        raise EngineStuck("the engine is still releasing GPU/RAM; retry starting after it exits") from None
+                    if i == tries - 1 or self.proc.returncode == SETTINGS_REFUSED_EXIT:   # refused its settings: so would a retry
                         raise
                     print(f"[server] warning: the engine did not start (try {i + 1} of {tries}), retrying in "
                           f"{self.RESTART_RETRY_S:g} s", flush=True)
                     time.sleep(self.RESTART_RETRY_S)
         finally:
-            self.starting = False
             self.loading = False
             with self.slot_cv:                   # wake the requests that waited through the restart
+                self.starting = False
                 self.slot_cv.notify_all()
         self.info = {**info, **self.info}
 
@@ -741,12 +815,19 @@ class ProcessEngine:
         on = sampling.get("experimental_speed_projection")
         return f" cvec={int(on)}" if isinstance(on, bool) else ""
 
+    def _wlock(self) -> threading.Lock:
+        """The lock serializing writes, flushes and closes on `self.proc.stdin` (also for bare test instances)."""
+        lock = self.__dict__.get("wlock")
+        if lock is None:
+            lock = self.__dict__.setdefault("wlock", threading.Lock())
+        return lock
+
     def _send(self, text: str):
         try:
-            with self.wlock:
+            with self._wlock():
                 self.proc.stdin.write(text + "\n")
                 self.proc.stdin.flush()
-        except (OSError, AttributeError):                # the pipe is gone
+        except (OSError, ValueError, AttributeError):    # the pipe is gone
             raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})") from None
 
     def _control(self, cancel, on_token, stop_when=None, idle=None, stop_soon=None):
@@ -1677,38 +1758,85 @@ class ProcessEngine:
         if self.proc is None:
             return
         with self.sleep_lock:                        # a sleep in progress ends first
+            proc = self.proc
+            if proc is None:
+                return
+            wlock = self._wlock()
             if self.asleep:                          # its GPU state back first: QUIT runs CUDA calls
                 self.asleep = False
-                suspend.resume(self.proc.pid)
+                if suspend.resume(proc.pid) is not None:   # it cannot run, so QUIT would never be answered
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=20)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+        exited = proc.poll() is not None
+        stdin_closed = False
         try:
-            if self.proc.poll() is None:
+            if not exited:
                 try:
-                    self.proc.stdin.write("QUIT\n")
-                    self.proc.stdin.flush()
-                    self.proc.stdin.close()  # the engine must see EOF before shutdown
-                    self.proc.wait(timeout=self.quit_s)
+                    with wlock:
+                        stdin = getattr(proc, "stdin", None)
+                        if stdin is None:
+                            raise ValueError("engine stdin is closed")
+                        stdin.write("QUIT\n")
+                        stdin.flush()
+                        if hasattr(stdin, "close"):
+                            stdin.close()            # the engine must see EOF before shutdown
+                            stdin_closed = True
+                    proc.wait(timeout=self.quit_s)
                 except (OSError, ValueError, subprocess.TimeoutExpired):
-                    self.proc.terminate()
-                    self.proc.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        # On Windows, TerminateProcess raises PermissionError (WinError 5) when a child is already
+                        # stuck in ExitProcess (STATUS_PROCESS_IS_TERMINATING) or exited concurrently; still wait.
+                        pass
+                    proc.wait(timeout=20)
+        except (subprocess.TimeoutExpired, OSError):
             try:
-                self.proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                raise EngineStuck("the engine is still releasing GPU/RAM; retry unloading after it exits") from None
-        except OSError:
-            pass
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=20)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
         finally:
-            if self.proc.poll() is not None:
+            if proc is not None and not exited:
+                exited = proc.poll() is not None
+            if exited:
                 if self.pump is not None:
                     self.pump.join(timeout=2)
-                try:
-                    self.proc.stdin.close()             # buffered data may flush after exit
-                except OSError:
-                    pass
-                self.proc.stdout.close()
-                if self.log not in (None, subprocess.DEVNULL):
-                    self.log.close()
-                self.proc = None
-                self.ended = True
+                if self.err_pump is not None:
+                    self.err_pump.join(timeout=2)
+                pump_alive = self.pump is not None and self.pump.is_alive()
+                err_alive = self.err_pump is not None and self.err_pump.is_alive()
+                stdin = getattr(proc, "stdin", None)
+                if not stdin_closed and stdin is not None and hasattr(stdin, "close"):
+                    with wlock:
+                        try:
+                            stdin.close()            # buffered data may flush after exit
+                        except (OSError, ValueError):
+                            pass
+                streams = []
+                if not pump_alive:
+                    streams.append(getattr(proc, "stdout", None))
+                if not err_alive:
+                    streams.append(getattr(proc, "stderr", None))
+                if self.log not in (None, subprocess.DEVNULL) and not pump_alive and not err_alive:
+                    streams.append(self.log)
+                for stream in streams:
+                    if stream is not None and hasattr(stream, "close"):
+                        try:
+                            stream.close()
+                        except (OSError, ValueError):
+                            pass
+                self.log = None
+                with self.slot_cv:
+                    if self.proc is proc:
+                        self.proc = None
+                        self.ended = True
                 self.progress, self.last, self.conversation = None, {}, {}
+        if not exited and self.proc is proc:
+            raise EngineStuck("the engine is still releasing GPU/RAM; retry unloading after it exits")

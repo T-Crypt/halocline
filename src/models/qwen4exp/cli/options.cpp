@@ -3,6 +3,7 @@
 #include "../../../program/cli/help.hpp"
 
 #include "halo/core/model_file.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/model/rope_flags.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/log.hpp"
@@ -10,8 +11,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace halo::models::qwen4exp::cli {
+namespace {
+int bad(const char* area, const std::string& why) {
+    halo::log::error(area, "%s", halo::core::refuse_settings(why).c_str());
+    return 2;
+}
+}  // namespace
 
 std::string profile_key(const halo::core::Json& meta) {
     using T = halo::core::Json::Type;
@@ -46,12 +54,10 @@ std::optional<int> resolve_model_options(Options& o) {
     }
     if (!o.adapt_every_given && o.serve) o.adapt_every = 1;
     if (o.mmap_experts && !o.shared_expert_arena.empty()) {
-        halo::log::error("halo generate", "--shared-expert-arena backs the resident arena and cannot be used with --mmap-experts");
-        return 2;
+        return bad("halo generate", "--shared-expert-arena backs the resident arena and cannot be used with --mmap-experts");
     }
     if (o.resident_cpu_experts && !o.mmap_experts) {
-        halo::log::error("halo generate", "--resident-cpu-experts requires --mmap-experts");
-        return 2;
+        return bad("halo generate", "--resident-cpu-experts requires --mmap-experts");
     }
     return std::nullopt;
 }
@@ -69,26 +75,21 @@ std::optional<int> prepare_input_options(Options& o) {
         o.stop_eos = true;
     }
     if (!have_tokens) {
-        halo::log::error("halo generate", "--tokens is required (this build has no tokenizer; see the "
-                             "header of src/program/generate.cpp)");
         usage();
-        return 2;
+        return bad("halo generate", "--tokens is required (this build has no tokenizer; see the header of src/program/generate.cpp)");
     }
 
     if ((o.ple_io != "direct" && o.ple_io != "ram") || o.ple_row_cache < 0 || o.ple_inflight < 1 ||
         o.ple_inflight > 1024 || !(o.ple_delay_us >= 0)) {
-        halo::log::error("halo generate", "invalid --ple-io/--ple-row-cache/--ple-inflight/--ple-delay-us");
-        return 2;
+        return bad("halo generate", "invalid --ple-io/--ple-row-cache/--ple-inflight/--ple-delay-us");
     }
     if (o.kv.empty()) o.kv = "fp16";
     if (o.kv == "q4") o.kv = "q4_0";
     if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
-        halo::log::error("halo generate", "--kv must be fp16, int8, q4_0 or k8v4");
-        return 2;
+        return bad("halo generate", "--kv must be fp16, int8, q4_0 or k8v4");
     }
     if (o.vision_weights != "resident" && o.vision_weights != "on-demand") {
-        halo::log::error("halo generate", "--vision-weights must be resident or on-demand");
-        return 2;
+        return bad("halo generate", "--vision-weights must be resident or on-demand");
     }
     return std::nullopt;
 }
@@ -96,41 +97,36 @@ std::optional<int> prepare_input_options(Options& o) {
 std::optional<int> validate_generation_options(const Options& o, int min_vram_reserve_mib) {
     // positions, cells and pooled-block indices are cast to int32 on the device path.
     if (o.max_context > 2147483647LL - 8) {
-        halo::log::error("halo generate", "--max-context must be below 2^31");
-        return 2;
+        return bad("halo generate", "--max-context must be below 2^31");
     }
     if (o.max_new <= 0 || o.max_context <= 0 || o.max_new > o.max_context ||
         o.tokens.size() > (size_t) (o.max_context - o.max_new)) {
-        halo::log::error("halo generate", "positive --max-new and --max-context must fit the prompt and generation");
-        return 2;
+        return bad("halo generate", "positive --max-new and --max-context must fit the prompt and generation");
     }
     if (const auto code = halo::model::check_rope_flags(o.rope, "halo generate")) return code;
     if (!std::isfinite(o.temperature) || o.temperature < 0 || !std::isfinite(o.top_p) ||
         o.top_p <= 0 || o.top_p > 1 || o.top_k < 0 || o.expert_cache < -1 ||
         o.pool_workers < 0) {
-        halo::log::error("halo generate", "invalid sampling or resource parameter");
-        return 2;
+        return bad("halo generate", "invalid sampling or resource parameter");
     }
     if (!(o.prefill_cpu_share >= 0.0 && o.prefill_cpu_share <= 1.0)) {
-        halo::log::error("halo generate", "--prefill-cpu-share must be a number from 0 to 1");
-        return 2;
+        return bad("halo generate", "--prefill-cpu-share must be a number from 0 to 1");
     }
     if (o.vram_reserve_given && o.vram_reserve_mib < min_vram_reserve_mib) {
-        halo::log::error("halo", "--vram-reserve-mib %d leaves less VRAM free than the engine needs once "
-                             "everything is loaded; the smallest safe value is %d", o.vram_reserve_mib, min_vram_reserve_mib);
-        return 2;
+        char why[256];
+        std::snprintf(why, sizeof why, "--vram-reserve-mib %d leaves less VRAM free than the engine needs once "
+                      "everything is loaded; the smallest safe value is %d", o.vram_reserve_mib, min_vram_reserve_mib);
+        return bad("halo", why);
     }
     return std::nullopt;
 }
 
 std::optional<int> validate_kv_streaming(const Options& o) {
     if (o.kv_resident < 0) {
-        halo::log::error("halo generate", "--kv-resident must be >= 0");
-        return 2;
+        return bad("halo generate", "--kv-resident must be >= 0");
     }
     if (o.kv == "k8v4" && o.kv_resident > 0) {
-        halo::log::error("halo generate", "--kv k8v4 does not support --kv-resident streaming (yet)");
-        return 2;
+        return bad("halo generate", "--kv k8v4 does not support --kv-resident streaming (yet)");
     }
     return std::nullopt;
 }

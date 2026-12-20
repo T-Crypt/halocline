@@ -2,6 +2,7 @@
 #include "halo/log.hpp"
 #include "halo/core/diag.hpp"
 #include "common.hpp"
+#include "halo/models/qwen4exp/mtp_router.hpp"
 
 namespace halo::core {
 
@@ -57,6 +58,10 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     max_t_ = max_t;
     draft_vocab_ = files.draft_vocab;
     if (max_t < 1 || max_t > kMtpChainMax) { err = "mtp: max_t out of range"; return false; }
+    if (const std::string e = halo::models::qwen4exp::mtp_router_refusal(g.n_expert, ss.k); !e.empty()) {
+        err = "mtp: " + e;
+        return false;
+    }
     // the two reads below are the whole "drafter files" cost; reported apart from the rest of the stage
     const auto t_files = std::chrono::steady_clock::now();
     // the draft layer's dense weights and experts, as one load phase
@@ -107,14 +112,17 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         vram_ += blob.size();
         dense_bytes_ = blob.size();
     }
-    // ---- the 512 routed experts, one blob each
+    // ---- the routed experts, one blob each (`g.n_expert`: 512 on Flash-Next, 256 on A3B)
     {
         const uint64_t bytes = (uint64_t) g.n_expert * mtp_blob_bytes(g);
         if (files.experts.empty() || !files.experts.exists() || files.experts.size() < bytes) {
             err = "mtp: " + files.experts.path + " is missing or shorter than the draft layer's experts";
             return false;
         }
-        if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the 512 experts do not fit in VRAM"; return false; }
+        if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) {
+            err = "mtp: the " + std::to_string(g.n_expert) + " experts do not fit in VRAM";
+            return false;
+        }
         std::string upload_err;
         if (!DirectUploader().upload(files.experts.path, files.experts.offset, bytes, experts_, upload_err)) {
             err = "mtp: cannot read the experts section: " + upload_err;

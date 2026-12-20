@@ -256,6 +256,8 @@ class ModelFile:
             hint = f"; upgrade it with {MIGRATION}" if version < VERSION else ""
             raise ValueError(f"{path}: Halocline model file version {version}, this build reads version {VERSION}{hint}")
         self.version = version
+        self.file_bytes = file_bytes
+        self.n_sections = n
         if os.path.getsize(path) < file_bytes:
             raise ValueError(f"{path}: truncated ({os.path.getsize(path)} of {file_bytes} bytes)")
         self.sections: dict[str, tuple[int, int, bytes]] = {}

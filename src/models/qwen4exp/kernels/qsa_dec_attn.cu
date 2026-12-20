@@ -2,6 +2,7 @@
 #include "halo/models/qwen4exp/kernels/qsa_dec_attn.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
+#include "halo/kernels/f16_bits.hpp"
 #include "halo/kernels/packed_byte.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/kernels/q8_1_fm.cuh"
@@ -129,7 +130,7 @@ __device__ __forceinline__ void k8_from(const ChunkSmem<G, KV_MODE>& sm, int c, 
             out[2 * j + 1] = f.y;
         }
     } else {
-        const float sc = __half2float(__ushort_as_half(sm.ks[c][d0 / KV_Q8_GROUP]));
+        const float sc = f16_finite_scale(sm.ks[c][d0 / KV_Q8_GROUP]);
         const uint2 raw = *reinterpret_cast<const uint2*>(&sm.k[c][d0]);
 #pragma unroll
         for (int j = 0; j < 8; ++j) out[j] = (float) packed_s8(j < 4 ? raw.x : raw.y, j & 3) * sc;
@@ -140,7 +141,7 @@ __device__ __forceinline__ float v1_from(const ChunkSmem<G, KV_MODE>& sm, int c,
     if constexpr (KV_MODE == 0) {
         return __half2float(*reinterpret_cast<const __half*>(&sm.v[c][d * 2]));
     } else {
-        const float sc = __half2float(__ushort_as_half(sm.vs[c][d / KV_Q8_GROUP]));
+        const float sc = f16_finite_scale(sm.vs[c][d / KV_Q8_GROUP]);
         return (float) (int8_t) sm.v[c][d] * sc;
     }
 }
@@ -292,7 +293,7 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
             const float2 f = __half22float2(*reinterpret_cast<const __half2*>(&sm.v[c][t * 4]));
             v0 = f.x; v1 = f.y;
         } else {
-            const float sc = __half2float(__ushort_as_half(sm.vs[c][t / (KV_Q8_GROUP / 2)]));
+            const float sc = f16_finite_scale(sm.vs[c][t / (KV_Q8_GROUP / 2)]);
             const ushort raw = *reinterpret_cast<const ushort*>(&sm.v[c][t * 2]);
             v0 = (float) (int8_t) (raw & 0xff) * sc;
             v1 = (float) (int8_t) (raw >> 8) * sc;
@@ -533,7 +534,7 @@ __global__ void __launch_bounds__(DTHREADS) draft_attn_chunk(AttnArgs a) {
             const unsigned char* kr = sm.k[buf][cell];
 #pragma unroll
             for (int s = 0; s < HD / 16; ++s) {
-                const float scl = __half2float(__ushort_as_half(sm.ks[buf][cell][s / 4]));
+                const float scl = f16_finite_scale(sm.ks[buf][cell][s / 4]);
                 const ushort w0 = *reinterpret_cast<const ushort*>(kr + 16 * s + 2 * c4);
                 const ushort w1 = *reinterpret_cast<const ushort*>(kr + 16 * s + 2 * c4 + 8);
                 const uint32_t b0 = pack_h2((float) (int8_t) (w0 & 0xff) * scl, (float) (int8_t) (w0 >> 8) * scl);
@@ -582,10 +583,10 @@ __global__ void __launch_bounds__(DTHREADS) draft_attn_chunk(AttnArgs a) {
             pa[2] = *reinterpret_cast<const uint32_t*>(&sm.p[g8][16 * ks + 2 * c4 + 8]);
             pa[3] = *reinterpret_cast<const uint32_t*>(&sm.p[g8 + 8][16 * ks + 2 * c4 + 8]);
             const int ca = 16 * ks + 2 * c4;
-            const float vs0 = __half2float(__ushort_as_half(sm.vs[buf][ca][warp >> 1])),
-                        vs1 = __half2float(__ushort_as_half(sm.vs[buf][ca + 1][warp >> 1])),
-                        vs2 = __half2float(__ushort_as_half(sm.vs[buf][ca + 8][warp >> 1])),
-                        vs3 = __half2float(__ushort_as_half(sm.vs[buf][ca + 9][warp >> 1]));
+            const float vs0 = f16_finite_scale(sm.vs[buf][ca][warp >> 1]),
+                        vs1 = f16_finite_scale(sm.vs[buf][ca + 1][warp >> 1]),
+                        vs2 = f16_finite_scale(sm.vs[buf][ca + 8][warp >> 1]),
+                        vs3 = f16_finite_scale(sm.vs[buf][ca + 9][warp >> 1]);
 #pragma unroll
             for (int nt = 0; nt < 4; ++nt) {
                 const int dim = 32 * warp + 8 * nt + g8;
