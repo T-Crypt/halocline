@@ -3,6 +3,7 @@
 
 #include "batch_plan.hpp"
 #include "decode_loop.hpp"
+#include "draw_window.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/core/device.hpp"
 #include "halo/program/community_row.hpp"
@@ -420,19 +421,22 @@ public:
     }
     int max_window() const { return rt_.session().max_window(); }
     int draft_window() {
-        const int T = rt_.policy->window(conf_.data(), n_draft_);
+        const bool drawn = halo::kernels::may_draw_drafts(req_sp, rt_.session().block_drafter(), (int) runtime_.n_vocab);
+        const int T = window_for_drafts(*rt_.policy, conf_.data(), n_draft_, drawn);
         return (int) std::max<int64_t>(1, std::min<int64_t>(T, runtime_.o.max_context - p));
     }
     // a lookup proposal takes the window when its first token is the drafter's (or the drafter has none) and the policy
-    // expects more tokens per ms from it
+    // expects more tokens per ms from it.  Drawn drafts skip the first-token test: it reads draft 0's own value, so
+    // whether draft 0 is verified would depend on it (DraftPolicy, drawn rule).
     void lookup_window(int& T, bool& from_sfx, int& sfx_match) {
         if (!rt_.sfx || first_window || ppl != nullptr) return;
         const int most = (int) std::min<int64_t>(max_window(), runtime_.o.max_context - p);
         if (most < 2) return;
         const int k = rt_.sfx->propose(most - 1, sbuf_.data());
         sfx_match = rt_.sfx->last_match();
-        if (k <= 0 || (n_draft_ > 0 && sbuf_[0] != drafts_[0])) return;
-        const halo::spec::DraftPolicy::Pick pk = rt_.policy->choose_window(conf_.data(), n_draft_, k, sfx_match);
+        const bool drawn = halo::kernels::may_draw_drafts(req_sp, rt_.session().block_drafter(), (int) runtime_.n_vocab);
+        const halo::spec::DraftPolicy::Pick pk =
+            lookup_choice(*rt_.policy, conf_.data(), n_draft_, k, sfx_match, drawn, sbuf_[0], drafts_[0]);
         if (pk.lookup) {
             T = std::min(pk.t, most);
             from_sfx = true;
@@ -644,18 +648,19 @@ struct SlotWin {
 void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit) {
     BSlot& sl = bs[(size_t) b];
     const int most = (int) std::min<int64_t>({(int64_t) sessions_[(size_t) b]->max_window(), o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1, (int64_t) limit});
-    w.T = std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr), most));
+    const bool drawn = halo::kernels::may_draw_drafts(slot_sampling_[(size_t) b], sessions_[(size_t) b]->block_drafter(),
+                                                       (int) n_vocab);
+    w.T = std::max(1, std::min(window_for_drafts(*bpolicy, sl.dprob, sl.n_dr, drawn), most));
     w.from_sfx = false;
     w.match = 0;
     if (sl.sfx && most >= 2) {   // a lookup proposal, as in the solo loop
         const int k = sl.sfx->propose(most - 1, sl.sbuf);
         w.match = sl.sfx->last_match();
-        if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
-            const halo::spec::DraftPolicy::Pick pk = bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, w.match);
-            if (pk.lookup) {
-                w.T = std::min(pk.t, most);
-                w.from_sfx = true;
-            }
+        const halo::spec::DraftPolicy::Pick pk =
+            lookup_choice(*bpolicy, sl.dprob, std::min(sl.n_dr, most - 1), k, w.match, drawn, sl.sbuf[0], sl.dr[0]);
+        if (pk.lookup) {
+            w.T = std::min(pk.t, most);
+            w.from_sfx = true;
         }
     }
     const int T = w.T;

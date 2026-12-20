@@ -24,6 +24,16 @@
 //
 // and the window is the t with the most E(t) per millisecond. A row costs what it costs on this machine (more distinct
 // experts on the CPU with every row where RAM holds many), so a window grows only where its drafts pay.
+//
+// Drafts drawn from the drafter's distribution (speculative sampling, a sampled request without its own seed) keep the
+// target's law only when the choice to verify draft j reads nothing that draft j moved (2026-12-18). c_j is the
+// confidence of the distribution draft j is drawn from, so it depends on the drafts before j and not on draft j; c_(j+1)
+// and later depend on draft j. The best t over every size reads them all: whether draft j is in can then turn on draft
+// j's own value, and the window's tokens are no longer distributed as the target's (tests/spec/draft_window_law_test).
+// For drawn drafts (`drawn`) the window therefore grows a row at a time and stops at the first size whose E(t) per ms
+// does not beat every smaller one, and a lookup window, which replaces draft 0, is weighed against the drafter's first
+// row alone. A drafter whose stated chance were the drawn token's own probability would need c_(j-1) instead of c_j.
+// Argmax drafts are a function of the context, so their windows keep the best t over every size.
 #pragma once
 
 #include <array>
@@ -50,11 +60,13 @@ public:
     /// After the round: the window it used, the drafts accepted, and the round's time (verify + commit + draft).
     void observe(bool lookup, int t, int accepted, int match, double round_ms);
 
-    /// A drafter with stated chances: the window (1 + up to `n` drafts) with the most expected tokens per ms.
-    int window(const float* chance, int n) const;
+    /// A drafter with stated chances: the window (1 + up to `n` drafts) with the most expected tokens per ms.  `drawn`:
+    /// the drafts were drawn from the drafter's distribution, and the window grows only while each row pays (above).
+    int window(const float* chance, int n, bool drawn = false) const;
     /// The same drafter's window against a lookup proposal of `lookup_k` tokens behind a match of `match`: the lookup
-    /// window when its expected tokens per ms beat the drafter's best by the margin.
-    Pick choose_window(const float* chance, int n, int lookup_k, int match) const;
+    /// window when its expected tokens per ms beat the drafter's best by the margin (for drawn drafts, the drafter's
+    /// first row: the choice reads chance[0] only).
+    Pick choose_window(const float* chance, int n, int lookup_k, int match, bool drawn = false) const;
     /// After such a window: the chances of its t - 1 drafts, the drafts accepted, and the round's time.
     void observe_window(const float* chance, int t, int accepted, double round_ms);
 
