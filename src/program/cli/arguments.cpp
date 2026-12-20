@@ -2,6 +2,7 @@
 #include "help.hpp"
 #include "tokens.hpp"
 
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/model/adapter.hpp"
 #include "halo/model/flags.hpp"
@@ -13,25 +14,34 @@
 #include <sstream>
 
 namespace halo::program::cli {
+namespace {
+int bad(const char* area, const std::string& why) {
+    halo::log::error(area, "%s", halo::core::refuse_settings(why).c_str());
+    return 2;
+}
+}  // namespace
 std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const model::ModelAdapter* adapter) {
     bool have_tokens = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&](const char* what) -> const char* {
-            if (i + 1 >= argc) { halo::log::error("halo", "%s needs a value", what); std::exit(2); }
+            if (i + 1 >= argc) {
+                const int code = bad("halo", std::string(what) + " needs a value");
+                std::exit(halo::core::start_exit_code(code));
+            }
             return argv[++i];
         };
         bool parsed = true;
         if (a == "--help" || a == "-h") { usage(); return 0; }
         else if (a == "--model") o.model = next("--model");
         else if (a == "--tokens") {
-            if (have_tokens) { halo::log::error("halo", "supply one token input only"); return 2; }
+            if (have_tokens) return bad("halo", "supply one token input only");
             std::string e;
-            if (!parse_i64_list(next("--tokens"), o.tokens, e)) { halo::log::error("halo", "%s", e.c_str()); return 2; }
+            if (!parse_i64_list(next("--tokens"), o.tokens, e)) return bad("halo", e);
             have_tokens = true;
         }
         else if (a == "--tokens-file") {
-            if (have_tokens) { halo::log::error("halo", "supply one token input only"); return 2; }
+            if (have_tokens) return bad("halo", "supply one token input only");
             if (const auto code = load_tokens_file(next("--tokens-file"), o.tokens)) return *code;
             have_tokens = true;
         }
@@ -58,8 +68,7 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             else if (v == "p-cores" || v == "pcores") o.pool_affinity = halo::kernels::cpu::PoolAffinity::PCores;
             else if (v == "all") o.pool_affinity = halo::kernels::cpu::PoolAffinity::All;
             else {
-                halo::log::error("halo generate", "unknown --pool-affinity value '%s' (expected auto, p-cores, or all)", v.c_str());
-                return 2;
+                return bad("halo generate", "unknown --pool-affinity value '" + v + "' (expected auto, p-cores, or all)");
             }
         }
         else parsed = false;
@@ -78,7 +87,7 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
         else if (a == "--slots") o.batch = std::atoi(next("--slots"));   // the same as --batch
         else if (a == "--grammar") {
             const std::string v = next("--grammar");
-            if (v != "on" && v != "off") { halo::log::error("halo", "--grammar: on or off"); return 2; }
+            if (v != "on" && v != "off") return bad("halo", "--grammar: on or off");
             o.grammar = v == "on";
         }
         else if (a == "--stop-eos") o.stop_eos = true;
@@ -96,8 +105,7 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             const int64_t limit = a == "--conversation-cache-slots" || a == "--conversation-cache-min-tokens"
                                   ? INT32_MAX : INT64_MAX / (1024 * 1024);
             if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || number < 0 || number > limit) {
-                halo::log::error("halo", "%s needs a nonnegative integer within range", a.c_str());
-                return 2;
+                return bad("halo", a + " needs a nonnegative integer within range");
             }
             if (a == "--conversation-cache-mib") o.conversation_cache_mib = number;
             else if (a == "--conversation-cache-min-free-mib") o.conversation_cache_min_free_mib = number;
@@ -111,13 +119,13 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
         else if (a == "--tail-role-token") o.tail_role_token = std::atoll(next("--tail-role-token"));
         else if (a == "--eos-ids") {
             std::string e;
-            if (!parse_i64_list(next("--eos-ids"), o.eos_ids, e)) { halo::log::error("halo", "--eos-ids: %s", e.c_str()); return 2; }
+            if (!parse_i64_list(next("--eos-ids"), o.eos_ids, e)) return bad("halo", "--eos-ids: " + e);
             o.stop_eos = true;
         }
         else if (a == "--expert-profile") o.expert_profile = next("--expert-profile");
         else if (a == "--resident-budget-gib") {
             const double gib = std::atof(next("--resident-budget-gib"));
-            if (!(gib > 0.0)) { halo::log::error("halo generate", "--resident-budget-gib needs N > 0"); return 2; }
+            if (!(gib > 0.0)) return bad("halo generate", "--resident-budget-gib needs N > 0");
             o.resident_budget = (uint64_t) (gib * 1073741824.0);
             o.resident_budget_given = true;
         }
@@ -127,11 +135,13 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             int code = 0;
             model::FlagArgs args(argc, argv, i);
             if (adapter == nullptr || !adapter->parse_flag(a, args, o, code)) {
-                halo::log::error("halo", "unknown argument: %s", a.c_str());
                 usage();
-                return 2;
+                return bad("halo", "unknown argument: " + a);
             }
-            if (code != 0) return code;
+            if (code != 0) {
+                halo::core::refuse_settings("invalid flag: " + a);
+                return code;
+            }
         }
         }
     }

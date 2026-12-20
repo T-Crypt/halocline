@@ -1,3 +1,4 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
@@ -80,8 +81,8 @@ int token_path(Context& context) {
     std::FILE* routing = nullptr;
     if (!o.dump_routing.empty()) {
         if (o.no_pool) {
-            halo::log::error("halo generate", "--dump-routing needs the expert pool; the routed ids reach "
-                                 "the host through the doorbell the pool reads. Drop --no-pool.");
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings("--dump-routing needs the expert pool; the routed ids reach "
+                                 "the host through the doorbell the pool reads. Drop --no-pool.").c_str());
             return 2;
         }
         routing = std::fopen(o.dump_routing.c_str(), "wb");
@@ -114,9 +115,9 @@ int token_path(Context& context) {
     //
     // Refusing is the fix.  `--no-pool` is the explicit way to say "I want the GPU-only floor".
     if (o.no_capture && !o.no_pool) {
-        halo::log::error("halo generate", "--no-capture runs `session_token`, which has NO CPU expert pool hook, so "
+        halo::log::error("halo generate", "%s", halo::core::refuse_settings("--no-capture runs `session_token`, which has NO CPU expert pool hook, so "
                      "the routed experts would silently contribute nothing. Pass --no-pool as well if the "
-                     "GPU-only floor is what you want.");
+                     "GPU-only floor is what you want.").c_str());
         return 2;
     }
     // The ladder is written by `session_loop`, which this build never runs; nothing fills the staging buffer, so the

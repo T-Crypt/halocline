@@ -5,6 +5,7 @@
 
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/model/adapter.hpp"
 #include "halo/platform/memory.hpp"
@@ -40,7 +41,7 @@ std::optional<int> find_model(int argc, char** argv, core::ModelFile& file, cons
     const std::string name = arch && arch->is_string() ? arch->s : std::string();
     adapter = model::find_adapter(name);
     if (adapter == nullptr) {
-        halo::log::error("halo", "--model: %s", model::unavailable_architecture(name).c_str());
+        halo::log::error("halo", "%s", halo::core::refuse_settings("--model: " + model::unavailable_architecture(name)).c_str());
         return 2;
     }
     return std::nullopt;
@@ -112,7 +113,7 @@ std::optional<int> start(int argc, char** argv, std::unique_ptr<CommonOptions>& 
                 err = e.what();
             }
             if (!err.empty()) {
-                halo::log::error("halo", "--model: %s", err.c_str());
+                halo::log::error("halo", "%s", halo::core::refuse_settings("--model: " + err).c_str());
                 return 2;
             }
             o.model_name = adapter->model_name();
@@ -122,7 +123,7 @@ std::optional<int> start(int argc, char** argv, std::unique_ptr<CommonOptions>& 
         pack_tokens(file, *adapter, o);
         // nothing would end a reply
         if (o.eos_ids.empty() && o.generates && (o.serve || (o.max_new > 0 && o.stop_eos))) {
-            halo::log::error("halo", "this pack names no end-of-text token: give --eos-ids");
+            halo::log::error("halo", "%s", halo::core::refuse_settings("this pack names no end-of-text token: give --eos-ids").c_str());
             return 2;
         }
         halo::program::grammar::set_tool_form(adapter->tool_form());
@@ -136,8 +137,8 @@ std::optional<int> start(int argc, char** argv, std::unique_ptr<CommonOptions>& 
 
 std::optional<int> prepare_model_process(const CommonOptions& o) {
     if (o.model.empty()) {
-        halo::log::error("halo generate", "--model FILE.halo is required");
         usage();
+        halo::log::error("halo generate", "%s", halo::core::refuse_settings("--model FILE.halo is required").c_str());
         return 2;
     }
     // a load that exhausts the RAM ends here instead of swapping the machine to a halt; stopped at READY

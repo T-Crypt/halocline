@@ -360,7 +360,7 @@ class ImageMarkers(unittest.TestCase):
 
 class ThinkTokenizer(ByteTokenizer):
     """The byte tokenizer with the reasoning markers as specials matched even without parse_special."""
-    SPECIALS = ByteTokenizer.SPECIALS + ["<think>", "</think>"]
+    SPECIALS = ByteTokenizer.SPECIALS
     ALWAYS = ("<think>", "</think>")
 
 
@@ -510,7 +510,8 @@ class LiteralControlTokens(unittest.TestCase):
         b2u = ST.bytes_to_unicode()
         tokens = [b2u[b] for b in range(256)] + ["<think>", "</think>", "<|im_end|>"]
         self.assertEqual(control_literals(ST.Tokenizer(tokens, [], [1] * 256 + [4, 4, 3])), ["<|im_end|>"])
-        self.assertEqual(ThinkTokenizer().control_tokens, ByteTokenizer.SPECIALS)
+        self.assertEqual(ThinkTokenizer().control_tokens,
+                         [s for s in ByteTokenizer.SPECIALS if s not in ("<think>", "</think>")])
 
 
 class CountingEngine(MockEngine):
@@ -1551,7 +1552,7 @@ class PcieShare(unittest.TestCase):
         svc = Service(engine, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             for _ in range(3):
-                list(svc.run(tok.encode("hi"), False, None, 10, {}, threading.Event()))
+                list(svc.run(tok.encode("hi"), False, None, 5, {}, threading.Event()))
         rows = list(svc.history)
         self.assertEqual([r["hit_rate"] for r in rows], [0.6, 0.6, 0.6])
         self.assertEqual([r["pcie_share"] for r in rows], [0.2, 0.0, None])
@@ -2919,7 +2920,7 @@ class ThinkingEngine(MockEngine):
             full = self.THOUGHT + ("" if self.end_in_thought else "</think>\n\n" + self.ANSWER)
             said = text.split("<think>\n")[-1] if "<think>\n" in text else ""
             text = full[len(said):] if full.startswith(said) else full
-        for t in (self.tok.encode(text) + self.tok.encode("<|im_end|>", parse_special=True))[:max_new]:
+        for t in (self.tok.encode(text, parse_special=True) + self.tok.encode("<|im_end|>", parse_special=True))[:max_new]:
             if cancel.is_set():
                 return
             yield t
@@ -3566,6 +3567,15 @@ if fail.exists():                            # this start fails before READY (as
     sys.exit(1)
 ''' + FAKE_ENGINE.split("\n", 1)[1]
 
+FAKE_ENGINE_REFUSES = '''import pathlib, sys, time
+with open(sys.argv[sys.argv.index("--starts") + 1], "a") as f:
+    f.write("x")
+if pathlib.Path(sys.argv[sys.argv.index("--refuse") + 1]).exists():   # what was asked does not fit (SETTINGS_REFUSED_EXIT)
+    sys.stderr.write("halo generate: error: --max-context 1048576 needs 12000 MiB, 8000 MiB are free; lower --max-context\\n")
+    sys.stderr.flush()
+    sys.exit(78)
+''' + FAKE_ENGINE.split("\n", 1)[1]
+
 
 class RestartWindow(unittest.TestCase):
     """While the engine restarts it is not alive, and a request meeting max_context 0 gets a 503, not a 400."""
@@ -3637,6 +3647,37 @@ class RestartWindow(unittest.TestCase):
                     self.assertTrue(eng.alive())
                     self.assertEqual(eng.max_context, 4096)
                     self.assertFalse(eng.starting)
+                finally:
+                    gate.touch()
+                    eng.unload()
+
+    def test_a_start_refused_for_its_settings_is_not_retried(self):
+        """An engine that exits with SETTINGS_REFUSED_EXIT would refuse the same flags again: one start, reason once."""
+        reason = "--max-context 1048576 needs 12000 MiB, 8000 MiB are free; lower --max-context"
+        with tempfile.TemporaryDirectory() as d:
+            script, gate, refuse, starts, log = (Path(d) / n for n in
+                                                 ("fake_engine.py", "ready", "refuse", "starts", "engine.log"))
+            script.write_text(FAKE_ENGINE_REFUSES, encoding="utf-8")
+            real = subprocess.Popen
+            with mock.patch.object(subprocess, "Popen",
+                                   lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)), \
+                 mock.patch.object(ProcessEngine, "RESTART_RETRY_S", 0.0):
+                gate.touch()
+                eng = ProcessEngine("halo", ["--gate", str(gate), "--refuse", str(refuse), "--starts", str(starts)],
+                                    log=str(log))
+                try:
+                    svc = Service(eng, ByteTokenizer(), ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+                    refuse.touch()                        # every start from here refuses its settings
+                    eng.proc.kill()
+                    eng.proc.wait(10)
+                    out = io.StringIO()
+                    with self.assertRaises(EngineStartError) as cm, contextlib.redirect_stdout(out):
+                        svc.ensure_loaded()
+                    self.assertEqual(str(cm.exception), reason)
+                    self.assertEqual(starts.read_text(), "xx", "the refused start was retried")   # first start + one more
+                    self.assertEqual(out.getvalue().count(reason), 1, out.getvalue())
+                    self.assertNotIn("did not start", out.getvalue())
+                    self.assertFalse(eng.alive())
                 finally:
                     gate.touch()
                     eng.unload()

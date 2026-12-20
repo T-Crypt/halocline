@@ -91,15 +91,26 @@ def _given(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _url_scheme(source: str) -> bool:
+    """Whether source starts with scheme:// (two or more scheme characters, RFC 3986), without backtracking."""
+    sep = source.find("://")
+    if sep < 2:
+        return False
+    first = source[0]
+    if not ("a" <= first <= "z" or "A" <= first <= "Z"):
+        return False
+    return all("a" <= c <= "z" or "A" <= c <= "Z" or "0" <= c <= "9" or c in "+.-" for c in source[1:sep])
+
+
 def _url_name(source: str) -> str:
     """The file name a URL or a path ends in (either separator)."""
     path = source
-    if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]+://", source):
+    if _url_scheme(source):
         try:
             path = urllib.parse.unquote(urllib.parse.urlsplit(source).path)
         except ValueError:
             path = ""
-    return re.split(r"[\\/]", path.rstrip("\\/"))[-1] or "document"
+    return path.rstrip("\\/").replace("\\", "/").rsplit("/", 1)[-1] or "document"
 
 
 # ------------------------------------------------------------------------------------------------ the part shapes
@@ -169,14 +180,18 @@ def _data_url(value, kind: str) -> tuple[str, bytes]:
     """file_data as (media type, bytes): a data: URL, or bare base64 as some clients send it."""
     if not isinstance(value, str):
         raise ValueError(f"{kind}: file_data must be a string")
-    m = re.match(r"data:([^;,]*)(;[^,]*)?,", value)
-    if not m:
+    if not value.startswith("data:"):
         return "", _b64(value, f"{kind} file_data")
-    body = value[m.end():]
-    if ";base64" not in (m.group(2) or ""):
+    comma = value.find(",", 5)
+    if comma < 0:
+        return "", _b64(value, f"{kind} file_data")
+    meta, body = value[5:comma], value[comma + 1:]
+    semi = meta.find(";")
+    media, params = (meta[:semi], meta[semi:]) if semi >= 0 else (meta, "")
+    if ";base64" not in params:
         from urllib.parse import unquote_to_bytes
-        return m.group(1), unquote_to_bytes(body)
-    return m.group(1), _b64(body, f"{kind} file_data")
+        return media, unquote_to_bytes(body)
+    return media, _b64(body, f"{kind} file_data")
 
 
 def _b64(value, what: str) -> bytes:

@@ -78,6 +78,33 @@ class Stopping(unittest.TestCase):
         self.assertIn("[server] stopped", out)
         self.assertNotIn("Traceback", out)
 
+    @unittest.skipIf(os.name == "nt", "signals between processes")
+    def test_a_background_server_installs_its_own_sigint_handler(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        # A shell that starts the server in the background sets SIGINT to ignored, and Python inherits it.
+        p = subprocess.Popen([sys.executable, "-m", "serve.server", "--mock-engine", "--port", str(port)], cwd=ROOT,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        try:
+            for line in p.stdout:
+                if "[server] ready" in line:
+                    break
+            time.sleep(0.5)
+            p.send_signal(signal.SIGINT)
+            try:
+                out, _ = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                self.fail("the background server ignored SIGINT")
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(p.returncode, 0, out)
+        self.assertIn("[server] stopped", out)
+        self.assertNotIn("Traceback", out)
+
     def test_shutdown_stops_the_service_first(self):
         source = (ROOT / "serve/server.py").read_text()
         closers = source[source.index("closers = ["):]

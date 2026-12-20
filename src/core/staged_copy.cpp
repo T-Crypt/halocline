@@ -3,6 +3,8 @@
 
 #include "halo/core/host_plan.hpp"
 #include "halo/core/on_device.hpp"
+#include "halo/log.hpp"
+#include "halo/platform/memory.hpp"
 
 #include <algorithm>
 
@@ -12,10 +14,14 @@ StagedCopy::~StagedCopy() { release(); }
 
 void StagedCopy::release() {
     for (int b = 0; b < kBufs; ++b) {
-        if (buf_[b] != nullptr) cudaFreeHost(buf_[b]);
+        if (buf_[b] != nullptr) {
+            if (pageable_) halo::platform::free_aligned(buf_[b]);
+            else cudaFreeHost(buf_[b]);
+        }
         buf_[b] = nullptr;
         live_[b] = false;
     }
+    pageable_ = false;
     if (src_dev_ >= 0) {
         const OnDevice on(src_dev_);
         if (src_stream_ != nullptr) { cudaStreamSynchronize(src_stream_); cudaStreamDestroy(src_stream_); }
@@ -35,8 +41,47 @@ bool StagedCopy::init(int src_dev, int dst_dev, size_t piece_bytes, std::string&
     src_dev_ = src_dev;
     dst_dev_ = dst_dev;
     piece_ = piece_bytes;
-    bool ok = piece_ > 0;
-    for (int b = 0; ok && b < kBufs; ++b) ok = host_alloc((void**) &buf_[b], piece_, cudaHostAllocPortable) == cudaSuccess;
+    if (piece_ == 0) {
+        release();
+        err = "a staged copy between two cards: zero-byte pieces";
+        return false;
+    }
+    // The staging buffers: pinned when the page-lock budget and the driver allow it (the path of before); otherwise
+    // pageable memory with synchronous copies in copy() (the "pageable fallback" line).
+    uint64_t room = 0, registered = 0;
+    std::string why;
+    bool pinned = halo::platform::pin_budget_allows((uint64_t) piece_ * kBufs, room, why);
+    if (pinned) {
+        for (int b = 0; b < kBufs; ++b) {
+            if (host_alloc((void**) &buf_[b], piece_, cudaHostAllocPortable) != cudaSuccess) {
+                const cudaError_t e = cudaGetLastError();
+                why = e == cudaSuccess ? "host allocation refused" : cudaGetErrorString(e);
+                pinned = false;
+                break;
+            }
+            registered += piece_;
+        }
+    }
+    const halo::platform::PinVerdict pv = halo::platform::pin_verdict("staged copy buffers",
+                                                                      (uint64_t) piece_ * kBufs,
+                                                                      pinned ? registered : 0, room, why);
+    if (pv.backing != halo::platform::PinBacking::Pinned) {
+        for (int b = 0; b < kBufs; ++b) {
+            if (buf_[b] != nullptr) cudaFreeHost(buf_[b]);
+            buf_[b] = nullptr;
+        }
+        pageable_ = true;
+        if (!pv.line.empty()) halo::log::warn("halo", "%s", pv.line.c_str());
+        for (int b = 0; b < kBufs; ++b) {
+            buf_[b] = (uint8_t*) halo::platform::alloc_aligned(piece_, 4096);
+            if (buf_[b] == nullptr) {
+                release();
+                err = "a staged copy between two cards: its staging buffers";
+                return false;
+            }
+        }
+    }
+    bool ok = true;
     {
         const OnDevice on(src_dev_);
         ok = ok && cudaStreamCreateWithFlags(&src_stream_, cudaStreamNonBlocking) == cudaSuccess;
@@ -68,6 +113,29 @@ bool is_host(const void* p) {
 }  // namespace
 
 bool StagedCopy::copy(void* dst, const void* src, uint64_t bytes, std::string& err) {
+    if (pageable_) {
+        // the pageable fallback: every piece is copied synchronously through a pageable staging buffer
+        for (uint64_t at = 0; at < bytes;) {
+            const size_t n = (size_t) std::min<uint64_t>(piece_, bytes - at);
+            const int b = next_;
+            next_ = (next_ + 1) % kBufs;
+            bool ok = true;
+            {
+                const OnDevice on(src_dev_);
+                ok = cudaMemcpy(buf_[b], (const uint8_t*) src + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+            }
+            {
+                const OnDevice on(dst_dev_);
+                ok = ok && cudaMemcpy((uint8_t*) dst + at, buf_[b], n, cudaMemcpyHostToDevice) == cudaSuccess;
+            }
+            if (!ok) {
+                err = std::string("a staged copy between two cards: ") + cudaGetErrorString(cudaGetLastError());
+                return false;
+            }
+            at += n;
+        }
+        return true;
+    }
     // pinned host memory on one side: one copy over that card's link, ordered on the destination stream
     if (bytes > 0 && (is_host(src) || is_host(dst))) {
         bool ok = true;

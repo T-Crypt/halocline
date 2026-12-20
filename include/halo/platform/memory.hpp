@@ -56,11 +56,73 @@ void* alloc_region(uint64_t bytes, RegionBacking& got, std::string& note, const 
 /// Releases what `alloc_region` returned through `mapping_base` and `mapping_bytes`. A null is fine.
 void free_region(void* mapping_base, uint64_t mapping_bytes);
 
-/// The most host memory the GPU may map page-locked before its shared-memory segment is full, when the OS limits it
-/// beneath the driver's own refusal (`why` names where the figure comes from); false when it does not, and the driver's
-/// refusal is the limit.
+/// An explicit platform or driver budget on host registrations and allocations (`why` names where the figure comes
+/// from); false when there is none, so the driver's refusal is the limit.  This is not RLIMIT_MEMLOCK: the NVIDIA
+/// driver pins memory for cudaHostRegister and cudaHostAlloc without checking RLIMIT_MEMLOCK, which bounds only
+/// mlock and mlock2 (see lock_resident_bounded).
 bool pin_budget(uint64_t& limit, std::string& why, const char* luid = nullptr,
                 uint32_t node_mask = 0, bool shared_mapping = false);
+
+/// RLIMIT_MEMLOCK's soft limit, read now (uncached): `known` false when it is unlimited (RLIM_INFINITY) or cannot
+/// be read; `bytes` is the limit (which may be 0: no page may be locked).
+struct MemlockLimit {
+    bool known = false;
+    uint64_t bytes = 0;
+};
+MemlockLimit memlock_limit();
+/// Bytes this process holds with mlock or mlock2 now, read from /proc/self/status VmLck (0 when unreadable).
+/// cudaHostRegister and cudaHostAlloc pins are not bounded by RLIMIT_MEMLOCK and are not counted here.
+uint64_t pinned_bytes_now();
+/// Kept below RLIMIT_MEMLOCK for mlock calls: 1 GiB (the figure the E7 audit names).  The process may lock smaller
+/// pages with mlock outside this budget; the margin leaves room for them and for lock_resident callers that run
+/// before the budget is consulted.
+inline constexpr uint64_t kPinLimitMargin = 1ull << 30;
+/// The room left to mlock.  `limit` is RLIMIT_MEMLOCK's soft limit, `locked` the bytes already locked (VmLck),
+/// `budget` an optional explicit second cap in bytes (0: none).  `allowance` is the total permitted before `locked`;
+/// `more` is what may still be mlocked now (allowance saturating at `locked`); `capped` false means no limit applies
+/// (unlimited or unknown limit and no budget), so `more` is 0 and the caller mlock at will.  Pure arithmetic,
+/// covered by a CPU test.
+struct PinRoom {
+    uint64_t allowance = 0;
+    uint64_t more = 0;
+    bool capped = false;
+};
+PinRoom pin_room(const MemlockLimit& limit, uint64_t locked, uint64_t budget = 0);
+/// One terse line for the log: the limit, the margin, the bytes already locked and the room left, or that no cap
+/// applies.
+std::string pin_limit_line(const MemlockLimit& limit, uint64_t locked, uint64_t budget = 0);
+/// lock_resident capped by the room RLIMIT_MEMLOCK leaves for mlock under kPinLimitMargin and VmLck.  Unlimited or
+/// unknown limits allow all of `bytes`.  `path` names the mlock path in one warning per path when the limit cuts the
+/// request; CUDA registration and cudaHostAlloc do not call this.
+LockResult lock_resident_bounded(void* p, uint64_t bytes, const char* path, const LockProgress& progress = nullptr);
+/// Whether an explicit pin budget (not RLIMIT_MEMLOCK) allows one whole buffer of `bytes` to be pinned now: true
+/// when no explicit budget is known or `bytes` fits the remaining room; false with `room` (what remains, 0 when
+/// none) and `why` the budget's line.  The pageable and VRAM fallbacks run when the driver refuses a buffer.
+inline bool pin_budget_allows(uint64_t bytes, uint64_t& room, std::string& why) {
+    room = 0;
+    why.clear();
+    uint64_t limit = 0;
+    std::string note;
+    if (!pin_budget(limit, note)) return true;
+    room = limit;
+    if (limit >= bytes) return true;
+    why = std::move(note);
+    return false;
+}
+
+/// How one buffer's memory ended up backed after its pin attempt.
+enum class PinBacking { Pinned, Sliced, Pageable };
+struct PinVerdict {
+    PinBacking backing = PinBacking::Pageable;
+    std::string line;   ///< one terse warning line for Sliced and Pageable; empty for Pinned
+};
+/// Pure decision for a buffer after asking for a pin.  `buffer` names it; `requested` bytes; `registered` bytes the
+/// pin actually placed (0 when the attempt was skipped or refused); `room` bytes an explicit pin budget allowed then
+/// (0: none); `reason` why nothing or not all was pinned.  Pinned: the whole buffer registered (no line, so the
+/// pinned path logs exactly as before).  Sliced: a partial registration is kept.  Pageable: the fallback, its line
+/// carries the buffer's name, the bytes, the room, the reason and the "pageable fallback" marker.  CPU-tested.
+PinVerdict pin_verdict(const std::string& buffer, uint64_t requested, uint64_t registered, uint64_t room,
+                       const std::string& reason);
 
 // Portable registrations consume each WDDM adapter's non-local budget. Host VMM instead backs the CPU tier
 // without registering the same pages on every adapter; other platforms keep their existing allocation path.

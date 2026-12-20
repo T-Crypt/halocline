@@ -322,7 +322,8 @@ RamPin pin_ram_bounded(void* base, uint64_t bytes, uint64_t lock_bytes, const st
     if (!bytes) p.refused = "over the pin budget";
     if (p.registered_bytes < lock_bytes) {
         p.lock_off = p.registered_bytes;
-        const auto lr = platform::lock_resident((uint8_t*) base + p.lock_off, lock_bytes - p.lock_off);
+        const auto lr = platform::lock_resident_bounded((uint8_t*) base + p.lock_off, lock_bytes - p.lock_off,
+                                                        "ram_load pin");
         p.locked_bytes = lr.locked_bytes;
         p.lock_note = lr.note;
     }
@@ -337,7 +338,8 @@ RamPin pin_ram(void* base, uint64_t register_bytes, uint64_t lock_bytes, const s
     RamPin p;
     const unsigned flags = cudaHostRegisterPortable | (mapped ? cudaHostRegisterMapped : 0u);
     const auto lock_rest = [&](uint64_t from) {
-        const platform::LockResult lr = platform::lock_resident((uint8_t*) base + from, lock_bytes - from);
+        const platform::LockResult lr =
+            platform::lock_resident_bounded((uint8_t*) base + from, lock_bytes - from, "ram_load pin");
         p.locked_bytes = lr.locked_bytes;
         p.lock_off = from;
         p.lock_note = lr.note;

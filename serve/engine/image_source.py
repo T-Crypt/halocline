@@ -41,7 +41,6 @@ WHY_REMOTE = {"peer": "this client is not on the server's machine",
               "host": "the request's Host is not a loopback name",
               "origin": "the request came from a web page",
               "remote-only": "the server treats every client as remote (--image-remote-only)"}
-_SCHEME = re.compile(r"[a-z][a-z0-9+.-]+://")     # two letters at least: `c://x` is a drive
 _ENTRY = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?")
 _UNSAFE_URL = re.compile(r"[^\x21-\x7e]|\\")
 _WS = {ord(c): None for c in " \t\r\n\f\v"}
@@ -570,6 +569,14 @@ def _bounded(read, allowed: ImageSources, source: str, kind: Kind = IMAGE) -> by
     return data
 
 
+def _has_scheme(low: str) -> bool:
+    """Whether `low` starts with a URL scheme (two letters or more: `c://x` is a drive), without backtracking."""
+    sep = low.find("://")
+    if sep < 2 or not ("a" <= low[0] <= "z"):
+        return False
+    return all("a" <= c <= "z" or "0" <= c <= "9" or c in "+.-" for c in low[1:sep])
+
+
 def load_image(source, allowed: ImageSources | None = None, kind: Kind = IMAGE) -> bytes:
     """One request image's (or, with VIDEO, video's) bytes, under the policy; no policy is the remote one with nothing
     allowed."""
@@ -582,7 +589,7 @@ def load_image(source, allowed: ImageSources | None = None, kind: Kind = IMAGE) 
     if low.startswith(("http://", "https://")):
         fetch = _read_local_url if allowed.local else _read_allowed_url
         return _bounded(lambda watch: fetch(source, allowed, watch, kind=kind), allowed, source, kind)
-    if _SCHEME.match(low) and not low.startswith("file://"):
+    if _has_scheme(low) and not low.startswith("file://"):
         raise ValueError(kind.usage)
     if allowed.local:
         return _bounded(lambda watch: _read_local_file(source, allowed, kind), allowed, source, kind)

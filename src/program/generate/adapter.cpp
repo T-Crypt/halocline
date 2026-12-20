@@ -7,6 +7,7 @@
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/core/shipped_profiles.hpp"
+#include "halo/core/start_refusal.hpp"
 #include "halo/log.hpp"
 #include "halo/model/adapter.hpp"
 #include "halo/platform/file.hpp"
@@ -324,7 +325,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
     try {
         const halo::GgufFile model_gguf(o.native_shards.front());
         std::string err = adapter->validate(model_gguf);
-        if (!err.empty()) return fatal_start_error(err);
+        if (!err.empty()) return fatal_start_error(halo::core::refuse_settings(err));
         const halo::model::ModelDesc desc = adapter->describe(model_gguf);
         g_n_vocab = desc.n_vocab;
         std::unique_ptr<halo::model::LoadedModel> loaded;
@@ -378,7 +379,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         if (o.serve) return halo::program::serve::run_session(o, model_file, *adapter, *loaded);
         std::vector<int64_t> oracle;
         if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
-        if (o.diag_teacher && oracle.empty()) return fatal_start_error("--diag-teacher needs --spec-oracle");
+        if (o.diag_teacher && oracle.empty()) return fatal_start_error(halo::core::refuse_settings("--diag-teacher needs --spec-oracle"));
         return adapter_generate(*loaded, o.tokens, o.max_new, stop, o.images, o.image_at, oracle, o.diag_teacher);
     } catch (const std::exception& e) {
         return fatal_start_error(e.what());

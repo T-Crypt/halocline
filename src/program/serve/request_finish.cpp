@@ -1,4 +1,5 @@
 // src/program/serve/request_finish.cpp - request complete operations.
+#include "prompt_parts.hpp"
 #include "request.hpp"
 
 namespace halo::program::serve {
@@ -28,6 +29,25 @@ Flow Request::complete() {
         runtime_.live_ok = runtime_.o.prompt_cache > 0;
     }
     runtime_.ckd_finish();
+    // A stopped read still owns the cells before its completed checkpoints. Rewind its running state before its
+    // slot keeps them, rather than holding those checkpoints with an invalid live conversation (which no park moves out).
+    if (cancelled && yielded_at < 0 && runtime_.o.prompt_cache > 0) {
+        if (const ConvCheckpoint* c = stopped_prompt_checkpoint(runtime_.checks)) {
+            if (!checkpoint_mount(*c)) {
+                halo::log::warn("halo serve", "restoring a stopped prompt checkpoint failed (%s); the slot's prefix is dropped",
+                                  runtime_.err.c_str());
+                runtime_.err.clear();
+                runtime_.live.clear();
+                runtime_.live_imgs.clear();
+                runtime_.live_ok = false;
+                runtime_.checks.clear();
+            } else {
+                runtime_.live = c->ids;
+                runtime_.live_imgs = c->imgs;
+                runtime_.live_ok = true;
+            }
+        }
+    }
     const DoneCounts dc = done_counts();
     // the prompt tokens this request read - all the fresh ones, or as far as the prompt pass got when a cancel
     // stopped it part-way
