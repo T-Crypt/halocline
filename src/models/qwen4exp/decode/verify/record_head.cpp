@@ -61,37 +61,41 @@ bool Verifier::WindowRecorder::head() {
                 }
             }
         }
-        if (v_.head_ != nullptr && v_.head_->loaded()) {
-            try {
-                native_quantize_q8_1(v_.head_mixed_, v_.xq_, (int) N, T, cs);
-                if (v_.head_->type() == 13 && q5k_head_supported((int) N, T))   // the same bits, one wave
-                    q5k_head_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
-                else if (v_.head_->type() == 14 && v_.vhead_scratch_ != nullptr && q6k_vhead_supported((int) N, (int) v_.n_vocab_, T))
-                    q6k_vhead(v_.head_->vproxy(), v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T,
-                              v_.vhead_scratch_, cs, v_.batch_rec_ ? nullptr : v_.head_from_d_);
-                else if (v_.head_->type() == 14 && q6k_head_supported((int) N, T))
-                    q6k_head_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
-                // the exact list's rows, the rest bounded (a batch window's list length is 0: every row is scored)
-                else if (v_.head_->planes() && v_.head_keep_d_ != nullptr)
-                    q80p_vhead(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T,
-                               v_.head_keep_d_, v_.vhead_scratch_, cs);
-                else if (v_.head_->planes())
-                    q80p_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
-                else
-                    native_mmvq(v_.head_->type(), v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
-            } catch (const std::exception& e) {
-                err = std::string("verify head: ") + e.what();
-                return false;
-            }
-        }
-        // Greedy, the default, is recorded here as before (no extra launch or sync per window). A request that
-        // samples or penalizes is sampled again host-side after the replay (run()) with its own parameters and a
-        // fresh draw counter: a captured sampler would bake them in and replay the same draws forever.
-        SamplerParams sp;
-        sp.greedy = true;
-        sp.temperature = 0.0f;
-        sample_tokens(v_.head_logits_, T, (int) v_.n_vocab_, nullptr, 0, sp, v_.m_out_, cs);
     }
+    if (!v_.batch_rec_ && v_.projection_exec_[T]) return true;
+    return project();
+}
+
+bool Verifier::WindowRecorder::project() {
+    using namespace halo::kernels;
+    if (v_.head_ != nullptr && v_.head_->loaded()) {
+        try {
+            native_quantize_q8_1(v_.head_mixed_, v_.xq_, (int) N, T, cs);
+            if (v_.head_->type() == 13 && q5k_head_supported((int) N, T))   // the same bits, one wave
+                q5k_head_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
+            else if (v_.head_->type() == 14 && v_.vhead_scratch_ != nullptr && q6k_vhead_supported((int) N, (int) v_.n_vocab_, T))
+                q6k_vhead(v_.head_->vproxy(), v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T,
+                          v_.vhead_scratch_, cs, v_.batch_rec_ ? nullptr : v_.head_from_d_);
+            else if (v_.head_->type() == 14)
+                q6k_head_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
+            // the exact list's rows, the rest bounded (a batch window's list length is 0: every row is scored)
+            else if (v_.head_->planes() && v_.head_keep_d_ != nullptr)
+                q80p_vhead(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T,
+                           v_.head_keep_d_, v_.vhead_scratch_, cs);
+            else if (v_.head_->planes())
+                q80p_mmvq(v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
+            else
+                native_mmvq(v_.head_->type(), v_.head_->weights(), v_.xq_, v_.head_logits_, (int) N, (int) v_.n_vocab_, T, cs);
+        } catch (const std::exception& e) {
+            err = std::string("verify head: ") + e.what();
+            return false;
+        }
+    }
+    // Record only the greedy pick. Sampling and penalties need the request's own parameters and draw counter.
+    SamplerParams sp;
+    sp.greedy = true;
+    sp.temperature = 0.0f;
+    sample_tokens(v_.head_logits_, T, (int) v_.n_vocab_, nullptr, 0, sp, v_.m_out_, cs);
     stamp(g.n_layers, 1);
     return true;
 }

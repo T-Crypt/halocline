@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -837,7 +838,205 @@ int main() {
             cudaFree(d_qp);
             cudaFree(d_op);
         }
+        // an old or corrupt Q4 block scale (inf or NaN) reads as zero in the decode and prompt readers
+        {
+            const int64_t C = c4 + L / 2;
+            const size_t head_bytes = (size_t) k::kv_q4_head_bytes(HD);
+            for (int h = 0; h < NKV; ++h) {
+                const size_t row = (size_t) C * NKV + h;
+                for (int b = 0; b < HD / k::kKvQ4Block; ++b) {
+                    const size_t off = row * head_bytes + (size_t) b * sizeof(k::KvQ4Block);
+                    const uint16_t q4d = (h & 1) ? 0xFC00u : 0x7C00u;
+                    ck(cudaMemcpy(d_k4 + off, &q4d, 2, cudaMemcpyHostToDevice), "poison q4 k");
+                    ck(cudaMemcpy(d_v4 + off, &q4d, 2, cudaMemcpyHostToDevice), "poison q4 v");
+                }
+            }
+            long nonfinite = 0;
+            const auto read_out = [&](size_t n) {
+                std::vector<float> h(n);
+                ck(cudaMemcpy(h.data(), d_out, n * 4, cudaMemcpyDeviceToHost), "poison q4 out");
+                for (float v : h) nonfinite += std::isfinite(v) ? 0 : 1;
+            };
+            const int T = 4;
+            const int64_t p0 = C - T + 1;
+            k::gqa_decode_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_scr, max_cells, d_out, nullptr, nullptr,
+                               k::KvInt8{}, nullptr, nullptr, k::KvFar{}, k::KvK8V4{}, cache4);
+            ck(cudaDeviceSynchronize(), "poison decode q4");
+            read_out((size_t) T * NH * HD);
+            k::gqa_prompt_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_out, nullptr, k::KvInt8{}, nullptr, 0,
+                               k::KvFar{}, k::KvK8V4{}, cache4);
+            ck(cudaDeviceSynchronize(), "poison prompt q4");
+            read_out((size_t) T * NH * HD);
+            report(nonfinite == 0, "Q4 decode and prompt readers read a non-finite stored scale as zero (all outputs finite)");
+        }
         cudaFree(d_k4); cudaFree(d_v4); cudaFree(d_qr);
+    }
+
+    // ---- [7] extreme values in the dense int8 and K8V4 writers: K through a huge norm weight and V raw, including
+    // 1e30, inf and NaN. Every stored fp16 scale must be finite, every code must respect its group cap, and every
+    // dequantized value must stay inside fp16's range.
+    {
+        const int T = 1;
+        std::vector<float> qf((size_t) T * NH * 2 * HD, 0.3f);
+        for (auto& x : qf) x = nd(rng);
+        std::vector<float> K((size_t) T * NKV * HD, 1.0f), qn(HD, 1.0f);
+        std::vector<int32_t> pos((size_t) T * 3, 0);
+        int8_t* e_k = dev<int8_t>((size_t) T * NKV * HD);
+        int8_t* e_v = dev<int8_t>((size_t) T * NKV * HD);
+        uint16_t* e_ks = dev<uint16_t>((size_t) T * NKV * (HD / 64));
+        uint16_t* e_vs = dev<uint16_t>((size_t) T * NKV * (HD / 64));
+        k::KvInt8 e_cache{e_k, e_v, e_ks, e_vs};
+        int8_t* h_k = dev<int8_t>((size_t) T * NKV * HD);
+        uint16_t* h_ks = dev<uint16_t>((size_t) T * NKV * (HD / 64));
+        uint8_t* h_vq = dev<uint8_t>((size_t) T * NKV * k::kv_q4_head_bytes(HD));
+        k::KvK8V4 h_cache{h_k, h_ks, h_vq};
+        float* d_qf = dev<float>(qf.size());
+        float* d_K = dev<float>(K.size());
+        float* d_V = dev<float>(K.size());
+        float* d_qn = dev<float>(HD);
+        float* d_kn = dev<float>(HD);
+        float* d_qo = dev<float>((size_t) T * NH * HD);
+        int32_t* d_pos = dev<int32_t>(pos.size());
+        ck(cudaMemcpy(d_qf, qf.data(), qf.size() * 4, cudaMemcpyHostToDevice), "qf");
+        ck(cudaMemcpy(d_pos, pos.data(), pos.size() * 4, cudaMemcpyHostToDevice), "pos");
+        ck(cudaMemcpy(d_qn, qn.data(), HD * 4, cudaMemcpyHostToDevice), "qn");
+        long bad = 0;
+        for (int variant = 0; variant < 3; ++variant) {
+            std::vector<float> V(K.size(), 0.5f), kn(HD, 1.0f);
+            if (variant == 0) {
+                kn[0] = 1e30f;
+                V[0] = 1e30f;
+                V[130] = -1e30f;
+            } else if (variant == 1) {
+                kn[0] = INFINITY;
+                V[10] = INFINITY;
+                V[80] = -INFINITY;
+            } else {
+                kn[0] = std::numeric_limits<float>::quiet_NaN();
+                std::fill(kn.begin() + 64, kn.begin() + 128, std::numeric_limits<float>::quiet_NaN());
+                V[5] = std::numeric_limits<float>::quiet_NaN();
+                std::fill(V.begin() + 64, V.begin() + 128, std::numeric_limits<float>::quiet_NaN());
+            }
+            ck(cudaMemcpy(d_kn, kn.data(), HD * 4, cudaMemcpyHostToDevice), "kn");
+            ck(cudaMemcpy(d_K, K.data(), K.size() * 4, cudaMemcpyHostToDevice), "K");
+            ck(cudaMemcpy(d_V, V.data(), V.size() * 4, cudaMemcpyHostToDevice), "V");
+            ck(cudaMemset(e_k, 0, (size_t) T * NKV * HD), "memset ek");
+            ck(cudaMemset(e_v, 0, (size_t) T * NKV * HD), "memset ev");
+            ck(cudaMemset(e_ks, 0, (size_t) T * NKV * (HD / 64) * 2), "memset eks");
+            ck(cudaMemset(e_vs, 0, (size_t) T * NKV * (HD / 64) * 2), "memset evs");
+            ck(cudaMemset(h_k, 0, (size_t) T * NKV * HD), "memset hk");
+            ck(cudaMemset(h_ks, 0, (size_t) T * NKV * (HD / 64) * 2), "memset hks");
+            ck(cudaMemset(h_vq, 0, (size_t) T * NKV * k::kv_q4_head_bytes(HD)), "memset hvq");
+            k::attn_qk_prepare(d_qf, d_K, d_V, d_qn, d_kn, eps, rope, d_pos, T, NH, NKV, d_qo, nullptr, nullptr, 0,
+                               nullptr, 256, true, 0, nullptr, e_cache, k::KvFar{}, k::KvK8V4{});
+            k::attn_qk_prepare(d_qf, d_K, d_V, d_qn, d_kn, eps, rope, d_pos, T, NH, NKV, d_qo, nullptr, nullptr, 0,
+                               nullptr, 256, true, 0, nullptr, k::KvInt8{}, k::KvFar{}, h_cache);
+            ck(cudaDeviceSynchronize(), "extreme prepare");
+            const auto check_int8 = [&](const char* name, int8_t* dk, int8_t* dv, uint16_t* dks, uint16_t* dvs) {
+                const size_t n_codes = (size_t) T * NKV * HD, n_scales = (size_t) T * NKV * (HD / 64);
+                std::vector<int8_t> hk(n_codes), hv;
+                std::vector<uint16_t> hks(n_scales), hvs;
+                ck(cudaMemcpy(hk.data(), dk, n_codes, cudaMemcpyDeviceToHost), "d2h k");
+                ck(cudaMemcpy(hks.data(), dks, n_scales * 2, cudaMemcpyDeviceToHost), "d2h ks");
+                if (dv) {
+                    hv.resize(n_codes);
+                    hvs.resize(n_scales);
+                    ck(cudaMemcpy(hv.data(), dv, n_codes, cudaMemcpyDeviceToHost), "d2h v");
+                    ck(cudaMemcpy(hvs.data(), dvs, n_scales * 2, cudaMemcpyDeviceToHost), "d2h vs");
+                }
+                for (int h = 0; h < NKV; ++h)
+                    for (int g = 0; g < HD / 64; ++g) {
+                        const size_t gi = (size_t) h * (HD / 64) + g;
+                        const float sfk = h2f(hks[gi]);
+                        const float sfv = dv ? h2f(hvs[gi]) : 1.0f;
+                        if (!std::isfinite(sfk) || !std::isfinite(sfv)) ++bad;
+                        const int qck = sfk > 0.0f ? (int) std::fmin(127.0f, std::floor(65504.0f / sfk)) : 0;
+                        const int qcv = dv && sfv > 0.0f ? (int) std::fmin(127.0f, std::floor(65504.0f / sfv)) : 0;
+                        for (int i = 0; i < 64; ++i) {
+                            const size_t ci = (size_t) (h * HD + g * 64 + i);
+                            const int ck8 = hk[ci];
+                            if (std::abs(ck8) > qck) ++bad;
+                            const float vk = (float) ck8 * sfk;
+                            if (!std::isfinite(vk) || std::fabs(vk) > 65504.0f) ++bad;
+                            if (dv) {
+                                const int cv = hv[ci];
+                                if (std::abs(cv) > qcv) ++bad;
+                                const float vv = (float) cv * sfv;
+                                if (!std::isfinite(vv) || std::fabs(vv) > 65504.0f) ++bad;
+                            }
+                        }
+                    }
+                (void) name;
+            };
+            check_int8("int8", e_k, e_v, e_ks, e_vs);
+            check_int8("K8V4 K", h_k, nullptr, h_ks, nullptr);
+            const size_t nb4 = (size_t) T * NKV * k::kv_q4_head_bytes(HD);
+            std::vector<uint8_t> hvq(nb4);
+            ck(cudaMemcpy(hvq.data(), h_vq, nb4, cudaMemcpyDeviceToHost), "d2h hvq");
+            const k::KvQ4Block* blocks = reinterpret_cast<const k::KvQ4Block*>(hvq.data());
+            for (int h = 0; h < NKV; ++h)
+                for (int b = 0; b < HD / k::kKvQ4Block; ++b) {
+                    const k::KvQ4Block& blk = blocks[(size_t) h * (HD / k::kKvQ4Block) + b];
+                    const float d = h2f(blk.d);
+                    if (!std::isfinite(d)) ++bad;
+                    for (int j = 0; j < 16; ++j)
+                        for (int nib = 0; nib < 2; ++nib) {
+                            const int code = nib == 0 ? (blk.qs[j] & 0x0F) : (blk.qs[j] >> 4);
+                            const float v = k::kv_q4_dequant(code, d);
+                            if (!std::isfinite(v) || std::fabs(v) > 65504.0f) ++bad;
+                        }
+                }
+        }
+        report(bad == 0, "dense int8 and K8V4 writers store finite scales and finite dequantized values on 1e30, inf and NaN");
+        cudaFree(e_k); cudaFree(e_v); cudaFree(e_ks); cudaFree(e_vs);
+        cudaFree(h_k); cudaFree(h_ks); cudaFree(h_vq);
+        cudaFree(d_qf); cudaFree(d_K); cudaFree(d_V); cudaFree(d_qn); cudaFree(d_kn); cudaFree(d_qo); cudaFree(d_pos);
+    }
+    // ---- [8] an old or corrupt stored scale (inf or NaN) reads as zero in the dense decode and prompt readers, for
+    // the int8 and K8V4 caches: every output value stays finite.
+    {
+        const int64_t C = cell0 + L / 2;
+        const uint16_t inf = 0x7C00u, nan = 0x7E00u, ninf = 0xFC00u;
+        for (int h = 0; h < NKV; ++h) {
+            const size_t row = (size_t) C * NKV + h;
+            const uint16_t sk = (h & 1) ? nan : inf;
+            const uint16_t sv = (h & 1) ? ninf : nan;
+            for (int g = 0; g < HD / 64; ++g) {
+                const size_t gi = row * (HD / 64) + g;
+                ck(cudaMemcpy(d_iks + gi, &sk, 2, cudaMemcpyHostToDevice), "poison int8 ks");
+                ck(cudaMemcpy(d_ivs + gi, &sv, 2, cudaMemcpyHostToDevice), "poison int8 vs");
+                ck(cudaMemcpy(d_ks + gi, &sk, 2, cudaMemcpyHostToDevice), "poison k8v4 ks");
+            }
+            const size_t head_bytes = (size_t) k::kv_q4_head_bytes(HD);
+            for (int b = 0; b < HD / k::kKvQ4Block; ++b) {
+                const size_t off = row * head_bytes + (size_t) b * sizeof(k::KvQ4Block);
+                const uint16_t q4d = (h & 1) ? ninf : inf;
+                ck(cudaMemcpy(d_vq + off, &q4d, 2, cudaMemcpyHostToDevice), "poison k8v4 vq");
+            }
+        }
+        long nonfinite = 0;
+        const auto read_out = [&](size_t n) {
+            std::vector<float> h(n);
+            ck(cudaMemcpy(h.data(), d_out, n * 4, cudaMemcpyDeviceToHost), "poison out");
+            for (float v : h) nonfinite += std::isfinite(v) ? 0 : 1;
+        };
+        const int T = 4;
+        const int64_t p0 = C - T + 1;
+        k::gqa_decode_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_scr, max_cells, d_out, nullptr, nullptr, cache8);
+        ck(cudaDeviceSynchronize(), "poison decode int8");
+        read_out((size_t) T * NH * HD);
+        k::gqa_decode_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_scr, max_cells, d_out, nullptr, nullptr, k::KvInt8{},
+                           nullptr, nullptr, k::KvFar{}, cache);
+        ck(cudaDeviceSynchronize(), "poison decode k8v4");
+        read_out((size_t) T * NH * HD);
+        k::gqa_prompt_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_out, nullptr, cache8);
+        ck(cudaDeviceSynchronize(), "poison prompt int8");
+        read_out((size_t) T * NH * HD);
+        k::gqa_prompt_attn(d_q, nullptr, nullptr, NH, NKV, p0, T, d_out, nullptr, k::KvInt8{}, nullptr, 0, k::KvFar{},
+                           cache);
+        ck(cudaDeviceSynchronize(), "poison prompt k8v4");
+        read_out((size_t) T * NH * HD);
+        report(nonfinite == 0, "dense readers read a non-finite stored scale as zero (all outputs finite)");
     }
 
     cudaFree(d_k); cudaFree(d_ks); cudaFree(d_vq); cudaFree(d_ik); cudaFree(d_iv); cudaFree(d_iks); cudaFree(d_ivs);

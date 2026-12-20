@@ -35,7 +35,7 @@ struct CpuWarm {
 };
 
 namespace verify_detail {
-void warm_job(void* ctx, int w, int W, const std::atomic<bool>& stop);
+void warm_job(void* ctx, int j, int W, const std::atomic<bool>& stop);
 bool router_codes(const WeightTable& wt, const ModelGeometry& g, std::vector<uint8_t>* q4, std::vector<float>* s4);
 }
 

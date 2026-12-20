@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 namespace halo::kernels {
 
@@ -52,5 +53,35 @@ void bf16_gemv_fp32_mmvf_cols(const float* x, const uint16_t* w, float* y, int64
 /// the weight read once, every output bit-identical to its own single-row call.
 void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                int64_t n_in, int64_t n_out, int n_tok, void* stream);
+/// The block size the single-token BF16 MMVF kernel picks for a reduction length `n_in`.
+inline int mmvf_block_size(int64_t n_in) {
+    int best = 32;
+    int64_t best_iterations = (n_in + 63) / 64;
+    for (int candidate = 64; candidate <= 256; candidate += 32) {
+        const int64_t iterations = (n_in + 2 * candidate - 1) / (2 * candidate);
+        if (iterations < best_iterations) {
+            best_iterations = iterations;
+            best = candidate;
+        }
+    }
+    return best;
+}
+/// Host-side guard for `bf16_gemv_fp32_mmvf_multi_if`: non-null pointers, n_tok 2..8, even n_in and ldx,
+/// positive n_in and n_out <= INT_MAX, room for every row, x 8-byte and w 4-byte aligned, and a 256-thread
+/// reduction. The launcher throws when this returns false.
+inline bool mmvf_multi_if_geometry_ok(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
+                                      int64_t n_in, int64_t n_out, int n_tok, const int32_t* enabled) {
+    return enabled != nullptr && x != nullptr && w != nullptr && y != nullptr && n_tok >= 2 && n_tok <= 8 &&
+           n_in > 0 && n_in <= std::numeric_limits<int>::max() && n_out > 0 &&
+           n_out <= std::numeric_limits<int>::max() && ldx >= n_in && ldy >= n_out && ((ldx | n_in) & 1) == 0 &&
+           (reinterpret_cast<std::uintptr_t>(x) & 7u) == 0 && (reinterpret_cast<std::uintptr_t>(w) & 3u) == 0 &&
+           mmvf_block_size(n_in) == 256;
+}
+/// Row-tile pick for `bf16_gemv_fp32_mmvf_multi_if`: 4 tokens per tile for 2..4 rows, 8 for 5..8. The
+/// geometry guard enforces the 2 <= n_tok <= 8 precondition.
+inline int mmvf_multi_if_tile(int n_tok) { return n_tok <= 4 ? 4 : 8; }
+/// Same for 2..8 rows with 256-thread reductions. Leave y untouched when the device word is zero.
+void bf16_gemv_fp32_mmvf_multi_if(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
+                                  int64_t n_in, int64_t n_out, int n_tok, const int32_t* enabled, void* stream);
 
 }  // namespace halo::kernels

@@ -1,6 +1,8 @@
 #include "common.hpp"
+#include "record.hpp"
 #include "halo/core/load_progress.hpp"
 #include "halo/models/qwen4exp/decode/verify.hpp"
+#include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/kernels/pdl.hpp"
 #include <algorithm>
 #include <cmath>
@@ -27,9 +29,57 @@ void Verifier::refresh_ar() {
                      : "are 100% VRAM resident again: the zero-doorbell graph");
 }
 
+// The native projection uses verifier buffers only. All solo sessions and both residency variants share it.
+bool Verifier::capture_projection(int T, std::string& err) {
+    if (projection_exec_[T] || prof_on_ || le_ < g_->n_layers || !head_ || !head_->loaded()) return true;
+    const bool pdl_try = halo::kernels::pdl_requested() && !pdl_off_;
+    // a projection that does not capture or instantiate with programmatic dependent launch is captured again without it
+    auto retry_plain = [&](const std::string& why) {
+        halo::log::warn("halo verify", "the %d-token projection failed with programmatic dependent launch (%s): capturing it without",
+                        T, why.c_str());
+        (void) cudaGetLastError();
+        pdl_off_ = true;
+        projection_exec_[T] = nullptr;
+        return capture_projection(T, err);
+    };
+    cudaError_t status = cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal);
+    if (status != cudaSuccess) {
+        err = std::string("verify: begin projection capture: ") + cudaGetErrorString(status);
+        return false;
+    }
+    pdl_rec_ = pdl_try;
+    halo::kernels::pdl_count() = 0;
+    const bool ok = WindowRecorder(*this, T, cs_, err).project();
+    pdl_rec_ = false;
+    const long pdl_n = halo::kernels::pdl_count();
+    cudaGraph_t graph = nullptr;
+    status = cudaStreamEndCapture(cs_, &graph);
+    cudaGraphExec_t exec = nullptr;
+    if (ok && status == cudaSuccess)
+        status = cudaGraphInstantiateWithFlags(&exec, graph, cudaGraphInstantiateFlagUseNodePriority);
+    if (graph) {
+        const cudaError_t destroyed = cudaGraphDestroy(graph);
+        if (status == cudaSuccess) status = destroyed;
+    }
+    // An implicit upload on first launch could block behind a window waiting for host service.
+    if (ok && status == cudaSuccess) status = cudaGraphUpload(exec, cs_);
+    if (ok && status == cudaSuccess) status = cudaStreamSynchronize(cs_);
+    if (!ok || status != cudaSuccess) {
+        if (exec) cudaGraphExecDestroy(exec);
+        if (pdl_try) return retry_plain(!ok ? err : cudaGetErrorString(status));
+        if (ok) err = std::string("verify: projection graph: ") + cudaGetErrorString(status);
+        return false;
+    }
+    if (pdl_try)
+        halo::log::info("halo verify", "captured the %d-token projection, %ld programmatic dependent launches", T, pdl_n);
+    projection_exec_[T] = exec;
+    return true;
+}
+
 bool Verifier::capture(int T, std::string& err) {
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
+    if (!capture_projection(T, err)) return false;
     const bool pdl_try = halo::kernels::pdl_requested() && !pdl_off_;
     // a window that does not capture or instantiate with programmatic dependent launch is captured again without it
     auto retry_plain = [&](const std::string& why) {

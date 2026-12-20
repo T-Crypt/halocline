@@ -76,9 +76,8 @@ __global__ void bf16_f32_mmvf_kernel(const float* __restrict__ x, const uint16_t
 // token keeps its own accumulator with exactly the single-row kernel's order (pairs, two ordered FMAs, the same warp
 // and block reductions), so each output is bit-identical to a bf16_f32_mmvf_kernel launch of its own.
 template <int BLOCK_SIZE, int NT>
-__global__ void bf16_f32_mmvf_multi_kernel(const float* __restrict__ x, int64_t ldx, const uint16_t* __restrict__ w,
-                                          float* __restrict__ y, int64_t ldy, int n_in, int n_tok) {
-    pdl_wait();
+__device__ __forceinline__ void mmvf_multi(const float* __restrict__ x, int64_t ldx, const uint16_t* __restrict__ w,
+                                           float* __restrict__ y, int64_t ldy, int n_in, int n_tok) {
     const int t = threadIdx.x;
     const uint16_t* row = w + (size_t) blockIdx.x * n_in;
     const uint32_t* weights2 = reinterpret_cast<const uint32_t*>(row);
@@ -121,17 +120,18 @@ __global__ void bf16_f32_mmvf_multi_kernel(const float* __restrict__ x, int64_t 
             if (k < n_tok) y[(size_t) k * ldy + blockIdx.x] = acc[k];
 }
 
-int mmvf_block_size(int64_t n_in) {
-    int best = 32;
-    int64_t best_iterations = (n_in + 63) / 64;
-    for (int candidate = 64; candidate <= 256; candidate += 32) {
-        const int64_t iterations = (n_in + 2 * candidate - 1) / (2 * candidate);
-        if (iterations < best_iterations) {
-            best_iterations = iterations;
-            best = candidate;
-        }
-    }
-    return best;
+template <int BLOCK_SIZE, int NT>
+__global__ void bf16_f32_mmvf_multi_kernel(const float* __restrict__ x, int64_t ldx, const uint16_t* __restrict__ w,
+                                          float* __restrict__ y, int64_t ldy, int n_in, int n_tok) {
+    pdl_wait();
+    mmvf_multi<BLOCK_SIZE, NT>(x, ldx, w, y, ldy, n_in, n_tok);
+}
+
+template <int NT>
+__global__ void mmvf_multi_if_kernel(const float* __restrict__ x, int64_t ldx, const uint16_t* __restrict__ w,
+                                     float* __restrict__ y, int64_t ldy, int n_in, int n_tok, const int32_t* enabled) {
+    pdl_wait();
+    if (*enabled) mmvf_multi<256, NT>(x, ldx, w, y, ldy, n_in, n_tok);
 }
 
 }  // namespace
@@ -157,6 +157,18 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
     const cudaError_t result = cudaGetLastError();
     if (result != cudaSuccess)
         throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf_multi launch: ") + cudaGetErrorString(result));
+}
+
+void bf16_gemv_fp32_mmvf_multi_if(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
+                                  int64_t n_in, int64_t n_out, int n_tok, const int32_t* enabled, void* stream) {
+    if (!mmvf_multi_if_geometry_ok(x, ldx, w, y, ldy, n_in, n_out, n_tok, enabled))
+        throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi_if: invalid geometry or buffers");
+    launch_pdl(mmvf_multi_if_tile(n_tok) == 4 ? mmvf_multi_if_kernel<4> : mmvf_multi_if_kernel<8>,
+               dim3((unsigned) n_out), dim3(256), 0, (cudaStream_t) stream, x, ldx, w, y, ldy, (int) n_in, n_tok,
+               enabled);
+    const cudaError_t result = cudaGetLastError();
+    if (result != cudaSuccess)
+        throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf_multi_if launch: ") + cudaGetErrorString(result));
 }
 
 void bf16_gemv_fp32_mmvf(const float* x, const uint16_t* w, float* y,

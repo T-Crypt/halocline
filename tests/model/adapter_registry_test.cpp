@@ -67,6 +67,42 @@ int main() {
         check(models::qwen4exp::read_geometry(fn, g).empty() && g.ssm_conv_channels == 10240 && g.hc_dim() == 10240,
               "the derived GDN and gated-residual widths match the kernels'");
     }
+    // output gate: sigmoid is the compiled gate; silu is refused by the key that names it
+    {
+        auto with_gate = [&](const char* key, const char* gate) {
+            auto v = qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320);
+            v.push_back(str(key, gate));
+            return v;
+        };
+        write(dir / "gate_sigmoid.gguf", with_gate("qwen4exp.output_gate_type", "sigmoid"), {});
+        check(model::check_architecture(GgufFile((dir / "gate_sigmoid.gguf").string())).empty(),
+              "a pack with output_gate_type sigmoid is accepted");
+        write(dir / "gate_silu.gguf", with_gate("qwen4exp.output_gate_type", "silu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_silu.gguf").string()));
+            check(e.find("qwen4exp.output_gate_type") != std::string::npos && e.find("silu") != std::string::npos,
+                  "output_gate_type silu is refused by key name");
+        }
+        write(dir / "gate_fallback.gguf", with_gate("qwen4exp.hidden_activation", "silu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_fallback.gguf").string()));
+            check(e.find("qwen4exp.hidden_activation") != std::string::npos && e.find("silu") != std::string::npos,
+                  "hidden_activation silu is refused by key name");
+        }
+        {
+            auto v = with_gate("qwen4exp.output_gate_type", "sigmoid");
+            v.push_back(str("qwen4exp.hidden_activation", "silu"));
+            write(dir / "gate_override.gguf", v, {});
+            check(model::check_architecture(GgufFile((dir / "gate_override.gguf").string())).empty(),
+                  "output_gate_type takes precedence over hidden_activation");
+        }
+        write(dir / "gate_other.gguf", with_gate("qwen4exp.output_gate_type", "gelu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_other.gguf").string()));
+            check(e.find("qwen4exp.output_gate_type") != std::string::npos && e.find("gelu") != std::string::npos,
+                  "an unknown output_gate_type is refused by value");
+        }
+    }
     write(dir / "pruned.gguf", qwen4exp_keys(48, 2560, 384, 10, 640, 24, 48, 6144, 320), {});
     check(model::check_architecture(GgufFile((dir / "pruned.gguf").string())).empty(),
           "a pruned pack with fewer experts is accepted");
@@ -85,6 +121,26 @@ int main() {
         const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(a3b);
         check(d.n_layers == 40 && d.n_embd == 2048 && d.n_expert == 256 && d.n_expert_used == 8 && d.n_ff_exp == 512,
               "describe reads the A3B geometry from the pack");
+    }
+    for (bool a3b : {false, true}) {
+        const int k = a3b ? 8 : 10;
+        const int limit = a3b ? 256 : 512;
+        for (int experts : {k - 1, k, limit / 2, limit + 1}) {
+            const auto keys = a3b ? qwen4exp_keys(40, 2048, experts, k, 512, 16, 32, 4096, 256)
+                                  : qwen4exp_keys(48, 2560, experts, k, 640, 24, 48, 6144, 320);
+            write(dir / "width.gguf", keys, {});
+            const GgufFile pack((dir / "width.gguf").string());
+            const std::string e = model::check_architecture(pack);
+            if (experts < k || experts > limit) {
+                check(e.find("expert_count " + std::to_string(experts) + " ") != std::string::npos,
+                      "reject expert counts outside the routed width and kernel limit");
+            } else {
+                core::ModelGeometry g;
+                check(e.empty() && models::qwen4exp::read_geometry(pack, g).empty() &&
+                          models::qwen4exp::is_a3b_shape(g) == a3b,
+                      "pruning preserves the model family down to the routed width");
+            }
+        }
     }
     // the A3B size with another gated-residual rank: refused with the dimensions that differ from the prediction
     write(dir / "a3b_lr.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 320), {});

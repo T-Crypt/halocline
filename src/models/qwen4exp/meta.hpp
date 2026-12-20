@@ -73,7 +73,8 @@ inline core::ModelGeometry a3b_geometry() {
     return g;
 }
 inline bool is_a3b_shape(const core::ModelGeometry& g) {
-    return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert == 256 && g.n_expert_used == 8;
+    // Pruning changes the expert count, not the family or its routing width.
+    return g.n_embd == 2048 && g.n_layers == 40 && g.n_expert_used == 8;
 }
 
 /// Whether every path runs the A3B shape (the port in docs/qwen4-a3b.md).  The main decode and prompt paths do; the
@@ -83,15 +84,15 @@ inline constexpr bool kA3BKernelsReady = true;
 // Every dimension of `g` that differs from the shape `k`; a pruned pack may carry fewer experts than `k` holds.
 inline std::string geometry_diff(const core::ModelGeometry& g, const core::ModelGeometry& k) {
     std::string diff;
-    auto cmp = [&](const char* name, int64_t have, int64_t want, bool at_most = false) {
-        if (at_most ? (have >= 1 && have <= want) : have == want) return;
+    auto cmp = [&](const char* name, int64_t have, int64_t want, int64_t minimum = 0) {
+        if (minimum ? (have >= minimum && have <= want) : have == want) return;
         diff += std::string(diff.empty() ? "" : ", ") + name + " " + std::to_string(have) + " (kernels: " +
-                (at_most ? "at most " : "") + std::to_string(want) + ")";
+                (minimum ? std::to_string(minimum) + " to " : "") + std::to_string(want) + ")";
     };
     cmp("block_count", g.n_layers, k.n_layers);
     cmp("embedding_length", g.n_embd, k.n_embd);
     cmp("full_attention_interval", g.qsa_interval, k.qsa_interval);
-    cmp("expert_count", g.n_expert, k.n_expert, true);
+    cmp("expert_count", g.n_expert, k.n_expert, k.n_expert_used);
     cmp("expert_used_count", g.n_expert_used, k.n_expert_used);
     cmp("expert_feed_forward_length", g.n_ff, k.n_ff);
     cmp("attention.head_count", g.n_head, k.n_head);
@@ -130,13 +131,44 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
     return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
+// The attention output gate: transformers' Qwen4 config key `output_gate_type`, falling back to
+// `hidden_act` when unset (configuration_qwen4_exp.py:192-194).  A GGUF carries `qwen4exp.output_gate_type`
+// when the converter knows it, or llama.cpp's generic `qwen4exp.hidden_activation` (LLM_KV_HIDDEN_ACT,
+// llama-arch.cpp:266).  No key means the existing packs' sigmoid gate.
+inline std::string read_output_gate(const GgufFile& f, std::string& key, std::string& error) {
+    key.clear();
+    for (const char* candidate : {"qwen4exp.output_gate_type", "qwen4exp.hidden_activation"}) {
+        const MetaValue* v = f.get(candidate);
+        if (!v) continue;
+        key = candidate;
+        if (v->type != MetaType::STRING) {
+            error = key + " is not a string";
+            return {};
+        }
+        return v->s;
+    }
+    return "sigmoid";
+}
+
+// Empty when this build's sigmoid output gate matches the pack, else why not.
+inline std::string validate_output_gate(const GgufFile& f) {
+    std::string key, error;
+    const std::string gate = read_output_gate(f, key, error);
+    if (!error.empty()) return error;
+    if (gate == "sigmoid") return {};
+    if (gate == "silu")
+        return key + " is 'silu'; this build implements the sigmoid output gate only";
+    return key + " is '" + gate + "', expected 'sigmoid' or 'silu'";
+}
+
 inline std::string validate_meta(const GgufFile& f) {
     const MetaValue* arch = f.get("general.architecture");
     if (!arch) return "missing general.architecture";
     if (arch->s != "qwen4exp") return "architecture is '" + arch->s + "', this adapter requires 'qwen4exp'";
     core::ModelGeometry g;
     if (std::string e = read_geometry(f, g); !e.empty()) return e;
-    return unsupported_geometry(g);
+    if (std::string e = unsupported_geometry(g); !e.empty()) return e;
+    return validate_output_gate(f);
 }
 
 inline model::ModelDesc describe_meta(const GgufFile& f) {

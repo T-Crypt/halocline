@@ -21,13 +21,8 @@ bool QfnRequest::windows_ok(int64_t a, int64_t b) {
 // tokens [a, b) through the windows: commit all of them, then give the draft layer their residuals
 bool QfnRequest::read_windows(int64_t a, int64_t b, std::string& e) {
     halo::core::progress_at("reading the prompt (verify windows), from token", a);   // not "batched"
-    // every token is committed and the picks are discarded: no head sampling (see set_head_sampling)
-    struct NoHeadSampling {
-        halo::core::Verifier& v;
-        explicit NoHeadSampling(halo::core::Verifier& x) : v(x) { v.set_head_sampling(false); }
-        ~NoHeadSampling() { v.set_head_sampling(true); }
-    } no_head_sampling(runtime_.ver);
-    std::vector<int32_t> win((size_t) runtime_.S), outw((size_t) runtime_.S), nxt((size_t) runtime_.S);
+    // All tokens are known. Request residuals without picks. Folded decode still requests output.
+    std::vector<int32_t> win((size_t) runtime_.S), nxt((size_t) runtime_.S);
     for (int64_t q = a; q < b;) {
         if (runtime_.halted()) { e = "cancelled"; return false; }
         const int T = (int) std::min<int64_t>(runtime_.S, b - q);
@@ -38,7 +33,7 @@ bool QfnRequest::read_windows(int64_t a, int64_t b, std::string& e) {
         runtime_.drive.d.layers = 0;
         runtime_.drive.d.experts = 0;
         runtime_.drive.d.failed = false;
-        if (!runtime_.ver.run(T, win.data(), q, runtime_.win_pool_fn, runtime_.win_pool_user, outw.data(), e) || runtime_.drive.d.failed) {
+        if (!runtime_.ver.run(T, win.data(), q, runtime_.win_pool_fn, runtime_.win_pool_user, nullptr, e) || runtime_.drive.d.failed) {
             if (runtime_.drive.d.failed && runtime_.drive.d.fail) e = runtime_.drive.d.fail;
             return false;
         }
