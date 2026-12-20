@@ -361,16 +361,15 @@ int ExpertPool::set_active_workers(int k) {
     return k;
 }
 
-void ExpertPool::idle_start(IdleFn fn, void* ctx) {
+void ExpertPool::idle_start(IdleFn fn, void* ctx, int jobs) {
     if (n_ == 1 || fn == nullptr) return;
     idle_stop();
     idle_fn_ = fn;
     idle_ctx_ = ctx;
     idle_halt_.store(false, std::memory_order_relaxed);
     mode_ = 7;
-    const int act = active_.load(std::memory_order_relaxed);
-    njobs_ = act;
-    begin_batch(act);   // the host does not drain it
+    njobs_ = jobs > 0 ? jobs : active_.load(std::memory_order_relaxed);
+    begin_batch(njobs_);   // the host does not drain it
     idle_live_ = true;
 }
 

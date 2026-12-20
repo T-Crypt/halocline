@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import http.client
 import http.server
 import io
@@ -54,6 +55,7 @@ class RecordingVision(Vision):
         self.dir = Path(tempfile.mkdtemp(prefix="halo-vision-test-"))
         self.got = []
         self.info = {"media_max_tokens": IMAGE_CAP, "media_max_frames": FRAMES_CAP}    # what its start line states
+        self.cache, self.cache_bytes, self.pinned, self.lock = {}, 0, {}, threading.Lock()
 
     def stated(self) -> dict:
         return self.info
@@ -62,6 +64,8 @@ class RecordingVision(Vision):
         self.got.extend(images)
         out = self.dir / f"req-{len(self.got)}.sve"
         out.write_bytes(b"rows")
+        for data in images:
+            self.cache[hashlib.sha256(data).hexdigest()[:32]] = (out, 2, out.stat().st_size)
         return out, [2] * len(images)
 
     def alive(self):
@@ -654,6 +658,49 @@ class EveryFrontend(ImageServer):
                 reply = self.post("/v1/chat/completions", {"model": MODEL, "messages": [{"role": "user", "content": [part]}]})
                 self.assertEqual(reply[0], 400, reply[1])
         self.assertEqual(self.vision.got, [])
+
+
+class RecordedRows(ImageServer):
+    """A count prices an inline picture already encoded from the rows the encoder recorded for it."""
+
+    def price(self, body):
+        status, raw = self.post("/v1/chat/completions/count_tokens", body)
+        self.assertEqual(status, 200, raw)
+        return json.loads(raw)["input_tokens"]
+
+    def test_a_count_uses_the_recorded_rows_of_an_inline_picture(self):
+        self.start(peer=(("203.0.113.9", 1),))
+        body = openai_body(DATA)
+        cold = self.price(body)
+        completed = json.loads(self.post("/v1/chat/completions", body)[1])
+        self.assertEqual(self.vision.got, [PNG])
+        self.assertEqual(cold, completed["usage"]["prompt_tokens"] + IMAGE_CAP - 2)
+        self.assertEqual(self.price(body), completed["usage"]["prompt_tokens"],
+                         "the cached picture's 2 rows replace the 4096-token ceiling")
+
+    def test_a_normalize_error_falls_back_to_the_ceiling(self):
+        self.start(peer=(("203.0.113.9", 1),))
+        body = openai_body(DATA)
+        cold = self.price(body)
+        self.post("/v1/chat/completions", body)
+        with mock.patch.object(self.vision, "normalize", side_effect=RuntimeError("bad image")):
+            status, raw = self.post("/v1/chat/completions/count_tokens", body)
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(json.loads(raw)["input_tokens"], cold)
+
+    def test_mixed_inline_and_named_sources_price_each_on_its_own(self):
+        self.start(peer=(("203.0.113.9", 1),))
+        body = {"model": MODEL, "max_tokens": 2, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": DATA}},
+            {"type": "image_url", "image_url": {"url": str(self.image)}}]}]}
+        cold = self.price(body)
+        self.post("/v1/chat/completions", openai_body(DATA))       # caches the inline picture's bytes
+        with mock.patch.object(image_source, "_read_allowed_file") as read:
+            warm = self.price(body)
+        read.assert_not_called()
+        self.assertEqual(warm, cold - (IMAGE_CAP - 2),
+                         "only the inline picture is priced from the cache; the named path stays at the ceiling")
 
 
 class LocalClients(ImageServer):

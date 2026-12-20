@@ -109,49 +109,115 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
 
 def anthropic_collect(events) -> dict:
     msg, blocks = None, []
+    text_parts: list[str] = []
+    thinking_parts: list[str] = []
+    json_parts: list[str] = []
+    has_json = False
+    append_text = text_parts.append
+    append_thinking = thinking_parts.append
+    append_json = json_parts.append
     lps, lps_reasoning, lps_tools, tool_n = None, [], {}, -1   # Halocline's logprobs, when the request asked
+
+    def flush_text_and_thinking():
+        if text_parts:
+            blocks[-1]["text"] += "".join(text_parts)
+            text_parts.clear()
+        if thinking_parts:
+            blocks[-1]["thinking"] += "".join(thinking_parts)
+            thinking_parts.clear()
+
     for item in events:
         if item is None:                           # a heartbeat
             continue
         name, e = item
-        if name == "content_block_start" and e["content_block"]["type"] == "tool_use":
-            tool_n += 1
-        if "logprobs" in e:
-            lps = lps or []
-            if name == "message_delta":
-                part = e["logprobs"]
-                lps += part["content"]
-                lps_reasoning += part.get("reasoning_content") or []
-                for t in part.get("tool_calls") or []:
-                    lps_tools.setdefault(t["index"], []).extend(t["content"])
-            elif e["delta"]["type"] == "text_delta":
-                lps += e["logprobs"]
-            elif e["delta"]["type"] == "thinking_delta":
-                lps_reasoning += e["logprobs"]
-            else:
-                lps_tools.setdefault(tool_n, []).extend(e["logprobs"])
-        if name == "message_start":
-            msg = e["message"]
-        elif name == "content_block_start":
-            blocks.append(dict(e["content_block"]))
-        elif name == "content_block_delta":
-            d, b = e["delta"], blocks[-1]
-            if d["type"] == "text_delta":
-                b["text"] += d["text"]
-            elif d["type"] == "thinking_delta":
-                b["thinking"] += d["thinking"]
+        if name == "content_block_delta":
+            d = e["delta"]
+            dt = d["type"]
+            if dt == "text_delta":
+                t = d["text"]
+                if t:
+                    append_text(t)
+                if "logprobs" in e:
+                    if lps is None:
+                        lps = []
+                    lps.extend(e["logprobs"])
+            elif dt == "thinking_delta":
+                t = d["thinking"]
+                if t:
+                    append_thinking(t)
+                if "logprobs" in e:
+                    if lps is None:
+                        lps = []
+                    lps_reasoning.extend(e["logprobs"])
             else:                                  # input_json_delta pieces: parsed when complete
-                b["_json"] = b.get("_json", "") + d["partial_json"]
-        elif name == "content_block_stop" and blocks and "_json" in blocks[-1]:
-            b = blocks[-1]
-            try:
-                b["input"] = json.loads(b.pop("_json") or "{}")
-            except ValueError:                     # a call the output ended inside: it has no input to give
-                blocks.pop()
+                has_json = True
+                pj = d["partial_json"]
+                if pj:
+                    append_json(pj)
+                if "logprobs" in e:
+                    if lps is None:
+                        lps = []
+                    lps_tools.setdefault(tool_n, []).extend(e["logprobs"])
+            continue
+        if name == "content_block_stop":
+            if blocks:
+                if text_parts or thinking_parts:
+                    flush_text_and_thinking()
+                if has_json or "_json" in blocks[-1]:
+                    raw = "".join(json_parts) if has_json else blocks[-1].pop("_json")
+                    if has_json:
+                        json_parts.clear()
+                        has_json = False
+                    try:
+                        blocks[-1]["input"] = json.loads(raw or "{}")
+                    except ValueError:             # a call the output ended inside: it has no input to give
+                        blocks.pop()
+        elif name == "content_block_start":
+            if blocks:
+                if text_parts or thinking_parts:
+                    flush_text_and_thinking()
+                if has_json:
+                    blocks[-1]["_json"] = "".join(json_parts)
+                    json_parts.clear()
+                    has_json = False
+            block = dict(e["content_block"])
+            if block["type"] == "tool_use":
+                tool_n += 1
+            if "_json" in block:
+                has_json = True
+                pj = block.pop("_json")
+                if pj:
+                    append_json(pj)
+            blocks.append(block)
+        elif name == "message_start":
+            msg = e["message"]
         elif name == "message_delta":
+            if "logprobs" in e:
+                if lps is None:
+                    lps = []
+                part = e["logprobs"]
+                lps.extend(part["content"])
+                rc = part.get("reasoning_content")
+                if rc:
+                    lps_reasoning.extend(rc)
+                tc_lps = part.get("tool_calls")
+                if tc_lps:
+                    for t in tc_lps:
+                        lps_tools.setdefault(t["index"], []).extend(t["content"])
+            if msg is None:
+                msg = {"id": "", "type": "message", "role": "assistant", "model": "", "content": [],
+                       "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0}}
             msg["stop_reason"] = e["delta"]["stop_reason"]
             msg["stop_sequence"] = e["delta"].get("stop_sequence")
             msg["usage"].update(e["usage"])
+    if blocks:
+        if text_parts or thinking_parts:
+            flush_text_and_thinking()
+        if has_json or "_json" in blocks[-1]:
+            blocks.pop()
+    if msg is None:
+        msg = {"id": "", "type": "message", "role": "assistant", "model": "", "content": [],
+               "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0}}
     msg["content"] = blocks
     if lps is not None:
         msg["logprobs"] = logprobs_part(lps, lps_reasoning, lps_tools)

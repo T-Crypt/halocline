@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import random
 import struct
 import subprocess
 import sys
@@ -91,11 +92,112 @@ def summary(rows_path: str, extra: dict | None = None) -> str:
     return "\n".join(out)
 
 
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 20261218
+
+
+def _quantile_sorted(vals: list[float], q: float) -> float:
+    """The nearest-rank quantile ppl_gate's summary uses (`round(q * (n - 1))`)."""
+    return vals[min(len(vals) - 1, int(round(q * (len(vals) - 1))))]
+
+
+def block_bootstrap(keys, a_values, b_values, blocks=None, iters: int = BOOTSTRAP_RESAMPLES,
+                    seed: int = BOOTSTRAP_SEED) -> dict:
+    """Paired block bootstrap of mean KLD delta and p99 KLD delta (B minus A) over common rows.
+
+    `blocks` gives each row's resampling block: chunk by default, or conversation when supplied. Each resample
+    draws blocks with replacement and carries every row of a drawn block in both builds, so rows inside a block are
+    never treated as independent. The seed is fixed for a deterministic interval."""
+    if blocks is None:
+        blocks = [k[0] if len(k) == 3 else int(k[0]) for k in keys]
+    order = sorted(set(blocks))
+    k_blocks = len(order)
+    groups = {x: [] for x in order}
+    for i, block in enumerate(blocks):
+        groups[block].append(i)
+    group_a = [[float(a_values[i]) for i in groups[x]] for x in order]
+    group_b = [[float(b_values[i]) for i in groups[x]] for x in order]
+    group_d = [[float(b_values[i]) - float(a_values[i]) for i in groups[x]] for x in order]
+    sums_d = [sum(x) for x in group_d]
+    counts = [len(x) for x in group_a]
+    all_a = sorted(float(x) for x in a_values)
+    all_b = sorted(float(x) for x in b_values)
+    n = len(all_a)
+    mean_delta = sum(sums_d) / n
+    p99_delta = _quantile_sorted(all_b, 0.99) - _quantile_sorted(all_a, 0.99)
+    rng = random.Random(seed)
+    means, p99s = [], []
+    for _ in range(iters):
+        picks = [rng.randrange(k_blocks) for _ in range(k_blocks)]
+        total = sum(counts[i] for i in picks)
+        means.append(sum(sums_d[i] for i in picks) / total)
+        sa, sb = [], []
+        for i in picks:
+            sa.extend(group_a[i])
+            sb.extend(group_b[i])
+        sa.sort()
+        sb.sort()
+        p99s.append(_quantile_sorted(sb, 0.99) - _quantile_sorted(sa, 0.99))
+    means.sort()
+    p99s.sort()
+
+    def bounds(xs):
+        return xs[int(0.025 * iters)], xs[min(iters - 1, int(0.975 * iters))]
+
+    mean_lo, mean_hi = bounds(means)
+    p99_lo, p99_hi = bounds(p99s)
+    return {"blocks": k_blocks, "resamples": iters, "seed": seed,
+            "mean_delta": mean_delta, "mean_lo95": mean_lo, "mean_hi95": mean_hi,
+            "p99_delta": p99_delta, "p99_lo95": p99_lo, "p99_hi95": p99_hi}
+
+
+def truncation_halves(keys, a_values, b_values) -> dict:
+    """Mean KLD of A, B and their paired delta over the first and second halves of each chunk (by position)."""
+    groups: dict = {}
+    for key, av, bv in zip(keys, a_values, b_values):
+        if len(key) == 3:
+            chunk = (key[0], int(key[1]))
+            pos = int(key[2])
+        else:
+            chunk = (None, int(key[0]))
+            pos = int(key[1])
+        groups.setdefault(chunk, []).append((pos, float(av), float(bv)))
+    halves = {"first": [], "second": []}
+    for rows in groups.values():
+        rows.sort(key=lambda x: x[0])
+        mid = len(rows) // 2
+        halves["first"].extend(rows[:mid])
+        halves["second"].extend(rows[mid:])
+
+    def means(rows):
+        if not rows:
+            return {"rows": 0, "a": 0.0, "b": 0.0, "d": 0.0}
+        return {"rows": len(rows), "a": sum(x[1] for x in rows) / len(rows),
+                "b": sum(x[2] for x in rows) / len(rows),
+                "d": sum(x[2] - x[1] for x in rows) / len(rows)}
+
+    return {"first": means(halves["first"]), "second": means(halves["second"])}
+
+
 def diff(pa: str, pb: str) -> str:
     def load(p):
-        return {(f[0], f[1]): f for f in (l.rstrip("\n").split("\t") for l in open(p)) if len(f) >= 10}
+        out = {}
+        with open(p) as fh:
+            for line in fh:
+                f = line.rstrip("\n").split("\t")
+                if len(f) < 10:
+                    continue
+                key = (f[10], f[0], f[1]) if len(f) > 10 and f[10] != "" else (f[0], f[1])
+                out[key] = f
+        return out
+
+    def key_order(k):
+        if len(k) == 3:
+            return (str(k[0]), int(k[1]), int(k[2]))
+        return ("", int(k[0]), int(k[1]))
+
     a, b = load(pa), load(pb)
-    keys = sorted(set(a) & set(b), key=lambda k: (int(k[0]), int(k[1])))
+    keys = sorted(set(a) & set(b), key=key_order)
     if not keys:
         return "no common rows"
     same = sum(a[k][3:] == b[k][3:] for k in keys)
@@ -103,19 +205,38 @@ def diff(pa: str, pb: str) -> str:
     dn = max(abs(float(a[k][3]) - float(b[k][3])) for k in keys)
     dk = max(abs(float(a[k][5]) - float(b[k][5])) for k in keys)
     first = next((k for k in keys if a[k][3:] != b[k][3:]), None)
-    d = [float(b[k][5]) - float(a[k][5]) for k in keys]
+    if first is None:
+        first_text = "none"
+    elif len(first) == 3:
+        first_text = "conversation %s chunk %s pos %s" % first
+    else:
+        first_text = "chunk %s pos %s" % first
+    ak = [float(a[k][5]) for k in keys]
+    bk = [float(b[k][5]) for k in keys]
+    d = [y - x for x, y in zip(ak, bk)]
     wm = W.window_means(keys, d)
     xs = [m for _, _, m in wm]
     lo, hi = W.interval95(xs)
     dm = sum(d) / len(d)
     dse = math.sqrt(sum((x - dm) ** 2 for x in d) / max(1, len(d) - 1) / len(d))
+    has_conv = any(len(k) == 3 for k in keys)
+    blocks = [k[0] if len(k) == 3 else int(k[0]) for k in keys]
+    bs = block_bootstrap(keys, ak, bk, blocks)
+    half = truncation_halves(keys, ak, bk)
+    unit = "conversations" if has_conv else "chunks"
     return "\n".join([
         f"rows {len(keys)}: identical {same} ({100.0 * same / len(keys):.2f}%), same top-1 {top}, "
-        f"max |dNLL| {dn:.6f}, max |dKLD| {dk:.6f}, first difference "
-        f"{'none' if first is None else 'chunk %s pos %s' % first}",
+        f"max |dNLL| {dn:.6f}, max |dKLD| {dk:.6f}, first difference {first_text}",
         f"per window ({len(xs)}): dKLD mean {sum(xs) / len(xs):+.5f}  SE {W.mean_se(xs):.5f}  "
         f"95% [{lo:+.5f}, {hi:+.5f}]   sign-flip p={W.signflip_p(xs):.3f}   "
         f"(row-iid: {dm:+.5f} +/- {dse:.5f}, z {dm / dse if dse else 0:.2f}, too narrow)",
+        f"block bootstrap ({bs['resamples']} resamples over {bs['blocks']} {unit}, seed {bs['seed']}): "
+        f"dKLD mean {bs['mean_delta']:+.5f} 95% [{bs['mean_lo95']:+.5f}, {bs['mean_hi95']:+.5f}]  "
+        f"p99 {bs['p99_delta']:+.5f} 95% [{bs['p99_lo95']:+.5f}, {bs['p99_hi95']:+.5f}]",
+        f"truncation bias (mean KLD over chunk halves): first half A {half['first']['a']:+.5f} "
+        f"B {half['first']['b']:+.5f} dKLD {half['first']['d']:+.5f} ({half['first']['rows']} rows); "
+        f"second half A {half['second']['a']:+.5f} B {half['second']['b']:+.5f} "
+        f"dKLD {half['second']['d']:+.5f} ({half['second']['rows']} rows)",
     ])
 
 

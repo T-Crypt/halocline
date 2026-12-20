@@ -1,0 +1,3 @@
+# day0-formats-shape: tools/day0_formats.py and its tests only; no CUDA source changed.
+# git diff --name-only origin/main -- '*.cu' '*.cuh' -> empty
+# Flash-Next and A3B PTX therefore match origin/main; no SASS check on this host.
