@@ -169,8 +169,8 @@ def make_handler(con: Console):
                 cookie = self.headers.get("Cookie", "")
                 # the page writes the cookie with encodeURIComponent
                 token = unquote(next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), ""))
-                ok = hmac.compare_digest(token.encode("utf-8", "replace"), con.api_key.encode()) or self._local()
-            if ok:
+                ok = hmac.compare_digest(token.encode("utf-8", "replace"), con.api_key.encode())
+            if ok or self._local():                     # many clients here must send some key, and send "none"
                 return True
             self.close_connection = True                # a refused POST's body is not read
             self._json(401, {"error": {"type": "authentication_error", "message": "this console needs its API key"}})

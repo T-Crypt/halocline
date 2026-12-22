@@ -354,8 +354,8 @@ class KeyedEngineCase(unittest.TestCase):
         try:
             for name, headers, want in (("program here", {}, 200), ("the page here", page, 200),
                                         ("stale cookie here", {"Cookie": "hc_key=old"}, 200),
-                                        ("wrong key here", {"x-api-key": "no"}, 401),
-                                        ("proxied", proxied, 401), ("proxied with key", {**proxied, **key}, 200),
+                                        ("placeholder key here", {"Authorization": "Bearer none"}, 200),
+                                        ("proxied", proxied, 401), ("proxied with a wrong key", {**proxied, "x-api-key": "none"}, 401), ("proxied with key", {**proxied, **key}, 200),
                                         ("proxied with cookie", {**proxied, "Cookie": "hc_key=page%20key%3B%25"}, 200),
                                         ("rebinding name", {"Host": "evil.example"}, 401), ("another site", other, 401)):
                 with self.subTest(name):

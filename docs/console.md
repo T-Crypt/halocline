@@ -140,7 +140,7 @@ model with `--no-api-key` gets no key.
 | `--no-api-key` | Nobody. Whoever reaches the address can load models and send requests |
 | `--api-key-env VAR` | Everyone |
 | `HALOCLINE_API_KEY` | Everyone |
-| `~/.config/halo/api.key`, the engines' key file, made on the first start | Requests from the network or through a proxy |
+| `~/.config/halo/api.key`, the engines' key file, made on the first start | Requests from the network or through a proxy. A program on this machine may send any key or none |
 
 A request through `tailscale serve` or another proxy counts as one from the network. The page asks for the key once per
 device and keeps it for 30 days. An API client sends it as `Authorization: Bearer KEY` or `x-api-key: KEY`.
