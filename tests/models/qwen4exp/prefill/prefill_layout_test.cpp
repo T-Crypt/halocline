@@ -255,6 +255,7 @@ int main(int argc, char** argv) {
             }
             // At 256 rows QSA dominates. A resumed read can need a much longer prefix than its chunk.
             const uint64_t full = Prefill::bytes_needed(g, ss, 256);
+            const uint64_t full_large = Prefill::bytes_needed(g, ss, 32768);
             for (int64_t end : {1, 4093, 4096, 4097, 299999, 300000}) {
                 const uint64_t cells = (end + page - 1) / page * page;
                 auto aligned = [](uint64_t bytes) { return (bytes + 255) & ~255ull; };
@@ -270,7 +271,7 @@ int main(int argc, char** argv) {
                 ++cases;
                 if (Prefill::bytes_needed(g, ss, 256, end) + saved != full ||
                     !Prefill::layout_fits(g, ss, 256, true, &used, &cap, end) || used != cap ||
-                    Prefill::bytes_needed(g, ss, 32768, end) + saved != large ||
+                    Prefill::bytes_needed(g, ss, 32768, end) + saved != full_large ||
                     !Prefill::layout_fits(g, ss, 32768, true, &used, &cap, end) || used != cap) {
                     ++fails;
                     std::printf("  FAIL prefix layout=%s kv_fmt=%d kv_mode=%d end=%lld\n", mode.c_str(), kv_fmt, kv_mode,
