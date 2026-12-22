@@ -175,7 +175,12 @@ private:
             for (int64_t i = 0; i < V; ++i) sum += std::exp(lg[(size_t) i] - maxv);
             const float lse = maxv + (float) std::log(sum);
             const int32_t tgt = tok_[(size_t) pos + 1];
-            std::printf("S %lld %d %.9g", (long long) pos, tgt, (double) lg[(size_t) tgt] - (double) lse);
+            // One line, one fwrite: a concurrent printf from the decode loop cannot split the row.
+            char buf[128];
+            std::string line;
+            const int n = std::snprintf(buf, sizeof buf, "S %lld %d %.9g", (long long) pos, tgt,
+                                         (double) lg[(size_t) tgt] - (double) lse);
+            line.append(buf, (size_t) n);
             if (top_k_ > 0) {
                 const int K = (int) std::min<int64_t>(top_k_, V);
                 std::vector<int32_t> idx((size_t) V);
@@ -190,11 +195,14 @@ private:
                     if (lg[(size_t) a] != lg[(size_t) b]) return lg[(size_t) a] > lg[(size_t) b];
                     return a < b;
                 });
-                for (int32_t i : idx)
-                    std::printf(" %d:%.9g", i, (double) lg[(size_t) i] - (double) lse);
+                for (int32_t i : idx) {
+                    const int m = std::snprintf(buf, sizeof buf, " %d:%.9g", i,
+                                                 (double) lg[(size_t) i] - (double) lse);
+                    line.append(buf, (size_t) m);
+                }
             }
-            std::fputc('\n', stdout);
-            return true;
+            line.push_back('\n');
+            return std::fwrite(line.data(), 1, line.size(), stdout) == line.size();
         }
         const int64_t r = pos - first(), rows = n_ctx_ - 1 - first();
         const uint64_t off = hdr_ + (uint64_t) n_chunk_ * n_ctx_ * 4 +
