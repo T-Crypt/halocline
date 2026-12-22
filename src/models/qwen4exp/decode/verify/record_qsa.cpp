@@ -153,7 +153,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
         stamp(l, 8);
     } else {
         if (qb) norm_rope(v_.kcur_, wkn, (int) (n * NKV), (int) HD, pos_k);
-        else for (int t = 0; t < T; ++t) norm_rope(v_.kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, v_.pos_ + t * NH);
+        else for (int t = 0; t < T; ++t) norm_rope(v_.kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_k + t * NKV);
         if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)
             fwht256_inplace_cuda(v_.kcur_, (int64_t) n * NKV, cs);
             fwht256_inplace_cuda(v_.vcur_, (int64_t) n * NKV, cs);
@@ -226,7 +226,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     for (int t = 0; t < T; ++t) {
         float* qx = v_.qidx_ + t * IQ * ID;
         bf16_gemv_fp32_mmvf(v_.mixed_ + t * N, (const uint16_t*) wiq->data, qx, (int) N, (int) (IQ * ID), cs);
-        norm_rope(qx, wiqn, (int) IQ, (int) ID, v_.pos_ + t * NH);
+        norm_rope(qx, wiqn, (int) IQ, (int) ID, pos_i + t * IQ);
     }
     }
     }
