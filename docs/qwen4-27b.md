@@ -619,3 +619,12 @@ every 27B pack by name.
 | Dense FFN at 14,336 | `./build/q27_dense_ffn_parity` | new case |
 | Indexer at 16 x 256 with 24 query and 4 KV heads | no test yet; the pack below covers it end to end | main tests 16 x 256 at Flash-Next's heads only |
 | Likely shape, end to end | `tools/synth_qwen4exp.py --shape dense27b-ff14336 --no-ple`, quantize, convert, `generate --spec 2` | no table, FFN 14,336 and the 16 x 256 indexer in one pack |
+
+**Card run after the merge, 2026-12-22 08:29, at `51ab667`.** RTX 4090, 350 W, driver 615.78.08, CUDA 13.5, a normal build
+under a Berth lease. All 14 tests passed: `q27_gate_test`, `adapter_registry_test`, `hc8_parity` (rank 640 and the new
+rank 320), `q27_dense_ffn_parity` (17,408 and the new 14,336), `q27_ple_postops_parity`, `q27_prefill_qsa_parity`,
+`q27_dense_mtp_step_parity`, `qsa_decode_attn_groups_parity`, `q6k_head_parity --q27`, `q80_vhead_parity --q27`,
+`q80_proxy_parity --q27`, `dense_tc_parity`, `gdn_seg_split_parity` and `kv_q8_parity`.
+
+Still open: the likely pack end to end, the 16 x 256 indexer with 4 KV heads, and greedy identity on Flash-Next and the
+A3B.
