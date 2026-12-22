@@ -10,8 +10,9 @@ experts and no tier flags, so it pins nothing there.
 
 `--new-args "FLAGS"` changes flags for the NEW side only, so one binary can be held against itself: `--new-args "--spec 0"`
 asks whether drafting changes greedy output. `--repeat 2` sends each prompt twice, so the second read can start from a
-checkpoint; with `--new-args "--prompt-cache 0"` it asks whether a restored read answers as a full one does. The
-engine's DONE lines are printed for it, since only they show that a checkpoint was used.
+checkpoint, and each side's repeats must match its first read. The engine's DONE lines are printed for it, since only
+they show that a checkpoint was used. `--prompt-cache 0` on one side is another question: with checkpoints on, a cold
+read splits the prompt at the checkpoint, and the last tokens take another path with other rounding.
 
 Prints "GREEDY IDENTICAL" (exit 0) or "GREEDY DIFFERS" with the first difference (exit 1); exit 2 when an engine fails.
 """
@@ -156,6 +157,17 @@ def main() -> int:
             return 2
         print(f"{label}: {sum(map(len, r))} tokens, {len(r)} requests")
         results[label] = r
+
+    for label, r in results.items():
+        for i, name in enumerate(names):
+            first = r[i - i % a.repeat]
+            if r[i] != first:
+                k = next((k for k, (x, y) in enumerate(zip(first, r[i])) if x != y), min(len(first), len(r[i])))
+                print(f"GREEDY DIFFERS: {label} {name} from its first read, token {k}: first {first[k:k + 5]} "
+                      f"repeat {r[i][k:k + 5]} (logs: {logs})")
+                return 1
+    if a.repeat > 1:
+        print("REPEATS IDENTICAL")
 
     for name, ref, new in zip(names, results["ref"], results["new"]):
         if ref != new:

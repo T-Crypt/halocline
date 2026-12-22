@@ -83,12 +83,20 @@ class GreedyIdentity(unittest.TestCase):
 
     def test_repeat_sends_each_prompt_in_a_row_and_names_the_read_that_differs(self):
         def answers(label, prompts):
-            return [[1, 2 if label == "ref" and i == 3 else 1] for i in range(len(prompts))]
+            return [[1, 2 if label == "ref" and i in (2, 3) else 1] for i in range(len(prompts))]
         code, out, calls = self.compare("--repeat", "2", answers=answers)
         self.assertEqual(calls[0][2], ["0", "0", "1", "1", "2", "2"])
         self.assertTrue(calls[0][3])
         self.assertEqual(code, 1)
-        self.assertIn("GREEDY DIFFERS: struct #2, token 1", out)
+        self.assertIn("REPEATS IDENTICAL", out)
+        self.assertIn("GREEDY DIFFERS: struct #1, token 1", out)
+
+    def test_a_repeat_that_differs_from_its_first_read_fails(self):
+        # both sides agree with each other, so only the check inside a side can see it
+        code, out, _ = self.compare("--repeat", "2", answers=lambda label, prompts:
+                                    [[1, 2 if i == 3 else 1] for i in range(len(prompts))])
+        self.assertEqual(code, 1)
+        self.assertIn("GREEDY DIFFERS: ref struct #2 from its first read, token 1", out)
 
     def test_a_file_that_is_not_a_pack_is_refused_before_the_engine(self):
         for name in gi.PROMPTS:
