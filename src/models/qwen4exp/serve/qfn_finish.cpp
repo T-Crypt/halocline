@@ -24,9 +24,9 @@ Flow QfnRequest::complete_begin() {
                      (d1.entries - ds0.entries) / (w * L), (d1.hits - ds0.hits) / (w * L), (d1.pcie - ds0.pcie) / (w * L));
         const std::string evr = halo::core::decode_events().report();
         if (!evr.empty()) halo::log::raw("%s\n", evr.c_str());
-        const std::string pr = runtime_.ver.profile_report();
-        if (!pr.empty()) halo::log::raw("halo decode GPU stages (ms/window):%s\n", pr.c_str());
     }
+    const std::string pr = runtime_.ver.profile_report();
+    if (!pr.empty()) halo::log::raw("halo decode GPU stages (ms/window):%s\n", pr.c_str());
     return Flow::proceed;
 }
 
