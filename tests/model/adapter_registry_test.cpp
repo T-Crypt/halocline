@@ -263,6 +263,13 @@ int main() {
           "a PLE heads_per_ngram other than 8 is refused by key");
     check(refused(with(u32("qwen4exp.ple.conv_kernel", 3)), "qwen4exp.ple.conv_kernel"),
           "a PLE conv_kernel other than 4 is refused by key");
+    check(refused(with(u32("qwen4exp.rope.dimension_count", 128)), "qwen4exp.rope.dimension_count"),
+          "a rope dimension count other than 64 is refused by key");
+    check(refused(with(arr_u32("qwen4exp.rope.dimension_sections", {16, 8, 8, 0})), "qwen4exp.rope.dimension_sections"),
+          "rope sections other than 11/11/10 are refused by key");
+    check(refused(with(f32("qwen4exp.attention.layer_norm_rms_epsilon", 1e-5f)),
+                  "qwen4exp.attention.layer_norm_rms_epsilon"),
+          "a norm epsilon other than 1e-6 is refused by key");
     check(refused(with(arr_u32("qwen4exp.ple.layers", {0})), "qwen4exp.ple.layers"),
           "a PLE layer other than 1 is refused by key");
     check(refused(with(arr_u32("qwen4exp.ple.layer_multipliers", {1, 2})),
@@ -289,6 +296,9 @@ int main() {
         auto good = with(u32("qwen4exp.attention.indexer.top_k", 2048));
         good.push_back(u32("qwen4exp.attention.indexer.block_size", 4));
         good.push_back(boolean("qwen4exp.attention.indexer.kpool_select_tail", true));
+        good.push_back(u32("qwen4exp.rope.dimension_count", 64));
+        good.push_back(arr_u32("qwen4exp.rope.dimension_sections", {11, 11, 10, 0}));
+        good.push_back(f32("qwen4exp.attention.layer_norm_rms_epsilon", 1e-6f));
         good.push_back(f32("qwen4exp.hyper_connection.epsilon", 1e-6f));
         good.push_back(f32("qwen4exp.hyper_connection.magnitude", 2.0f));
         std::vector<uint64_t> types(48, 0), rec(48, 1), ratios(48, 0);

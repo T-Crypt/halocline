@@ -34,6 +34,23 @@ Qwen3.8-27B, and the OpenVINO gated-residual width agrees with it.
 | n-gram engram table | 16 hash heads of about 20 M rows | present (operator); constants to read from the pack | A3B |
 | context | 1,048,576 native | 1,048,576 native expected | the Qwen4 family so far |
 
+**Update 2026-12-22: the converter takes every candidate value.** No config is public yet, and the public code names
+other values for some keys. `tools/convert/arch/qwen4exp.py` and `tools/day0_config.py` now accept:
+
+| Key | Accepted | Source of the second value |
+|---|---|---|
+| `feed_forward_length` | 14,336 or 17,408 | vllm-xpu-kernels #22 |
+| `hyper_connection.low_rank` | 320 or 640 | vllm-xpu-kernels #22 (320 per card on two cards) |
+| `attention.indexer.head_count` x `key_length` | 4 x 128 or 16 x 256 | the dense class defaults in transformers #51678 |
+| n-gram table and `ple.*` keys | all or none | transformers #51678 has no table in the dense class |
+
+A 4 x 256 indexer is refused, because no kernel is built for it. A source that holds its drafter as layer 64 keeps 65
+entries in the per-layer arrays, and the converter now takes the extra one. The engine still refuses every 27B pack.
+
+The engine also refuses a pack whose `rope.dimension_count` is not 64, whose `rope.dimension_sections` are not 11/11/10,
+or whose `attention.layer_norm_rms_epsilon` is not 1e-6. The kernels have those values compiled in, so such a pack used
+to load and answer wrong.
+
 ## What a 27B pack hits today
 
 The pack check (`src/models/qwen4exp/meta.hpp`, `read_geometry` and `unsupported_geometry`) compares every key with the

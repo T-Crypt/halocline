@@ -143,6 +143,36 @@ class Day0Config(unittest.TestCase):
         path = self.write_config({"architectures": ["Qwen4ForCausalLM"], "text_config": dense_27b_config()})
         self.assertEqual(d.check(path)["matched"], "27B (predicted)")
 
+    def test_27b_candidates_match_and_are_marked_not_released(self):
+        def config(ffn, rank, heads, width, ple):
+            cfg = dense_27b_config()
+            cfg.update(intermediate_size=ffn, hc_lowrank=rank, indexer_n_heads=heads, indexer_head_dim=width)
+            if not ple:
+                for key in ("ple_embed_dim", "ngram_size", "heads_per_ngram"):
+                    del cfg[key]
+            return cfg
+        for ffn in (14336, 17408):
+            for rank in (320, 640):
+                for heads, width in ((4, 128), (16, 256)):
+                    for ple in (True, False):
+                        with self.subTest(ffn=ffn, rank=rank, indexer=(heads, width), ple=ple):
+                            path = self.write_config(config(ffn, rank, heads, width, ple))
+                            predicted = (ffn, rank, heads, width, ple) == (17408, 640, 4, 128, True)
+                            self.assertEqual(d.check(path)["matched"], "27B (predicted)" if predicted else "27B candidate")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(d.main([self.write_config(config(14336, 640, 16, 256, False))]), 0)
+        self.assertIn("shape: 27B candidate (all keys match; candidate shape, not released)", out.getvalue())
+        for heads, width in ((4, 256), (16, 128)):   # no indexer kernel is built for these pairs
+            result = d.check(self.write_config(config(14336, 640, heads, width, False)))
+            self.assertIsNone(result["matched"])
+            self.assertEqual(set(result["differs"]["27B candidate"]), set(d.INDEXER_KEYS))
+
+    def test_rope_dimension_count_other_than_64_matches_nothing(self):
+        result = d.check(self.write_config(text_config(rope_parameters={**ROPE, "partial_rotary_factor": 0.5})))
+        self.assertIsNone(result["matched"])
+        self.assertEqual(result["differs"]["A3B"], {"rope.dimension_count": (128, 64)})
+
     def test_mismatch_reports_each_differing_key(self):
         cfg = text_config(hc_lowrank=640, num_hidden_layers=48)
         path = self.write_config(cfg)

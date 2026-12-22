@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Halocline">
+  <defs>
+    <linearGradient id="u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23808f"/><stop offset="1" stop-color="#0b4a60"/></linearGradient>
+    <linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#04202d"/><stop offset="1" stop-color="#01060a"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7ff7e8" stop-opacity="0.55"/><stop offset="0.5" stop-color="#f2fffd"/><stop offset="1" stop-color="#7ff7e8" stop-opacity="0.55"/></linearGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7ff7e8" stop-opacity="0"/><stop offset="0.5" stop-color="#7ff7e8" stop-opacity="0.45"/><stop offset="1" stop-color="#7ff7e8" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#l)"/>
+  <path d="M0 0 H512 V286 C 480 278, 432 278, 384 286 C 256 302, 128 270, 0 286 Z" fill="url(#u)"/>
+  <rect y="226" width="512" height="120" fill="url(#g)"/>
+  <path d="M-40 291 L0 286 C 128 270, 256 302, 384 286 C 432 278, 480 278, 512 286 L552 291" fill="none" stroke="url(#b)" stroke-width="22"/>
+  <circle cx="176" cy="168" r="21" fill="#d8fffa" opacity="0.95"/>
+  <circle cx="278" cy="214" r="16" fill="#d8fffa" opacity="0.85"/>
+  <circle cx="344" cy="122" r="14" fill="#d8fffa" opacity="0.75"/>
+</svg>
