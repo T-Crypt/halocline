@@ -588,7 +588,7 @@ int main(int argc, char** argv) {
                 const auto* blk = (const cpu::block_q8_32*) act[(size_t) t].data();
                 for (int b = 0; b < H / 256; ++b)
                     for (int g = 0; g < 8; ++g) {
-                        const double d = ggml_fp16_to_fp32((ggml_fp16_t) blk[b].d[g]);
+                        const double d = blk[b].d[g];
                         for (int k = 0; k < 32; ++k)
                             xd[(size_t) t][(size_t) (b * 256 + g * 32 + k)] = d * (double) blk[b].qs[g * 32 + k];
                     }
@@ -682,6 +682,305 @@ int main(int argc, char** argv) {
         std::printf("  act32 rows: %d comparisons, %d mismatches\n", a32_compared, a32_bad);
         compared += a32_compared;
         bad += a32_bad;
+    }
+    // ---- the 32-value quantizers (--exp cpu_act32=1): AVX2 bit-exact with scalar, exact halves and neighbors
+    {
+        int q_compared = 0, q_bad = 0;
+        std::vector<float> x(H);
+        std::vector<uint8_t> a32s((size_t) (H / 256) * sizeof(cpu::block_q8_32)), a32v(a32s.size());
+        std::vector<uint8_t> q80s((size_t) (H / 32) * 34), q80v(q80s.size());
+        cpu::ActQ aqs, aqv;
+        auto check_vec = [&](const char* tag, bool direct_ref) {
+            cpu::quantize_q8_32(x.data(), a32s.data(), H);
+            cpu::quantize_q8_32_avx2(x.data(), a32v.data(), H);
+            ++q_compared;
+            if (std::memcmp(a32s.data(), a32v.data(), a32s.size()) != 0) {
+                std::printf("MISMATCH q8_32 quantizer %s\n", tag);
+                ++q_bad;
+            }
+            if (direct_ref) {
+                const auto* bs = (const cpu::block_q8_32*) a32s.data();
+                for (int b = 0; b < H / 256; ++b)
+                    for (int g = 0; g < 8; ++g) {
+                        const float* xb = x.data() + b * 256 + g * 32;
+                        float amax = 0.f;
+                        for (int i = 0; i < 32; ++i) amax = std::fmax(amax, std::fabs(xb[i]));
+                        float d = amax / 127.0f;
+                        if (std::fabs(d) > 65504.f) d = std::copysign(65504.f, d);
+                        const float dref = ggml_fp16_to_fp32(ggml_fp32_to_fp16(d));
+                        if (std::memcmp(&bs[b].d[g], &dref, 4) != 0) { std::printf("Q8_32 scale mismatch %s\n", tag); ++q_bad; }
+                        for (int i = 0; i < 32; ++i) {
+                            float q = 0.f;
+                            if (amax != 0.f) {
+                                if (d == 0.f) q = xb[i] > 0.f ? 127.f : xb[i] < 0.f ? -127.f : 0.f;
+                                else {
+                                    q = std::roundf(xb[i] / d);
+                                    if (q > 127.f) q = 127.f;
+                                    if (q < -127.f) q = -127.f;
+                                }
+                            }
+                            if (bs[b].qs[g * 32 + i] != (int8_t) q) {
+                                std::printf("Q8_32 code mismatch %s\n", tag);
+                                ++q_bad;
+                                break;
+                            }
+                        }
+                    }
+            }
+            cpu::quantize_q8_0_gpu(x.data(), q80s.data(), H);
+            cpu::quantize_q8_0_gpu_avx2(x.data(), q80v.data(), H);
+            ++q_compared;
+            if (std::memcmp(q80s.data(), q80v.data(), q80s.size()) != 0) {
+                std::printf("MISMATCH q8_0 GPU quantizer %s\n", tag);
+                ++q_bad;
+            }
+            cpu::act_quant_actq_gpu(x.data(), H, aqs);
+            cpu::act_quant_actq_gpu_avx2(x.data(), H, aqv);
+            ++q_compared;
+            const bool same = aqs.nchunks == aqv.nchunks && std::memcmp(aqs.q, aqv.q, H) == 0 &&
+                              std::memcmp(aqs.scale, aqv.scale, sizeof(float) * aqs.nchunks) == 0 &&
+                              std::memcmp(aqs.sum, aqv.sum, sizeof(int32_t) * aqs.nchunks) == 0 &&
+                              std::memcmp(aqs.hx, aqv.hx, sizeof(float) * aqs.nchunks) == 0;
+            if (!same) {
+                std::printf("MISMATCH ActQ quantizer %s\n", tag);
+                ++q_bad;
+            }
+        };
+        for (int mode = 0; mode < 3; ++mode) {
+            for (auto& v : x) v = nd(rng);
+            if (mode == 1)
+                for (int k = 0; k < 8; ++k) x[(size_t) (rng() % H)] *= 30.f;
+            if (mode == 2) {
+                std::student_t_distribution<float> td3(3.0f);
+                for (auto& v : x) v = td3(rng);
+            }
+            check_vec(mode == 0 ? "normal" : mode == 1 ? "outlier" : "heavy", true);
+        }
+        for (float amax : {127.f, 254.f, 381.f}) {
+            const float d = amax / 127.f;
+            std::fill(x.begin(), x.end(), 0.f);
+            x[0] = amax;
+            for (int i = 1; i < H; ++i) {
+                const int k = (i % 254) - 127;
+                float v = ((float) k + 0.5f) * d;
+                if (i % 7 == 0) v = std::nextafter(v, 0.f);
+                if (i % 7 == 1) v = std::nextafter(v, std::copysign(1e9f, v));
+                if (std::fabs(v) > amax) v = std::copysign(amax, v);
+                x[(size_t) i] = v;
+            }
+            check_vec("halves", true);
+        }
+        for (int rep = 0; rep < 64; ++rep) {
+            const float amax = std::exp2((float) (rep % 20) - 5.f) * (1.f + (float) (rep % 7) * 0.13f);
+            const float d = amax / 127.f;
+            for (auto& v : x) v = nd(rng) * amax * 0.1f;
+            x[0] = amax;
+            for (int i = 1; i < 64; ++i) {
+                const int k = (i % 20) - 10;
+                float v = ((float) k + 0.5f) * d;
+                if (i % 3 == 0) v = std::nextafter(v, 0.f);
+                if (i % 3 == 1) v = std::nextafter(v, std::copysign(1e9f, v));
+                x[(size_t) (rng() % H)] = v;
+            }
+            check_vec("near-half", false);
+        }
+        std::fill(x.begin(), x.end(), 0.f);
+        check_vec("zero", true);
+        std::fill(x.begin(), x.end(), 0.f);
+        x[0] = 1e-44f;
+        x[1] = -1e-44f;
+        check_vec("underflow", true);
+        std::printf("  quantizers: %d comparisons, %d mismatches\n", q_compared, q_bad);
+        compared += q_compared;
+        bad += q_bad;
+    }
+
+    // ---- Q6_K rows against block_q8_32: AVX2/VNNI vs scalar, width and row splits, double reference
+    {
+        constexpr int QH = 2048, QFF = 512;
+        cpu::NativeFmt f;
+        std::string err;
+        if (!cpu::native_fmt(14, 14, QH, QFF, f, err)) { std::printf("native_fmt Q6_K: %s\n", err.c_str()); return 1; }
+        std::vector<uint8_t> blob(f.bytes);
+        auto fill_q6k = [](uint8_t* p, size_t bytes, uint64_t seed) {
+            std::mt19937_64 r(seed);
+            for (size_t i = 0; i + 8 <= bytes; i += 8) { const uint64_t v = r(); std::memcpy(p + i, &v, 8); }
+            for (size_t i = (bytes / 8) * 8; i < bytes; ++i) p[i] = (uint8_t) r();
+            for (size_t b = 0; b + 210 <= bytes; b += 210) {
+                const uint16_t d = (uint16_t) (0x0400 + (r() & 0xff));
+                std::memcpy(p + b + 208, &d, 2);
+            }
+        };
+        fill_q6k(blob.data(), 2 * f.up_off, 901);
+        fill_q6k(blob.data() + f.down_off, f.bytes - f.down_off, 902);
+        const ggml_type_traits* tr = ggml_get_type_traits(GGML_TYPE_Q6_K);
+        const size_t abytes = (size_t) (QH / 256) * sizeof(cpu::block_q8_32);
+        std::vector<std::vector<uint8_t>> act(MAXT, std::vector<uint8_t>(abytes));
+        std::vector<std::vector<double>> xd(MAXT, std::vector<double>((size_t) QH));
+        std::vector<float> x(QH);
+        for (int t = 0; t < MAXT; ++t) {
+            for (auto& v : x) v = nd(rng);
+            if (t == 3)
+                for (int k = 0; k < 4; ++k) x[(size_t) (rng() % QH)] *= 30.f;
+            cpu::quantize_q8_32(x.data(), act[(size_t) t].data(), QH);
+            const auto* blk = (const cpu::block_q8_32*) act[(size_t) t].data();
+            for (int b = 0; b < QH / 256; ++b)
+                for (int g = 0; g < 8; ++g)
+                    for (int k = 0; k < 32; ++k)
+                        xd[(size_t) t][(size_t) (b * 256 + g * 32 + k)] =
+                            (double) blk[b].d[g] * (double) blk[b].qs[g * 32 + k];
+        }
+        int qk_compared = 0, qk_bad = 0;
+        Stats st_gu, st_dn;
+        for (int nt = 1; nt <= MAXT; ++nt) {
+            const void* ap[MAXT];
+            for (int t = 0; t < nt; ++t) ap[t] = act[(size_t) t].data();
+            std::vector<std::vector<float>> fb(nt, std::vector<float>(QFF)), fv(nt, std::vector<float>(QFF)),
+                fs(nt, std::vector<float>(QFF));
+            float *pb[MAXT], *pv[MAXT], *ps[MAXT];
+            for (int t = 0; t < nt; ++t) {
+                pb[t] = fb[(size_t) t].data();
+                pv[t] = fv[(size_t) t].data();
+                ps[t] = fs[(size_t) t].data();
+            }
+            cpu::q6k32_gu_rows_base(blob.data(), f.gu_row, f.up_off, QH, ap, nt, pb, 0, QFF);
+            if (vnni) cpu::q6k32_gu_rows_vnni(blob.data(), f.gu_row, f.up_off, QH, ap, nt, pv, 0, QFF);
+            cpu::q6k_gu_rows_scalar(blob.data(), f.gu_row, f.up_off, QH, ap, nt, ps, 0, QFF);
+            for (int t = 0; t < nt; ++t) {
+                ++qk_compared;
+                if (std::memcmp(fb[(size_t) t].data(), fs[(size_t) t].data(), QFF * 4)) {
+                    std::printf("MISMATCH Q6_K gu base vs scalar nt %d token %d\n", nt, t);
+                    ++qk_bad;
+                }
+                if (vnni) {
+                    ++qk_compared;
+                    if (std::memcmp(fv[(size_t) t].data(), fs[(size_t) t].data(), QFF * 4)) {
+                        std::printf("MISMATCH Q6_K gu vnni vs scalar nt %d token %d\n", nt, t);
+                        ++qk_bad;
+                    }
+                }
+            }
+            for (int v = 0; v < (vnni ? 3 : 2); ++v) {
+                if (v == 1 && !vnni) continue;
+                auto fn = v == 0 ? cpu::q6k32_gu_rows_base : v == 1 ? cpu::q6k32_gu_rows_vnni : cpu::q6k_gu_rows_scalar;
+                const float* const* full = v == 0 ? (const float* const*) pb : v == 1 ? (const float* const*) pv : (const float* const*) ps;
+                for (int t = 0; t < nt; ++t) {
+                    std::vector<float> one(QFF, 0.f);
+                    float* op[1] = {one.data()};
+                    const void* a1[1] = {ap[t]};
+                    fn(blob.data(), f.gu_row, f.up_off, QH, a1, 1, op, 0, QFF);
+                    ++qk_compared;
+                    if (std::memcmp(one.data(), full[t], QFF * 4)) {
+                        std::printf("MISMATCH Q6_K gu %s token %d alone vs nt %d\n", v == 0 ? "base" : v == 1 ? "vnni" : "scalar", t, nt);
+                        ++qk_bad;
+                    }
+                }
+                std::vector<std::vector<float>> part(nt, std::vector<float>(QFF, -1.2345e30f));
+                float* pp[MAXT];
+                for (int t = 0; t < nt; ++t) pp[t] = part[(size_t) t].data();
+                for (int r = 0; r < QFF;) {
+                    const int r1 = std::min(QFF, r + 1 + (r * 7 + nt) % 13);
+                    fn(blob.data(), f.gu_row, f.up_off, QH, ap, nt, pp, r, r1);
+                    r = r1;
+                }
+                for (int t = 0; t < nt; ++t) {
+                    ++qk_compared;
+                    if (std::memcmp(part[(size_t) t].data(), full[t], QFF * 4)) {
+                        std::printf("MISMATCH Q6_K gu %s row ranges nt %d token %d\n", v == 0 ? "base" : v == 1 ? "vnni" : "scalar", nt, t);
+                        ++qk_bad;
+                    }
+                }
+            }
+            std::vector<std::vector<float>> ob(nt, std::vector<float>(QH)), ov(nt, std::vector<float>(QH)),
+                os(nt, std::vector<float>(QH));
+            float *opb[MAXT], *opv[MAXT], *ops[MAXT];
+            for (int t = 0; t < nt; ++t) {
+                opb[t] = ob[(size_t) t].data();
+                opv[t] = ov[(size_t) t].data();
+                ops[t] = os[(size_t) t].data();
+            }
+            const uint8_t* dw = blob.data() + f.down_off;
+            cpu::q6k32_rows_base(dw, f.d_row, QFF, ap, nt, opb, 0, QH);
+            if (vnni) cpu::q6k32_rows_vnni(dw, f.d_row, QFF, ap, nt, opv, 0, QH);
+            cpu::q6k_rows_scalar(dw, f.d_row, QFF, ap, nt, ops, 0, QH);
+            for (int t = 0; t < nt; ++t) {
+                ++qk_compared;
+                if (std::memcmp(ob[(size_t) t].data(), os[(size_t) t].data(), QH * 4)) {
+                    std::printf("MISMATCH Q6_K down base vs scalar nt %d token %d\n", nt, t);
+                    ++qk_bad;
+                }
+                if (vnni) {
+                    ++qk_compared;
+                    if (std::memcmp(ov[(size_t) t].data(), os[(size_t) t].data(), QH * 4)) {
+                        std::printf("MISMATCH Q6_K down vnni vs scalar nt %d token %d\n", nt, t);
+                        ++qk_bad;
+                    }
+                }
+            }
+            for (int v = 0; v < (vnni ? 3 : 2); ++v) {
+                if (v == 1 && !vnni) continue;
+                auto fn = v == 0 ? cpu::q6k32_rows_base : v == 1 ? cpu::q6k32_rows_vnni : cpu::q6k_rows_scalar;
+                const float* const* full = v == 0 ? (const float* const*) opb : v == 1 ? (const float* const*) opv : (const float* const*) ops;
+                for (int t = 0; t < nt; ++t) {
+                    std::vector<float> one(QH, 0.f);
+                    float* op[1] = {one.data()};
+                    const void* a1[1] = {ap[t]};
+                    fn(dw, f.d_row, QFF, a1, 1, op, 0, QH);
+                    ++qk_compared;
+                    if (std::memcmp(one.data(), full[t], QH * 4)) {
+                        std::printf("MISMATCH Q6_K down %s token %d alone vs nt %d\n", v == 0 ? "base" : v == 1 ? "vnni" : "scalar", t, nt);
+                        ++qk_bad;
+                    }
+                }
+                std::vector<std::vector<float>> part(nt, std::vector<float>(QH, -1.2345e30f));
+                float* pp[MAXT];
+                for (int t = 0; t < nt; ++t) pp[t] = part[(size_t) t].data();
+                for (int r = 0; r < QH;) {
+                    const int r1 = std::min(QH, r + 1 + (r * 7 + nt) % 13);
+                    fn(dw, f.d_row, QFF, ap, nt, pp, r, r1);
+                    r = r1;
+                }
+                for (int t = 0; t < nt; ++t) {
+                    ++qk_compared;
+                    if (std::memcmp(part[(size_t) t].data(), full[t], QH * 4)) {
+                        std::printf("MISMATCH Q6_K down %s row ranges nt %d token %d\n", v == 0 ? "base" : v == 1 ? "vnni" : "scalar", nt, t);
+                        ++qk_bad;
+                    }
+                }
+            }
+            if (nt <= 2) {
+                std::vector<float> wg(QH), wu(QH), wd(QFF);
+                for (int r : {0, 97, QFF - 1}) {
+                    tr->to_float(blob.data() + (size_t) r * f.gu_row, wg.data(), QH);
+                    tr->to_float(blob.data() + f.up_off + (size_t) r * f.gu_row, wu.data(), QH);
+                    for (int t = 0; t < nt; ++t) {
+                        double g = 0, u = 0;
+                        for (int i = 0; i < QH; ++i) {
+                            g += (double) wg[(size_t) i] * xd[(size_t) t][(size_t) i];
+                            u += (double) wu[(size_t) i] * xd[(size_t) t][(size_t) i];
+                        }
+                        const double want = (g / (1.0 + std::exp(-g))) * u;
+                        st_gu.add(fb[(size_t) t][(size_t) r], want);
+                        st_gu.add(fs[(size_t) t][(size_t) r], want);
+                    }
+                }
+                for (int r : {0, 97, QH - 1}) {
+                    tr->to_float(dw + (size_t) r * f.d_row, wd.data(), QFF);
+                    for (int t = 0; t < nt; ++t) {
+                        double want = 0;
+                        for (int i = 0; i < QFF; ++i) want += (double) wd[(size_t) i] * xd[(size_t) t][(size_t) i];
+                        st_dn.add(ob[(size_t) t][(size_t) r], want);
+                        st_dn.add(os[(size_t) t][(size_t) r], want);
+                    }
+                }
+            }
+        }
+        if (st_gu.max_rel > 1e-4) { std::printf("REFERENCE ERROR Q6_K gu: max rel %.3g\n", st_gu.max_rel); ++qk_bad; }
+        if (st_dn.max_rel > 1e-4) { std::printf("REFERENCE ERROR Q6_K down: max rel %.3g\n", st_dn.max_rel); ++qk_bad; }
+        std::printf("  Q6_K rows: %d comparisons, %d mismatches; vs double reference gu rel %.3g, down rel %.3g\n",
+                    qk_compared, qk_bad, st_gu.max_rel, st_dn.max_rel);
+        compared += qk_compared;
+        bad += qk_bad;
     }
     std::printf("iq_avx2_test: %d base/vnni and gathered-row comparisons, %d failures\n", compared, bad);
 

@@ -49,6 +49,10 @@ inline void quant_group(const float* x, uint16_t& d16, int8_t* qs) {
         for (int i = 0; i < 32; ++i) qs[i] = 0;
         return;
     }
+    if (d == 0.f) {   // amax/127 underflowed: the GPU's roundf clamp gives the sign of x
+        for (int i = 0; i < 32; ++i) qs[i] = x[i] > 0.f ? 127 : x[i] < 0.f ? -127 : 0;
+        return;
+    }
     for (int i = 0; i < 32; ++i) {
         float q = std::roundf(x[i] / d);
         if (q > 127.f) q = 127.f;
@@ -112,71 +116,89 @@ void decode_w32(int type, const uint8_t* blk, int j, int half, int16_t sc[8], in
 void iq32_row_scalar(int type, const uint8_t* row, int nblocks, const block_q8_32* const* y, int nt, float* res) {
     const size_t blk_bytes = type == 18 ? 98 : type == 22 ? 82 : 136;
     const float K = type == 18 ? 0.25f : type == 22 ? 0.125f : 1.0f;
-    float acc[8][8] = {};
-    for (int i = 0; i < nblocks; ++i) {
-        const uint8_t* blk = row + (size_t) i * blk_bytes;
-        const float dx = h2f(u16(blk)) * K;
-        for (int j = 0; j < 4; ++j) {
-            for (int half = 0; half < 2; ++half) {
-                int16_t sc[8];
-                int wcode[32];
-                decode_w32(type, blk, j, half, sc, wcode);
-                const int h = 2 * j + half, off = 64 * j + 32 * half;
-                for (int t = 0; t < nt; ++t) {
-                    const float s = dx * h2f(y[t][i].d[h]);
-                    for (int k = 0; k < 8; ++k) {
-                        int32_t sum4 = 0;
-                        for (int m = 0; m < 4; ++m)
-                            sum4 += wcode[4 * k + m] * (int32_t) y[t][i].qs[off + 4 * k + m];
-                        const int32_t lane = sum4 * (int32_t) sc[k];
-                        acc[t][k] = std::fmaf(s, (float) lane, acc[t][k]);
+    for (int t = 0; t < nt; ++t) {
+        float acc[8] = {};
+        for (int i = 0; i < nblocks; ++i) {
+            const uint8_t* blk = row + (size_t) i * blk_bytes;
+            const float dx = h2f(u16(blk)) * K;
+            float s[8];
+            for (int g = 0; g < 8; ++g) s[g] = dx * y[t][i].d[g];
+            for (int p = 3; p >= 0; --p) {
+                int16_t sc0[8], sc1[8];
+                int w0[32], w1[32];
+                decode_w32(type, blk, p, 0, sc0, w0);
+                decode_w32(type, blk, p, 1, sc1, w1);
+                const int8_t* a0 = y[t][i].qs + 64 * p;
+                const int8_t* a1 = a0 + 32;
+                int32_t l0[8], l1[8];
+                for (int k = 0; k < 8; ++k) {
+                    int32_t s0 = 0, s1 = 0;
+                    for (int m = 0; m < 4; ++m) {
+                        s0 += w0[4 * k + m] * (int32_t) a0[4 * k + m];
+                        s1 += w1[4 * k + m] * (int32_t) a1[4 * k + m];
                     }
+                    l0[k] = s0 * (int32_t) sc0[k];
+                    l1[k] = s1 * (int32_t) sc1[k];
                 }
+                const int32_t h[8] = {l0[0] + l0[1], l0[2] + l0[3], l1[0] + l1[1], l1[2] + l1[3],
+                                      l0[4] + l0[5], l0[6] + l0[7], l1[4] + l1[5], l1[6] + l1[7]};
+                const int g0 = 2 * p, g1 = 2 * p + 1;
+                const float sp[8] = {s[g0], s[g0], s[g1], s[g1], s[g0], s[g0], s[g1], s[g1]};
+                for (int k = 0; k < 8; ++k) acc[k] = std::fmaf(sp[k], (float) h[k], acc[k]);
             }
         }
+        res[t] = hsum8(acc);
     }
-    for (int t = 0; t < nt; ++t) res[t] = hsum8(acc[t]);
 }
 
-// Q6_K: exact integer dot per 16-value sub-block, one fp16 activation scale per 32 values.
+// Q6_K: exact integer dot per 16-value sub-block, one activation scale per 32 values, pair-hadd order.
+void q6k_group_lanes(const block_q6_K& blk, int h2, int qidx, const int8_t* act, int32_t lanes[8]) {
+    const uint8_t* ql = blk.ql + 64 * h2;
+    const uint8_t* qh = blk.qh + 32 * h2;
+    const int32_t sl = blk.scales[8 * h2 + 2 * qidx];
+    const int32_t sh = blk.scales[8 * h2 + 2 * qidx + 1];
+    int32_t sum[8] = {};
+    for (int l = 0; l < 32; ++l) {
+        int code;
+        if (qidx == 0) code = (int) ((ql[l] & 0xF) | ((qh[l] & 3) << 4)) - 32;
+        else if (qidx == 1) code = (int) ((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+        else if (qidx == 2) code = (int) ((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) - 32;
+        else code = (int) ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) - 32;
+        sum[l / 4] += code * (int32_t) act[l];
+    }
+    for (int k = 0; k < 8; ++k) lanes[k] = sum[k] * (k < 4 ? sl : sh);
+}
+
 void q6k_row_dot(const block_q6_K* row, int nblocks, const block_q8_32* const* y, int nt, float* res) {
     for (int t = 0; t < nt; ++t) {
-        float acc = 0.f;
+        float acc[8] = {};
         for (int i = 0; i < nblocks; ++i) {
             const block_q6_K& blk = row[i];
-            const float dw = h2f(blk.d);
-            int32_t sum[16] = {};
+            const float dx = h2f(blk.d);
+            float s[8];
+            for (int g = 0; g < 8; ++g) s[g] = dx * y[t][i].d[g];
             for (int h2 = 0; h2 < 2; ++h2) {
-                const uint8_t* ql = blk.ql + 64 * h2;
-                const uint8_t* qh = blk.qh + 32 * h2;
-                for (int l = 0; l < 32; ++l) {
-                    const int is = l / 16;
-                    const int q1 = (int) ((ql[l] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
-                    const int q2 = (int) ((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
-                    const int q3 = (int) ((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) - 32;
-                    const int q4 = (int) ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) - 32;
-                    const int base = 128 * h2 + l;
-                    sum[8 * h2 + 0 + is] += q1 * (int32_t) y[t][i].qs[base + 0];
-                    sum[8 * h2 + 2 + is] += q2 * (int32_t) y[t][i].qs[base + 32];
-                    sum[8 * h2 + 4 + is] += q3 * (int32_t) y[t][i].qs[base + 64];
-                    sum[8 * h2 + 6 + is] += q4 * (int32_t) y[t][i].qs[base + 96];
+                for (int p = 0; p < 2; ++p) {
+                    const int q0 = 2 * p, q1 = 2 * p + 1;
+                    const int g0 = 4 * h2 + q0, g1 = 4 * h2 + q1;
+                    int32_t l0[8], l1[8];
+                    q6k_group_lanes(blk, h2, q0, y[t][i].qs + 32 * g0, l0);
+                    q6k_group_lanes(blk, h2, q1, y[t][i].qs + 32 * g1, l1);
+                    const int32_t h[8] = {l0[0] + l0[1], l0[2] + l0[3], l1[0] + l1[1], l1[2] + l1[3],
+                                          l0[4] + l0[5], l0[6] + l0[7], l1[4] + l1[5], l1[6] + l1[7]};
+                    const float sp[8] = {s[g0], s[g0], s[g1], s[g1], s[g0], s[g0], s[g1], s[g1]};
+                    for (int k = 0; k < 8; ++k) acc[k] = std::fmaf(sp[k], (float) h[k], acc[k]);
                 }
             }
-            for (int g = 0; g < 8; ++g) {
-                const int32_t isum = sum[2 * g] * (int32_t) blk.scales[2 * g] +
-                                     sum[2 * g + 1] * (int32_t) blk.scales[2 * g + 1];
-                const float s = dw * h2f(y[t][i].d[g]);
-                acc = std::fmaf(s, (float) isum, acc);
-            }
         }
-        res[t] = acc;
+        res[t] = hsum8(acc);
     }
 }
 
 void dequant_q8_32(const block_q8_32* blk, int nblocks, double* out) {
     for (int i = 0; i < nblocks; ++i)
         for (int g = 0; g < 8; ++g) {
-            const double d = (double) h2f(blk[i].d[g]);
+            const double d = (double) blk[i].d[g];
             for (int k = 0; k < 32; ++k)
                 out[(size_t) (i * 256 + g * 32 + k)] = d * (double) blk[i].qs[g * 32 + k];
         }
@@ -194,8 +216,11 @@ bool act32_enabled() {
 void quantize_q8_32(const float* x, void* dst, int64_t k) {
     auto* out = (block_q8_32*) dst;
     for (int64_t b = 0; b < k / 256; ++b)
-        for (int g = 0; g < 8; ++g)
-            quant_group(x + b * 256 + g * 32, out[b].d[g], out[b].qs + g * 32);
+        for (int g = 0; g < 8; ++g) {
+            uint16_t d16;
+            quant_group(x + b * 256 + g * 32, d16, out[b].qs + g * 32);
+            out[b].d[g] = h2f(d16);
+        }
 }
 
 void quantize_q8_0_gpu(const float* x, void* dst, int64_t k) {

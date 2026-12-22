@@ -16,13 +16,14 @@ namespace halo::kernels::cpu {
 struct NativeFmt;
 struct ActQ;
 
-/// One 256-value activation block: codes in order, then the eight fp16 scales (group g is values 32g..32g+31).
-/// 272 bytes, less than block_q8_K's 292 bytes (the 16-value sums are not needed by the i-quant rows).
+/// One 256-value activation block: codes in order, then the eight scales (group g is values 32g..32g+31).
+/// The scales are the GPU's fp16 q8_1 d widened to fp32, so one unaligned 32-byte load reads all eight.
+/// 288 bytes, less than block_q8_K's 292 bytes.
 struct block_q8_32 {
     int8_t qs[256];
-    uint16_t d[8];
+    float d[8];
 };
-static_assert(sizeof(block_q8_32) == 272, "block_q8_32 layout");
+static_assert(sizeof(block_q8_32) == 288, "block_q8_32 layout");
 
 /// Bytes of an activation row in the 32-value format (0 when the activation type keeps its ggml layout).
 inline constexpr size_t act32_row_size(int act_type, int64_t n) {
@@ -34,12 +35,16 @@ inline constexpr size_t act32_row_size(int act_type, int64_t n) {
 /// Whether --exp cpu_act32=1 is set.
 bool act32_enabled();
 
-/// 256-value blocks with one fp16 scale per 32 values, GPU q8_1 rounding rule.  k is a multiple of 256.
+/// 256-value blocks with one scale per 32 values (the GPU's fp16 d as fp32), GPU q8_1 rounding rule.  k is a
+/// multiple of 256.  The `_avx2` versions are bit-exact with the scalar ones.
 void quantize_q8_32(const float* x, void* dst, int64_t k);
+void quantize_q8_32_avx2(const float* x, void* dst, int64_t k);
 /// block_q8_0 layout (34 bytes: fp16 d, 32 codes) filled with the same GPU rule.  k is a multiple of 32.
 void quantize_q8_0_gpu(const float* x, void* dst, int64_t k);
+void quantize_q8_0_gpu_avx2(const float* x, void* dst, int64_t k);
 /// The Q2_0 path's ActQ chunks with the GPU rule and its fp16-rounded scale.
 void act_quant_actq_gpu(const float* x, int n, ActQ& a);
+void act_quant_actq_gpu_avx2(const float* x, int n, ActQ& a);
 
 /// The i-quant gate/up types with an AVX2 row: IQ3_XXS (18), IQ2_S (22), IQ4_XS (23).
 bool iq32_supported(int ggml_type) noexcept;

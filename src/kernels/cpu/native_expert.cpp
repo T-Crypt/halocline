@@ -154,12 +154,15 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
 
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
     if (act32_gu_format(f)) {
+        const bool avx2 = cpu_avx2_ok();
         if (f.gu_act == GGML_TYPE_Q8_K) {
-            quantize_q8_32(x, dst, f.n_embd);
+            if (avx2) quantize_q8_32_avx2(x, dst, f.n_embd);
+            else quantize_q8_32(x, dst, f.n_embd);
             return;
         }
         if (f.gu_act == GGML_TYPE_Q8_0) {
-            quantize_q8_0_gpu(x, dst, f.n_embd);
+            if (avx2) quantize_q8_0_gpu_avx2(x, dst, f.n_embd);
+            else quantize_q8_0_gpu(x, dst, f.n_embd);
             return;
         }
     }
@@ -177,12 +180,15 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
 
 void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
     if (act32_down_format(f)) {
+        const bool avx2 = cpu_avx2_ok();
         if (f.d_act == GGML_TYPE_Q8_K) {
-            quantize_q8_32(h, dst, f.n_ff);
+            if (avx2) quantize_q8_32_avx2(h, dst, f.n_ff);
+            else quantize_q8_32(h, dst, f.n_ff);
             return;
         }
         if (f.d_act == GGML_TYPE_Q8_0) {
-            quantize_q8_0_gpu(h, dst, f.n_ff);
+            if (avx2) quantize_q8_0_gpu_avx2(h, dst, f.n_ff);
+            else quantize_q8_0_gpu(h, dst, f.n_ff);
             return;
         }
     }
@@ -212,7 +218,8 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
             return;
         }
         if (f.gu_type == GGML_TYPE_Q6_K) {
-            q6k_gu_rows_scalar(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
+            if (avx2) q6k32_gu_rows(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
+            else q6k_gu_rows_scalar(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
             return;
         }
         act32_gu_rows_generic(f, blob, act, nt, ff, r0, r1);
@@ -282,8 +289,14 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
                       int r0, int r1) {
     if (act32_down_format(f) && f.d_act == GGML_TYPE_Q8_K) {
         const int n = (int) f.n_ff;
+        const bool avx2 = cpu_avx2_ok();
         if (f.d_type == GGML_TYPE_Q6_K) {
-            q6k_rows_scalar(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
+            if (avx2) q6k32_rows(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
+            else q6k_rows_scalar(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
+            return;
+        }
+        if (avx2 && iq32_supported(f.d_type)) {
+            iq32_rows(f.d_type, blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
             return;
         }
         act32_down_rows_generic(f, blob, hq, nt, out, r0, r1);

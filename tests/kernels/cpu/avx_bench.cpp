@@ -103,6 +103,8 @@ int main(int argc, char** argv) {
     const int threads = argc > 2 ? std::atoi(argv[2]) : 14;
     const int E = argc > 3 ? std::atoi(argv[3]) : 96;
     const int reps = argc > 4 ? std::atoi(argv[4]) : 3;
+    bool phases = false;
+    for (int i = 1; i < argc; ++i) phases |= std::string(argv[i]) == "--phases";
     std::printf("avx_bench: %s, %d tokens, %d threads, %d experts per pass, %d passes (weight bytes read / s)\n",
                 cpu::cpu_name().c_str(), NT, threads, E, reps);
 
@@ -389,7 +391,7 @@ int main(int argc, char** argv) {
                 const void* hp[cpu::MAXT];
                 float* op[cpu::MAXT];
                 const cpu::ActQ* aqp[cpu::MAXT];
-                auto do_expert = [&](bool new_path) {
+                auto do_gu = [&](bool new_path) {
                     for (int t = 0; t < nt; ++t) {
                         auto& act = new_path ? act_n[(size_t) t] : act_o[(size_t) t];
                         cpu::native_quant_act(f, xs[(size_t) t].data(), act.data());
@@ -398,6 +400,8 @@ int main(int argc, char** argv) {
                         op[t] = out[(size_t) t].data();
                     }
                     cpu::native_gu_rows(f, blob.data(), ap, nt, ffp, 0, e.FF);
+                };
+                auto do_down = [&](bool new_path) {
                     if (q2) {
                         for (int t = 0; t < nt; ++t) {
                             auto& aq = new_path ? aq_n[(size_t) t] : aq_o[(size_t) t];
@@ -414,13 +418,22 @@ int main(int argc, char** argv) {
                         cpu::native_down_rows(f, blob.data(), hp, nt, op, 0, e.H);
                     }
                 };
+                auto do_expert = [&](bool new_path) { do_gu(new_path); do_down(new_path); };
                 const int reps = nt == 1 ? 40 : 20;
-                auto measure = [&](bool new_path) {
+                auto measure = [&](bool new_path, int phase) {
                     if (new_path) halo::core::diagnostics().exp["cpu_act32"] = 1.0;
                     else halo::core::diagnostics().exp.erase("cpu_act32");
-                    for (int i = 0; i < 4; ++i) do_expert(new_path);
+                    if (phase == 2) do_gu(new_path);
+                    auto body = [&](int count) {
+                        for (int i = 0; i < count; ++i) {
+                            if (phase == 0) do_expert(new_path);
+                            else if (phase == 1) do_gu(new_path);
+                            else do_down(new_path);
+                        }
+                    };
+                    body(4);
                     const auto t0 = std::chrono::steady_clock::now();
-                    for (int i = 0; i < reps; ++i) do_expert(new_path);
+                    body(reps);
                     const auto t1 = std::chrono::steady_clock::now();
                     return std::chrono::duration<double, std::micro>(t1 - t0).count() / reps;
                 };
@@ -428,7 +441,7 @@ int main(int argc, char** argv) {
                 double old_us[3], new_us[3];
                 int oi = 0, ni = 0;
                 for (bool np : order) {
-                    const double us = measure(np);
+                    const double us = measure(np, 0);
                     if (np) new_us[ni++] = us;
                     else old_us[oi++] = us;
                 }
@@ -436,6 +449,13 @@ int main(int argc, char** argv) {
                 std::printf("expert %-18s nt %d: old %.1f %.1f %.1f us   new %.1f %.1f %.1f us   new/old %.2f\n",
                             e.name, nt, old_us[0], old_us[1], old_us[2], new_us[0], new_us[1], new_us[2],
                             (new_us[0] + new_us[1] + new_us[2]) / (old_us[0] + old_us[1] + old_us[2]));
+                if (phases) {
+                    const double gu_old = measure(false, 1), gu_new = measure(true, 1);
+                    const double dn_old = measure(false, 2), dn_new = measure(true, 2);
+                    halo::core::diagnostics().exp.erase("cpu_act32");
+                    std::printf("  phases %-18s nt %d: gu old %.1f new %.1f (%.2f)   down old %.1f new %.1f (%.2f)\n",
+                                e.name, nt, gu_old, gu_new, gu_new / gu_old, dn_old, dn_new, dn_new / dn_old);
+                }
             }
         }
     }
