@@ -48,23 +48,23 @@
     "commands": {
       "build": {
         "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
-        "line": 74
+        "line": 80
       },
       "test": {
         "text": "ctest --test-dir build -L cpu -j 16\nctest --test-dir build -L gpu -j 1\n.venv/bin/python -m unittest discover -s serve/tests -t .",
-        "line": 87
+        "line": 93
       },
       "convert": {
         "text": ".venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \\\n    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo\n.venv/bin/python tools/convert/gguf_qwen35.py verify Qwen3.8-27B-UD-Q4_K_XL-vision.halo \\\n    Qwen3.8-27B-UD-Q4_K_XL.gguf --mmproj mmproj-BF16.gguf",
-        "line": 102
+        "line": 108
       },
       "serve_dense": {
         "text": "build/bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \\\n    --spec 8 --long-context --vision dynamic",
-        "line": 125
+        "line": 131
       },
       "quality": {
         "text": "build/bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL-vision.halo --quality 100 \\\n    --kld-base qwen38-27b-bf16-base.kld -- --kv int8",
-        "line": 115
+        "line": 121
       }
     },
     "platforms": {
@@ -108,20 +108,20 @@
     }
   },
   "_sources": {
-    "commands.build.line": "README.md line 74",
-    "commands.build.text": "README.md line 74",
-    "commands.convert.line": "README.md line 102",
-    "commands.convert.text": "README.md line 102",
-    "commands.quality.line": "README.md line 115",
-    "commands.quality.text": "README.md line 115",
-    "commands.serve_dense.line": "README.md line 125",
-    "commands.serve_dense.text": "README.md line 125",
-    "commands.test.line": "README.md line 87",
-    "commands.test.text": "README.md line 87",
-    "credits.basalt_author": "README.md line 226",
-    "credits.infernix_author": "README.md line 228",
-    "credits.strata_author": "README.md line 225",
-    "formats.bf16": "README.md line 154",
+    "commands.build.line": "README.md line 80",
+    "commands.build.text": "README.md line 80",
+    "commands.convert.line": "README.md line 108",
+    "commands.convert.text": "README.md line 108",
+    "commands.quality.line": "README.md line 121",
+    "commands.quality.text": "README.md line 121",
+    "commands.serve_dense.line": "README.md line 131",
+    "commands.serve_dense.text": "README.md line 131",
+    "commands.test.line": "README.md line 93",
+    "commands.test.text": "README.md line 93",
+    "credits.basalt_author": "README.md line 232",
+    "credits.infernix_author": "README.md line 234",
+    "credits.strata_author": "README.md line 231",
+    "formats.bf16": "README.md line 160",
     "formats.q8_0": "evals/2026-11-17/halocline-dense-load/README.md line 23",
     "gates.build.result": "docs/testing.md line 10",
     "gates.cpu.result": "docs/testing.md line 12",
@@ -141,15 +141,15 @@
     "labels.p99": "docs/precision/quality.md line 18",
     "models.dense.arch": "docs/internal/SPECS.md line 42",
     "models.dense.name": "docs/internal/SPECS.md line 42",
-    "models.dense.served_context": "README.md line 32",
-    "models.dense.served_kv": "README.md line 32",
-    "models.dense.target": "README.md line 31",
-    "models.sparse.active_b": "README.md line 26",
+    "models.dense.served_context": "README.md line 38",
+    "models.dense.served_kv": "README.md line 38",
+    "models.dense.target": "README.md line 37",
+    "models.sparse.active_b": "README.md line 32",
     "models.sparse.arch": "docs/internal/SPECS.md line 41",
     "models.sparse.name": "docs/internal/SPECS.md line 41",
-    "models.sparse.params_b": "README.md line 26",
+    "models.sparse.params_b": "README.md line 32",
     "models.sparse.role": "docs/internal/SPECS.md line 41",
-    "models.sparse.weights_bytes": "README.md line 28",
+    "models.sparse.weights_bytes": "README.md line 34",
     "platforms.wsl.cuda": "docs/platforms.md line 10",
     "platforms.wsl.distro": "docs/platforms.md line 29",
     "platforms.wsl.mnt": "docs/platforms.md line 32",
