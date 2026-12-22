@@ -665,4 +665,5 @@ The weights are random, so this shows that the shape loads and runs. It says not
 logits were not compared with a reference.
 
 **Update 2026-12-22:** `q27_prefill_qsa_parity` now covers the 16 x 256 indexer with 24 query and 4 KV heads at
-n_embd 5120 (prefill, decode T = 1 and T = 4, exact selected ids, negative controls). Not run on a card yet.
+n_embd 5120 (prefill, decode T = 1 and T = 4, exact selected ids, negative controls). It passed on the
+RTX 4090 the same day. The converter on this branch now takes the candidate shapes too, from #229.
