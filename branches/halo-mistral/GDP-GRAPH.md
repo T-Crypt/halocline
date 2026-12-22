@@ -10,8 +10,8 @@ Only `decode_window` sets `is_decode`. Text and image prefill stay direct, even 
 `--diag-no-gdp-graphs` disables graphs for the session.
 
 The first eligible `forward_rows` call records every GDP layer before it computes the row.
-The session caches each executable by GDP layer, KV format and `HALO_MISTRAL_TC` setting.
-TC changes the projection path. The KV flag separates configurations even though the mixer does not read the sparse cache.
+The session caches each executable by GDP layer, KV format and `bf16_tc_on()` setting.
+Split-BF16 prefill does not change the single-token projection path. The KV flag separates cache formats.
 
 Capture includes the projections, convolution updates, recurrence, gated normalization and output projection.
 The residual write, router transfers, expert selection and position-dependent sparse attention stay outside the graph.

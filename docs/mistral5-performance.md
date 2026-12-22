@@ -1,0 +1,424 @@
+# Mistral 5 Nano on the RTX 4090: performance and roadmap
+
+**Current prefill: fixed split-BF16 tensor-core path with automatic exact fallback.**
+The split-BF16 path splits each projection activation into two BF16 terms and each grouped-expert
+activation into three, runs tensor-core GEMMs with FP32 sums, and uses exact weights and FP32
+recurrences. It is not reported as lossy. Different summation order can still change deterministic
+logits, at a scale comparable to changing the exact prefill block. On AVX-512 hosts, streamed
+grouped-MoE experts for prefills also run on the topology-sized CPU worker pool in parallel with the GPU.
+Exact prefill runs automatically for short chunks below the tensor thresholds. There is no model
+flag for a separate long-prompt precision mode. Long prompt chunks use an
+FP32 online-softmax sparse-attention kernel, and the parallel GDP scan prefetches its next input row.
+
+## Which build to use
+
+Work in `/home/sam/projects/halocline-mistral` on local `halo-mistral`.
+The [branch guide](../branches/halo-mistral/README.md) describes the architecture and pack format.
+Use the measurements here for the integrated build.
+
+| Reference | Role |
+|---|---|
+| `8c68298` | Current consolidated `m5-consolidated` source and `build/bin/halocline` (`faa43aea9712cfeab159b4e28c6cef4752484e7209c9f581155e1d758b9489b4`). Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, and fixed split-BF16 prefill. |
+| `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
+| `/home/sam/projects/halocline-mistral/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
+
+Compare future changes against the current build **in the same precision mode**. Do not count the precision change twice.
+
+| Workload | Native engine arguments | What changes |
+|---|---|---|
+| Fast document, FP32 activation precision | `--max-context 65536 --spec 0` | Split-BF16 tensor cores: two terms for projections and three for grouped experts, FP32 sums, FP32 GDP scan. Not lossy. |
+| Fast document with MTP | `--max-context 65536 --spec 4` | Split-BF16 prefill; also builds draft history and reserves draft expert slots. |
+| Short MTP regression | `--max-context 8192 --spec 4` | Verifies up to three draft tokens with one anchor. Small blocks use the automatic exact fallback. |
+
+Check `--gpu-plan` and the native `INFO` records rather than inferring precision from speed.
+The split-BF16 path reports `proj=bf16-tc-split`.
+The engine selects kernels per block, not by total request length.
+Above eight rows, projections and the recurrent scan use the accelerated path. At 512 rows, grouped
+experts and [BF16 index scoring](../branches/halo-mistral/TILED-INDEXER.md) also qualify.
+Decode keeps its arithmetic, but different prompt state can change every subsequent prediction.
+The [disk cache key](../src/program/serve/session_engine.cpp) separates all prompt modes.
+
+## Deployed 1,048,576-token configuration
+
+`/home/sam/projects/halocline-mistral/halo_config.json` selects
+`--resident-experts`, `--kv bf16`, `--kv-host`, `--max-context 1048576`, `--spec 4`,
+`--mtp-window 32768`, `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
+`--gpu 0`. The shared suffix widening makes the effective verification ceiling 6 rows with the
+drafter capped at 4; the ring limits MTP attention and cache to the last 32,783 cells. It does not
+select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 tensor
+prefill, the resident RAM mode, `kv=bf16`, `kv-host`, and CPU expert assist with the automatic
+worker count.
+
+Measured without `--resident-experts` on the RTX 4090 (24 GiB), 14,852-token document prompt,
+`--spec 4`, fresh native process, warm page cache:
+
+| KV mode | Auto prefill block | Expert cache | Pinned host K/V | Prompt time | 32-token decode |
+|---|---:|---:|---:|---:|---:|
+| `bf16 --kv-host` | 8,192 rows | about 2,400 slots (7.5 GiB) | 9.00 GiB, plus 1,024 MiB VRAM stage | 5.6–7.6 s (1,945–2,665 tok/s), median 5.9 s | 0.44–0.51 s (63–73 tok/s) |
+| `fp8 --kv-host` | 8,192 rows | about 2,900 slots (9.0 GiB) | 5.12 GiB, plus 528 MiB VRAM stage | 10.9–11.4 s (1,297–1,366 tok/s) | 0.46 s (69–70 tok/s) |
+| `fp8`, no host | 256 rows | about 2,150 slots (6.7 GiB) | none | about 21–25 s (595–711 tok/s) | 0.48 s (67 tok/s) |
+| `bf16`, no host | 256 rows | about 550 slots (1.7 GiB) | none | about 27–32 s (461–545 tok/s) | 0.67 s (48 tok/s) |
+
+BF16 with `--kv-host` was both faster and higher precision than FP8 KV on this workload. It
+stores the target, MTP, and indexer caches at BF16 precision and performs the same attention
+arithmetic; `--kv-host` moves only the target and MTP sparse K/V into pinned host RAM. Without
+`--kv-host`, BF16 at 1,048,576 cells leaves only a small expert cache and a 256-row prefill block.
+Setting `HALO_MISTRAL_PREFILL_ROWS=16384` with BF16 and `--kv-host` reduced the expert cache to
+1,647 slots and stalled on major page faults. The automatic 8,192-row block is the practical
+choice. CPU expert assist uses the shared topology-based worker count; lowering it to 10 or 12
+gave no repeatable improvement.
+
+`--resident-experts` uses the shared `FileExpertSource` resident mechanism that QFN uses:
+after the per-layer VRAM slot geometry is known, the engine copies the complement of those
+slots into RAM, page-locks it when the driver allows, leaves the RAM reserve and file-cache
+floor free, and keeps the hottest experts that fit when RAM is short. The complement is ranked
+by `--expert-profile` when given, otherwise by router bias. On this host the complement is
+12,409 of 14,848 experts, 38.63 GiB; 9.00 GiB remains pinned for BF16 KV. With the resident
+copy active, a 14,852-token prompt read in 5.1–7.8 s and decoded 32 tokens in 0.46–0.57 s
+(56–70 tok/s). The copy is byte-identical raw expert data and changes no arithmetic.
+`--resident-budget-gib N` caps the resident copy; `--resident-cpu-experts --mmap-experts`
+keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior.
+
+With the model file's page cache dropped, the resident run copied 38.63 GiB in 7.1 s and became
+ready in 13.4 s; its 14,852-token prompt took 7.80 s (1,904 tok/s) and the 32-token decode
+0.535 s (59.8 tok/s), and a second prompt in the same process took 5.08 s (2,923 tok/s) and
+0.427 s (74.9 tok/s). The same non-resident configuration became ready in 4.72 s but took
+12.85 s (1,155 tok/s) for the cold prompt and 1.45 s (22.0 tok/s) for decode. Both runs emitted
+the same 32 token IDs. When RAM is short, the resident mode keeps the hottest experts that fit
+and leaves the rest in the file.
+
+### KV format comparison
+
+All arms used the deployed 1M configuration (`--spec 4 --kv-host
+--resident-experts`) with the model file's page cache dropped before the run:
+
+| `--kv` | Stored layout | Host K/V | VRAM expert cache | Prompt, first / second | 32-token decode | Quality against BF16 |
+|---|---|---:|---:|---:|---:|---|
+| `bf16` | 1,024/256-byte BF16 rows | 9.00 GiB | 2,439 slots (7.59 GiB) | 7.80 / 5.08 s | 0.535 / 0.427 s (59.8 / 74.9 tok/s) | reference |
+| `fp16` | alias: same BF16 rows | 9.00 GiB | 2,439 slots (7.59 GiB) | 7.78 / 5.08 s | 0.490 / 0.424 s (65.3 / 75.4 tok/s) | identical to BF16 |
+| `fp8` | 528/132-byte FP8 rows, BF16 MTP K/V | 5.12 GiB | 2,944 slots (9.16 GiB) | 12.998 / 10.458 s | 0.596 / 0.463 s (53.7 / 69.1 tok/s) | KLD 0.00140 ± 0.00022, top-1 98.65%, PPL 6.9281 vs base 6.9246 on 20 chunks |
+| `int8` | refused: `--kv int8` is not supported | n/a | n/a | n/a | n/a | n/a |
+
+The engine reports `--kv fp16` as the BF16 layout (`KV cache: bf16 1024/256-byte rows`) and it
+matches BF16 timings and token IDs. Mistral5 has no INT8 KV format; the reference serving stack
+also supports only BF16 and `fp8_ds_mla`. FP8 KV saves 3.88 GiB of pinned host RAM and adds 505
+VRAM expert slots, but it carries the measured distribution shift and is slower for long-prompt
+prefill in this build. BF16 remains the best balance on this 62 GiB host. The FP8 quality score
+is from the 20-chunk Mistral validation against the frozen BF16 self-reference
+([validation](../branches/halo-mistral/evals/2026-12-17/validation.md)); the full 100-chunk gate
+is still open.
+
+Decode throughput depends on depth. With the same resident 1M configuration, a 128-token
+generation after a 384-token prompt ran at 108.7 tok/s (82 of 86 drafts accepted), matching the
+earlier 110.3 tok/s short-prompt result. After the 14,852-token prompt, the same configuration
+ran at 60–75 tok/s because the indexer scores the whole prefix and draft acceptance is lower.
+
+### QFN shared options and code paths
+
+Mistral5 now uses the shared `FileExpertSource`, `ExpertCache`, `read_expert_profile`,
+`auto_pool_workers`, and resident-complement code paths used by QFN. The common option parser owns
+the shared flags (`kv`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`,
+`no-capture`, `vision-weights`, `prefill`, `prefill-cpu-share`, `suffix-draft`, `vram-elastic`, and
+`vram-segment-mib`); the Mistral5 adapter only enforces its model-specific bounds. The option audit is:
+See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the capability comparison and remaining gaps.
+
+| Family | Options shared or adapted | Mistral5 behavior |
+|---|---|---|
+| Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the LFU heat order, and ranks the resident RAM complement; budget and soft fallback match QFN. |
+| CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. `--prefill-cpu-share` defaults to 0.6 and caps prompt CPU entries. |
+| Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` selects or caps the automatic prompt block. Split-BF16 prefill is fixed on long blocks, with automatic exact fallback on short blocks. |
+| Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. `--vram-elastic` segments the shared `ExpertCache` for serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. RAM reserve applies to the resident copy; `--no-capture` disables Mistral's GDP graphs. |
+| Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
+| KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-host`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-host` is the host-backed sparse KV tier. `kv-resident` is refused with a pointer to `kv-host`. `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
+| Shared serving controls | `short-read`, `prompt-cache-every`, `mtp-max-t`, `mtp-window`, `expert-profile-save`, `expert-profile-save-every`, `control-vector*`, `cvec-*` | Shared with QFN: short prompt parts can read through decode windows, periodic prompt checkpoints save on part stride, MTP windows cap separately from suffix lookup with a windowed ring cache, the current LFU placement and heat can be saved as a profile, and loaded control vectors steer residual streams with a per-request switch. |
+| Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `adapt-every`, `adapt-decay`, `adapt-swaps`, `shared-expert-arena` | QFN architecture, adaptive-tier, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. Mistral's per-block LFU cache remains its adaptive policy. |
+
+## Current fast prefill
+
+The quality-preserving path splits projection activations into two BF16 terms and grouped-expert
+activations into three, accumulates the tensor-core products in FP32, and applies the reference
+rounding point before w2. Weights unpack to exact BF16 values. On the packed-model tests, grouped
+MoE relative L2 against the exact grouped path is `2.0e-7` and the split projection relative L2 is
+`2.6e-6`. The BF16 indexer splits its query into three terms; the FP8 indexer keeps its exact path.
+The automatic split-BF16 block reaches 16,384 rows at 65,536 context with one slot, shrinks
+to 8,192 rows for the 1,048,576-cell BF16 `--kv-host` session above, and uses at most 2,048 rows
+with multiple batch slots to keep expert-cache capacity.
+Unpacked expert weights use one thread per 32 MXFP4 values, four times fewer weight threads than
+before; the unpacked values remain bit-identical.
+Consecutive projections that share an input reuse its BF16 split. The cache is invalidated whenever
+a cached input buffer is overwritten, so output is unchanged; this saves about 85 ms in `e_proj` at
+14,852 tokens.
+Sparse attention keeps the bitwise-identical tile kernel for decode and short prompt slices. It loads
+score pairs as 32-bit words and pads shared query rows to 257 floats. Prompt calls with at least 32
+rows and `k >= 512` use an online-softmax kernel: 8 heads per block, 64-key tiles, 43,296 bytes of
+shared memory, and two resident blocks per SM. Two score dots interleave on a shared query load, and
+values load eight head probabilities as two `float4` words. Its FP32 output differs from the per-head
+reference by at most `1.1e-6` absolute and `3.0e-5` relative on the parity fixture. The GDP scan
+prefetches the next row while updating the current state, cutting the 14,851-row scan from 11.3 ms
+to 6.2 ms per layer; the `c_gdp` phase fell from about 616 ms to about 425 ms at 14,852 tokens.
+The clamped-ReLU² kernel writes rounded BF16 bits directly for dense and shared-expert w2 inputs,
+avoiding a float round trip and the BF16 conversion launch. The MoE shortcut add is fused into the
+wide-write kernel, removing a separate update read/write pass and cutting `d_wide` by about 11 ms
+at 14,852 tokens. For tensor prefill, the GDP convolution folds Q/K RMS normalization into its
+window kernel and a small kernel computes decay and beta controls, removing the separate
+`gdp_prepare` pass; outputs are bitwise identical and `c_gdp` is about 370 ms at 14,852 tokens.
+
+| Prompt tokens | Split-BF16 prefill |
+|---:|---:|
+| 4,096 | 1,592 ms (2,574 tok/s) |
+| 14,852 | 3,297 ms (4,505 tok/s) |
+
+These are single-slot native prompt times on one RTX 4090, context 65,536, `--spec 0`, `--kv bf16`,
+with CPU expert assist enabled, the same prompt and temperature 0. The earlier exact control took
+4,952/17,953 ms; the split-BF16 path ran 5.4× faster at 14,852 tokens. With `HALO_MISTRAL_CPU=0`,
+the same fast runs gave 2,228/3,986 ms.
+The fast tile kernel and the online kernel use different FP32 reduction orders; deterministic
+continuations can diverge at near-tied tokens.
+
+## CPU expert assist
+
+On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 sizes its CPU pool with the shared `auto_pool_workers`
+layout. Grouped-MoE experts
+excluded from VRAM residency (the ones that would stream through scratch) are computed from the mapped MXFP4
+blobs on the host while the GPU computes resident experts. The host copies `moe_latent_in_` once per
+layer, computes w1/w2 in FP32 with the reference BF16 activation rounding, and copies the partials
+back before the unchanged selection-order combine. CPU expert relative L2 against the GPU exact path
+is `1.0e-7`. CPU and GPU summation order differ, so deterministic logits can change; output quality
+is preserved at FP32 precision. Host workers take 512-row w1 and 128-row w2 tasks, with larger
+experts queued first to reduce the barrier tail between w1 and w2 phases. The CPU kernels process
+eight weight rows against three token rows at a time to amortise weight and activation loads.
+
+- `HALO_MISTRAL_CPU=0` disables host experts.
+- `HALO_MISTRAL_CPU_MS=X` overrides the per-layer host-work budget. The default follows prompt rows:
+  about 600 ms at 383 rows, 945 ms at 4,095 rows, and capped at 1,950 ms for long prompts.
+
+## Batch slots
+
+Mistral5 gives every batch slot `max-context` cells. Each slot owns its KV, indexer and scratch
+buffers; all slots share one VRAM expert cache and one KV staging buffer. Startup reserves every
+slot's fixed VRAM before it allocates the shared cache. Slot windows still decode one session at a
+time, so concurrent slots isolate requests and preserve cache heat, without multiplying compute
+throughput.
+
+Measured with four slots and the same 384-token prompt for all slots:
+
+| Configuration | Shared expert cache | Output parity | Notes |
+|---|---:|---|---|
+| 16,384 context, BF16 | 3,201 slots, 9.96 GiB | All four slots match solo | Four requests run concurrently. |
+| 65,536 context, BF16 | 2,514 slots, 7.83 GiB | All four match solo | 2,048-row prefill blocks. |
+| 65,536 context, `--kv fp8 --kv-host` | 3,302 slots, 10.28 GiB | All four match solo | 0.32 GiB pinned K/V per slot. |
+| 1,048,576 context, `--kv fp8 --kv-host` | 1,699 slots, 5.29 GiB | All four match solo | 5.12 GiB pinned K/V per slot, 20.5 GiB total. |
+| 1,048,576 context, `--kv bf16 --kv-host` | 552 slots, 1.72 GiB | All four match solo | 9 GiB pinned K/V per slot. It runs, but page-cache pressure and the small cache make throughput poor. |
+
+At 1,048,576 context, BF16 without `--kv-host` does not fit four sessions on a 24 GiB card.
+Use fewer slots, a smaller context, or FP8 KV for concurrent long-context work.
+Four-slot 65,536-context BF16 runs with the same output tokens as the prior control took 5.10 s
+with CPU expert assist; the FP8 `--kv-host` four-slot run took 5.70 s (four 384-token prompts, 32
+generated tokens each). Prior CPU-off controls took 7.71 s and 8.37 s.
+For 384-token slot prompts, the split-BF16 path is slower than the exact path: the same
+four-slot BF16 run took 6.05 s on the split-BF16 path versus 5.10 s on the earlier exact control,
+with identical output tokens.
+Fast prefill targets long prompts where its tensor-core savings exceed the short-prompt overhead.
+
+## Measured performance
+
+All local GPU results below use one RTX 4090 at 450 W. Run names refer to `build/evals/` in this checkout.
+The document tests use fresh engine processes, warm filesystem cache, mapped expert weights and zero prompt reuse.
+The GPU expert cache starts empty. These are native prompt rates, not HTTP latency or cold storage guarantees.
+
+### Document prefill, tokens per second
+
+| Input tokens | Exact `934fbc0` | Accelerated candidate | Final `86b064b` | Accelerated median | Samples | Run directories |
+|---:|---:|---:|---:|---:|---:|---|
+| 4,096 | 663.3 | 2,078.2 / 2,078.4 | 1,829.1 / 1,858.1 | **1,968.2** | 4 | `ppDoc1`, `ppRelease` |
+| 8,192 | not run | 3,055.0 / 3,159.9 | not run | **3,107.4** | 2 | `ppLengths` |
+| 14,852 | 652.3 | 3,999.1 / 3,997.6 | 3,763.9 / 3,830.6 | **3,914.1** | 4 | `ppDoc1`, `ppRelease` |
+| 32,768 | not run | 4,275.4 / 4,304.6 | not run | **4,290.0** | 2 | `ppLengths` |
+| 64,000 | not run | 4,243.5 / 4,245.1 | 4,244.1 / 4,272.8 | **4,244.6** | 4 | `ppLengths`, `ppRelease` |
+
+The median pools unprofiled accelerated samples, not the exact runs. The final build adds disk cache separation.
+These requests did not use the disk cache. The 4,096-token rates differ between sessions, so keep both sets visible.
+
+- `ppDoc1` alternated exact and accelerated builds in A-B-B-A order. Each build used its automatic memory allocation.
+- At 4,096 tokens, mean prompt time fell from 6.175 s to 1.971 s (**3.13×**).
+- At 14,852 tokens, mean prompt time fell from 22.768 s to 3.715 s (**6.13×**).
+- Those ratios compare complete configurations. They do not isolate a single kernel or describe the pooled medians.
+- With `--spec 4`, `ppMtpDoc` measured 3,853.8 and 3,911.3 tok/s at 14,852 tokens. Each run accepted 15 of 28 drafts.
+
+[NInfer's measurements](https://github.com/iamwavecut/ninfer-all/blob/e37e92947f871e52f208d4df651fec2b2c7d4935/docs/mistral5.md#measurements) report 2,910 tok/s at 4,096 and 8,200 at 64,000 on a 450 W RTX 4090.
+Its dense weight format differs. Treat those results as research targets, not a paired comparison or proof of a particular bottleneck.
+
+### Decode and short prompts
+
+`peakExact` and `peakExactrev` used opposite run orders, with four samples per build.
+Every run generated the same 164 tokens from the same 384-token prompt and stopped naturally.
+
+| Median rate | Exact `934fbc0` | Exact candidate and final | Difference |
+|---|---:|---:|---:|
+| Prefill | 287.0 tok/s | 272.4 tok/s | **−5.1%** |
+| Decode with MTP | 108.0 tok/s | 110.3 tok/s | **+2.1%** |
+
+The short prefill regression remains open. The direction changed with run order. Check page faults and input reads before attributing it to CUDA.
+The decode result covers one continuation, not sustained performance across workloads.
+
+The [single-row W2 kernel](../src/models/mistral5/kernels/mxfp4.cu) uses five warps per output row and combines experts in selection order.
+In `microSingle/wbench`, variants `v0` and `v2` took about 43 and 21 microseconds with one weight set.
+With six rotating sets, they took about 75 and 27 microseconds. This isolated gain does not double application throughput.
+
+### Memory and latency costs
+
+`ppDoc1` startup logs and `DONE` records show the cost of larger blocks at context 65,536 without drafts.
+
+| Resource or operation | Exact | Accelerated |
+|---|---:|---:|
+| Automatic block capacity | 2,048 rows | 16,384 rows |
+| Reported prefill scratch | 483.8 MiB | 4,476.2 MiB |
+| GPU expert slots | 4,093 | 2,792 |
+| Decode hits after 4,096 tokens | 6,841 / 8,960 | 6,216 / 8,960 |
+| Mean decode time for 32 tokens after 4,096 | 651.2 ms | 679.3 ms |
+| Mean decode time for 32 tokens after 14,852 | 671.7 ms | 698.2 ms |
+
+The capped continuations took about 4% longer with accelerated prefill. These samples do not isolate the cause.
+With MTP, `ppMtpDoc` had 2,668 slots, including 124 draft slots.
+Larger blocks also delay progress and cancellation checks until the current block finishes.
+
+The old experimental `HALO_MISTRAL_PIN_EXPERTS` whole-map registration path is retired. Use
+`--resident-experts` or `--resident-budget-gib`, which share `FileExpertSource` with QFN.
+
+## Numerical quality and outstanding checks
+
+`microLogits/qualityold` compared all 262,144 logits after exact and accelerated prefill on the same pack.
+Both sessions consumed the exact continuation at each step. This isolates distribution changes from divergent token histories.
+
+| Prompt tokens | Same top prediction | Mean KL divergence, nats | Maximum KL divergence, nats |
+|---:|---:|---:|---:|
+| 4,096 | 32 / 32 | 0.001588017 | 0.011970248 |
+| 14,852 | 32 / 32 | 0.003066040 | 0.017440537 |
+
+The divergence is from exact to accelerated. The two greedy continuations in `ppDoc1` also matched token for token.
+This is a self-comparison against the MXFP4 pack, not an independent full-precision reference or a 100-chunk quality gate.
+
+- `build/Testing/Temporary/LastTest.log`: all 16 selected Mistral CPU tests passed. CTest can overwrite this local log.
+- `ppProfConv`: prefill parity and Gated DeltaProduct (GDP) window tests passed. Tensor expert relative L2 error was 0.00370791.
+- `ppProfConv`: relative L2 errors for the parallel GDP scan were 2.52e-7 for outputs and 5.91e-8 for final state.
+- `ppMtp`: the indexer, grouped experts and router tests passed. Use `ppMtpDoc` for completed MTP timings.
+- `peakExact`: the MTP history parity test passed. See the [model tests](../tests/models/mistral5/) for individual assertions.
+
+Before considering a default change, run the [quality gate](../tools/ppl_gate.py) on 100 paired chunks against a verified, compatible frozen base.
+Confirm that the scored continuations actually follow accelerated prefill. Include multiple depths, natural documents, code and structured output.
+Report perplexity, mean and p99 divergence, top-1 agreement and sampled behavior. Keep exact mode available regardless of the result.
+
+## Where the time goes
+
+`ppProfConv/4096B1.err` and `ppProfConv/14852B1.err` contain these accelerated **block** profiles, in milliseconds.
+The [request handler](../src/program/serve/request_prefill.cpp) reserves the last prompt token for the first decode window.
+Use the block records, not the process totals that include decode.
+
+| Prompt rows in block | GPU event total | Routed experts and router (`f_moe`) | Projections | GDP | Sparse attention | Indexer | Wide residual | Host router wait |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4,095 | 1,960.6 | 1,305.5 | 218.9 | 210.8 | 174.6 | 9.7 | 41.2 | 104.4 |
+| 14,851 | 3,814.9 | 1,350.1 | 699.8 | 768.0 | 782.7 | 73.4 | 141.0 | 321.5 |
+
+The expert phase accounts for about 67% of the shorter block and 35% of the longer one.
+Its duration barely changes as the row count grows. That makes fixed expert costs the first hypothesis to test.
+The [profiler](../src/models/mistral5/model.cpp) records events on the main stream, including waits for other streams.
+`f_moe` is not pure matrix multiplication time. Do not add host waits to GPU time.
+
+`ppProfCli/14852B0.err` recorded an outlier: 1,280 tok/s with 8,822 ms in `f_moe` on an intermediate build.
+File residency is a possible cause, not a proven one. Separate cold storage, warm filesystem and warm GPU cache results.
+
+### A transfer budget for the 4K target
+
+This is a **conditional calculation**, not measured traffic. The [group planner](../src/models/mistral5/expert_group.hpp) covers 28 target layers.
+Each layer has 512 experts. Each [packed blob](../src/models/mistral5/model.cpp) occupies 3,342,336 bytes.
+
+- One upload per expert across all target layers would move `28 × 512 × 3,342,336 = 47,915,728,896` bytes.
+- Transferring that volume in `4096 / 3000` seconds would require **35.1 GB/s**, even with perfect compute overlap.
+- The [PCIe 4.0 x16 estimate](../branches/halo-mistral/NEMOCHONK-4090.md#bandwidth-and-memory-on-your-box) allows about 31.5 GB/s before overhead. That permits roughly **43 GB** in the target interval.
+
+The router may select fewer experts. Verify actual link speed, uploaded bytes and transfer overlap before declaring a bandwidth limit.
+If traffic exceeds the budget, faster matrix kernels alone cannot meet the target on that link.
+
+## Roadmap in priority order
+
+### 1. Measure actual expert traffic at 4,096 tokens
+
+Start with `Session::run_grouped_moe` and `upload_expert` in [model.cpp](../src/models/mistral5/model.cpp).
+Compare the same 4,096-token fixture with the full 14,852-token document.
+
+1. Count distinct experts per layer, retained hits, newly admitted experts, temporary uploads and repeated uploads.
+2. Count bytes once per successful blob upload. The [staging worker](../src/models/mistral5/expert_stage.hpp) submits two halves per staged blob.
+3. Measure host staging, upload waits, device copies, unpacking, both matrix products and the final stream join separately.
+4. Record major page faults, input blocks, available RAM and the negotiated PCIe link under load.
+5. Compare the transfer lower bound with 1,365 ms. Identify which work actually delays the next layer.
+
+`--diag-mistral-timing` counts temporary uploads but excludes new resident admissions. `DONE` reports decode cache hits, not prompt traffic.
+Neither counter alone answers the question. Use `HALO_MISTRAL_PROFILE=1` only for attribution, never for acceptance timing.
+
+### 2. Choose the intervention from the measured limit
+
+| Evidence | First experiment | What would rule it out |
+|---|---|---|
+| Bytes exceed the 4K budget | Eliminate duplicate transfers. If unique misses dominate, estimate the cost of computing a subset on the host instead of copying their weights. | Reject host execution if activation transfers and host computation exceed the avoided transfer time. Require separate numerical parity checks. |
+| Link idle while work waits | Inspect the three staging buffers, host copy completion and upload events. Test one scheduling change at a time. | No reduction in exposed wait, or added memory pressure and page faults. |
+| Unpack or small products dominate | Replay actual group sizes in [mxfp4_group.cu](../src/models/mistral5/kernels/mxfp4_group.cu). Compare grouped dispatch or tiled unpack against `mxfp4_prefill`. | More temporary traffic, padding or launches offset the gain. |
+| Router synchronization dominates | Trace `router_event_` relative to attention and the shared expert. Move only independent work before the wait. | The wait already overlaps useful work or the change alters routing order. |
+
+The existing [expert pipeline](../branches/halo-mistral/LAYERWISE-PREFILL.md) already overlaps transfers and compute.
+Blocks of at least 512 rows can run routed Tensor Core work on a separate stream.
+Each group expands both MXFP4 matrices to BF16 and calls cuBLAS twice.
+Preserve the original top-k combine order, scratch ownership across adjacent chunks and the join before normalization.
+
+### 3. Recover expert capacity and protect decode
+
+- Compare `HALO_MISTRAL_PREFILL_ROWS` values `4096`, `8192` and `16384` in accelerated mode at fixed context.
+- Record actual block size, scratch, expert slots, hit rate and post-prompt decode time. A smaller block can force another expert pass.
+- Compare short and long continuations with `--spec 0` and `--spec 4`. Report accepted and offered drafts plus time per verification window.
+- Repeat the exact 384-token comparison in both orders. Match placement and inspect the saved `.metrics` before changing the exact kernels.
+- Prefer a smaller workspace only if it improves request time without a repeatable decode loss. Check cancellation between blocks.
+
+### 4. Explain the long-context plateau
+
+Profile the final build at 14,852, 32,768 and 64,000 tokens. Add a nonrepeating long document before generalizing.
+Compare equal-sized blocks at increasing prefix depths to separate attention growth from repeated expert uploads.
+
+- If GDP dominates, inspect `gdp_scan` and convolution in [ops.cu](../src/models/mistral5/kernels/ops.cu). Check both outputs and recurrent state.
+- If attention grows fastest, split [index scoring](../src/models/mistral5/kernels/indexer.cu), top-k selection and sparse attention. Preserve causal limits and tie order.
+- If transfers repeat across blocks, evaluate layer-major scheduling only after budgeting residuals, partials, progress and cancellation.
+- Retain the [MTP history](../branches/halo-mistral/MTP-HISTORY.md) and [verification state](../branches/halo-mistral/GDP-WINDOW.md) checks when changing block boundaries.
+
+## Resume and verify
+
+1. Check `git status --short --branch` and `df -h .` before building. The home filesystem was nearly full during testing.
+2. Preserve the measured binary, request files, `job.json`, `.out`, `.err` and `.metrics` files. Git ignores `build/`.
+3. Verify the binary hashes below. Build the candidate separately with Ninja, Release, CUDA architecture `89`, `HALO_MODELS=mistral5`, `BUILD_TESTING=ON` and `WERROR=ON`.
+4. Use `~/.cache/halocline-calibrate/prompt1143.py` and `peak1143.py` as local references, not reusable launch commands. They depend on previous binaries and temporary files.
+5. Bind both executable paths and hashes to a fresh worker. Validate it with `/home/sam/projects/Homelab/scripts/halocline-calibrate.sh --berth-worker WORKER.py --plan` before requesting a lease.
+6. Use that runner only in a new authorized idle GPU window. Leave production services untouched. Prior measurements do not authorize deployment.
+
+| Binary | SHA-256 from the local run manifests |
+|---|---|
+| `934fbc0` control | `d23e94ed7c0cb7ab022b43469416e977c57e343a7087555492d3f85f709ab98b` |
+| `ppDoc1`, `ppLengths`, `ppMtpDoc`, `peakExact` candidate | `aee5f4bd10fe403e12517af0404eeb216510d5dd6133d3d7ce0c8e0b23430c29` |
+| `ppRelease`, `peakExactrev` final | `6ba13ec205f17900e35924959477e0b086ff1019e22482e460ce9b1efad1919a` |
+
+### Reconstruct the requests
+
+Use `ppDoc1/4096`, `ppDoc1/14852` and the length-named files in `ppLengths` as complete native requests.
+The [Basalt token fixture](https://github.com/jesdga95/basalt/blob/33d6bc80c78932c93df857898b77ffd2fa0d137c/data/bench/mistral5/prefill.ids) has SHA-256 `a72154b8f358b7f45c71622a89b0c4ffa40bbd3649c76f5bf461b00f0ed41988`.
+Its three comma-separated lines contain 16 prefix IDs, 14,825 body IDs and 11 suffix IDs.
+For length `N`, keep both ends and take `N - 27` IDs from the repeated body.
+
+Use the native `--serve --model PACK` protocol with the selected arguments above, not the Python HTTP wrapper.
+After `READY`, send one `GEN 32 temperature=0 seed=43 <comma-separated-IDs>` line. After `DONE`, send `QUIT` and require exit zero.
+The separate exact probe uses `peakExact/prompt384`, a 768-token cap and request SHA-256 `3b25c674156b893a0eb0d6c8f558a3ebd6d73bfb4cd360b8f26d8b7398a84d0c`.
+
+### Acceptance criteria
+
+- Alternate control and candidate in A-B-B-A and B-A-A-B order. Match pack, prompt, precision, drafting, context, power and cache conditions.
+- Require `REUSED 0`, no errors, one [DONE record](../src/program/serve/request_finish.cpp) and the expected finish reason. Require `read_n` to equal prompt length.
+- Count `DONE` as field zero. Fields 1, 3, 4 and 14 contain `produced_n`, `prompt_ms`, `decode_ms` and `read_n`, respectively.
+- Calculate prefill as `1000 × read_n / prompt_ms` and decode as `1000 × produced_n / decode_ms`. Report all runs and median rates.
+- Require repeatable **3,000 tok/s at 4,096 tokens** on fresh processes. Preserve the 8,192-token result and 4,000 tok/s at both long lengths.
+- Compare decode and exact short prefill separately. Keep isolated kernel improvements distinct from end-to-end gains. Report regressions even when aggregate time improves.
+- For exact changes, compare all output IDs, cache state and [kernel parity](../tests/models/mistral5/). For changed arithmetic, repeat the distribution checks above.

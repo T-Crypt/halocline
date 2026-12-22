@@ -10,7 +10,7 @@ In `src/models/mistral5/model.cpp`, `Session::init` calls `clear_state_gpu`. The
 
 1. Start with a host test for an exclusive dirty end. Write a verification window, reject its last rows, then reset. The cleared interval must include the rejected rows. A tracker based on committed length must fail this test.
 2. Keep the full initialization clear. Track separate target and drafter high-water marks. Advance before enqueueing writes so partial failures cannot hide dirty cells.
-3. Cover `forward_rows`, `mtp_step`, `mtp_history_row` and `mtp_history_row_embed`. Include restored cache ranges. Never lower either bound during rollback or a shorter checkpoint restore.
+3. Cover `forward_rows`, `mtp_step`, `update_mtp_history`, `mtp_history_row` and `mtp_history_row_embed`. Include restored cache ranges. Never lower either bound during rollback or a shorter checkpoint restore.
 4. Extract the range calculations from `clear_state_gpu`. Keep full clears for GDP and convolution state. Preserve all host resets in `reset_state`.
 5. For BF16, clear K and V separately at their original capacity strides in each sparse layer. Clear index keys separately. FP8 uses `kKvRowBytes` and `kIndexerRowBytes`. Draft KV stays BF16 even with FP8 index keys.
 6. Queue clears on `stream_`. Reset bounds only after successful submission. Propagate errors and prevent reuse after an incomplete reset.
@@ -50,6 +50,7 @@ enqueue cannot hide a written row from the next reset.
 |---|---|---|
 | `forward_rows`, inside the sparse layer branch | `dirty_target_` | `pos + T` |
 | `mtp_step` | `dirty_drafter_` | `cell + 1` |
+| `update_mtp_history`, before the first tile store | `dirty_drafter_` | `cell + n` |
 | `mtp_history_row` | `dirty_drafter_` | `cell + 1` |
 | `mtp_history_row_embed` | `dirty_drafter_` | `cell + 1` |
 | `raise_dirty_bounds`, the restore hook | both marks | `row_end` |

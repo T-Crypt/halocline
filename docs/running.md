@@ -114,6 +114,8 @@ free RAM with 8 GiB to spare. `--idle-unload` ends the process instead.
 Halocline refuses settings that would leave the machine without memory, and never shrinks what you asked for:
 
 - `--vram-reserve-mib` below the floor is refused: 128 MiB on Linux, 256 MiB on WSL2, where the driver pages GPU memory.
+  The serve `VRAM [mib]` command applies the same floor and keeps at least 128 expert slots; `WAKE` refills the
+  placements the shrink removed.
 - `--ram-reserve-mib` (default 2048) is the RAM left free for the rest of the system. The engine allocates its host buffers
   first, or holds their RAM when it page-locks them later; the expert tiers then take the free RAM less the reserve and less
   the driver's tracking of the pages they pin (`RAM floor ...` in the start log). The plan leaves 2 GiB beside the reserve

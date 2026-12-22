@@ -1,0 +1,80 @@
+# QFN vs NemoChonk 5 Nano feature matrix
+
+This matrix compares the shared Halocline engine features and the model-specific features of Qwen3.8-Flash-Next (`qwen4exp`, QFN) and Mistral 5 Nano (`mistral5`, NemoChonk 5 Nano).
+
+Status terms:
+
+- **Shared**: both models use the same engine feature, with model-specific bounds or formats where noted.
+- **Partial**: both have a form of the feature, but one model has a narrower implementation or missing sub-feature.
+- **QFN only**: QFN implements the feature and NemoChonk 5 Nano does not.
+- **NemoChonk only**: NemoChonk 5 Nano implements the feature and QFN does not.
+- **Model-specific**: the difference follows the model architecture and is not a direct parity gap.
+
+## Model and format baseline
+
+| Property | QFN / Flash-Next (`qwen4exp`) | NemoChonk 5 Nano (`mistral5`) | Disposition |
+|---|---|---|---|
+| Parameters | 125B total, 6B active | 95.2B total, 6.7B active | Model-specific |
+| Backbone | 48 layers: 36 Gated DeltaNet, 12 Qwen Sparse Attention | 72 sublayers: 32 Gated DeltaProduct, 8 sparse MQA with DSA indexer, 28 shortcut latent MoE, 4 dense FFN | Model-specific |
+| Routed experts | 512 per layer, top 10 plus 1 shared, intermediate 640 | 512 per MoE sublayer, top 10 plus 1 shared, latent 768, expert hidden 4096 | Model-specific |
+| Context | 262,144 native; RoPE `linear` and `yarn` scaling flags | NoPE; 1,048,576 configured and deployed; no RoPE scaling flags | Model-specific |
+| KV formats | `fp16`, `int8`, `q4_0`, `k8v4`; `--kv-resident` streams cells from pinned RAM | `bf16`, `fp16` alias, `fp8`; `--kv-host` pins sparse K/V and gathers rows | Model-specific |
+| Expert storage | Native GGUF mixed formats, variable per-layer blob sizes | Uniform 3,342,336-byte MXFP4 E2M1/UE8M0 blobs, 29 layers including MTP | Model-specific |
+| Trunk weights | Quantized GGUF tensors copied as stored, with BF16 compatibility casts | BF16 or MXFP8 block-32 trunk, optional BF16/MXFP8 pack conversion | Model-specific |
+| Vision | Dynamic encoder in borrowed expert slots; CPU and GPU sidecar modes | Pixtral encoder in engine (`--vision`); `--vision-external` refused; `resident` and `on-demand` weights verified | Partial: QFN has CPU and external sidecar modes |
+| Drafting | MTP layer, `--spec 8` default, prompt lookup, optional draft-vocab | MTP layer, `--spec 4` default, `--spec` 0-8 ceiling, prompt lookup, optional draft-vocab | Shared engine; model default differs |
+| Per-layer n-gram table | 51B PLE table with `ple-*` options | None | Model-specific |
+
+## Shared engine and serving features
+
+| Feature | QFN | NemoChonk 5 Nano | Missing or disposition |
+|---|---|---|---|
+| Common option parser and resource validation | Shared `kv`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`, `no-capture`, `vision-weights`, `prefill`, `prefill-cpu-share`, `suffix-draft`, `vram-elastic`, `vram-segment-mib`, pool options | Same parser and validator; Mistral-only options live in `models/mistral5/options.hpp` | Shared |
+| Expert VRAM cache | Shared `ExpertCache`, profile fill, per-layer sizing, elastic segments | Shared `ExpertCache`, `open_layered`, profile fill with slot verification, LFU placement | Shared |
+| Resident RAM expert complement | Shared `FileExpertSource`, budget and soft fallback, top-up and adaptive spares | Shared `FileExpertSource`, budget and soft fallback, profile-ranked complement | Partial: NemoChonk lacks top-up, adaptive spares and exchange buffers |
+| Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, profile save/load, `PROBE adapt` | Per-block LFU cache with profile save/load; no adaptive round controls or `PROBE adapt` | **Partial**: QFN-only adaptive controls |
+| Resident budget controls | `resident-experts`, `resident-budget-gib`, `mmap-experts`, `resident-cpu-experts` | Same shared controls | Shared |
+| Expert profile save | `expert-profile-save`, `expert-profile-save-every` | Save the current LFU placement and heat; load on start | Shared |
+| Shared expert arena | `shared-expert-arena FILE` | Not accepted | **QFN only** |
+| Prompt-path cache loans | Last expert-cache slots lend prompt buffers; refilled after prompt; loan size sizes automatic chunks | Fixed prefill scratch reserved beside the expert cache; no cache-slot loan | **Missing in NemoChonk** |
+| Elastic KV tail | `kv-resident` cells can borrow the elastic cache tail | `--kv-host` pins sparse K/V separately; no elastic KV tail | **QFN only** in elastic-cache form |
+| VRAM reserve, `VRAM`, `SLEEP`, `WAKE` | Shared floor, segmented cache, resize and refill | Shared floor, segmented cache, 128-slot minimum, grow refill | Shared |
+| CPU expert pool sizing | Shared `auto_pool_workers`, `pool-workers`, `pool-affinity`, `no-pool` | Shared `auto_pool_workers`, `pool-workers`, `pool-affinity`, `no-pool` | Shared |
+| CPU expert assist | Native quantized expert pool; QFN `PROBE set workers` and `PROBE rates` live controls | AVX-512 MXFP4 assist for prompt and decode windows; `PROBE set workers` and native MXFP4 `PROBE rates` (facts, links, GPU memory, host memory, CPU expert); no `PROBE adapt` | Partial: no `PROBE adapt` |
+| Prefill kernels | Native MMQ and dequant GEMM paths | Fixed split-BF16 tensor-core path with automatic exact fallback | Model-specific |
+| Prompt chunking | `--prefill auto`, `auto:N` up to 32768, cache-loan sizing | `--prefill auto`, `auto:8192`, `auto:16384`, or 8-16384; fixed scratch sizing | Model-specific bounds; cache loans missing |
+| Short prompt read path | `--short-read N` reads short fresh prompts through verify windows | Shared `--short-read N` on text spans when the session window is wider than one row | Shared |
+| Speculative window | `--spec` default 8; suffix lookup may widen a window by up to 2, capped at 8; `--mtp-max-t` caps drafter windows | `--spec` default 4, ceiling 8; suffix lookup widens up to 2 capped at 8; shared `--mtp-max-t`; `--draft-window` diagnostic caps solo windows up to 8 rows | Shared; model default differs |
+| MTP cache window | `--mtp-window` limits drafter attention to last N cells | Shared `--mtp-window` limits attention to last N cells and keeps a ring of N + 15 cells (at least 32); ring sessions read conversations again instead of parking | Shared |
+| Prompt lookup | `--suffix-draft` in generation and serving | `--suffix-draft` in native generation and serving; verified with 2 lookup windows | Shared |
+| Draft subset and logging | `--draft-vocab`, `--draft-log` | `--draft-vocab`, `--draft-log` in native and serving; `--draft-window` diagnostic | Shared; Mistral-only `--draft-window` |
+| Lossy drafting and routing controls | `--relaxed-drafting`, `--route-tail-skip`, `--route-prior`, `--bf16-tc` | Not implemented; Mistral stays exact | QFN-only quality tradeoffs; not a parity target without an explicit quality decision |
+| Control vectors | `--control-vector*`, `--cvec-*`, per-request switch | Shared parser, loader and BF16 residual-stream kernel; per-request switch through the shared runtime | Shared |
+| Batch slots (`--batch`, `--parallel`) | Up to 8 slots; slots decode together through batched windows | All slots share expert cache and KV staging; slot windows decode one at a time | **Partial**: missing batched slot decode |
+| Conversation cache | RAM and disk checkpoints; periodic fresh-prompt checkpoints with `--prompt-cache-every`; cell parking | Shared checkpoint/restore, periodic checkpoints and conversation cache; cell parking covers BF16, FP8, kv-host and drafter sessions; ring sessions read again | Shared |
+| Grammar and tool forms | `--grammar`; Qwen tool-form metadata supplied to the server | Shared `--grammar` path; `tool_form()` is empty and the Mistral dialect handles tool calls | Partial |
+| `--no-capture` | Disables captured graphs | Disables GDP graph capture | Shared |
+| `PROBE` live controls | `PROBE rates`, `PROBE set workers=K`, `PROBE adapt` | `PROBE set workers=K` and native MXFP4 `PROBE rates` work through the shared session runtime; no `PROBE adapt` | **Partial** |
+| GPU selection and planning | Shared `--gpu`, `--gpu-plan`, one-card selection | Shared | Shared |
+
+## Diagnostics and model-specific controls
+
+| Control family | QFN | NemoChonk 5 Nano | Disposition |
+|---|---|---|---|
+| QFN diagnostics | `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt` | Not accepted | **QFN only** |
+| NemoChonk diagnostics | Not accepted | `--diag-mistral-timing`, `--diag-no-gdp-graphs`, `--diag-sparse-force`, `--draft-window` | **NemoChonk only** |
+| PLE options | `--ple-io`, `--ple-row-cache`, `--ple-inflight`, `--ple-delay-us` | None; checkpoint has no PLE table | Model-specific |
+| QFN sparse-path optimizations | MMQ prompt path, Gated DeltaNet kernels, Qwen indexer | Split-BF16 prefill with exact fallback, shared KV attention tiles, tiled BF16 indexer scoring, short-prefix sparse bypass, packed MXFP4 pair unpack, MXFP4 AVX-512 CPU expert assist, topology CPU pool, MTP history row batching, GDP graph capture and parallel GDP scan, layerwise prefill scratch reuse, FP8 reference KV/indexer caches, host-backed KV gather and staging, resident complement and layered expert cache, profile-filled placement and grow refill, resident/on-demand vision weights, suffix lookup, and MTP window ring | Model-specific; the NemoChonk optimizations are not QFN equivalents |
+| NemoChonk-only host KV | QFN uses `--kv-resident` instead | `--kv-host`, BF16/FP8 sparse KV formats, pinned host K/V gather and staging | Model-specific |
+
+## Remaining gaps in NemoChonk 5 Nano
+
+In priority order, the QFN capabilities still missing from NemoChonk 5 Nano are:
+
+1. **Adaptive expert tier**: `adapt-every`, `adapt-swaps`, `adapt-decay`, adaptive placement exchanges and `PROBE adapt`.
+2. **Prompt-path cache loans and elastic KV sharing**: QFN lends expert-cache slots to prompt buffers and the elastic KV tail. NemoChonk reserves fixed prefill scratch beside the cache and pins sparse K/V separately with `--kv-host`.
+3. **Shared expert arena**: `shared-expert-arena FILE` is not accepted; NemoChonk uses its own `FileExpertSource` resident complement.
+4. **Batched slot decode**: NemoChonk accepts parallel slots but serializes slot windows instead of decoding them together.
+5. **Live adaptive probing**: `PROBE adapt` remains QFN-only.
+
+The QFN lossy controls (`--relaxed-drafting`, `--route-tail-skip`, `--route-prior`, `--bf16-tc`) are not included in that parity list because they trade output quality for speed. They need separate measurements and an explicit accuracy decision before adoption.

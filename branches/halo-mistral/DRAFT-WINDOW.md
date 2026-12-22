@@ -25,6 +25,7 @@ Check actual slots per layer before comparing times.
 ## Restore diagnostics
 
 `--draft-log FILE` enables CUDA events for the Mistral session. Start with a new file.
+Native generation and serving write the same records; both honor `--draft-window`.
 Each solo request starts with an `R` record. Each window has this format:
 
 ```text

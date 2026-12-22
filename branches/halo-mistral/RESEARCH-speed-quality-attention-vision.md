@@ -773,9 +773,8 @@ Known-answer test plan:
   saves only GDP recurrent state and conv state (`model.cpp:656-675`), not sparse KV/indexer
   cells; `save_cells/restore_cells` are not implemented (defaults return NotImplemented);
   `set_low_memory/set_vram_reserve` return -1 (`model.cpp:679-687`).
-- `HALO_MISTRAL_TIMING` env prints per-token split for sparse sync, router sync, host copy, and
-  launch/other (`model.cpp:441-445`); use it once to get the baseline breakdown, then replace the
-  env knob with a flag or remove it per CONTRIBUTING.
+- `--diag-mistral-timing` prints the per-token split for sparse sync, router sync, host copy, and
+  launch/other (`model.cpp:892-899`); use it once to get the baseline breakdown.
 
 ### 5.2 Ranked levers
 
@@ -959,7 +958,7 @@ and new `router.cu`, `indexer.cu`, `sparse_mqa.cu`, `gdp.cu`, `mlp.cu`, `mtp.cu`
 `tests/models/mistral5/` speed/parity tests; `branches/halo-mistral/evals/<date>/speed-*`.
 
 Order of work:
-1. `HALO_MISTRAL_TIMING` baseline split (sparse sync, router sync, host copy, launch/other) on
+1. `--diag-mistral-timing` baseline split (sparse sync, router sync, host copy, launch/other) on
    the frozen control; record in evals.
 2. GPU router top-k + expert pointer dispatch + pinned/host-staged expert sources + side-stream
    miss copies + shared expert cache (remove 28 syncs/token). Parity tests: router top-10/weights
