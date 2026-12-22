@@ -13,6 +13,7 @@
 // twice, with the kernels that decode a weight part once for all entries and with the per-entry ones: bitwise equal.
 // (d) the GPU dequantizers of the prompt path and the embedding against `to_float` (Q8_0: bit for bit).
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"
 #include "halo/kernels/cpu/expert.hpp"
@@ -50,7 +51,7 @@ static double rel(const std::vector<float>& a, const std::vector<float>& b) {
 
 namespace {
 constexpr int NT = 3, E = 7;
-constexpr int64_t H = 2560, FF = 640;
+int64_t H = 2560, FF = 640;   // --geometry H FF changes these for the A3B pairs (2048/512)
 
 // The three ways and the dequantizers for one expert blob; returns the number of failed checks.
 int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int seed, const std::string& label,
@@ -1337,12 +1338,22 @@ static void exact_down_gpu(const std::vector<float>& D, int64_t H, int64_t FF, c
     mat_dot_f64(D, (int) H, (int) FF, hd, out);
 }
 
+static void quant_actq_default(const float* x, int n, cpu::ActQ& a) {
+    if (cpu::cpu_avx512_ok()) cpu::act_quant_q8_1(x, n, a);
+    else cpu::act_quant_q8_1_avx2(x, n, a);
+}
+
+static void set_act32(bool on) {
+    if (on) halo::core::diagnostics().exp["cpu_act32"] = 1.0;
+    else halo::core::diagnostics().exp.erase("cpu_act32");
+}
+
 static void exact_down_default(const cpu::NativeFmt& f, const std::vector<float>& D, int64_t H, int64_t FF,
                                const std::vector<float>& h_in, std::vector<double>& out) {
     std::vector<double> hd;
     if (cpu::q2_native_kernels(f.d_type)) {
         cpu::ActQ a2;
-        cpu::act_quant_any(h_in.data(), (int) FF, a2);
+        quant_actq_default(h_in.data(), (int) FF, a2);
         dequant_actq(a2, (int) FF, hd);
     } else {
         std::vector<uint8_t> buf;
@@ -1404,45 +1415,68 @@ int check_act_rounding_pair(const ActRoundingPair& p, int seed) {
             std::student_t_distribution<float> td3(3.0f);
             for (auto& v : xs) v = td3(rng);
         }
-        RelSum gu_a, gu_b, gu_c, gu_ab, gu_cb, gu_ac;
-        RelSum dn_a, dn_b, dn_c, dn_ab, dn_cb, dn_ac;
-        RelSum fu_a, fu_b, fu_c, fu_ab, fu_cb, fu_ac;
+        RelSum gu_a, gu_b, gu_c, gu_ab, gu_cb, gu_ac, gu_e, gu_eb, gu_ea;
+        RelSum dn_a, dn_b, dn_c, dn_ab, dn_cb, dn_ac, dn_e, dn_eb, dn_ea;
+        RelSum fu_a, fu_b, fu_c, fu_ab, fu_cb, fu_ac, fu_e, fu_eb, fu_ea;
         for (int t = 0; t < NTOK; ++t) {
             const float* x = xs.data() + (size_t) t * H;
             std::vector<double> xd(x, x + (size_t) H), h_ref, h_b, h_c;
             exact_gu(G, U, FF, H, xd, h_ref);
-            std::vector<float> h_a;
-            cpu_gu(f, blob, x, FF, h_a);
             exact_gu_gpu(G, U, x, H, FF, h_b);
             exact_gu_default(f, G, U, x, H, FF, h_c);
-            std::vector<double> h_a_d(h_a.begin(), h_a.end());
+
+            set_act32(false);
+            std::vector<float> h_a;
+            cpu_gu(f, blob, x, FF, h_a);
+            set_act32(true);
+            std::vector<float> h_e;
+            cpu_gu(f, blob, x, FF, h_e);
+            set_act32(false);
+            std::vector<double> h_a_d(h_a.begin(), h_a.end()), h_e_d(h_e.begin(), h_e.end());
             gu_a.add(h_a_d, h_ref);
             gu_b.add(h_b, h_ref);
             gu_c.add(h_c, h_ref);
             gu_ab.add(h_a_d, h_b);
             gu_cb.add(h_c, h_b);
             gu_ac.add(h_a_d, h_c);
+            gu_e.add(h_e_d, h_ref);
+            gu_eb.add(h_e_d, h_b);
+            gu_ea.add(h_e_d, h_a_d);
 
             // down alone, from the reference hidden rounded to float (the buffer the down path reads)
             std::vector<float> h_in((size_t) FF);
             for (int64_t r = 0; r < FF; ++r) h_in[(size_t) r] = (float) h_ref[(size_t) r];
             std::vector<double> h_in_d(h_in.begin(), h_in.end()), ref_down;
             mat_dot_f64(D, (int) H, (int) FF, h_in_d, ref_down);
-            std::vector<float> out_a;
-            cpu_down(f, blob, h_in.data(), H, FF, out_a);
             std::vector<double> out_b, out_c;
             exact_down_gpu(D, H, FF, h_in, out_b);
             exact_down_default(f, D, H, FF, h_in, out_c);
+            set_act32(false);
+            std::vector<float> out_a;
+            cpu_down(f, blob, h_in.data(), H, FF, out_a);
+            set_act32(true);
+            std::vector<float> out_e;
+            cpu_down(f, blob, h_in.data(), H, FF, out_e);
+            set_act32(false);
+            std::vector<double> out_e_d(out_e.begin(), out_e.end()), out_a_d2(out_a.begin(), out_a.end());
             dn_a.add(out_a, ref_down);
             dn_b.add(out_b, ref_down);
             dn_c.add(out_c, ref_down);
             dn_ab.add(out_a, out_b);
             dn_cb.add(out_c, out_b);
             dn_ac.add(out_a, out_c);
+            dn_e.add(out_e_d, ref_down);
+            dn_eb.add(out_e_d, out_b);
+            dn_ea.add(out_e_d, out_a_d2);
 
             // the full expert: each path's own hidden and down quantization
+            set_act32(false);
             std::vector<float> out_a_full;
             cpu_down(f, blob, h_a.data(), H, FF, out_a_full);
+            set_act32(true);
+            std::vector<float> out_e_full;
+            cpu_down(f, blob, h_e.data(), H, FF, out_e_full);
+            set_act32(false);
             std::vector<float> h_b_f((size_t) FF), h_c_f((size_t) FF);
             for (int64_t r = 0; r < FF; ++r) {
                 h_b_f[(size_t) r] = (float) h_b[(size_t) r];
@@ -1452,28 +1486,36 @@ int check_act_rounding_pair(const ActRoundingPair& p, int seed) {
             exact_down_gpu(D, H, FF, h_b_f, out_b_full);
             exact_down_default(f, D, H, FF, h_c_f, out_c_full);
             mat_dot_f64(D, (int) H, (int) FF, h_ref, ref_full);
+            std::vector<double> out_e_full_d(out_e_full.begin(), out_e_full.end());
+            std::vector<double> out_a_full_d(out_a_full.begin(), out_a_full.end());
             fu_a.add(out_a_full, ref_full);
             fu_b.add(out_b_full, ref_full);
             fu_c.add(out_c_full, ref_full);
             fu_ab.add(out_a_full, out_b_full);
             fu_cb.add(out_c_full, out_b_full);
             fu_ac.add(out_a_full, out_c_full);
+            fu_e.add(out_e_full_d, ref_full);
+            fu_eb.add(out_e_full_d, out_b_full);
+            fu_ea.add(out_e_full_d, out_a_full_d);
         }
         const struct {
             const char* part;
-            const RelSum &a, &b, &c, &ab, &cb, &ac;
+            const RelSum &a, &b, &c, &ab, &cb, &ac, &e, &eb, &ea;
         } rows[3] = {
-            {"gate/up", gu_a, gu_b, gu_c, gu_ab, gu_cb, gu_ac},
-            {"down", dn_a, dn_b, dn_c, dn_ab, dn_cb, dn_ac},
-            {"full", fu_a, fu_b, fu_c, fu_ab, fu_cb, fu_ac},
+            {"gate/up", gu_a, gu_b, gu_c, gu_ab, gu_cb, gu_ac, gu_e, gu_eb, gu_ea},
+            {"down", dn_a, dn_b, dn_c, dn_ab, dn_cb, dn_ac, dn_e, dn_eb, dn_ea},
+            {"full", fu_a, fu_b, fu_c, fu_ab, fu_cb, fu_ac, fu_e, fu_eb, fu_ea},
         };
         for (const auto& r : rows) {
             const double va = r.a.v(), vb = r.b.v(), vc = r.c.v(), vd = r.ab.v();
             const double vcb = r.cb.v(), vac = r.ac.v();
+            const double ve = r.e.v(), veb = r.eb.v(), vea = r.ea.v();
             std::printf("  %-7s %-7s a %.3e  b %.3e  c %.3e  d %.3e  c-b %.3e  a-c %.3e\n", kinds[kind], r.part, va,
                         vb, vc, vd, vcb, vac);
+            std::printf("                    e %.3e  e-b %.3e  e-a %.3e\n", ve, veb, vea);
             if (!std::isfinite(va) || !std::isfinite(vb) || !std::isfinite(vc) || !std::isfinite(vd) ||
-                !std::isfinite(vcb) || !std::isfinite(vac))
+                !std::isfinite(vcb) || !std::isfinite(vac) || !std::isfinite(ve) || !std::isfinite(veb) ||
+                !std::isfinite(vea))
                 ++failures;
         }
     }
@@ -1686,9 +1728,15 @@ int check_q8k_quant() {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);   // keep the trail on a crash
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: native_expert_parity <shard.gguf> [layer ...]\n"
-                             "       native_expert_parity --synthetic GU/DOWN ...   (ggml type names, e.g. q4_K/q5_1)\n"
+    int argi = 1;
+    if (argc >= 4 && std::string(argv[1]) == "--geometry") {
+        H = std::atoll(argv[2]);
+        FF = std::atoll(argv[3]);
+        argi = 4;
+    }
+    if (argc <= argi) {
+        std::fprintf(stderr, "usage: native_expert_parity [--geometry H FF] <shard.gguf> [layer ...]\n"
+                             "       native_expert_parity [--geometry H FF] --synthetic GU/DOWN ...   (ggml type names, e.g. q4_K/q5_1)\n"
                              "       native_expert_parity --cpu-synthetic GU/DOWN ...   (CPU tier only, e.g. q6_K/q8_0)\n"
                              "       native_expert_parity --act-rounding                (CPU only, the shipped packs' type pairs)\n"
                              "       native_expert_parity --experts experts.bin|MODEL.halo [layer ...]   (NVFP4)\n"
@@ -1706,7 +1754,7 @@ int main(int argc, char** argv) {
         if (s == nullptr) cudaStreamCreate(&s);
         return s;
     };
-    const std::string mode = argv[1];
+    const std::string mode = argv[argi];
     if (mode == "--q8k-quant") {
         failures += check_q8k_quant();
     } else if (mode == "--q5_1-min") {
@@ -1736,7 +1784,7 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
             failures += check_act_rounding_pair(pairs[i], 21 + (int) i * 7);
     } else if (mode == "--cpu-synthetic") {
-        for (int i = 2; i < argc; ++i) {
+        for (int i = argi + 1; i < argc; ++i) {
             const std::string arg = argv[i];
             const size_t slash = arg.find('/');
             const int gu = slash == std::string::npos ? -1 : type_of(arg.substr(0, slash));
@@ -1745,7 +1793,7 @@ int main(int argc, char** argv) {
             failures += check_cpu_pair(gu, dn, i);
         }
     } else if (mode == "--synthetic") {
-        for (int i = 2; i < argc; ++i) {
+        for (int i = argi + 1; i < argc; ++i) {
             const std::string arg = argv[i];
             const size_t slash = arg.find('/');
             const int gu = slash == std::string::npos ? -1 : type_of(arg.substr(0, slash));
@@ -1765,7 +1813,7 @@ int main(int argc, char** argv) {
             failures += check_blob(f, synthetic_blob(f, i), i, "synthetic", gpu());
         }
     } else if (mode == "--experts") {
-        if (argc < 3) { std::fprintf(stderr, "--experts FILE [layer ...]\n"); return 2; }
+        if (argc < argi + 2) { std::fprintf(stderr, "--experts FILE [layer ...]\n"); return 2; }
         cpu::NativeFmt f;
         std::string err;
         if (!cpu::native_fmt(GGML_TYPE_NVFP4, GGML_TYPE_NVFP4, H, FF, f, err)) {
@@ -1773,21 +1821,21 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::vector<int> layers;
-        for (int i = 3; i < argc; ++i) layers.push_back(std::atoi(argv[i]));
+        for (int i = argi + 2; i < argc; ++i) layers.push_back(std::atoi(argv[i]));
         if (layers.empty()) layers = {0, 1, 2, 3, 20, 47};
         for (int l : layers) {
             std::vector<uint8_t> blob;
-            if (!read_pack_expert(argv[2], l, E, f, blob)) {
-                std::printf("layer %d: cannot read expert %d from %s\n", l, E, argv[2]);
+            if (!read_pack_expert(argv[argi + 1], l, E, f, blob)) {
+                std::printf("layer %d: cannot read expert %d from %s\n", l, E, argv[argi + 1]);
                 ++failures;
                 continue;
             }
             failures += check_nvfp4_cpu(f, blob, l, "layer " + std::to_string(l), gpu());
         }
     } else {
-        const halo::GgufModel model(halo::gguf_split_paths(argv[1]));
+        const halo::GgufModel model(halo::gguf_split_paths(argv[argi]));
         std::vector<int> layers;
-        for (int i = 2; i < argc; ++i) layers.push_back(std::atoi(argv[i]));
+        for (int i = argi + 1; i < argc; ++i) layers.push_back(std::atoi(argv[i]));
         if (layers.empty()) layers = {0, 1, 2, 3, 20, 47};
         for (int l : layers) {
             const halo::TensorInfo* t[3] = {};

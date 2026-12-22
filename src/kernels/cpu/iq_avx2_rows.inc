@@ -525,6 +525,68 @@ inline bool gather_here() {
 
 inline int rows_mode() { return gather_here() ? 1 : 0; }
 
+// The 32-value activation blocks (--exp cpu_act32=1): the same weight decode and integer lanes, with each
+// 32-value half converted and multiplied by its own activation scale.  The scalar rows in act32.cpp mirror this
+// arithmetic lane for lane, so the two are bit-exact.
+template <int TY, int NT>
+inline void row_dot_act32(const uint8_t* row, int nblocks, const block_q8_32* const* y, float* res) {
+    __m256 accf[NT];
+    for (int t = 0; t < NT; ++t) accf[t] = _mm256_setzero_ps();
+    for (int i = 0; i < nblocks; ++i) {
+        const uint8_t* blk = row + (size_t) i * Fmt32<TY>::bytes;
+        rows_ahead(blk + prefetch_ahead);
+        const float dx = h2f(u16(blk)) * Fmt32<TY>::K;
+        for (int j = 0; j < 4; ++j) {
+            for (int half = 0; half < 2; ++half) {
+                __m256i g, sgn, sc;
+                Fmt32<TY>::decode(blk, j, half, g, sgn, sc);
+                const int off = 64 * j + 32 * half;
+                const int h = 2 * j + half;
+                __m256i lanes[NT];
+                for (int t = 0; t < NT; ++t) {
+                    const __m256i yv = _mm256_loadu_si256((const __m256i*) (y[t][i].qs + off));
+                    const __m256i ys = _mm256_sign_epi8(yv, sgn);
+                    lanes[t] = iq_acc(_mm256_setzero_si256(), _mm256_maddubs_epi16(g, ys), sc);
+                }
+                for (int t = 0; t < NT; ++t) {
+                    const float s = dx * h2f(y[t][i].d[h]);
+                    accf[t] = _mm256_fmadd_ps(_mm256_set1_ps(s), _mm256_cvtepi32_ps(lanes[t]), accf[t]);
+                }
+            }
+        }
+    }
+    for (int t = 0; t < NT; ++t) res[t] = hsum8(accf[t]);
+}
+
+template <int TY, int NT>
+inline void gu_rows_act32(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act,
+                          float* const* ff, int r0, int r1) {
+    const block_q8_32* y[NT];
+    for (int t = 0; t < NT; ++t) y[t] = (const block_q8_32*) act[t];
+    const int nb = n / QK_K;
+    float g[NT], u[NT];
+    for (int r = r0; r < r1; ++r) {
+        row_dot_act32<TY, NT>(blob + (size_t) r * gu_row, nb, y, g);
+        row_dot_act32<TY, NT>(blob + up_off + (size_t) r * gu_row, nb, y, u);
+        for (int t = 0; t < NT; ++t) ff[t][r] = (g[t] / (1.f + std::exp(-g[t]))) * u[t];
+    }
+}
+
+template <int TY>
+inline void gu_rows_act32_nt(int nt, const uint8_t* blob, size_t gu_row, size_t up_off, int n,
+                             const void* const* act, float* const* ff, int r0, int r1) {
+    switch (nt) {
+        case 1: gu_rows_act32<TY, 1>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 2: gu_rows_act32<TY, 2>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 3: gu_rows_act32<TY, 3>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 4: gu_rows_act32<TY, 4>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 5: gu_rows_act32<TY, 5>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 6: gu_rows_act32<TY, 6>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 7: gu_rows_act32<TY, 7>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        default: gu_rows_act32<TY, 8>(blob, gu_row, up_off, n, act, ff, r0, r1); break;
+    }
+}
+
 template <int TY, int NT, int M>
 void gu_rows(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, float* const* ff,
              int r0, int r1) {
@@ -715,6 +777,16 @@ void HALO_IQ_EXPORT(iq256_rows_mode)(int mode, int type, const uint8_t* w, size_
         case 22 * 4: dot_rows_nt<22, 0>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 22 * 4 + 1: dot_rows_nt<22, 1>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 23 * 4: dot_rows_nt<23, 0>(nt, w, row_bytes, n, act, out, r0, r1); break;
+        default: break;
+    }
+}
+
+void HALO_IQ_EXPORT(iq32_gu_rows)(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n,
+                                  const void* const* act, int nt, float* const* ff, int r0, int r1) {
+    switch (type) {
+        case 18: gu_rows_act32_nt<18>(nt, blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 22: gu_rows_act32_nt<22>(nt, blob, gu_row, up_off, n, act, ff, r0, r1); break;
+        case 23: gu_rows_act32_nt<23>(nt, blob, gu_row, up_off, n, act, ff, r0, r1); break;
         default: break;
     }
 }

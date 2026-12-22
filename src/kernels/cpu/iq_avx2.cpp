@@ -91,6 +91,13 @@ void iq256_rows(int type, const uint8_t* w, size_t row_bytes, int n, const void*
     else iq256_rows_base(type, w, row_bytes, n, act, nt, out, r0, r1);
 }
 
+void iq32_gu_rows(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                  float* const* ff, int r0, int r1) {
+    static const bool vnni = cpu_avxvnni_ok();
+    if (vnni) iq32_gu_rows_vnni(type, blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+    else iq32_gu_rows_base(type, blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+}
+
 bool iq4nl256_fits(int n) noexcept { return n > 0 && n % QK4_NL == 0 && n / QK4_NL <= iq4nl_max_blocks; }
 
 void iq4nl256_down_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* hq, int nt, float* const* out,

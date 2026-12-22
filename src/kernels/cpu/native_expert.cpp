@@ -2,6 +2,7 @@
 // See the header.  The activation quantizers and the row dot products here are ggml's (src/kernels/cpu/ggml), so an
 // IQ expert computes what llama.cpp's CPU backend computes for it.
 #include "halo/kernels/cpu/native_expert.hpp"
+#include "halo/kernels/cpu/act32.hpp"
 #include "halo/kernels/cpu/expert.hpp"
 #include "halo/kernels/cpu/iq_avx512.hpp"
 #include "halo/kernels/cpu/iq_avx2.hpp"
@@ -12,6 +13,7 @@
 
 #include "halo/ggml/ggml.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +22,17 @@ namespace halo::kernels::cpu {
 namespace {
 
 const ggml_type_traits_cpu* traits(int type) { return ggml_get_type_traits_cpu((ggml_type) type); }
+
+// --exp cpu_act32=1: the activation is quantized per 32 values with the GPU q8_1 rule.  The Q8_0 block layout is
+// unchanged, so every Q8_0 dot consumes it as it is.  Q8_K switches to block_q8_32 and needs the 32-value rows.
+bool act32_gu_format(const NativeFmt& f) {
+    if (!act32_enabled() || f.tail != 0 || f.swiglu_limit > 0.f) return false;
+    if (f.gu_act == GGML_TYPE_Q8_0) return true;
+    return f.gu_act == GGML_TYPE_Q8_K && f.up_type == f.gu_type;
+}
+bool act32_down_format(const NativeFmt& f) {
+    return act32_enabled() && f.tail == 0 && (f.d_act == GGML_TYPE_Q8_K || f.d_act == GGML_TYPE_Q8_0);
+}
 
 // The gate/up rows through ggml's single-token dot; LIMITED applies the SwiGLU limit (gate capped, up clamped).
 template<bool LIMITED>
@@ -128,6 +141,10 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
     f.bytes += f.tail;
     f.act_bytes = ggml_row_size(tg->vec_dot_type, n_embd);
     f.h_bytes = ggml_row_size(td->vec_dot_type, n_ff);
+    // the 32-value format is no larger than Q8_K (272 vs 292 bytes per 256 values) and equal to Q8_0 (34 per 32);
+    // keep the maximum of both so the pool's buffers hold either mode
+    f.act_bytes = (std::max)(f.act_bytes, act32_row_size((int) tg->vec_dot_type, n_embd));
+    f.h_bytes = (std::max)(f.h_bytes, act32_row_size((int) td->vec_dot_type, n_ff));
     if (f.act_bytes > kNativeActBytes || f.h_bytes > kNativeHBytes) {
         err = "native experts: activation larger than the pool's buffers";
         return false;
@@ -136,6 +153,16 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
 }
 
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
+    if (act32_gu_format(f)) {
+        if (f.gu_act == GGML_TYPE_Q8_K) {
+            quantize_q8_32(x, dst, f.n_embd);
+            return;
+        }
+        if (f.gu_act == GGML_TYPE_Q8_0) {
+            quantize_q8_0_gpu(x, dst, f.n_embd);
+            return;
+        }
+    }
     static const bool avx512 = cpu_avx512_ok();
     if (f.gu_act == GGML_TYPE_Q8_K) {   // ggml's reference quantizer is scalar
         if (avx512) {
@@ -149,6 +176,16 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
 }
 
 void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
+    if (act32_down_format(f)) {
+        if (f.d_act == GGML_TYPE_Q8_K) {
+            quantize_q8_32(h, dst, f.n_ff);
+            return;
+        }
+        if (f.d_act == GGML_TYPE_Q8_0) {
+            quantize_q8_0_gpu(h, dst, f.n_ff);
+            return;
+        }
+    }
     traits(f.d_act)->from_float(h, dst, f.n_ff);
 }
 
@@ -167,6 +204,20 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
     static const bool avx512 = cpu_avx512_ok();
     static const bool avx2 = cpu_avx2_ok();
     static const bool cpu512 = avx512;
+    if (act32_gu_format(f) && f.gu_act == GGML_TYPE_Q8_K) {
+        const int n = (int) f.n_embd;
+        if (iq32_supported(f.gu_type)) {
+            if (avx2) iq32_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
+            else iq32_gu_rows_scalar(f.gu_type, blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
+            return;
+        }
+        if (f.gu_type == GGML_TYPE_Q6_K) {
+            q6k_gu_rows_scalar(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1);
+            return;
+        }
+        act32_gu_rows_generic(f, blob, act, nt, ff, r0, r1);
+        return;
+    }
     if (f.up_type != f.gu_type) {   // gate and up of two types: each half on its type's row kernel
         if (f.swiglu_limit <= 0.f && f.tail == 0) {
             if (avx512 && iq512_supported(f.gu_type) && iq512_supported(f.up_type)) {
@@ -229,6 +280,15 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
 
 void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
                       int r0, int r1) {
+    if (act32_down_format(f) && f.d_act == GGML_TYPE_Q8_K) {
+        const int n = (int) f.n_ff;
+        if (f.d_type == GGML_TYPE_Q6_K) {
+            q6k_rows_scalar(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
+            return;
+        }
+        act32_down_rows_generic(f, blob, hq, nt, out, r0, r1);
+        return;
+    }
     // IQ4_NL down rows: the AVX-2 multi-token kernel decodes the nibbles once per block instead of once per token;
     // the ggml dot is single-token.
     if (cpu_avx2_ok() && f.d_type == 20 && iq4nl256_fits((int) f.n_ff)) {   // the same rule as the gate/up rows

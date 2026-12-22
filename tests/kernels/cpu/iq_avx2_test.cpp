@@ -459,8 +459,6 @@ int main(int argc, char** argv) {
         std::printf("  Q8_0 down activations: %d codes -128, %d of them in a block with a nonzero scale\n", codes128, scaled128);
         if (scaled128 != 0) { std::printf("QUANTIZER wrote -128 in a block with a nonzero scale\n"); ++bad; }
     }
-    std::printf("iq_avx2_test: %d base/vnni and gathered-row comparisons, %d failures\n", compared, bad);
-
     // ---- Q2_0 down rows (the pool's ActQ activations): 64-value blocks of 18 bytes, value i in byte i/4 bits 2*(i%4)
     {
         constexpr int NB = FF / 64;
@@ -566,6 +564,124 @@ int main(int argc, char** argv) {
             std::printf("  Q2_0 down rows: avx512 vs avx2: %d tokens differ, max abs %.3g rel %.3g\n", q2_512_diff, st512.max_abs, st512.max_rel);
             if (st512.max_rel > 1e-3) { std::printf("AVX-512 Q2_0 down rows too far from AVX2\n"); ++bad; }
         }
+    }
+    // ---- the 32-value activation rows (--exp cpu_act32=1): AVX2 and AVX-VNNI against the scalar rows, bit for
+    // bit, 1 to 8 tokens, every row split, width invariance, and a double reference.
+    {
+        int a32_compared = 0, a32_bad = 0;
+        for (int type : {18, 22, 23}) {
+            cpu::NativeFmt f;
+            std::string err;
+            if (!cpu::native_fmt(type, 20, H, FF, f, err)) { std::printf("native_fmt(%d): %s\n", type, err.c_str()); return 1; }
+            const ggml_type_traits* tr = ggml_get_type_traits((ggml_type) type);
+            std::vector<uint8_t> blob(2 * f.up_off);
+            fill(blob, type, 500 + (uint64_t) type, 0);
+            const size_t abytes = (size_t) (H / 256) * sizeof(cpu::block_q8_32);
+            std::vector<std::vector<uint8_t>> act(MAXT, std::vector<uint8_t>(abytes));
+            std::vector<std::vector<double>> xd(MAXT, std::vector<double>((size_t) H));
+            std::vector<float> x(H);
+            for (int t = 0; t < MAXT; ++t) {
+                for (auto& v : x) v = nd(rng);
+                if (t == 3)   // outliers widen the 32-value scales
+                    for (int k = 0; k < 4; ++k) x[(size_t) (rng() % (unsigned) H)] *= 30.f;
+                cpu::quantize_q8_32(x.data(), act[(size_t) t].data(), H);
+                const auto* blk = (const cpu::block_q8_32*) act[(size_t) t].data();
+                for (int b = 0; b < H / 256; ++b)
+                    for (int g = 0; g < 8; ++g) {
+                        const double d = ggml_fp16_to_fp32((ggml_fp16_t) blk[b].d[g]);
+                        for (int k = 0; k < 32; ++k)
+                            xd[(size_t) t][(size_t) (b * 256 + g * 32 + k)] = d * (double) blk[b].qs[g * 32 + k];
+                    }
+            }
+            Stats st;
+            for (int nt = 1; nt <= MAXT; ++nt) {
+                const void* ap[MAXT];
+                for (int t = 0; t < nt; ++t) ap[t] = act[(size_t) t].data();
+                std::vector<std::vector<float>> fb(nt, std::vector<float>(FF)), fv(nt, std::vector<float>(FF)),
+                    fs(nt, std::vector<float>(FF));
+                float *pb[MAXT], *pv[MAXT], *ps[MAXT];
+                for (int t = 0; t < nt; ++t) {
+                    pb[t] = fb[(size_t) t].data(); pv[t] = fv[(size_t) t].data(); ps[t] = fs[(size_t) t].data();
+                }
+                cpu::iq32_gu_rows_base(type, blob.data(), f.gu_row, f.up_off, H, ap, nt, pb, 0, FF);
+                if (vnni) cpu::iq32_gu_rows_vnni(type, blob.data(), f.gu_row, f.up_off, H, ap, nt, pv, 0, FF);
+                cpu::iq32_gu_rows_scalar(type, blob.data(), f.gu_row, f.up_off, H, ap, nt, ps, 0, FF);
+                for (int t = 0; t < nt; ++t) {
+                    ++a32_compared;
+                    if (std::memcmp(fb[(size_t) t].data(), fs[(size_t) t].data(), FF * 4)) {
+                        std::printf("MISMATCH act32 type %d nt %d base vs scalar token %d\n", type, nt, t);
+                        ++a32_bad;
+                    }
+                    if (vnni) {
+                        ++a32_compared;
+                        if (std::memcmp(fv[(size_t) t].data(), fs[(size_t) t].data(), FF * 4)) {
+                            std::printf("MISMATCH act32 type %d nt %d vnni vs scalar token %d\n", type, nt, t);
+                            ++a32_bad;
+                        }
+                    }
+                }
+                // width invariance: each token alone gives its rows of the nt-token call
+                for (int v = 0; v < (vnni ? 3 : 2); ++v) {
+                    const float* const* full = v == 0 ? (const float* const*) pb : v == 1 ? (const float* const*) pv : (const float* const*) ps;
+                    auto fn = v == 0 ? cpu::iq32_gu_rows_base : v == 1 ? cpu::iq32_gu_rows_vnni : cpu::iq32_gu_rows_scalar;
+                    if (v == 1 && !vnni) continue;
+                    for (int t = 0; t < nt; ++t) {
+                        std::vector<float> one(FF, 0.f);
+                        float* op[1] = {one.data()};
+                        const void* a1[1] = {ap[t]};
+                        fn(type, blob.data(), f.gu_row, f.up_off, H, a1, 1, op, 0, FF);
+                        ++a32_compared;
+                        if (std::memcmp(one.data(), full[t], FF * 4)) {
+                            std::printf("MISMATCH act32 type %d %s token %d alone vs nt %d\n", type,
+                                        v == 0 ? "base" : v == 1 ? "vnni" : "scalar", t, nt);
+                            ++a32_bad;
+                        }
+                    }
+                    // row splits of 1..13 rows, every range covered
+                    std::vector<std::vector<float>> part(nt, std::vector<float>(FF, -1.2345e30f));
+                    float* pp[MAXT];
+                    for (int t = 0; t < nt; ++t) pp[t] = part[(size_t) t].data();
+                    for (int r = 0; r < FF;) {
+                        const int r1 = std::min(FF, r + 1 + (r * 7 + nt) % 13);
+                        fn(type, blob.data(), f.gu_row, f.up_off, H, ap, nt, pp, r, r1);
+                        r = r1;
+                    }
+                    for (int t = 0; t < nt; ++t) {
+                        ++a32_compared;
+                        if (std::memcmp(part[(size_t) t].data(), full[t], FF * 4)) {
+                            std::printf("MISMATCH act32 type %d %s row ranges nt %d token %d\n", type,
+                                        v == 0 ? "base" : v == 1 ? "vnni" : "scalar", nt, t);
+                            ++a32_bad;
+                        }
+                    }
+                }
+                if (nt <= 2) {   // double reference on a few rows
+                    std::vector<float> wg(H), wu(H);
+                    for (int r : {0, 97, FF - 1}) {
+                        tr->to_float(blob.data() + (size_t) r * f.gu_row, wg.data(), H);
+                        tr->to_float(blob.data() + f.up_off + (size_t) r * f.gu_row, wu.data(), H);
+                        for (int t = 0; t < nt; ++t) {
+                            double g = 0, u = 0;
+                            for (int i = 0; i < H; ++i) {
+                                g += (double) wg[(size_t) i] * xd[(size_t) t][(size_t) i];
+                                u += (double) wu[(size_t) i] * xd[(size_t) t][(size_t) i];
+                            }
+                            const double want = (g / (1.0 + std::exp(-g))) * u;
+                            st.add(fb[(size_t) t][(size_t) r], want);
+                            st.add(fs[(size_t) t][(size_t) r], want);
+                        }
+                    }
+                }
+            }
+            if (st.max_rel > 1e-4) {
+                std::printf("REFERENCE ERROR act32 type %d: max rel %.3g\n", type, st.max_rel);
+                ++a32_bad;
+            }
+            std::printf("  act32 type %2d gate/up: vs double reference max abs %.3g rel %.3g\n", type, st.max_abs, st.max_rel);
+        }
+        std::printf("  act32 rows: %d comparisons, %d mismatches\n", a32_compared, a32_bad);
+        compared += a32_compared;
+        bad += a32_bad;
     }
     std::printf("iq_avx2_test: %d base/vnni and gathered-row comparisons, %d failures\n", compared, bad);
 
