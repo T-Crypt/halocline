@@ -101,7 +101,7 @@ The A3B is the only Qwen4 checkpoint the engine serves; Flash-Next and Qwen3.8-2
 | Mean KLD / top-1 | 0.08195 / 90.45% (`halocline-kv-kld`) | 0.02164 / 93.98% (`a3b-q8kxl-kld`) | 0.00582 / 96.67% (`halocline-dense-quality`) |
 | Known floor | **unmeasured** | about 0.0175 from any arithmetic change, 5.5% top-1 flips (`a3b-q8kxl-same-weights`) | none seen; at llama.cpp parity (0.00573) |
 | Removable error | unknown; the weight share is not isolated (KV spread is 0.0065) | about 0.004 above the floor | small; Q1 to Q3 levers open (roadmap) |
-| KV at short context | int8 1,056 B a cell; fp16 within noise (+0.00035 [-0.00061, +0.00131]) | int8; +0.001073 over fp16, z 2.51 | int8 2,112 B a cell |
+| KV at short context | int8 1,056 B a cell; fp16 within noise (+0.00035 [-0.00061, +0.00131]) | int8; +0.001073 over fp16, z 2.51 (per-window 2026-12-22: SE 0.000508, z 2.11, 95% [+0.00008, +0.00207]) | int8 2,112 B a cell |
 | KV at 262K | int8; k8v4 +0.0043, q4_0 +0.0065 at 512 tokens | int8, all IQ4_XS experts resident; Q8_K_XL keeps 56% of slots | **q4_0** (`--long-context`), +0.00112 / +0.00116 / +0.00108 over K8V4 at 65K / 140K / 174K |
 | KV beyond 262K | native 262,144 | int8 at 500K keeps 86% of IQ4_XS experts, 119.0 tok/s (`qwen4-a3b-kv`); 1M unmeasured | native 262,144; K8V4 caps at 175,616 |
 | Depth quality | needles at 36K and 137K only; no depth KLD | 12-probe KL at 250K only (not KLD to BF16) | depth KLD to 174,080 measured |

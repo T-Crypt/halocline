@@ -344,7 +344,7 @@ def main() -> int:
         print(f"[server] error: API key: {e} (give a key, or --no-api-key to run without one)", file=sys.stderr)
         return 2
     # the key's source, never its value. A key the user did not ask for (the default file) is in grace for 0.5.x:
-    # a request without a key passes with a warning, so an existing client keeps working until it sends the key.
+    # a request from this machine passes without it, with a warning. One from the network needs the key since 0.5.4.
     source = api_key_origin(a.api_key, a.api_key_file, a.no_api_key)
     svc.key_source = str(a.api_key_file) if a.api_key_file else source
     svc.key_grace = bool(svc.api_key) and not (a.api_key or a.api_key_file or KEY_ENV in os.environ)
@@ -353,8 +353,8 @@ def main() -> int:
     else:
         print(tagged("api-key", "on; clients send it as Authorization: Bearer <key>"), flush=True)
     if svc.key_grace:
-        print(tagged("warning", "a request without the key still passes in this release and is refused from the "
-                                "next; send the key, or start with --no-api-key to keep the server open"), flush=True)
+        print(tagged("warning", "a program on this machine still passes without the key through 0.5.x; a request "
+                                "from the network needs it. --no-api-key keeps the server open"), flush=True)
     try:
         svc.cors_origins = origins_of(a.cors_origin, "--cors-origin", wildcard=True)
         svc.allowed_hosts = allowed_hosts_of(a.allowed_host)

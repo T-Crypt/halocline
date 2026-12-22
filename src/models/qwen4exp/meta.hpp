@@ -234,6 +234,19 @@ inline std::string validate_optional_keys(const GgufFile& f, const core::ModelGe
         if (((v->u != 0) ? true : false) != want) return fail(key, v->u ? "true" : "false", want ? "true" : "false");
         return {};
     };
+    // The kernels rotate 64 values of a head in the 11/11/10 sections and normalize with 1e-6.  No other key shows a
+    // pack that wants something else: it would load and answer wrong.
+    if (std::string e = exact("qwen4exp.rope.dimension_count", halo::kernels::qsa_real_shapes().n_rot); !e.empty()) return e;
+    if (const MetaValue* v = f.get("qwen4exp.rope.dimension_sections"); v != nullptr) {
+        const uint64_t want[] = {11, 11, 10, 0};
+        bool same = v->type == MetaType::ARRAY && v->count >= 3 && v->count <= 4 && v->items.size() == v->count;
+        for (size_t i = 0; same && i < v->items.size(); ++i) same = v->items[i].u == want[i];
+        if (!same) return fail("qwen4exp.rope.dimension_sections", "another split", "11, 11, 10, 0");
+    }
+    if (const MetaValue* v = f.get("qwen4exp.attention.layer_norm_rms_epsilon");
+        v != nullptr && !(v->is_num() && std::fabs((double) v->num() - 1e-6) < 1e-9))
+        return fail("qwen4exp.attention.layer_norm_rms_epsilon",
+                    v->is_num() ? std::to_string((double) v->num()) : "not a number", "1e-6");
     const int64_t top_k = halo::kernels::qsa_real_shapes().idx_top_k;
     const int64_t block = halo::kernels::qsa_real_shapes().idx_block;
     if (std::string e = exact("qwen4exp.attention.indexer.top_k", top_k); !e.empty()) return e;

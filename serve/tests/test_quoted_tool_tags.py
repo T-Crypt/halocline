@@ -51,6 +51,31 @@ class QuotedToolTags(unittest.TestCase):
         ids, _ = self.encode("assistant", text)
         self.assertEqual(ids, self.tok.encode(text, parse_special=True))
 
+    def test_replayed_thinking_and_call_arguments_stay_text(self):
+        for tag in self.tool_tags:
+            say = f"the {tag} tag"
+            call = {"type": "function", "function": {"name": "write", "arguments": {"text": say, "lines": [say]}}}
+            message = {"role": "assistant", "content": f"answer {tag}", "reasoning_content": say, "tool_calls": [call]}
+            with self.subTest(tag=tag):
+                marked, _, changed = mark_think_literals([message], None, self.tags)
+                self.assertTrue(changed)
+                m = marked[0]
+                args = m["tool_calls"][0]["function"]["arguments"]
+                for text in (m["reasoning_content"], args["text"], args["lines"][0]):
+                    self.assertNotIn(tag, text)
+                    prompt, plain = unmark_think_literals(text, self.tags)
+                    self.assertEqual(self.tok.encode(prompt, parse_special=True, plain=plain), [*say.encode()])
+                self.assertEqual(m["content"], f"answer {tag}")          # an answer may replay a call as text
+                self.assertIn(tag, message["reasoning_content"])         # the request itself is not changed
+
+    def test_an_inline_think_block_keeps_no_tool_tag(self):
+        text = "<think>the <tool_call> tag</think><tool_call>x</tool_call>"
+        marked, _, _ = mark_think_literals([{"role": "assistant", "content": text}], None, self.tags)
+        thinking, _, answer = marked[0]["content"].partition("</think>")
+        self.assertTrue(thinking.startswith("<think>"))
+        self.assertNotIn("<tool_call>", thinking)
+        self.assertEqual(answer, "<tool_call>x</tool_call>")
+
     def test_user_tool_result_keeps_its_outer_markers(self):
         inner = "\nthe log says </tool_call> and <tool_response>\n"
         for content in (f"<tool_response>{inner}</tool_response>", f"  <tool_response>{inner}</tool_response>\n",

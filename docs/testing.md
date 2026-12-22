@@ -18,6 +18,7 @@ What runs today, what each gate proves, and what is still missing. The method pa
 | KLD gate, dense | the same, against `qwen38-27b-bf16-base.kld` | the same | UD-Q4_K_XL 0.00582 / 96.67%; UD-IQ4_XS 0.01618 / 94.31% (int8 KV) |
 | Dense state round trip | a saved session restores to the same bytes and tokens | `qwen35_checkpoint_round_trip` with `HALO_QWEN35_PACK` | passes on the UD-IQ4_XS pack, plain and with the drafter |
 | Greedy identity | a change that must not alter output does not | `tools/greedy_identity.py REF NEW --model PACK` | 900 of 900 tokens, pre-removal build to published build |
+| ABBA gate | a change costs neither speed nor KLD, and the host was fit to measure it | `tools/abba_gate.py REF_BENCH NEW_BENCH --model PACK --base BASE --out DIR` under a GPU lease (see below) | #228 on 2026-12-22: PASS, four 10-minute runs (`evals/2026-12-22/q8-pool-avx2/serving`) |
 | Smoke | the served model answers, streams, calls a tool, and retrieves at 36K and 137K | `lsw.py smoke --long` through llama-swap | all checks pass |
 
 The 7 GPU skips are fixed by the hardware and the packs on disk: four are sm_120-only kernels, one needs two GPUs, one
@@ -70,6 +71,29 @@ A release is gated when every row in the first table passes on the release commi
 those gates, and no item in the second table is marked as blocking for the claims in the README. Today the sparse path
 meets the first table and the second table's rows are open work. The dense path meets the build, SASS, suite, KLD,
 state and smoke rows; its greedy identity row and the second table's rows are open.
+
+## Comparing two builds (`tools/abba_gate.py`)
+
+It runs `halocline-bench` as REF, NEW, NEW, REF and gives one verdict:
+
+| Verdict | Exit | Meaning |
+|---|---|---|
+| PASS | 0 | no metric lost more than 3%, and the paired KLD interval of NEW - REF holds 0 or lies below it. A gain over 3% prints FASTER and passes |
+| FAIL | 1 | a loss of speed or KLD |
+| INVALID | 2 | a run crashed or its `rows.tsv` is short. The gate stops there |
+| REFUSED | 3 | too little RAM, VRAM in use, or another power limit than `--power` |
+| RETRY | 4 | the host moved: RAM ran low, two runs of one build differ by more than 3%, or REF is over 10% below `--expect` |
+
+```sh
+python3 tools/abba_gate.py REF/bin/halocline-bench NEW/bin/halocline-bench --model PACK.halo --base BASE.kld --out DIR \
+    --power 350 --expect pp131072=6019 --expect tg_conv=131.8 -- --kv int8 --spec 8 --expert-cache 6400
+```
+
+Pin `--expert-cache` on a sparse pack. Two builds that fit a different number of experts in VRAM round differently, and
+their tokens and KLD rows then differ without a fault in either.
+
+The RETRY verdict comes from the run of 2026-11-17 (`evals/2026-11-17/halocline-sparse-regress`). The host ran out of
+RAM, two of the four runs died, and the script of that day reported a 31.8% speed failure for equal builds.
 
 ## Running the no-GPU checks (`tools/verify.sh`)
 
