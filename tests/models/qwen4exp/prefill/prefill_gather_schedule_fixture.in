@@ -45,6 +45,7 @@ struct State{
  int off[64]{},cnt[64]{},bounds_dev[160]{},grp_host[160]{},grp_dev[160]{},grp_tk=0,ids_identity=0,src_dev[64]{},Xq=0,Hq=0,Xs=0,mixed_h=0;
  std::vector<int>bounds_host;float GU[128]{},H[64]{},Dm[64]{},mixed[64]{};
  alignas(16) uint8_t grp_gu[528]{},grp_d[272]{};
+ struct WeightScratch{uint8_t*dense,*gu,*down;} weights{nullptr,grp_gu,grp_d};
 };
 struct Group{
  State m; Layout lay; bool stream_all,use_mmq=true; EXPR
