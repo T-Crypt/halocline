@@ -76,6 +76,31 @@ int64_t take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::
     }
     return pages * s.page_size;
 }
+
+// Each QSA layer rebuilds the prefix and consumes it on the compute stream. Its pools follow
+// the QSA scratch, so GDN and MoE can reuse them. PLE and draft K/V batch by scratch alone.
+struct Region { uint8_t* base; uint64_t scratch; int64_t cells; };
+static Region take_region(Alloc& o, uint64_t qsa, uint64_t other, const core::SessionState& ss,
+                          const halo::kernels::QsaShapes& s, halo::kernels::KvHostPools& stage,
+                          bool& ok, int64_t prefix_cells) {
+    Alloc b;
+    b.count_only = true;
+    b.used = qsa;
+    stage = {};
+    const int64_t cells = take_stage(b, ss, s, stage, ok, prefix_cells);
+    const uint64_t scratch = std::max(qsa, other);
+    const uint64_t stage_bytes = b.used - qsa;
+    auto* base = o.take<uint8_t>(scratch + stage_bytes, ok);
+    if (base && cells) {
+        b.count_only = false;
+        b.base = base;
+        b.cap = qsa + stage_bytes;
+        b.used = qsa;
+        take_stage(b, ss, s, stage, ok, prefix_cells);
+    }
+    return {base, scratch, cells};
+}
+
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table) {
     halo::kernels::QsaAttnPools p;
     p.k_pool = h.k_pool; p.v_pool = h.v_pool; p.k_q = h.k_q; p.v_q = h.v_q; p.k_scale = h.k_scale; p.v_scale = h.v_scale;
@@ -227,14 +252,14 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
         const bool fz = fused_layout(T, m.src != nullptr);
         const MoeBufs mb = moe_bufs(T, m.g->n_expert, fz);
         const MoeBytes moe = moe_set_bytes(T, m.g->n_expert, mb);
-        const uint64_t region = std::max({gdn_set_bytes(T), qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch,
-                                                                           m.attn_batch, s), moe.physical,
-                                          hc_set_bytes(T)});
-        uint8_t* base = o.take<uint8_t>((size_t) region, ok);
+        const uint64_t qsa = qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch, m.attn_batch, s);
+        const uint64_t other = std::max({gdn_set_bytes(T), moe.physical, hc_set_bytes(T)});
+        const auto [base, region, cells] = take_region(o, qsa, other, ss, s, m.stage, ok, prefix_cells);
         if (!base || !ok) return false;
         m.region = base;
         m.region_bytes = region;
         m.draft_budget = std::max(region, moe.draft);
+        m.stage_cells = cells;
         // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
         // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
         Alloc h;
@@ -248,7 +273,7 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
         m.gate = a.take<float>(T * HV, ok); m.beta = a.take<float>(T * HV, ok); m.hbuf = a.take<float>(T * C, ok);
         m.y = a.take<float>(T * ZV, ok); m.y_h = a.take<uint16_t>(T * ZV, ok);
         Alloc b;
-        b.base = base; b.cap = region; b.owned = &m.owned;
+        b.base = base; b.cap = qsa; b.owned = &m.owned;
         m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
         m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
         m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
@@ -302,7 +327,6 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
     // Only the per-token path needs a normalized row. Batched PLE uses the region directly.
     m.ple_emb = m.bo;
     m.ple_norm = m.gated;
-    m.stage_cells = take_stage(o, ss, s, m.stage, ok, prefix_cells);
     m.T = (int64_t) T;
     return ok;
 }
@@ -371,17 +395,16 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     const MoeBufs mb = moe_bufs(T, g.n_expert, fused_layout(T, true));
     // A fused pack always reaches Prefill with an ExpertSource: sources.cpp fails when no source opens and both
     // callers pass the non-null srcp, so carve uses the streamed fused layout priced here.
-    o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
-                                       moe_set_bytes(T, g.n_expert, mb).physical,
-                                       hc_set_bytes(T)}), ok);
+    const uint64_t qsa = qsa_set_bytes(T, cap, max_blocks, 256, 32, s);
+    const uint64_t other = std::max({gdn_set_bytes(T), moe_set_bytes(T, g.n_expert, mb).physical, hc_set_bytes(T)});
+    halo::kernels::KvHostPools stage;
+    take_region(o, qsa, other, ss, s, stage, ok, prefix_cells);
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         o.take<int32_t>(T * K, ok);
         o.take<int32_t>((size_t) (2 * (g.n_expert + g.n_expert / MMQ_GROUP + 2)), ok);
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
-    halo::kernels::KvHostPools stage;
-    take_stage(o, ss, s, stage, ok, prefix_cells);
     return o.used;   // Alloc::take includes each buffer's padding and alignment.
 }
 

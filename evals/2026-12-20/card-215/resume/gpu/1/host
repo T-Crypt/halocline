@@ -1,0 +1,19 @@
+pre ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.85 ['/usr/bin/kwin_wayland'] 57.52928161621094 (1.0986328125, 1.35302734375, 2.1142578125)
+['ctest', '--test-dir', '/home/sam/halo-review-796/sync796/215/build', '-L', 'gpu', '-j1', '--no-tests=error', '--tests-from-file', '/home/sam/halo-review-796/evidence/resume212b/215-1/names', '-V', '--output-junit', '/home/sam/halo-review-796/evidence/resume212b/215-1/cases.xml']
+Running as unit: halocline-matched-699871.service
+berth: granted calibrate-worker-1995
+arm ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.68 ['/usr/bin/kwin_wayland'] 57.52659225463867 (1.0986328125, 1.35302734375, 2.1142578125)
+['ctest', '--test-dir', '/home/sam/halo-review-796/sync796/215/build', '-L', 'gpu', '-j1', '--no-tests=error', '--tests-from-file', '/home/sam/halo-review-796/evidence/resume212b/215-1/names', '-V', '--output-junit', '/home/sam/halo-review-796/evidence/resume212b/215-1/cases.xml']
+64 ['qwen35_checkpoint_round_trip', 'qwen35_mtp_cache_test', 'window_gemm_two_gpu', 'generate_prompt_test']
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 3min 16.717s
+             CPU time consumed: 10ms
+                   Memory peak: 7.5M (swap: 0B)
+released ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.39 ['/usr/bin/kwin_wayland'] 57.62922286987305 (0.919921875, 1.15380859375, 1.87890625)

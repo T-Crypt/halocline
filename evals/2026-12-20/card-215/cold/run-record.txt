@@ -1,0 +1,12 @@
+RTX 4090, 450 W. QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Use the engine builds from ../resume/run-record.txt. The reference benchmark driver launched both engines.
+Each cold launch started at PCIe Gen1 x16. The host records include Unix time, load averages and link state.
+See lease.log.gz for service state, start time and restart count. Production stayed inactive during the lease.
+All arms used 6,411 GPU slots without spill. Each conversation stopped after 957 tokens.
+Prefill used 33,323 prompt tokens without reuse. The K/V cache held 20,480 resident cells.
+arm PCIe_fraction ms/window passes/s prefill_tokens/s
+A1 0.55 11.6222 86.0426 2592.93
+B1 0.55 11.6099 86.1332 2579.7
+B2 0.55 11.6241 86.0279 2571.08
+A2 0.55 11.6787 85.6261 2579.66
+The benchmark reports counts, not token identity. See ../resume for the separate identity comparison.

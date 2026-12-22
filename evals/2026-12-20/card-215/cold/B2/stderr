@@ -1,0 +1,8 @@
+halocline-bench: starting /home/sam/halo-review-796/sync796/215/build/bin/halocline (log: /home/sam/halo-review-796/evidence/park1127/215/B2/engine.log)
+halocline-bench: loading 60.2 GiB: cuda0 0.0 / 3.9 GiB
+halocline-bench: loading cuda0 18.4 / 18.4 GiB done (4 s)
+halocline-bench: loading ram 35.1 / 41.6 GiB (84%)
+halocline-bench: loading ram 41.6 / 41.6 GiB done (8 s)
+halocline-bench: engine ready in 14 s
+  run 1 conv    86.0 tok/s, 957 tokens
+  run 1 pp32768 33323 tokens, 2571 t/s engine, 2568 t/s wall
