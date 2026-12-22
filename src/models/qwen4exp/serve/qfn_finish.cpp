@@ -56,6 +56,7 @@ bool QfnRequest::admit_draft() {
 }
 
 void QfnRequest::slot_state_back(int slot) {
+    if (!rview->ple.ready()) return;
     halo::core::SessionState& t = *runtime_.bslot_ss[0][(size_t) slot];
     t.ple_prev[0] = (*rview).ple_prev[0];
     t.ple_prev[1] = (*rview).ple_prev[1];

@@ -1,0 +1,5 @@
+# day0-ple-optional: meta.hpp, load phase and tests only; no CUDA source changed.
+# git diff --name-only origin/main -- '*.cu' '*.cuh' '*.ptx' -> empty
+# Flash-Next and A3B PTX therefore match origin/main; no SASS check on this host.
+# adapter_registry_test exit 0; qfn_run.cpp, vision.cpp and sessions.cpp objects compile.
+# layout_check_test: layout sources unchanged; the main-4275fc5 prebuilt binary passed.

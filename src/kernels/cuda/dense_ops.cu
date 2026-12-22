@@ -3,6 +3,7 @@
 #include "halo/kernels/gqa_attn.hpp"
 #include "halo/kernels/kv_q4_layout.hpp"
 #include "halo/kernels/pdl.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "philox.cuh"
 
 #include <cuda_bf16.h>
@@ -354,8 +355,8 @@ __global__ void __launch_bounds__(HDW) attn_qk_prepare_kernel(const In* q_full, 
         (void) q4;
     }
     if (!q8.k && !k8v4.k) {
-        (fa ? (__half*) far_kv.k : k_cache)[at] = __float2half_rn(y);
-        (fa ? (__half*) far_kv.v : v_cache)[at] = __float2half_rn(vv);
+        (fa ? (__half*) far_kv.k : k_cache)[at] = __float2half_rn(q8_1_finite(y));
+        (fa ? (__half*) far_kv.v : v_cache)[at] = __float2half_rn(q8_1_finite(vv));
         return;
     }
     if (k8v4.k) {
@@ -377,18 +378,22 @@ __global__ void __launch_bounds__(HDW) attn_qk_prepare_kernel(const In* q_full, 
         }
         const float vr = HDW == 256 ? xs[d] : vv;
         const KvK8V4& c = k8v4;
-        float ak = fabsf(y);
+        const float yq = q8_1_finite(y);
+        float ak = fabsf(yq);
 #pragma unroll
         for (int o = 16; o > 0; o >>= 1) ak = fmaxf(ak, __shfl_xor_sync(0xffffffffu, ak, o));
         if ((d & 31) == 0) ks8[d >> 5] = ak;
         __syncthreads();
         const int w0 = (d >> 5) & ~1;
         ak = fmaxf(ks8[w0], ks8[w0 + 1]);
-        const __half hk = __float2half_rn(ak / 127.0f);
-        const float sk = __half2float(hk);
-        const float qk = sk > 0.0f ? rintf(y / sk) : 0.0f;
-        c.k[at] = (int8_t) fmaxf(-127.0f, fminf(127.0f, qk));
-        if ((d & 63) == 0) c.ks[(cell * n_kv + head) * (HDW / 64) + d / 64] = __half_as_ushort(hk);
+        const q8_group gs = q8_group_quant(ak);
+        int qk = 0;
+        if (gs.sf > 0.0f && f32_is_finite(yq)) {
+            qk = __float2int_rn(__fdiv_rn(yq, gs.sf));
+            qk = qk < -gs.qcap ? -gs.qcap : (qk > gs.qcap ? gs.qcap : qk);
+        }
+        c.k[at] = (int8_t) qk;
+        if ((d & 63) == 0) c.ks[(cell * n_kv + head) * (HDW / 64) + d / 64] = gs.sbits;
         // V: warp d / 32 holds the 32 values of block d / 32 of this head; lane 0 stores the scale, < 16 the codes
         uint8_t byte;
         const uint16_t vb = kv_q4_group(vr, byte);
@@ -399,9 +404,10 @@ __global__ void __launch_bounds__(HDW) attn_qk_prepare_kernel(const In* q_full, 
         return;
     }
     if (fa) q8 = far_kv.q8;
-    // int8: per 64 values, scale = amax / 127 (stored fp16), codes rounded to nearest against the stored scale; a group
-    // is two warps: each warp's max by shuffles, then the pair's (a max is exact in any order)
-    float ak = fabsf(y), av = fabsf(vv);
+    // int8: per 64 values, scale = amax / 127 held to the finite half range, codes rounded against the stored scale and
+    // capped so the dequantized value stays finite; a group is two warps: each warp's max by shuffles, then the pair's
+    const float yq = q8_1_finite(y), vvq = q8_1_finite(vv);
+    float ak = fabsf(yq), av = fabsf(vvq);
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) {
         ak = fmaxf(ak, __shfl_xor_sync(0xffffffffu, ak, o));
@@ -415,14 +421,21 @@ __global__ void __launch_bounds__(HDW) attn_qk_prepare_kernel(const In* q_full, 
     const int w0 = (d >> 5) & ~1;
     ak = fmaxf(ks8[w0], ks8[w0 + 1]);
     av = fmaxf(vs8[w0], vs8[w0 + 1]);
-    const __half hk = __float2half_rn(ak / 127.0f), hv = __float2half_rn(av / 127.0f);
-    const float sk = __half2float(hk), sv = __half2float(hv);
-    const float qk = sk > 0.0f ? rintf(y / sk) : 0.0f, qv = sv > 0.0f ? rintf(vv / sv) : 0.0f;
-    q8.k[at] = (int8_t) fmaxf(-127.0f, fminf(127.0f, qk));
-    q8.v[at] = (int8_t) fmaxf(-127.0f, fminf(127.0f, qv));
+    const q8_group gk = q8_group_quant(ak), gv = q8_group_quant(av);
+    int qk = 0, qv = 0;
+    if (gk.sf > 0.0f && f32_is_finite(yq)) {
+        qk = __float2int_rn(__fdiv_rn(yq, gk.sf));
+        qk = qk < -gk.qcap ? -gk.qcap : (qk > gk.qcap ? gk.qcap : qk);
+    }
+    if (gv.sf > 0.0f && f32_is_finite(vvq)) {
+        qv = __float2int_rn(__fdiv_rn(vvq, gv.sf));
+        qv = qv < -gv.qcap ? -gv.qcap : (qv > gv.qcap ? gv.qcap : qv);
+    }
+    q8.k[at] = (int8_t) qk;
+    q8.v[at] = (int8_t) qv;
     if ((d & 63) == 0) {
-        q8.ks[(cell * n_kv + head) * (HDW / 64) + d / 64] = __half_as_ushort(hk);
-        q8.vs[(cell * n_kv + head) * (HDW / 64) + d / 64] = __half_as_ushort(hv);
+        q8.ks[(cell * n_kv + head) * (HDW / 64) + d / 64] = gk.sbits;
+        q8.vs[(cell * n_kv + head) * (HDW / 64) + d / 64] = gv.sbits;
     }
 }
 

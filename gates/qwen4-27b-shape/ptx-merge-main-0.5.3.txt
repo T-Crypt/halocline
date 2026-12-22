@@ -1,0 +1,14 @@
+# Every engine .cu file after the merge of main f0800af (0.5.3), against main f0800af, 2026-12-22.  No cuobjdump on
+# this host, so the record is PTX, not SASS: each file compiled with the build's own nvcc command (CUDA 13.5,
+# -arch=sm_89 -ptx) on both sides.  Comments dropped; anonymous-namespace hashes and the function ordinals in labels
+# ($L__BB<n>_, __local_depot<n>) replaced, since new functions in a file shift them.
+# 75 files on both sides, 1,525 functions on main: 1,525 identical, 0 differ, 0 gone.  51 new in the files below;
+# native_ple_postops_q27.cu is a new file and is not counted.
+src_models_qwen4exp_kernels_hc8_gr.cu main 4 identical 4 differ 0 gone 0 new 2
+src_models_qwen4exp_kernels_q6k_head.cu main 22 identical 22 differ 0 gone 0 new 9
+src_models_qwen4exp_kernels_q80_proxy.cu main 8 identical 8 differ 0 gone 0 new 4
+src_models_qwen4exp_kernels_q80_vhead.cu main 47 identical 47 differ 0 gone 0 new 18
+src_models_qwen4exp_kernels_qsa_dec_attn.cu main 14 identical 14 differ 0 gone 0 new 7
+src_models_qwen4exp_kernels_qsa_decode_attn.cu main 10 identical 10 differ 0 gone 0 new 5
+src_models_qwen4exp_kernels_qsa_prompt_attn.cu main 8 identical 8 differ 0 gone 0 new 4
+src_models_qwen4exp_prefill_kernels.cu main 29 identical 29 differ 0 gone 0 new 2

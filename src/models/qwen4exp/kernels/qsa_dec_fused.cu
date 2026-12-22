@@ -6,6 +6,7 @@
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/kernels/f16_bits.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "kv_append_f16.cuh"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
@@ -76,33 +77,35 @@ __device__ __forceinline__ void rope_row(float* row, int pos, int d, const RopeA
     __syncthreads();
 }
 
-// kv_q8.cu's kv_append_q8_kernel for one row of one KV head: thread d holds value d; groups of 64 are warp pairs
+// kv_q8.cu's kv_append_q8_kernel for one row of one KV head: thread d holds value d; groups of 64 are warp pairs.
+// The same finite-scale arithmetic as that kernel (q8_1_finite + q8_group_quant), so a huge value cannot store an
+// inf scale here either; this file runs with fast math, so the divisions keep their pinned form.
 __device__ __forceinline__ void append_q8_row(float x, int d, long long pos, int h, int n_kv_heads, int page_size,
                                               const int32_t* table, int8_t* codes, uint16_t* scales, int8_t* host_codes,
                                               uint16_t* host_scales, float* wmax) {
     const int groups = HD / KV_Q8_GROUP, g = d / KV_Q8_GROUP, t = d % KV_Q8_GROUP;
-    float a = abs_ieee(x);
+    const float xq = q8_1_finite(x);
+    float a = abs_ieee(xq);
     for (int o = 16; o > 0; o >>= 1) a = max_ieee(a, __shfl_xor_sync(0xffffffffu, a, o));
     if ((d & 31) == 0) wmax[d >> 5] = a;
     __syncthreads();
     const float amax = max_ieee(wmax[2 * g], wmax[2 * g + 1]);
-    const uint16_t sbits = f16_from_f32(div_ieee(amax, 127.0f));
-    const float sf = f32_from_f16(sbits);
+    const q8_group gs = q8_group_quant(amax);
     int q = 0;
-    if (sf > 0.0f) {
-        q = __float2int_rn(div_ieee(x, sf));
-        q = q < -127 ? -127 : (q > 127 ? 127 : q);
+    if (gs.sf > 0.0f && f32_is_finite(xq)) {
+        q = __float2int_rn(div_ieee(xq, gs.sf));
+        q = q < -gs.qcap ? -gs.qcap : (q > gs.qcap ? gs.qcap : q);
     }
     const long long page = (long long) table[pos / page_size];
     if (page >= 0) {
         const long long row = (page * n_kv_heads + h) * page_size + (pos % page_size);
         codes[row * HD + g * KV_Q8_GROUP + t] = (int8_t) q;
-        if (t == 0) scales[row * groups + g] = sbits;
+        if (t == 0) scales[row * groups + g] = gs.sbits;
     }
     if (host_codes != nullptr) {
         const long long row = ((pos / page_size) * n_kv_heads + h) * page_size + (pos % page_size);
         host_codes[row * HD + g * KV_Q8_GROUP + t] = (int8_t) q;
-        if (t == 0) host_scales[row * groups + g] = sbits;
+        if (t == 0) host_scales[row * groups + g] = gs.sbits;
     }
     __syncthreads();
 }
@@ -218,6 +221,7 @@ __device__ __forceinline__ void q_post_dev(const QsaDecQPost& a, int n, int n_he
         a.qcur[(size_t) b * HD + d] = row[d];
         return;
     }
+    if (a.idx_enabled && !*a.idx_enabled) return;
     b -= n * n_head;
     float* qp = a.q_idx + (size_t) b * ID;
     const float x = d < ID ? qp[d] : 0.0f;
@@ -267,6 +271,159 @@ __global__ void __launch_bounds__(THREADS) q_post_kernel(QsaDecQPost a, int n, i
     q_post_dev<TAB>(a, n, n_head, idx_heads, ra, blockIdx.x);
 }
 
+
+// ---- 16 x 256 indexer rows: the same arithmetic with ID = 256.  The 4 x 128 functions above are untouched.
+constexpr int IDW = 256;
+template <bool TAB>
+__device__ __forceinline__ void indexer_append_row_wide(const float* raw, int pos, const float* gamma, float epsilon,
+                                                   float* tail, float* dead, float* pooled, int32_t* block_pos,
+                                                   int max_cells, const RopeArgs& ra, float* values, float* partials) {
+    const int d = threadIdx.x;
+    if (pos < 0 || pos >= max_cells) return;
+    const int slot = pos % R;
+    float incoming = 0.0f;
+    if (d < IDW) {
+        incoming = __half2float(__float2half_rn(raw[d]));
+        if (slot < R - 1) tail[slot * IDW + d] = incoming;
+    }
+    if (pos != 0 && slot != R - 1) return;
+    float mean = 0.0f;
+    if (d < IDW) {
+        float sum = pos == 0 ? incoming : tail[d];
+#pragma unroll
+        for (int j = 1; j < R; ++j) sum = __fadd_rn(sum, pos == 0 || j == R - 1 ? incoming : tail[j * IDW + d]);
+        mean = __fmaf_rn(0.25f, sum, 0.0f);
+    }
+    float square_sum = 0.0f;
+    if (d < IDW) square_sum += mean * mean;
+    square_sum = warp_sum(square_sum);
+    const int lane = d % 32;
+    if (lane == 0) partials[d / 32] = square_sum;
+    __syncthreads();
+    square_sum = lane < THREADS / 32 ? partials[lane] : 0.0f;
+    square_sum = warp_sum(square_sum);
+    const float scale = rsqrtf(square_sum / IDW + epsilon);
+    if (d < IDW) values[d] = scale * mean * gamma[d];
+    __syncthreads();
+    if (d < IDW) {
+        const int b = pos / R;
+        const int rope_pos = pos == 0 ? 0 : R * b;
+        float y = values[d];
+        if (d < ROT) {
+            const int pair = d % (ROT / 2);
+            float c, s;
+            if (!(TAB && rope_tab_cs(ra.rt, pos == 0 ? 0 : mrope_pos(ra.mtab, rope_pos, pair), pair, c, s))) {
+                const float theta_extrap = (pos == 0 ? 0 : mrope_pos(ra.mtab, rope_pos, pair)) * powf(ra.theta_scale, float(pair));
+                rope_scaled_angle(theta_extrap, ra.freq_scale, ra.corr_low, ra.corr_high, ra.ext_factor, ra.mscale, pair, c, s);
+            }
+            const float a = values[pair], z = values[pair + ROT / 2];
+            y = d < ROT / 2 ? a * c - z * s : a * s + z * c;
+        }
+        pooled[std::size_t(b) * IDW + d] = y;
+        if (pos == 0) dead[d] = y;
+        else pooled[std::size_t(b + 1) * IDW + d] = dead[d];
+        if (d == 0 && pos != 0) *block_pos = rope_pos;
+    }
+    __syncthreads();
+}
+
+template <bool TAB>
+__device__ __forceinline__ void kv_post_dev_wide(const QsaDecKvPost& a, int n, int n_kv, int page_size,
+                                                 const RopeArgs& ra, int b, const QsaSegSlot* slot = nullptr) {
+    __shared__ float row[HD];
+    __shared__ float sums[32];
+    const int d = threadIdx.x;
+    if (b < n * n_kv) {
+        const int t = b / n_kv, h = b % n_kv;
+        const long long pos = (long long) __ldg(a.steps + (size_t) t * kStepCount + kStepPos);
+        float* kp = a.kcur + ((size_t) t * n_kv + h) * HD;
+        const float x = kp[d];
+        const float scale = norm_scale256(x, d, HD, a.eps, sums);
+        row[d] = scale * x * a.k_norm[d];
+        __syncthreads();
+        rope_row<TAB>(row, a.pos_k[t * (a.pos_stride > 0 ? a.pos_stride : n_kv) + h], d, ra);
+        const float y = row[d];
+        kp[d] = y;
+        if (slot && slot->k_pool) {
+            const float v = a.vcur[((size_t) t * n_kv + h) * HD + d];
+            append_f16_cell(slot->k_pool, slot->v_pool, a.host, a.page_table, pos, h, d, n_kv, HD, page_size, y, v);
+            return;
+        }
+        append_q8_row(y, d, pos, h, n_kv, page_size, a.page_table, a.k_q, a.k_scale, a.host.k_q, a.host.k_scale, sums);
+        const float v = a.vcur[((size_t) t * n_kv + h) * HD + d];
+        append_q8_row(v, d, pos, h, n_kv, page_size, a.page_table, a.v_q, a.v_scale, a.host.v_q, a.host.v_scale, sums);
+        return;
+    }
+    if (a.tail_snap != nullptr)
+        for (int i = d; i < (R - 1) * IDW; i += THREADS) a.tail_snap[i] = a.tail[i];
+    __syncthreads();
+    for (int t = 0; t < n; ++t) {
+        const int pos = __ldg(a.steps + (size_t) t * kStepCount + kStepPos);
+        indexer_append_row_wide<TAB>(a.idx_raw + (size_t) t * IDW, pos, a.idx_k_norm, a.eps, a.tail, a.dead, a.pooled,
+                                     a.block_pos, a.max_cells, ra, row, sums);
+        __syncthreads();
+    }
+}
+
+template <bool TAB>
+__device__ __forceinline__ void q_post_dev_wide(const QsaDecQPost& a, int n, int n_head, int idx_heads,
+                                                const RopeArgs& ra, int b) {
+    __shared__ float row[HD];
+    __shared__ float sums[32];
+    const int d = threadIdx.x;
+    pdl_launch_dependents();
+    if (b < n * n_head) {
+        const float x = a.q_full[(size_t) b * 2 * HD + d];
+        const float scale = norm_scale256(x, d, HD, a.eps, sums);
+        row[d] = scale * x * a.q_norm[d];
+        __syncthreads();
+        rope_row<TAB>(row, a.pos_q[b], d, ra);
+        a.qcur[(size_t) b * HD + d] = row[d];
+        return;
+    }
+    b -= n * n_head;
+    float* qp = a.q_idx + (size_t) b * IDW;
+    const float x = d < IDW ? qp[d] : 0.0f;
+    const float scale = norm_scale256(x, d, IDW, a.eps, sums);
+    if (d < IDW) row[d] = scale * x * a.idx_q_norm[d];
+    __syncthreads();
+    rope_row<TAB>(row, a.pos_i[b], d, ra);
+    if (d < IDW) qp[d] = row[d];
+}
+
+template <bool TAB>
+__global__ void __launch_bounds__(THREADS) kv_post_256_kernel(QsaDecKvPost a, int n, int n_kv, int page_size,
+                                                              RopeArgs ra) {
+    kv_post_dev_wide<TAB>(a, n, n_kv, page_size, ra, blockIdx.x + (a.part == 2 ? n * n_kv : 0));
+}
+
+template <bool TAB>
+__global__ void __launch_bounds__(THREADS) kv_post_seg_256_kernel(QsaDecKvPost a, QsaSegTable t, int n, int n_kv,
+                                                                  int page_size, RopeArgs ra) {
+    const int b = blockIdx.x + (a.part == 2 ? n * n_kv : 0);
+    if (b < n * n_kv) {
+        const QsaSegSlot& slot = t.slots[t.rows[b / n_kv].slot];
+        take_slot(a, slot);
+        a.tail_snap = nullptr;
+        kv_post_dev_wide<TAB>(a, n, n_kv, page_size, ra, b, &slot);
+        return;
+    }
+    const QsaSeg sg = t.segs[b - n * n_kv];
+    if (sg.slot < 0) return;
+    const QsaSegSlot& sl = t.slots[sg.slot];
+    take_slot(a, sl);
+    a.tail_snap = a.tail_snap != nullptr ? sl.tail_snap : nullptr;
+    a.idx_raw += (size_t) sg.first * IDW;
+    a.steps += (size_t) sg.first * kStepCount;
+    kv_post_dev_wide<TAB>(a, sg.len, n_kv, page_size, ra, sg.len * n_kv);
+}
+
+template <bool TAB>
+__global__ void __launch_bounds__(THREADS) q_post_256_kernel(QsaDecQPost a, int n, int n_head, int idx_heads,
+                                                             RopeArgs ra) {
+    q_post_dev_wide<TAB>(a, n, n_head, idx_heads, ra, blockIdx.x);
+}
+
 RopeArgs rope_args(const RopeScaling& scaling) {
     RopeArgs ra;
     ra.theta_scale = powf((float) scaling.freq_base, -2.0f / ROT);
@@ -288,8 +445,8 @@ void check(const char* what) {
 }  // namespace
 
 bool qsa_dec_fused_supported(const QsaShapes& s) {
-    return s.head_dim == HD && s.idx_dim == ID && s.idx_block == R && s.n_rot == ROT && s.n_head_kv > 0 &&
-           s.page_size > 0 && KV_Q8_GROUP == 64;
+    return s.head_dim == HD && (s.idx_dim == ID || s.idx_dim == IDW) && s.idx_block == R && s.n_rot == ROT &&
+           s.n_head_kv > 0 && s.page_size > 0 && KV_Q8_GROUP == 64;
 }
 
 void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const RopeScaling& scaling, void* stream) {
@@ -302,10 +459,17 @@ void qsa_dec_kv_post(const QsaDecKvPost& a, int n, const QsaShapes& s, const Rop
     const unsigned kv_blocks = a.part == 2 ? 0u : (unsigned) (n * s.n_head_kv);
     const unsigned blocks = kv_blocks + (a.idx_raw != nullptr && a.part != 1 ? 1 : 0);
     if (blocks == 0) return;
-    if (ra.rt.cos != nullptr)
-        kv_post_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
-    else
-        kv_post_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    if (s.idx_dim == ID) {
+        if (ra.rt.cos != nullptr)
+            kv_post_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
+        else
+            kv_post_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    } else {
+        if (ra.rt.cos != nullptr)
+            kv_post_256_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
+        else
+            kv_post_256_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    }
     check("qsa_dec_kv_post");
 }
 
@@ -320,10 +484,17 @@ void qsa_dec_kv_post_seg(const QsaDecKvPost& a, const QsaSegTable& t, int n, con
     const unsigned kv_blocks = a.part == 2 ? 0u : (unsigned) (n * s.n_head_kv);
     const unsigned blocks = kv_blocks + (a.idx_raw != nullptr && a.part != 1 ? (unsigned) t.n_seg : 0u);
     if (blocks == 0) return;
-    if (ra.rt.cos != nullptr)
-        kv_post_seg_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
-    else
-        kv_post_seg_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    if (s.idx_dim == ID) {
+        if (ra.rt.cos != nullptr)
+            kv_post_seg_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
+        else
+            kv_post_seg_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    } else {
+        if (ra.rt.cos != nullptr)
+            kv_post_seg_256_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
+        else
+            kv_post_seg_256_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, t, n, (int) s.n_head_kv, (int) s.page_size, ra);
+    }
     check("qsa_dec_kv_post_seg");
 }
 
@@ -335,10 +506,17 @@ void qsa_dec_q_post(const QsaDecQPost& a, int n, const QsaShapes& s, const RopeS
     }
     const RopeArgs ra = rope_args(scaling);
     const unsigned blocks = (unsigned) (n * (s.n_head + (a.q_idx != nullptr ? s.idx_n_head : 0)));
-    if (ra.rt.cos != nullptr)
-        q_post_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
-    else
-        q_post_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
+    if (s.idx_dim == ID) {
+        if (ra.rt.cos != nullptr)
+            q_post_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
+        else
+            q_post_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
+    } else {
+        if (ra.rt.cos != nullptr)
+            q_post_256_kernel<true><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
+        else
+            q_post_256_kernel<false><<<blocks, THREADS, 0, (cudaStream_t) stream>>>(a, n, (int) s.n_head, (int) s.idx_n_head, ra);
+    }
     check("qsa_dec_q_post");
 }
 

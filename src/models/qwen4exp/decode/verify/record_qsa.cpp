@@ -102,10 +102,18 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
             kv_post(ia, v_.qs_[2]);
         }
         cudaEventRecord(v_.qev_[2], v_.qs_[2]);
+        QsaDecQPost qp = q_post_args();
         {
             PdlScope pz(pdl, true);
-            bf16_gemv_fp32_mmvf_multi(v_.mixed_, N, (const uint16_t*) wiq->data, v_.qidx_,
-                                      IQ * ID, N, IQ * ID, n, v_.qs_[1]);
+            if (v_.batch_rec_ && n >= 2 && n <= 8 && (N == 2048 || N == 2560)) {
+                // The segmented score kernel skips its query reads only when every row selects all cells.
+                qp.idx_enabled = v_.step_ + T * kStepCount;
+                bf16_gemv_fp32_mmvf_multi_if(v_.mixed_, N, (const uint16_t*) wiq->data, v_.qidx_,
+                                             IQ * ID, N, IQ * ID, n, qp.idx_enabled, v_.qs_[1]);
+            } else {
+                bf16_gemv_fp32_mmvf_multi(v_.mixed_, N, (const uint16_t*) wiq->data, v_.qidx_,
+                                          IQ * ID, N, IQ * ID, n, v_.qs_[1]);
+            }
         }
         {
             PdlScope pz(pdl, true);
@@ -126,7 +134,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
         }
         cudaStreamWaitEvent(cs, v_.qev_[4], 0);
         for (int i = 7; i <= 9; ++i) stamp(l, i);
-        qsa_dec_q_post(q_post_args(), n, s, rope_scaling(), cs);
+        qsa_dec_q_post(qp, n, s, rope_scaling(), cs);
         cudaStreamWaitEvent(cs, v_.qev_[3], 0);
         cudaStreamWaitEvent(cs, v_.qev_[2], 0);
     } else {

@@ -18,6 +18,7 @@ using namespace verify_detail;
 // joins it before its PLE window
 bool Verifier::WindowRecorder::ple_fork() {
     using namespace halo::kernels;
+    if (!ple_on) return true;
     try {
         cudaEventRecord(v_.ev_ple_fork_, cs);
         cudaStreamWaitEvent(v_.ple_s_, v_.ev_ple_fork_, 0);
@@ -54,7 +55,8 @@ bool Verifier::WindowRecorder::inputs() {
         if (fa.n_layers > 0) gdn_commit_finish(fa, v_.commit_ctl_, cs, v_.fin_blocks_);
     }
     // ---- the window's inputs, from mapped staging
-    copy_i32x3_from_mapped(v_.tok_, v_.m_tok_, T, v_.step_, v_.m_step_, (int64_t) T * kStepCount, v_.pos_, v_.m_pos_,
+    const int64_t step_words = (int64_t) T * kStepCount + (v_.batch_rec_ ? 1 : 0);
+    copy_i32x3_from_mapped(v_.tok_, v_.m_tok_, T, v_.step_, v_.m_step_, step_words, v_.pos_, v_.m_pos_,
                            (int64_t) MT * (NH + NKV + IQ), cs);
     // the head's first exact row, read once here: every block of the head's kernels reads it, and a read of the mapped
     // word crosses the link

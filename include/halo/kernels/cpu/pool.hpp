@@ -100,12 +100,14 @@ public:
     /// at the end of a phase, until the claim traffic and the short streams cost more than the tail they remove.
     static constexpr int kTasksPerThread = 12;
     static constexpr int kTasksPerThreadAvx2 = 8;   // the native multi-token path on AVX2
-    /// Work for the parked workers between batches (not the host thread): `fn(ctx, worker, workers, stop)` runs once
-    /// per worker index and must return soon after `stop` reads true.  Returns at once.  The next batch, `idle_stop`
+    /// Work for the parked workers between batches (not the host thread): `fn(ctx, job, workers, stop)` runs once per
+    /// job index, `jobs` of them (0: one per active worker), with `workers` the active count, and must return soon after
+    /// `stop` reads true.  A worker runs its jobs one after another, and a worker can miss the batch, so a job must not
+    /// wait for a job after it in index order.  Returns at once.  The next batch, `idle_stop`
     /// or the destructor raises `stop`, ends the claims and waits for every claimed job to return, so the work never
     /// overlaps a batch; it must not write anything a batch reads.
-    using IdleFn = void (*)(void* ctx, int worker, int workers, const std::atomic<bool>& stop);
-    void idle_start(IdleFn fn, void* ctx);
+    using IdleFn = void (*)(void* ctx, int job, int workers, const std::atomic<bool>& stop);
+    void idle_start(IdleFn fn, void* ctx, int jobs = 0);
     void idle_stop();
     /// The native batches' time shared out by bytes, accumulated ms: gate/up rows, the intermediate quantization, down rows.
     double ms_multi_gu = 0, ms_multi_q = 0, ms_multi_down = 0;
@@ -187,7 +189,7 @@ private:
     std::condition_variable sleep_cv_;
     std::chrono::microseconds spin_before_sleep_{kSpinBeforeSleep};
     std::vector<std::thread> threads_;
-    // idle work (mode 7): one job per worker index
+    // idle work (mode 7): `jobs` jobs, one per active worker by default
     IdleFn idle_fn_ = nullptr;
     void* idle_ctx_ = nullptr;
     bool idle_live_ = false;

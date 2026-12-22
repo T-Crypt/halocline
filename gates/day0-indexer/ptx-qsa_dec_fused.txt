@@ -1,0 +1,21 @@
+# Day-0 indexer 16 x 256: src/models/qwen4exp/kernels/qsa_dec_fused.cu against origin/main f8e8a77, per PTX function, 2026-12-19.
+# This host has no cuobjdump or nvdisasm, so the record is PTX, not SASS: each file compiled with the
+# build's own nvcc command (cu13 from /var/tmp/halo-cuda/p135, -arch=sm_89 -ptx, Release,
+# --use_fast_math), once from origin/main and once from this branch.  Comment lines dropped, the path-derived
+# anonymous-namespace hashes (_GLOBAL__N__<hash>_<len>_<file>_cu_<hash> and the _INTERNAL_ forms)
+# and $L__BB<function index> labels normalized, each .entry body hashed and matched by name.
+# The 4 x 128 functions are identical; the new functions are the 16 x 256 instantiations.
+# Re-check SASS on a host with cuobjdump: tools/halocline/sass_gate.py.
+# sha256[:16]  status  function
+e17796a3f949750f  identical  _ZN4halo7kernels49_GLOBAL__N__H13q_post_kernelILb0EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+3981f06a02f49089  identical  _ZN4halo7kernels49_GLOBAL__N__H13q_post_kernelILb1EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+5b8dcfae2dc5cf77  identical  _ZN4halo7kernels49_GLOBAL__N__H14kv_post_kernelILb0EEEvNS0_12QsaDecKvPostEiiiNS1_8RopeArgsE
+0fb0beb99db60886  identical  _ZN4halo7kernels49_GLOBAL__N__H14kv_post_kernelILb1EEEvNS0_12QsaDecKvPostEiiiNS1_8RopeArgsE
+da1e1ea990481fda  identical  _ZN4halo7kernels49_GLOBAL__N__H18kv_post_seg_kernelILb0EEEvNS0_12QsaDecKvPostENS0_11QsaSegTableEiiiNS1_8RopeArgsE
+a5fdb4f76f431659  identical  _ZN4halo7kernels49_GLOBAL__N__H18kv_post_seg_kernelILb1EEEvNS0_12QsaDecKvPostENS0_11QsaSegTableEiiiNS1_8RopeArgsE
+14df3657ed48a6f5  new  _ZN4halo7kernels49_GLOBAL__N__H17q_post_256_kernelILb0EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+d5238264b56eaa16  new  _ZN4halo7kernels49_GLOBAL__N__H17q_post_256_kernelILb1EEEvNS0_11QsaDecQPostEiiiNS1_8RopeArgsE
+eb5d2f06d4b51365  new  _ZN4halo7kernels49_GLOBAL__N__H18kv_post_256_kernelILb0EEEvNS0_12QsaDecKvPostEiiiNS1_8RopeArgsE
+68bec35c398cc494  new  _ZN4halo7kernels49_GLOBAL__N__H18kv_post_256_kernelILb1EEEvNS0_12QsaDecKvPostEiiiNS1_8RopeArgsE
+8330b8e77e0c2d3c  new  _ZN4halo7kernels49_GLOBAL__N__H22kv_post_seg_256_kernelILb0EEEvNS0_12QsaDecKvPostENS0_11QsaSegTableEiiiNS1_8RopeArgsE
+0af55fd40e2cdb64  new  _ZN4halo7kernels49_GLOBAL__N__H22kv_post_seg_256_kernelILb1EEEvNS0_12QsaDecKvPostENS0_11QsaSegTableEiiiNS1_8RopeArgsE

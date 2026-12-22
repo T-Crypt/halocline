@@ -1,0 +1,11 @@
+# Day-0 indexer 16 x 256 PTX re-check, 2026-12-19, parent 685ef1b.
+# No CUDA source changed in this change.  The three files were recompiled with the build's nvcc command
+# (cu13, sm_89, Release, -ptx) and the same normalization as the other gate files.
+# qsa_select.cu: 11/11 function hashes match ptx-qsa_select.txt.
+# native_qsa_indexer.cu: 22/22 function hashes match ptx-native_qsa_indexer.txt.
+# qsa_dec_fused.cu: 12/12 function hashes match ptx-qsa_dec_fused.txt.
+# All 26 4 x 128 functions remain identical to origin/main f8e8a77; all 19 16 x 256 functions are unchanged.
+# Re-check for the test-stream fix on 2026-12-19: no .cu file differs from 6728f18, so the 26 4 x 128
+# hashes and 19 16 x 256 hashes above still match.
+# Re-check for the chain test scratch fix on 2026-12-19: no .cu file changed, so the 4 x 128 and 16 x 256
+# hashes above still match.
