@@ -432,6 +432,23 @@ class ConvertTest(unittest.TestCase):
                                   compat_bf16=True, no_vision=True))
         self.assertEqual(V.verify(str(self.t / "synth.halo")), [])
 
+        r = subprocess.run([sys.executable, str(Path(synth.__file__)), "--pack", str(template),
+                            "--gguf-py", str(gguf_py), "--out", str(out), "--shape", "dense27b-ff14336"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("already 5120 wide", r.stderr)
+
+    def test_synth_dense_shape_takes_the_indexer_from_the_keys(self):
+        for shape_name, heads, width in (("dense27b", 4, 128), ("dense27b-ff14336", 16, 256)):
+            kv = synth.SHAPES[shape_name]["kv"]
+            shape = lambda name, src: synth.dense_shape(name, src, kv, 7)
+            with self.subTest(shape=shape_name):
+                self.assertEqual(shape("blk.3.indexer.q_proj.weight", [2048, 512]), [5120, heads * width])
+                self.assertEqual(shape("blk.3.indexer.k_proj.weight", [2048, 128]), [5120, width])
+                self.assertEqual(shape("blk.3.indexer.q_norm.weight", [128]), [width])
+                self.assertEqual(shape("blk.3.attn_q.weight", [2048, 4096]), [5120, 12288])
+        self.assertEqual(synth.SHAPES["dense27b-ff14336"]["kv"]["qwen4exp.feed_forward_length"], 14336)
+
     def _flash_template(self, path):
         names = {}
 

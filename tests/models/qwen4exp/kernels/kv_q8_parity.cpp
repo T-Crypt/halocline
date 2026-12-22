@@ -348,7 +348,7 @@ int main() {
         float *K5 = dalloc<float>(kin.size()), *V5 = dalloc<float>(vin.size());
         ck(cudaMemcpy(K5, kin.data(), kin.size() * 4, cudaMemcpyHostToDevice), "K");
         ck(cudaMemcpy(V5, vin.data(), vin.size() * 4, cudaMemcpyHostToDevice), "V");
-        halo::prefill::kv_append(K5, V5, T, pos0, d_table, P, nullptr, nullptr, kq5, vq5, ks5, vs5, nullptr);
+        halo::prefill::kv_append(K5, V5, T, pos0, d_table, P, H, D, nullptr, nullptr, kq5, vq5, ks5, vs5, nullptr);
         for (int t = 0; t < T; ++t) {
             int32_t hstep[k::kStepCount] = {pos0 + t, pos0 + t + 1, 0, 0};
             ck(cudaMemcpy(step, hstep, sizeof hstep, cudaMemcpyHostToDevice), "step");
@@ -413,7 +413,7 @@ int main() {
             uint16_t *kp5 = dalloc<uint16_t>((size_t) cells * H * D), *vp5 = dalloc<uint16_t>((size_t) cells * H * D);
             ck(cudaMemcpy(Kf, kf.data(), kf.size() * 4, cudaMemcpyHostToDevice), "Kf");
             ck(cudaMemcpy(Vf, vf.data(), vf.size() * 4, cudaMemcpyHostToDevice), "Vf");
-            halo::prefill::kv_append(Kf, Vf, 1, pos, d_table, P, kp5, vp5, nullptr, nullptr, nullptr, nullptr, nullptr);
+            halo::prefill::kv_append(Kf, Vf, 1, pos, d_table, P, H, D, kp5, vp5, nullptr, nullptr, nullptr, nullptr, nullptr);
             ck(cudaDeviceSynchronize(), "prefill fp16 append");
             long bad_fp = 0;
             for (int h = 0; h < H; ++h) {

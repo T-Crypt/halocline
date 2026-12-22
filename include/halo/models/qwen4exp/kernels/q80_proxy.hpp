@@ -1,4 +1,4 @@
-// include/halo/models/qwen4exp/kernels/q80_proxy.hpp - the two-stage draft head for a Q8_0 head (n_in 2560, or 2048 for the A3B): the 2-bit copy of
+// include/halo/models/qwen4exp/kernels/q80_proxy.hpp - the two-stage draft head for a Q8_0 head (n_in 2560, 2048 for the A3B, 5120 for the 27B): the 2-bit copy of
 // q5k_head.hpp packed from Q8_0 rows, the rows near the best approximate score rescored exactly, and the Q8_0 rows of
 // a subset read from the whole head through a row map.  The rows are the head's bit planes (q80_vhead.hpp), 2720
 // bytes each; every value is the Q8_0 row's.
@@ -9,11 +9,12 @@
 
 namespace halo::kernels {
 
-/// The 2-bit copy (q5k_proxy_bytes(n_cap) bytes) packed from the head's rows (row r at r * 2720 bytes): copy rows
+/// The 2-bit copy (q80_proxy_bytes(n_cap, n_in) bytes) packed from the head's rows (row r at r * 34*n_in/32 bytes): copy rows
 /// [row0, row0 + n).  With `rows`, copy row r is packed from head row rows[r]; a negative entry leaves the row as it is.
 void q80_proxy_pack(const void* q80_rows, int64_t row0, int64_t n, void* proxy, int64_t n_cap, void* stream,
                     const int32_t* rows, int n_in);   // n_in: the head width (no default: 2048 rows read as 2560 overrun)
-/// The 2-bit copy's bytes for n_cap rows of n_in values (q5k_proxy_bytes at n_in 2560; less at 2048).
+/// The 2-bit copy's bytes for n_cap rows of n_in values (the same as q5k_proxy_bytes at n_in 2560; less at 2048,
+/// twice at 5120).
 size_t q80_proxy_bytes(int64_t n_cap, int n_in);
 
 /// q5k_proxy_top1 for Q8_0 rows: the approximate pass over the 2-bit copy, the near-best rows rescored exactly (the

@@ -18,6 +18,8 @@ int main() {
     check(!mtp_router_supported(512, 12), "512/top-12 is refused");
     check(mtp_router_refusal(512, 10).empty() && mtp_router_refusal(256, 8).empty(),
           "supported pairs have no refusal");
+    check(mtp_router_refusal(0, 0).empty(), "a dense draft layer has no router to refuse");
+    check(!mtp_router_refusal(0, 10).empty(), "0 experts with a top-k is refused");
     const std::string e = mtp_router_refusal(384, 12);
     check(e.find("384 experts") != std::string::npos && e.find("top-12") != std::string::npos &&
               e.find("512 experts with top-10") != std::string::npos &&

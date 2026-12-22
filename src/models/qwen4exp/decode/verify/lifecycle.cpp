@@ -141,7 +141,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: the window must hold 2.." + std::to_string(halo::kernels::kVerifyMaxT) + " tokens";
         return false;
     }
-    if (hits.d_res == nullptr || hits.cache_base == nullptr || hits.blob <= 0) {
+    // a dense pack (the 27B) has no routed experts and so no expert tier: its windows run the zero-doorbell graph
+    const bool dense = g.n_expert == 0;
+    if (!dense && (hits.d_res == nullptr || hits.cache_base == nullptr || hits.blob <= 0)) {
         err = "verify: needs the profile-filled VRAM expert tier (the model file's profile and --expert-cache); with "
               "--expert-cache auto, no VRAM was left for it - the 'no VRAM is left for the expert cache' line above "
               "says how much is short and what makes room (a smaller --max-context, --kv q4_0, a smaller draft vocabulary, "
@@ -153,11 +155,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
         return false;
     }
-    // The BF16 gated-residual read is built for Flash-Next's widths; an A3B window runs the 8-bit copies' read,
-    // which takes any width, and routes 8 experts instead of 10.
-    const bool a3b = halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B;
-    const int want_k = a3b ? (int) halo::kernels::qwen4exp_dims::A3B::KT : 10;
-    if (!(halo::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || (a3b && halo::kernels::hc8_enabled())) ||
+    // The BF16 gated-residual read is built for Flash-Next's widths; an A3B or 27B window runs the 8-bit copies' read,
+    // which takes any width.  The A3B routes 8 experts instead of 10, the 27B none.
+    const halo::kernels::Qwen4Shape shape = halo::kernels::active_shape();
+    const bool a3b = shape == halo::kernels::Qwen4Shape::A3B;
+    const int want_k = dense ? 0
+                       : a3b ? (int) halo::kernels::qwen4exp_dims::A3B::KT
+                             : (int) halo::kernels::qwen4exp_dims::FlashNext::KT;
+    if (!(halo::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) ||
+          (shape != halo::kernels::Qwen4Shape::FlashNext && halo::kernels::hc8_enabled())) ||
         ss.k != want_k || g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";
         return false;
@@ -180,7 +186,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t nG = (uint64_t) g.n_gdn_layers(), nQ = (uint64_t) g.n_qsa_layers();
     const uint64_t HS = (uint64_t) halo::kernels::NG_HIST * halo::kernels::ple_hc_dim();
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
-    const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
+    // the q8_1 rows' widest input: a dense layer's down projection reads n_ff (17408 for the 27B; below n_embd for
+    // the experts' shared expert)
+    const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD),
+                                                dense ? (uint64_t) g.n_ff : 0);
     const bool ple_on = ss.ple.ready();
 
     // ---- mapped staging
@@ -196,14 +205,14 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
               mapped(T * 4 + 16, (void**) &h_qp_, (void**) &m_qp_) &&
               mapped(T * kTopIds * 4 + 16, (void**) &h_top_, (void**) &m_top_) &&
               mapped(T * N * 4, (void**) &h_x_, (void**) &m_x_) &&
-              mapped(T * K * 4, (void**) &h_ids_, (void**) &m_ids_) &&
+              mapped(T * std::max<uint64_t>(K, 1) * 4, (void**) &h_ids_, (void**) &m_ids_) &&   // K 0: dense
               mapped(64, (void**) &h_seq_, (void**) &m_seq_) &&
               mapped(64, (void**) &h_flag_, (void**) &m_flag_) &&
               mapped(64, (void**) &h_flagA_, (void**) &m_flagA_) &&
               mapped(64, (void**) &h_flagB_, (void**) &m_flagB_) &&
               mapped(64, (void**) &h_plan_err_, (void**) &m_plan_err_) &&
               mapped(64, (void**) &h_head_from_, (void**) &m_head_from_) &&
-              mapped(T * K * N * 4, (void**) &h_ymiss_, (void**) &m_ymiss_);
+              mapped(T * std::max<uint64_t>(K, 1) * N * 4, (void**) &h_ymiss_, (void**) &m_ymiss_);
     if (!ok) { err = "verify: mapped staging allocation failed"; return false; }
     // the GPU plan: counts(4) | start(cap+1) | dst(cap) | tok(cap) | pad | ptr(cap u64) | ptr2(cap u64) | start2(cap+1)
     {
@@ -254,10 +263,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); hit_out_ = b.take<float>(T * K * N);
         hit_slot_ = b.take<int32_t>(T * K); hit_dst_ = b.take<int32_t>(T * K); hit_count_ = b.take<int32_t>(4);
         plan_ = b.take<int32_t>((uint64_t) plan_i32_ + 16);
-        staging_ = b.take<uint8_t>((uint64_t) kStagingBlobs * halo::kernels::cpu::expert_layout().max_blob);
+        staging_ = b.take<uint8_t>(dense ? 0 : (uint64_t) kStagingBlobs * halo::kernels::cpu::expert_layout().max_blob);
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
-        hit_scratch_ = b.take<uint8_t>(std::max<uint64_t>(
+        hit_scratch_ = b.take<uint8_t>(dense ? 0 : std::max<uint64_t>(
             halo::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff),
             halo::kernels::native_expert_scratch_bytes((int64_t) (T * K), g.n_ff)));
         head_mixed_ = b.take<float>(T * N); head_inj_ = b.take<float>(HC);
@@ -395,6 +404,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             all_resident_ = all_ok || ar_forced_;
         }
     }
+    if (dense) all_resident_ = true;   // no experts: every layer's FFN is on the card, nothing rings the host
     device_plan_ = false;
     if (all_resident_ || device_plan_) {
         bool ok2 = true;

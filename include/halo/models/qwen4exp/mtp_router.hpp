@@ -11,8 +11,9 @@ inline bool mtp_router_supported(int64_t n_expert, int64_t top_k) {
     return (n_expert == 512 && top_k == 10) || (n_expert == 256 && top_k == 8);
 }
 
-// Empty when the pair runs; else a refusal naming both values.
+// Empty when the pair runs, or when a dense drafter (no experts) has no router; else a refusal naming both values.
 inline std::string mtp_router_refusal(int64_t n_expert, int64_t top_k) {
+    if (n_expert == 0 && top_k == 0) return {};
     if (mtp_router_supported(n_expert, top_k)) return {};
     return "the draft layer's router has no compiled path for " + std::to_string(n_expert) + " experts and top-" +
            std::to_string(top_k) + "; this build runs 512 experts with top-10 and 256 experts with top-8";

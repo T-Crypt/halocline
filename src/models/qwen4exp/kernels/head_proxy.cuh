@@ -1,4 +1,4 @@
-// src/models/qwen4exp/kernels/head_proxy.cuh - the 2-bit copy of a draft head's rows (n_in 2560; the Q8_0 head also 2048) that the Q5_K and Q6_K heads
+// src/models/qwen4exp/kernels/head_proxy.cuh - the 2-bit copy of a draft head's rows (n_in 2560; the Q8_0 head also 2048 and 5120) that the Q5_K and Q6_K heads
 // share: its layout, the fit and packing of one 32-weight group, the approximate scoring pass, and the pick among the rows the
 // head's own kernel rescored exactly.  Each including file gets its own copy of these kernels.
 #pragma once
@@ -14,7 +14,7 @@
 namespace halo::kernels::px {
 namespace {
 
-constexpr int kNw4 = 2560 / 64;   // uint4 of weight words per row (n_in 2560; NW4 below: n_in / 64, 32 at n_in 2048)
+constexpr int kNw4 = 2560 / 64;   // uint4 of weight words per row (n_in 2560; NW4 below: n_in / 64, 32 at 2048, 80 at 5120)
 constexpr int kPer = 4;           // candidates kept per tile of 32 rows
 constexpr int kMaxCand = 64;      // rows rescored exactly
 constexpr float kDelta = 5.0f;    // a row is rescored when its approximate score is within this of the best
@@ -113,14 +113,26 @@ __global__ void __launch_bounds__(128) score_kernel(const uint4* __restrict__ wq
     const int32_t id = (warp == 0 && row < n_rows) ? __ldg(map + row) : 0;
     pdl_wait();
     for (int i = tid; i < NX; i += 128) xi[i] = reinterpret_cast<const int*>(x[i / 8].qs)[i % 8];
-    if (tid < NB) {
-        const int* q = reinterpret_cast<const int*>(x[tid].qs);
-        int sum = 0;
+    if constexpr (NB <= 128) {
+        if (tid < NB) {
+            const int* q = reinterpret_cast<const int*>(x[tid].qs);
+            int sum = 0;
 #pragma unroll
-        for (int i = 0; i < 8; ++i) sum = DP4A(0x01010101, q[i], sum);
-        const float d8 = __low2float(x[tid].ds);
-        xdd[tid] = d8;
-        xs[tid] = d8 * (float) sum;
+            for (int i = 0; i < 8; ++i) sum = DP4A(0x01010101, q[i], sum);
+            const float d8 = __low2float(x[tid].ds);
+            xdd[tid] = d8;
+            xs[tid] = d8 * (float) sum;
+        }
+    } else {   // n_in 5120: 160 blocks over the 128 threads
+        for (int b = tid; b < NB; b += 128) {
+            const int* q = reinterpret_cast<const int*>(x[b].qs);
+            int sum = 0;
+#pragma unroll
+            for (int i = 0; i < 8; ++i) sum = DP4A(0x01010101, q[i], sum);
+            const float d8 = __low2float(x[b].ds);
+            xdd[b] = d8;
+            xs[b] = d8 * (float) sum;
+        }
     }
     __syncthreads();
     float acc = 0.0f;

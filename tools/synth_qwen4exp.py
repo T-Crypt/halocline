@@ -109,6 +109,8 @@ SHAPES = {
         },
         "layers": 64,
     },
+    # The likely 27B by the public code (docs/qwen4-27b.md): FFN 14336 and the 16 x 256 indexer. Add --no-ple.
+    "dense27b-ff14336": {"dense": True, "kv": {}, "layers": 64},
     # Qwen4-Flash candidates (not released): Flash-Next geometry with one variant from the family README.
     "flash-indexer16x256": {
         "variant": "indexer16x256",
@@ -136,6 +138,12 @@ SHAPES = {
         },
         "layers": 48,
     },
+}
+SHAPES["dense27b-ff14336"]["kv"] = {
+    **SHAPES["dense27b"]["kv"],
+    "qwen4exp.feed_forward_length": 14336,
+    "qwen4exp.attention.indexer.head_count": 16,
+    "qwen4exp.attention.indexer.key_length": 256,
 }
 SRC_LAYERS = 48
 U64_ARRAYS = {"qwen4exp.ple.layer_multipliers", "qwen4exp.ple.head_offsets", "qwen4exp.ple.head_vocab_sizes"}
@@ -240,6 +248,14 @@ def flash_candidate_shape(name: str, shape: list[int], variant: str, kv: dict, n
     return list(shape)
 
 
+def dense_shape(name: str, shape: list[int], kv: dict, ple_rows: int) -> list[int]:
+    """dense27b_shape with the indexer's tensors at the shape's own heads and key width."""
+    shape = dense27b_shape(name, shape, ple_rows)
+    if ".indexer." in name:
+        return flash_candidate_shape(name, shape, "indexer16x256", kv, 0, ple_rows)
+    return shape
+
+
 def init(name: str, shape: list[int], rng: np.random.Generator) -> np.ndarray:
     """Random weights by role; `shape` is GGUF order (ne0 first), the array is the reverse (row-major)."""
     arr_shape = tuple(reversed(shape))
@@ -294,6 +310,9 @@ def main() -> int:
         print(f"--shape {a.shape} starts from a Flash-Next pack (qwen4exp.embedding_length 2560); "
               f"{a.pack} has qwen4exp.embedding_length {meta['gguf_kv'].get('qwen4exp.embedding_length')}",
               file=sys.stderr)
+        return 2
+    if a.shape == "dense27b-ff14336" and already_target:
+        print(f"--shape {a.shape} starts from a Flash-Next or A3B pack; {a.pack} is already 5120 wide", file=sys.stderr)
         return 2
     if not dense and already_target:
         dims = {}
@@ -403,7 +422,7 @@ def main() -> int:
                 if name == "per_layer_token_embd.weight":
                     return [320, ple_rows]
                 return list(shape)
-            return dense27b_shape(name, shape, ple_rows)
+            return dense_shape(name, shape, kv, ple_rows)
         if variant:
             return flash_candidate_shape(name, shape, variant, kv, a.experts, ple_rows)
         return scaled(shape, name, dims, a.experts, ple_rows)

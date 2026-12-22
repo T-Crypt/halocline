@@ -60,7 +60,7 @@ int decode(Context& context) {
     if (spec_pos >= 0 && (int64_t) produced.size() < o.max_new && !ended) {
         std::vector<int64_t> oracle;
         if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
-        if (thits.d_res == nullptr) {
+        if (thits.d_res == nullptr && g.n_expert > 0) {
             halo::log::error("halo generate", "%s", halo::core::refuse_settings("--spec needs the device residency table (an expert profile, "
                                  "--expert-cache and the token graph)").c_str());
             return 2;

@@ -366,6 +366,148 @@ int main() {
               "a recurrent MTP layer in recurrent_layers is refused by key");
     }
 
+    // the vocabulary is the pack's token list, not a constant
+    {
+        std::vector<Kv> kv = qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320);
+        std::vector<std::string> tokens(1000);
+        for (size_t i = 0; i < tokens.size(); ++i) tokens[i] = "t" + std::to_string(i);
+        kv.push_back(str_array("tokenizer.ggml.tokens", tokens));
+        write(dir / "fn_vocab.gguf", kv, {});
+        const GgufFile fn((dir / "fn_vocab.gguf").string());
+        check(model::check_architecture(fn).empty() && model::find_adapter("qwen4exp")->describe(fn).n_vocab == 1000,
+              "describe reads n_vocab from the pack's token list");
+        check(model::find_adapter("qwen4exp")->describe(GgufFile((dir / "fn.gguf").string())).n_vocab == 0,
+              "a pack without a token list states no vocabulary");
+    }
+
+    // the predicted Qwen4-27B shape (docs/qwen4-27b.md): dense, no expert keys, feed_forward_length 17408
+    auto q27_keys = [](uint64_t lr) {
+        return std::vector<Kv>{str("general.architecture", "qwen4exp"),
+                               u32("qwen4exp.block_count", 64),
+                               u32("qwen4exp.embedding_length", 5120),
+                               u32("qwen4exp.feed_forward_length", 17408),
+                               u32("qwen4exp.attention.head_count", 24),
+                               u32("qwen4exp.attention.head_count_kv", 4),
+                               u32("qwen4exp.attention.key_length", 256),
+                               u32("qwen4exp.attention.indexer.head_count", 4),
+                               u32("qwen4exp.attention.indexer.key_length", 128),
+                               u32("qwen4exp.full_attention_interval", 4),
+                               u32("qwen4exp.ssm.state_size", 128),
+                               u32("qwen4exp.ssm.group_count", 16),
+                               u32("qwen4exp.ssm.time_step_rank", 48),
+                               u32("qwen4exp.ssm.conv_kernel", 4),
+                               u32("qwen4exp.ssm.inner_size", 6144),
+                               u32("qwen4exp.hyper_connection.count", 4),
+                               u32("qwen4exp.hyper_connection.low_rank", lr)};
+    };
+    {
+        std::vector<Kv> kv = q27_keys(640);
+        kv.push_back(str_array("tokenizer.ggml.tokens", std::vector<std::string>(248320, "x")));
+        write(dir / "q27.gguf", kv, {});
+        const GgufFile q27((dir / "q27.gguf").string());
+        core::ModelGeometry g;
+        kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
+        check(models::qwen4exp::read_geometry(q27, g).empty() && g.n_expert == 0 && g.n_expert_used == 0 &&
+                  g.n_ff == 17408 && g.n_embd == 5120 && g.n_layers == 64 && g.hc_lr == 640 && g.n_head_kv == 4 &&
+                  g.ssm_conv_channels == 10240 && g.hc_dim() == 20480,
+              "a 27B pack without expert keys reads as dense, with its FFN width from feed_forward_length");
+        check(models::qwen4exp::shape_of(g, shape) && shape == kernels::Qwen4Shape::Q27,
+              "the 27B pack is recognised as the Q27 shape");
+        const std::string e = model::check_architecture(q27);
+#ifdef HALO_Q27_GATE_BUILD
+        static_assert(models::qwen4exp::k27BKernelsReady, "HALO_Q27_GATE_BUILD must enable the 27B shape");
+        check(e.empty(), "the 27B shape is accepted when HALO_Q27_GATE_BUILD is on");
+#else
+        static_assert(!models::qwen4exp::k27BKernelsReady, "a normal build keeps k27BKernelsReady false");
+        check(e.find("Qwen4-27B shape, whose kernels are not finished yet") != std::string::npos,
+              "the 27B shape is refused by name in a normal build");
+#endif
+        const model::ModelDesc d = model::find_adapter("qwen4exp")->describe(q27);
+        check(d.n_layers == 64 && d.n_embd == 5120 && d.n_expert == 0 && d.n_expert_used == 0 && d.n_ff_exp == 0 &&
+                  d.n_vocab == 248320,
+              "describe reads the 27B geometry and vocabulary from the pack, with no expert width");
+    }
+    {
+        std::vector<Kv> kv = q27_keys(640);
+        kv.push_back(u32("qwen4exp.expert_count", 0));
+        kv.push_back(u32("qwen4exp.expert_used_count", 0));
+        write(dir / "q27_zero.gguf", kv, {});
+        core::ModelGeometry g;
+        kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
+        check(models::qwen4exp::read_geometry(GgufFile((dir / "q27_zero.gguf").string()), g).empty() &&
+                  models::qwen4exp::shape_of(g, shape) && shape == kernels::Qwen4Shape::Q27,
+              "a 27B pack with expert_count 0 is the Q27 shape too");
+    }
+    {
+        std::vector<Kv> kv = q27_keys(640);
+        kv.erase(kv.begin() + 3);   // feed_forward_length
+        write(dir / "q27_noff.gguf", kv, {});
+        check(model::check_architecture(GgufFile((dir / "q27_noff.gguf").string())) ==
+                  "missing qwen4exp.feed_forward_length (a pack without routed experts names its FFN width)",
+              "a pack without routed experts must name its FFN width");
+    }
+    {
+        std::vector<Kv> kv = q27_keys(640);
+        kv.push_back(u32("qwen4exp.expert_used_count", 8));
+        write(dir / "q27_used.gguf", kv, {});
+        check(model::check_architecture(GgufFile((dir / "q27_used.gguf").string())) == "missing qwen4exp.expert_count",
+              "expert_used_count without expert_count is refused");
+    }
+    {
+        write(dir / "q27_lr.gguf", q27_keys(512), {});
+        const std::string e = model::check_architecture(GgufFile((dir / "q27_lr.gguf").string()));
+        check(e.find("no routed experts but is not the Qwen4-27B shape") != std::string::npos &&
+                  e.find("hyper_connection.low_rank 512 (kernels: 640)") != std::string::npos &&
+                  e.find("expert_count") == std::string::npos,
+              "a dense pack with other widths names each difference from the 27B shape");
+    }
+    // every candidate value the public code names is the 27B shape; a value outside them is not
+    {
+        auto q27_with = [&](uint64_t ff, uint64_t lr, uint64_t heads, uint64_t width) {
+            std::vector<Kv> kv = q27_keys(lr);
+            for (Kv& k : kv) {
+                if (k.key == "qwen4exp.feed_forward_length") k.u = ff;
+                if (k.key == "qwen4exp.attention.indexer.head_count") k.u = heads;
+                if (k.key == "qwen4exp.attention.indexer.key_length") k.u = width;
+            }
+            write(dir / "q27_cand.gguf", kv, {});
+            const GgufFile f((dir / "q27_cand.gguf").string());
+            core::ModelGeometry g;
+            kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
+            const bool read = models::qwen4exp::read_geometry(f, g).empty();
+            const bool known = read && models::qwen4exp::shape_of(g, shape) && shape == kernels::Qwen4Shape::Q27;
+            if (known && (g.n_ff != (int64_t) ff || g.hc_lr != (int64_t) lr || g.idx_key_dim != (int64_t) width)) return std::string("geometry changed");
+            const std::string e = model::check_architecture(f);
+#ifdef HALO_Q27_GATE_BUILD
+            return known && e.empty() ? std::string() : "refused: " + e;
+#else
+            return known && e.find("kernels are not finished yet") != std::string::npos ? std::string() : "refused: " + e;
+#endif
+        };
+        for (uint64_t ff : {14336, 17408})
+            for (uint64_t lr : {320, 640})
+                for (auto [heads, width] : {std::pair<uint64_t, uint64_t>{4, 128}, {16, 256}})
+                    check(q27_with(ff, lr, heads, width).empty(), "a candidate 27B shape is recognised");
+        check(q27_with(16384, 640, 4, 128).find("feed_forward_length 16384 (kernels: 17408)") != std::string::npos,
+              "an FFN width outside the candidates is refused by name");
+        for (auto [heads, width] : {std::pair<uint64_t, uint64_t>{4, 256}, {16, 128}})
+            check(q27_with(14336, 640, heads, width).find("attention.indexer.") != std::string::npos,
+                  "an indexer no kernel is built for is refused by name");
+    }
+    {
+        // a Flash-Next-sized pack whose experts were all pruned is not Flash-Next
+        std::vector<Kv> kv = qwen4exp_keys(48, 2560, 0, 0, 640, 24, 48, 6144, 320);
+        kv.push_back(u32("qwen4exp.feed_forward_length", 640));
+        write(dir / "fn_none.gguf", kv, {});
+        core::ModelGeometry g;
+        kernels::Qwen4Shape shape = kernels::Qwen4Shape::FlashNext;
+        check(models::qwen4exp::read_geometry(GgufFile((dir / "fn_none.gguf").string()), g).empty() &&
+                  !models::qwen4exp::shape_of(g, shape) &&
+                  models::qwen4exp::geometry_diff(g, core::ModelGeometry{}).find("expert_count 0 (kernels: 10 to 512)") !=
+                      std::string::npos,
+              "a pack with expert_count 0 is not the Flash-Next shape");
+    }
+
     std::filesystem::remove_all(dir);
     return failures ? 1 : 0;
 }

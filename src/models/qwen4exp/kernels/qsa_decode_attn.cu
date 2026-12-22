@@ -16,7 +16,8 @@ namespace halo::kernels {
 namespace {
 
 constexpr int HD = 256;          // head_dim
-// query heads per KV head, a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2)
+// query heads per KV head, a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2), 6 for the
+// 27B (24 / 4)
 constexpr int CHUNK = 64;        // cells per block
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
@@ -231,17 +232,20 @@ void launch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const
                                                                         stride);
 }
 
-// The group sizes the kernels are built for: 12 (Flash-Next) and 8 (35B-A3B).
+// The group sizes the kernels are built for: 12 (Flash-Next), 8 (35B-A3B) and 6 (27B).
 bool group_ok(const QsaShapes& s) {
-    return s.n_head_kv > 0 && (s.n_head == 12 * s.n_head_kv || s.n_head == 8 * s.n_head_kv);
+    return s.n_head_kv > 0 &&
+           (s.n_head == 12 * s.n_head_kv || s.n_head == 8 * s.n_head_kv || s.n_head == 6 * s.n_head_kv);
 }
 void launch_any(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int kv_mode,
                 const QsaShapes& s, float* part_acc, float* part_m, float* part_l, int n_chunks, int cap,
                 long long stride, const dim3& grid, unsigned n_q, float* attn, cudaStream_t st) {
     if (s.n_head == 12 * s.n_head_kv)
         launch<12>(q, pools, ids, steps, kv_mode, s, part_acc, part_m, part_l, n_chunks, cap, stride, grid, n_q, attn, st);
-    else
+    else if (s.n_head == 8 * s.n_head_kv)
         launch<8>(q, pools, ids, steps, kv_mode, s, part_acc, part_m, part_l, n_chunks, cap, stride, grid, n_q, attn, st);
+    else
+        launch<6>(q, pools, ids, steps, kv_mode, s, part_acc, part_m, part_l, n_chunks, cap, stride, grid, n_q, attn, st);
 }
 
 }  // namespace

@@ -25,6 +25,8 @@ struct Verifier::WindowRecorder {
     bool gdn(int64_t l, const LayerView& v, bool read_q8);
     bool qsa(int64_t l, const LayerView& v, bool read_q8);
     bool post(int64_t l);
+    bool post_tail(int64_t l);
+    bool dense_ffn(int64_t l, const LayerView& v, const float* xm);
     void l2_ahead(int64_t l);
     bool head();
     bool project();

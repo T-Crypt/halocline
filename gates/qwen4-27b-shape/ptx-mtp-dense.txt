@@ -1,0 +1,10 @@
+# Dense 27B drafter (MTP) wiring, 2026-12-18: PTX record against the preceding branch commit f77bea6 and main 1d44365.
+# No CUDA device source changed in this step:
+#   git diff --name-only f77bea6 -- '*.cu' '*.cuh'   -> empty
+# The changed files are C++ host code only (mtp.hpp, mtp/forward.cpp, mtp/load.cpp, mtp/tensors.cpp, load/qfn_run.cpp,
+# load/sessions.cpp, adapter.cpp, layout_check_test.cpp, docs).  Flash-Next and A3B PTX is therefore identical to
+# f77bea6; the branch's earlier .cu changes remain identical to main 1d44365 as recorded in the other gate files here
+# (ptx-prefill-grw.txt, ptx-prefill-kv.txt, ptx-qsa-g6.txt, ptx-gr-rank640.txt, ptx-heads-5120.txt,
+# ptx-heads-refuse-and-dense-ffn.txt, ptx-ple-5120.txt, ptx-compare.txt).  The dense FFN reuses shared_expert_multi
+# from shared_expert.cu, whose PTX was recorded identical to main in ptx-heads-refuse-and-dense-ffn.txt.
+# No SASS check: this host has no cuobjdump or nvdisasm.

@@ -39,6 +39,12 @@ namespace halo::kernels {
 namespace HALO_DIMS_NS {
 namespace {
 constexpr int N = HALO_DIMS::N, H = HALO_DIMS::HC, D = N * H, HISTORY = 9;
+// The per-thread passes the 512-thread gate dot and the 1024-thread row norm take over a row of N values: PARTS of
+// 512 and LOOP of 1024.  At 2560 and 2048 they are the counts those builds always used (8 and 3); the 27B's 5120
+// needs 10 and 5.  The two wider counts are below the artifact's before this width, so those builds compile as before.
+constexpr int PARTS = (N + 511) / 512 > 8 ? (N + 511) / 512 : 8;
+constexpr int LOOP = (N + 1023) / 1024 > 3 ? (N + 1023) / 1024 : 3;
+static_assert(PARTS * 512 >= N && LOOP * 1024 >= N, "the gate dot and the row norm cover the whole row");
 __device__ float warp_sum(float x) {
     for (int offset = 16; offset; offset >>= 1) x += __shfl_xor_sync(0xffffffffu, x, offset);
     return x;
@@ -46,16 +52,16 @@ __device__ float warp_sum(float x) {
 __global__ void gate_kernel(const float* key, const float* query, float* gate, float scale) {
     // SUM_ROWS selects 512 threads for four rows on the target GPU. Preserve
     // its eight partial lanes and materialized MUL rounding (never a dot FMA).
-    float sums[8] = {};
+    float sums[PARTS] = {};
 #pragma unroll
-    for (int j = 0; j < 8; ++j) {
+    for (int j = 0; j < PARTS; ++j) {
         const int d = threadIdx.x + j * 512;
         const float p = d < N ? __fmul_rn(key[blockIdx.x * N + d], query[blockIdx.x * N + d]) : 0.0f;
         sums[j] += p;
     }
     float sum = 0;
 #pragma unroll
-    for (int j = 0; j < 8; ++j) sum += sums[j];
+    for (int j = 0; j < PARTS; ++j) sum += sums[j];
     __shared__ float partials[32];
     sum = warp_sum(sum);
     const int lane = threadIdx.x % 32;
@@ -166,11 +172,11 @@ __global__ void history_batch_kernel(float* history, const float* normalized, in
 // and history (thread per channel); each expression as the per-token kernels write it
 __device__ __forceinline__ float post_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 // weighted_rms_norm<1024>'s scale for a row of n_cols held as x[j] = column tid + 1024 j
-__device__ __forceinline__ float win_rms_scale(const float (&x)[3], int n_cols, float epsilon, float* sums) {
+__device__ __forceinline__ float win_rms_scale(const float (&x)[LOOP], int n_cols, float epsilon, float* sums) {
     const int tid = threadIdx.x;
     float partial = 0.0f;
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         if (col < n_cols) {
             const float value = x[j];
@@ -202,9 +208,9 @@ __device__ __forceinline__ void ple_win_rows_dev(const PleWinRows& a, int h, int
     const int tid = threadIdx.x, n = a.n_cols;
     const size_t row = size_t(t) * D + size_t(h) * N;
     const float weight = __fmaf_rn(2.0f, post_sigmoid(__fmaf_rn(a.inject[t * H + h], a.inv_hc, 0.0f)), 0.0f);
-    float hid[3], kx[3], x[3];
+    float hid[LOOP], kx[LOOP], x[LOOP];
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         hid[j] = 0.0f; kx[j] = 0.0f;
         if (col < n) {
@@ -215,28 +221,28 @@ __device__ __forceinline__ void ple_win_rows_dev(const PleWinRows& a, int h, int
     }
     float scale = win_rms_scale(kx, n, a.epsilon, sums);
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         if (col < n) kq[0][col] = scale * kx[j] * a.norm_key[size_t(h) * N + col];
     }
     scale = win_rms_scale(hid, n, a.epsilon, sums);
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         if (col < n) kq[1][col] = scale * hid[j] * a.norm_query[size_t(h) * N + col];
     }
     __syncthreads();
     if (tid < 512) {   // gate_kernel's 512 threads
-        float s8[8] = {};
+        float s8[PARTS] = {};
 #pragma unroll
-        for (int j = 0; j < 8; ++j) {
+        for (int j = 0; j < PARTS; ++j) {
             const int d = tid + j * 512;
             const float p = d < N ? __fmul_rn(kq[0][d], kq[1][d]) : 0.0f;
             s8[j] += p;
         }
         float sum = 0;
 #pragma unroll
-        for (int j = 0; j < 8; ++j) sum += s8[j];
+        for (int j = 0; j < PARTS; ++j) sum += s8[j];
         sum = warp_sum(sum);
         if (tid % 32 == 0) sums[tid / 32] = sum;
     }
@@ -254,7 +260,7 @@ __device__ __forceinline__ void ple_win_rows_dev(const PleWinRows& a, int h, int
     __syncthreads();
     const float gate = s_gate;
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         x[j] = 0.0f;
         if (col < n) {
@@ -264,7 +270,7 @@ __device__ __forceinline__ void ple_win_rows_dev(const PleWinRows& a, int h, int
     }
     scale = win_rms_scale(x, n, a.epsilon, sums);
 #pragma unroll
-    for (int j = 0; j < 3; ++j) {
+    for (int j = 0; j < LOOP; ++j) {
         const int col = tid + j * 1024;
         if (col < n) a.normalized[row + col] = scale * x[j] * a.norm_conv[size_t(h) * N + col];
     }

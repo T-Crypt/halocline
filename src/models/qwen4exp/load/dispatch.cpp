@@ -55,6 +55,7 @@ int dispatch(Context& context) {
     // reads those from the SSD).  Called once the tiers are final.
     halo::program::ExpertSpill tier_spill;   // the experts only the file holds, once the tiers are final
     auto report_expert_tiers = [&]() {
+        if (g.n_expert == 0) return;   // no routed experts (the 27B): no tier to report
         uint64_t b_vram = 0, b_ram = 0, b_top = 0, b_file = 0;
         int64_t n_file = 0;
         const bool ram_ok = srcp == &src && src.complement_ready();

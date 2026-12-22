@@ -158,6 +158,8 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         PdlScope ps(pdl);   // after the out projection's kernel
         gr_read_group(1, true, v_.inj_, v_.inj2_);
     }
+    // no routed experts: the layer's FFN is one SwiGLU on the half-1 read's rows, written into bo_; no router or ring
+    if (NE == 0) return dense_ffn(l, v, xm);
     if (sh_fork) {
         cudaEventRecord(v_.ev_fork_, cs);
         cudaStreamWaitEvent(sh_stream, v_.ev_fork_, 0);
@@ -280,6 +282,33 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         quantize_q8_1_rows(xm, n, N, v_.nat_xq_, cs);
     else
         quantize_q8_0_scaled(xm, v_.hit_xq_, v_.hit_xs_, (int64_t) n * N, cs);
+    stamp(l, 18);
+    return true;
+}
+
+// A dense layer's FFN (the 27B: ffn_gate, ffn_up, ffn_down at n_ff): the shared expert's projections without its
+// scalar gate, the window's rows at once, written straight into the block output the MoE combine would write.  No
+// router, no ring and no expert stream; the window runs the zero-doorbell graph (Verifier::init).
+bool Verifier::WindowRecorder::dense_ffn(int64_t l, const LayerView& v, const float* xm) {
+    using namespace halo::kernels;
+    const WeightRef *wg = need(v, "ffn_gate.weight", err), *wu = need(v, "ffn_up.weight", err),
+                    *wd = need(v, "ffn_down.weight", err);
+    if (!wg || !wu || !wd) return false;
+    if (!native_of(wg, v.name("ffn_gate.weight"), err) || !native_of(wu, v.name("ffn_up.weight"), err) ||
+        !native_of(wd, v.name("ffn_down.weight"), err))
+        return false;
+    NativeSharedWeights nw;
+    nw.gate_type = wg->native_type; nw.gate_data = wg->native_data;
+    nw.up_type = wu->native_type; nw.up_data = wu->native_data;
+    nw.down_type = wd->native_type; nw.down_data = wd->native_data;
+    nw.q8_1 = v_.xq_;   // n_tok columns of max(n_embd, n_ff) (Verifier::init)
+    try {
+        PdlScope ps(false);
+        shared_expert_multi(T, xm, nw, nullptr, v_.sh_gate_, v_.sh_up_, v_.sh_g_, v_.bo_, N, g.n_ff, cs);
+    } catch (const std::exception& e) {
+        err = "verify dense FFN, layer " + std::to_string(l) + ": " + e.what();
+        return false;
+    }
     stamp(l, 18);
     return true;
 }

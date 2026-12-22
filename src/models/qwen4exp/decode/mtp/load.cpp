@@ -69,6 +69,8 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
     // ---- the index and the dense weights
     {
         if (!parse_index(files.index, tensors_, err)) return false;
+        if (g.n_expert == 0 && !dense_tensors_ok(tensors_, g, dense_gate_name_, dense_up_name_, dense_down_name_, err))
+            return false;
         std::vector<uint8_t> blob;
         if (!read_file(files.dense, blob)) { err = "mtp: cannot read " + files.dense.path; return false; }
         if (halo::kernels::hc8_only()) {   // the hyper-connection matrices as 8-bit copies only: out of the blob
@@ -112,8 +114,8 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         vram_ += blob.size();
         dense_bytes_ = blob.size();
     }
-    // ---- the routed experts, one blob each (`g.n_expert`: 512 on Flash-Next, 256 on A3B)
-    {
+    // ---- the routed experts, one blob each (`g.n_expert`: 512 on Flash-Next, 256 on A3B); a dense pack (the 27B) has none
+    if (g.n_expert > 0) {
         const uint64_t bytes = (uint64_t) g.n_expert * mtp_blob_bytes(g);
         if (files.experts.empty() || !files.experts.exists() || files.experts.size() < bytes) {
             err = "mtp: " + files.experts.path + " is missing or shorter than the draft layer's experts";
@@ -131,11 +133,16 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         progress->add(bytes);
         progress->finish();
         vram_ += bytes;
+    } else {
+        progress->finish();
     }
-    const char* required[] = {"fc_embedding.weight", "fc_hidden.weight", "self_attn.q_proj.weight", "self_attn.k_proj.weight",
-                              "self_attn.v_proj.weight", "self_attn.o_proj.weight", "mlp.shared_expert.gate_proj.weight",
-                              "mlp.shared_expert.up_proj.weight", "mlp.shared_expert.down_proj.weight"};
-    for (const char* n : required) if (!q8(n)) { err = std::string("mtp: ") + n + " is missing (q8_0)"; return false; }
+    if (g.n_expert > 0) {
+        const char* required[] = {"fc_embedding.weight", "fc_hidden.weight", "self_attn.q_proj.weight",
+                                  "self_attn.k_proj.weight", "self_attn.v_proj.weight", "self_attn.o_proj.weight",
+                                  "mlp.shared_expert.gate_proj.weight", "mlp.shared_expert.up_proj.weight",
+                                  "mlp.shared_expert.down_proj.weight"};
+        for (const char* n : required) if (!q8(n)) { err = std::string("mtp: ") + n + " is missing (q8_0)"; return false; }
+    }
 
     // ---- the layer's own K/V (dense attention: no indexer state is read)
     const halo::kernels::QsaShapes s = shapes_of(g);
@@ -244,19 +251,26 @@ bool MtpDrafter::load(const MtpFiles& files, const ModelGeometry& g, SessionStat
         xn_ = b.take<float>(T * HC * N);
         xq_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) (NH * HD), 8));
         xq2_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) (NH * HD), 8));
-        xqr_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) N, 1));
+        const int64_t q81_w = g.n_expert == 0 ? std::max<int64_t>((int64_t) N, g.n_ff) : (int64_t) N;
+        xqr_ = b.take<uint8_t>(halo::kernels::native_q8_1_bytes((int) q81_w, 1));
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
         attn_ = b.take<float>(T * NH * HD); attn32_ = b.take<float>(T * NH * HD);
         attn_scratch_ = b.take<float>((uint64_t) attn_scratch_floats_);   // the full layer runs one row at a time
-        logits_ = b.take<float>(T * (uint64_t) g.n_expert); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
-        shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); y_ = b.take<float>(T * N);
+        logits_ = g.n_expert > 0 ? b.take<float>(T * (uint64_t) g.n_expert) : nullptr;
+        w_ = g.n_expert > 0 ? b.take<float>(T * K) : nullptr;
+        ids_ = g.n_expert > 0 ? b.take<int32_t>(T * K) : nullptr;
+        shared_ = b.take<float>(T * N);
+        parts_ = g.n_expert > 0 ? b.take<float>(T * K * N) : nullptr;
+        y_ = b.take<float>(T * N);
         sample_ = b.take<float>(T * N);
-        hit_slot_ = b.take<int32_t>(T * K); hit_dst_ = b.take<int32_t>(T * K); hit_count_ = b.take<int32_t>(4);
-        grp_ptr_ = b.take<unsigned long long>(T * K); grp_start_ = b.take<int32_t>(T * K + 1);
-        grp_counts_ = b.take<int32_t>(4);
-        hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
-        hit_scratch_ = b.take<uint8_t>(halo::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff));
+        if (g.n_expert > 0) {
+            hit_slot_ = b.take<int32_t>(T * K); hit_dst_ = b.take<int32_t>(T * K); hit_count_ = b.take<int32_t>(4);
+            grp_ptr_ = b.take<unsigned long long>(T * K); grp_start_ = b.take<int32_t>(T * K + 1);
+            grp_counts_ = b.take<int32_t>(4);
+            hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
+            hit_scratch_ = b.take<uint8_t>(halo::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff));
+        }
         sh_scratch_ = (float*) b.take<uint8_t>(halo::kernels::shared_expert_scratch_bytes(g.n_ff));
         out_ids_ = b.take<int32_t>(T + 4);
         probs_ = b.take<float>(T + 4);

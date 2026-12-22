@@ -2,6 +2,7 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace halo::models::qwen4exp::generate {
@@ -191,8 +192,9 @@ int vision(Context& context) {
     }
 
     float* d_parts = nullptr;
-    if (cudaMalloc(&d_parts, (size_t) K * g.n_embd * 4) != cudaSuccess ||
-        cudaMemset(d_parts, 0, (size_t) K * g.n_embd * 4) != cudaSuccess) {
+    // a pack without routed experts (K 0) still passes a nonnull buffer; it is never read
+    const size_t parts_bytes = std::max<size_t>((size_t) 1, (size_t) K * g.n_embd * 4);
+    if (cudaMalloc(&d_parts, parts_bytes) != cudaSuccess || cudaMemset(d_parts, 0, parts_bytes) != cudaSuccess) {
         halo::log::error("halo generate", "the parts buffer failed");
         return 1;
     }

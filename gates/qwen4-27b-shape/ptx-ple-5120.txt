@@ -1,0 +1,17 @@
+# Step 3, PLE at 320-value heads and n_embd 5120 (docs/qwen4-27b.md): native_ple_postops and ple.cu against main
+# 1d44365, per PTX function, 2026-12-18.  Method as in ptx-qsa-g6.txt (the build's nvcc command with -arch=sm_89
+# -ptx, comments dropped, path-derived names and $L__BB / __local_depot indices normalized, each .entry / .func body
+# hashed and matched by name).  No cuobjdump on this host: SASS not compared.
+#
+# native_ple_postops.cuh: the gate dot's pass count and the row norm's per-thread count are templates on N
+# (PARTS = max(8, ceil(N/512)), LOOP = max(3, ceil(N/1024))); at 2560 and 2048 they are the 8 and 3 those builds
+# always had.  native_ple_postops.cu changes host dispatch only (no device functions).  ple.cu sizes its scratch for
+# the widest built shape (Q27's 5120) in host code; its one kernel is unchanged.
+#
+# native_ple_postops_fn.cu: 10 identical, 0 differ, 0 gone, 0 new
+# native_ple_postops_a3b.cu: 10 identical, 0 differ, 0 gone, 0 new
+# native_ple_postops.cu: 0 functions (host dispatch)
+# ple.cu: 1 identical, 0 differ, 0 gone, 0 new
+# native_ple_postops_q27.cu (new, n_embd 5120 / hc_dim 20480): 10 new functions; ptxas: ple_win_rows_kernel 42
+#   registers, 41092 B static shared memory, 0 spill; gate_kernel 34 registers, 128 B smem, 0 spill.
+# mid_chain_ada.cu (header comment only): 8 identical, 0 differ, 0 gone, 0 new

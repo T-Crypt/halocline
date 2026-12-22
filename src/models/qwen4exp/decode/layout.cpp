@@ -14,6 +14,7 @@ struct Want2 {
     int64_t ne1;
     bool qsa_only;
     bool gdn_only;
+    int ffn = 0;   ///< 0 every layer, 1 a layer with routed experts only, 2 a dense layer only (the 27B)
 };
 
 /// A required element count and ENGINE FORM for a 1-D tensor.
@@ -31,6 +32,7 @@ struct Want1 {
     WeightKind kind;
     bool qsa_only;
     bool gdn_only;
+    int ffn = 0;   ///< 0 every layer, 1 a layer with routed experts only, 2 a dense layer only (the 27B)
 };
 
 bool fail(std::string& err, const LayerView& v, const char* suffix, const char* what, int64_t got,
@@ -56,11 +58,15 @@ bool check_one(const WeightTable& t, const ModelGeometry& g, int64_t layer, std:
         {"hc_ffn_down.weight", g.hc_dim(), g.hc_lr, false, false},
         {"hc_ffn_up.weight", g.hc_lr, g.hc_dim(), false, false},
         {"hc_ffn_inject.weight", g.hc_dim(), g.hc, false, false},
-        // MoE, EVERY layer
-        {"ffn_gate_inp.weight", g.n_embd, g.n_expert, false, false},
-        {"ffn_gate_shexp.weight", g.n_embd, g.n_ff, false, false},
-        {"ffn_up_shexp.weight", g.n_embd, g.n_ff, false, false},
-        {"ffn_down_shexp.weight", g.n_ff, g.n_embd, false, false},
+        // MoE, every layer of a pack with routed experts
+        {"ffn_gate_inp.weight", g.n_embd, g.n_expert, false, false, 1},
+        {"ffn_gate_shexp.weight", g.n_embd, g.n_ff, false, false, 1},
+        {"ffn_up_shexp.weight", g.n_embd, g.n_ff, false, false, 1},
+        {"ffn_down_shexp.weight", g.n_ff, g.n_embd, false, false, 1},
+        // the dense FFN, every layer of a pack without (the 27B): one SwiGLU at n_ff, no router, no scalar gate
+        {"ffn_gate.weight", g.n_embd, g.n_ff, false, false, 2},
+        {"ffn_up.weight", g.n_embd, g.n_ff, false, false, 2},
+        {"ffn_down.weight", g.n_ff, g.n_embd, false, false, 2},
         // GDN only
         {"attn_qkv.weight", g.n_embd, g.ssm_conv_channels, false, true},
         {"attn_gate.weight", g.n_embd, g.ssm_value_dim, false, true},
@@ -78,9 +84,11 @@ bool check_one(const WeightTable& t, const ModelGeometry& g, int64_t layer, std:
         {"indexer.q_proj.weight", g.n_embd, g.idx_q_heads * g.idx_key_dim, true, false},
         {"indexer.k_proj.weight", g.n_embd, g.idx_key_dim, true, false},
     };
+    const int ffn = g.n_expert > 0 ? 1 : 2;
     for (const Want2& w : want2) {
         if (w.qsa_only && !qsa) continue;
         if (w.gdn_only && qsa) continue;
+        if (w.ffn != 0 && w.ffn != ffn) continue;
         const WeightRef* r = v.get(w.suffix);
         if (!r) {
             err = "layer " + std::to_string(layer) + ": missing " + v.name(w.suffix);
@@ -96,7 +104,7 @@ bool check_one(const WeightTable& t, const ModelGeometry& g, int64_t layer, std:
     const Want1 want1[] = {
         {"hc_attn_norm.weight", g.hc_dim(), WeightKind::F32, false, false},
         {"hc_ffn_norm.weight", g.hc_dim(), WeightKind::F32, false, false},
-        {"ffn_gate_inp_shexp.weight", g.n_embd, WeightKind::Bf16InF32, false, false},
+        {"ffn_gate_inp_shexp.weight", g.n_embd, WeightKind::Bf16InF32, false, false, 1},
         {"ssm_a", g.ssm_v_heads, WeightKind::F32, false, true},
         {"ssm_dt.bias", g.ssm_v_heads, WeightKind::F32, false, true},
         {"ssm_norm.weight", g.ssm_state_size, WeightKind::F32, false, true},
@@ -108,6 +116,7 @@ bool check_one(const WeightTable& t, const ModelGeometry& g, int64_t layer, std:
     for (const Want1& w : want1) {
         if (w.qsa_only && !qsa) continue;
         if (w.gdn_only && qsa) continue;
+        if (w.ffn != 0 && w.ffn != ffn) continue;
         const WeightRef* r = v.get(w.suffix);
         if (!r) {
             err = "layer " + std::to_string(layer) + ": missing " + v.name(w.suffix);

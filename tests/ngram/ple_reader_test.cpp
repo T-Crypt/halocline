@@ -6,6 +6,7 @@
 //
 // Every row the synthetic table holds encodes its own index, so a wrong offset, a straddle mishandled or a
 // dedup slot mixed up shows as a mismatch rather than as plausible data.
+#include "../core/gguf_fixture.hpp"
 #include "halo/artifact/dequant.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
@@ -489,6 +490,123 @@ int warm_rows_check(const std::string& dir) {
     return g_fail ? 1 : 0;
 }
 
+// The hash constants from a pack's metadata (ple_consts_from): the artifact's values read back, the pack's
+// ple.eos_token_id not read (the hash cuts at PLE_EOS_TOKEN_ID), a structural key the engine does not take refused by name, and a table head wider than the row buffers
+// refused by its width (the 27B's 320, docs/qwen4-27b.md).
+int ple_consts_check(const std::string& dir) {
+    namespace fx = fixture;
+    const int before = g_fail;
+    const k::PleConsts art = k::ple_artifact_consts();
+    const std::vector<uint64_t> mult(art.mult, art.mult + k::NGRAM_SIZE), vocab(art.vocab, art.vocab + k::PLE_N_HEADS),
+        offset(art.offset, art.offset + k::PLE_N_HEADS);
+    auto base = [&] {
+        return std::vector<fx::Kv>{fx::str("general.architecture", "qwen4exp"),
+                                   fx::u64_array("qwen4exp.ple.layer_multipliers", mult),
+                                   fx::u64_array("qwen4exp.ple.head_vocab_sizes", vocab),
+                                   fx::u64_array("qwen4exp.ple.head_offsets", offset)};
+    };
+    int n = 0;
+    auto read = [&](const std::vector<fx::Kv>& kv, k::PleConsts& c) {
+        const std::filesystem::path path = std::filesystem::path(dir) / ("ple_consts_" + std::to_string(n++) + ".gguf");
+        fx::write(path, kv, {});
+        const std::string e = k::ple_consts_from(halo::GgufFile(path.string()), c);
+        std::filesystem::remove(path);
+        return e;
+    };
+    k::PleConsts c{};
+    CHECK(read(base(), c).empty() && !std::memcmp(c.mult, art.mult, sizeof c.mult) &&
+              !std::memcmp(c.vocab, art.vocab, sizeof c.vocab) && !std::memcmp(c.offset, art.offset, sizeof c.offset),
+          "the artifact's constants do not read back from the pack");
+    std::vector<fx::Kv> kv = base();
+    kv.push_back(fx::u32("qwen4exp.ple.ngram_size", k::NGRAM_SIZE));
+    kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", k::HEADS_PER_NGRAM));
+    kv.push_back(fx::u32("qwen4exp.ple.conv_kernel", k::PLE_CONV_KERNEL));
+    kv.push_back(fx::u32("qwen4exp.ple.eos_token_id", 248046));
+    CHECK(read(kv, c).empty(), "a pack with the engine's structure and a ple.eos_token_id is refused");
+    {   // a pack's ple.eos_token_id (here <|im_end|>) does not move the cut: the hash cuts at PLE_EOS_TOKEN_ID only
+        const int32_t tok = 5, at_eos[2] = {7, k::PLE_EOS_TOKEN_ID}, at_key[2] = {7, 248046},
+                      none[2] = {k::TOKEN_NULL, k::TOKEN_NULL};
+        uint32_t a[k::PLE_N_HEADS], b[k::PLE_N_HEADS], d[k::PLE_N_HEADS];
+        k::ngram_rows(&tok, at_eos, 1, c, a);
+        k::ngram_rows(&tok, none, 1, c, b);
+        k::ngram_rows(&tok, at_key, 1, c, d);
+        CHECK(!std::memcmp(a, b, sizeof a), "PLE_EOS_TOKEN_ID does not cut the n-gram context");
+        CHECK(std::memcmp(d, b, sizeof d) != 0, "the pack's ple.eos_token_id cuts the n-gram context");
+    }
+    kv = base();
+    kv.push_back(fx::u32("qwen4exp.ple.heads_per_ngram", 16));
+    const std::string e = read(kv, c);
+    CHECK(e == "qwen4exp.ple.heads_per_ngram is 16, the engine takes 8", "a structural key is not refused: '%s'", e.c_str());
+    const k::Qwen4Shape shape_before = k::active_shape();
+    {   // 320 under Flash-Next: its 16 heads would fill 5120, not n_embd 2560: refused by the active width
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::FlashNext);
+        k::PleTable t;
+        std::string err;
+        const bool opened = t.open(path.string(), err);
+        CHECK(!opened && err.find("per_layer_token_embd.weight") != std::string::npos &&
+                  err.find("Qwen3.8-Flash-Next needs a head of 160") != std::string::npos,
+              "a 320-wide PLE head under Flash-Next is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    {   // 160 under the 27B: its 16 heads would fill 2560, not n_embd 5120: refused by the active width
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_narrow_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {160, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::Q27);
+        k::PleTable t;
+        std::string err;
+        const bool opened = t.open(path.string(), err);
+        CHECK(!opened && err.find("per_layer_token_embd.weight") != std::string::npos &&
+                  err.find("Qwen4-27B needs a head of 320") != std::string::npos,
+              "a 160-wide PLE head under the 27B is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    {   // a table of 320-value heads (the 27B's n_embd / 16 = 320, 16 heads = 5120) opens under the 27B and reads
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_wide_head.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {320, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::Q27);
+        k::PleTable t;
+        std::string err;
+        const bool opened = t.open(path.string(), err);
+        CHECK(opened && t.head_dim() == 320, "a 320-wide PLE head under the 27B is refused or misread (hd %d): '%s'",
+              t.head_dim(), err.c_str());
+        if (opened) {
+            std::vector<uint32_t> rows(k::PLE_N_HEADS);
+            for (int h = 0; h < k::PLE_N_HEADS; ++h) rows[(size_t) h] = (uint32_t) h;
+            std::vector<float> out((size_t) k::PLE_N_HEADS * 320);
+            CHECK(t.gather_rows(rows.data(), 1, out.data(), err), "a 320-wide table does not gather: '%s'", err.c_str());
+            int bad = 0;
+            for (int h = 0; h < k::PLE_N_HEADS; ++h) {
+                uint8_t row[10 * 34];
+                for (int j = 0; j < (int) sizeof row; ++j) {
+                    const uint32_t i = (uint32_t) h * 340u + (uint32_t) j;   // fixture::pattern(1, i)
+                    row[j] = (uint8_t) ((131u + i * 7u + i / 4093u) & 0xffu);
+                }
+                float want[320];
+                for (int b = 0; b < 10; ++b) halo::dequantize_q8_0(row + b * 34, want + b * 32);
+                for (int i = 0; i < 320; ++i)
+                    bad += std::memcmp(&want[i], &out[(size_t) h * 320 + i], 4) != 0;
+            }
+            CHECK(bad == 0, "a 320-wide table's gathered values differ (%d of 5120)", bad);
+        }
+        std::filesystem::remove(path);
+    }
+    {   // a head wider than the buffers hold is refused by its width
+        const std::filesystem::path path = std::filesystem::path(dir) / "ple_too_wide.gguf";
+        fx::write(path, {}, {{"per_layer_token_embd.weight", {640, 64}, 8, 1}});
+        k::set_active_shape(k::Qwen4Shape::FlashNext);
+        k::PleTable t;
+        std::string err;
+        CHECK(!t.open(path.string(), err) && err.find("rows of 640 values; this build reads at most 320") != std::string::npos,
+              "a 640-wide PLE head is not refused by its width: '%s'", err.c_str());
+        std::filesystem::remove(path);
+    }
+    k::set_active_shape(shape_before);
+    std::printf("ple_consts_from: %s\n", g_fail != before ? "FAILED" : "OK");
+    return g_fail != before ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -524,8 +642,9 @@ int main(int argc, char** argv) {
         const int q51 = q5_1_decode_check();
         const int bf16 = bf16_decode_check();
         const int warm = warm_rows_check(dir);
+        const int consts = ple_consts_check(dir);
         return r90 != 0 ? r90 : r110 != 0 ? r110 : r120 != 0 ? r120 : r170 != 0 ? r170 : r320 != 0 ? r320
-               : q8 != 0 ? q8 : q51 != 0 ? q51 : bf16 != 0 ? bf16 : warm;
+               : q8 != 0 ? q8 : q51 != 0 ? q51 : bf16 != 0 ? bf16 : warm != 0 ? warm : consts;
     }
     if (!gguf.empty()) return real(gguf, rows, tokens, inflight, direct_first, direct_only, stress_secs);
     std::fprintf(stderr, "nothing to do\n");

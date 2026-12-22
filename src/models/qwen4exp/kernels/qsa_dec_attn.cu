@@ -24,7 +24,9 @@ namespace halo::kernels {
 namespace {
 
 constexpr int HD = 256;          // head_dim
-// G, the query heads per KV head, is a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2)
+// G, the query heads per KV head, is a template parameter: 12 for Flash-Next (24 / 2), 8 for the 35B-A3B (16 / 2),
+// 6 for the 27B (24 / 4).  A group narrower than the 8 warps or the 8 MMA row pairs leaves the rows past G unused;
+// the `G >= 8 ||` guards below are true at compile time for the two wider groups, so their code is as before.
 constexpr int CHUNK = 64;        // cells per block (the reference's chunk: the partial sums depend on it)
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
@@ -88,15 +90,17 @@ __device__ __forceinline__ void cp_async8(void* smem, const void* gmem) {
 }
 __device__ __forceinline__ void cp_async_wait_all() { asm volatile("cp.async.commit_group;\ncp.async.wait_group 0;\n" ::); }
 
-// shared memory of one chunk block; KV_MODE 0: fp16 rows, 1: int8 rows + fp16 scales
+// shared memory of one chunk block; KV_MODE 0: fp16 rows, 1: int8 rows + fp16 scales.  The probabilities' rows hold
+// GP = G rounded up to four, so the value loop loads them four at a time (G 6: two unused, never read into a sum).
 template <int G, int KV_MODE> struct ChunkSmem {
+    static constexpr int GP = (G + 3) / 4 * 4;
     static constexpr int ROW = KV_MODE == 0 ? HD * 2 : HD;   // bytes of one cell's K (or V) row
     alignas(16) unsigned char k[CHUNK][ROW];
     alignas(16) unsigned char v[CHUNK][ROW];
     alignas(16) uint16_t ks[CHUNK][NSC];
     alignas(16) uint16_t vs[CHUNK][NSC];
     float sp[G][CHUNK];        // scores
-    alignas(16) float spt[CHUNK][G];   // probabilities, cell-major
+    alignas(16) float spt[CHUNK][GP];  // probabilities, cell-major
     long long row[CHUNK];      // pool row of each cell, -1 masked or past the width
 };
 
@@ -150,8 +154,8 @@ __device__ __forceinline__ float v1_from(const ChunkSmem<G, KV_MODE>& sm, int c,
 template <int G, int KV_MODE, bool SEG>
 __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int kvh, int qi, ChunkSmem<G, KV_MODE>& sm) {
     const QsaAttnPools pools = SEG ? a.tab.slots[a.tab.rows[qi].slot].pools() : a.p;
-    static_assert(G % 4 == 0 && G <= 16, "the score reduction holds 16 heads, the weights load four at a time");
-    constexpr int ROW = ChunkSmem<G, KV_MODE>::ROW;
+    static_assert(G >= 1 && G <= 16, "the score reduction holds 16 heads");
+    constexpr int ROW = ChunkSmem<G, KV_MODE>::ROW, GP = ChunkSmem<G, KV_MODE>::GP;
     constexpr int PER = ROW / 16;
     const float* q = a.q + (size_t) qi * (size_t) (a.n_kv_heads * G) * HD;
     const int32_t* ids = a.ids + (size_t) qi * (size_t) a.cap;
@@ -255,8 +259,8 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
         }
     }
     __syncthreads();
-    // per-head chunk max and exp-sum: warp w handles heads w and w+8
-    {
+    // per-head chunk max and exp-sum: warp w handles heads w and w+8 (a group of fewer than 8 leaves warps idle)
+    if (G >= WARPS || warp < G) {
         const bool ok0 = lane < n_here && sm.row[lane] >= 0, ok1 = lane + 32 < n_here && sm.row[lane + 32] >= 0;
         const int h0 = warp, h1 = warp + WARPS;   // heads w and w+8 (the second exists for w < 4)
         const bool two = h1 < G;
@@ -298,9 +302,9 @@ __device__ __forceinline__ void attn_chunk_dev(const AttnArgs& a, int chunk, int
             v0 = (float) (int8_t) (raw & 0xff) * sc;
             v1 = (float) (int8_t) (raw >> 8) * sc;
         }
-        float w[G];
+        float w[GP];
 #pragma unroll
-        for (int j = 0; j < G / 4; ++j) {
+        for (int j = 0; j < GP / 4; ++j) {
             const float4 w4 = *reinterpret_cast<const float4*>(&sm.spt[c][4 * j]);
             w[4 * j] = w4.x; w[4 * j + 1] = w4.y; w[4 * j + 2] = w4.z; w[4 * j + 3] = w4.w;
         }
@@ -497,8 +501,10 @@ __global__ void __launch_bounds__(DTHREADS) draft_attn_chunk(AttnArgs a) {
 #pragma unroll
     for (int s = 0; s < HD / 16; ++s) {
         const int d0 = 16 * s + 2 * c4;
-        const float2 x0 = *reinterpret_cast<const float2*>(q + (size_t) g8 * HD + d0);
-        const float2 x2 = *reinterpret_cast<const float2*>(q + (size_t) g8 * HD + d0 + 8);
+        const float2 x0 = G >= 8 || g8 < G ? *reinterpret_cast<const float2*>(q + (size_t) g8 * HD + d0)
+                                           : make_float2(0.0f, 0.0f);
+        const float2 x2 = G >= 8 || g8 < G ? *reinterpret_cast<const float2*>(q + (size_t) g8 * HD + d0 + 8)
+                                           : make_float2(0.0f, 0.0f);
         float2 x1 = make_float2(0.0f, 0.0f), x3 = x1;
         if (g8 + 8 < G) {
             x1 = *reinterpret_cast<const float2*>(q + (size_t) (g8 + 8) * HD + d0);
@@ -569,7 +575,7 @@ __global__ void __launch_bounds__(DTHREADS) draft_attn_chunk(AttnArgs a) {
             if (lane == 0) sm.alpha[h] = alpha;
         }
         __syncthreads();
-        const float alA = sm.alpha[g8], alB = g8 + 8 < G ? sm.alpha[g8 + 8] : 1.0f;
+        const float alA = G >= 8 || g8 < G ? sm.alpha[g8] : 1.0f, alB = g8 + 8 < G ? sm.alpha[g8 + 8] : 1.0f;
 #pragma unroll
         for (int nt = 0; nt < 4; ++nt) {
             o[nt][0] *= alA; o[nt][1] *= alA; o[nt][2] *= alB; o[nt][3] *= alB;
@@ -609,7 +615,8 @@ __global__ void __launch_bounds__(DTHREADS) draft_attn_chunk(AttnArgs a) {
 #pragma unroll
     for (int nt = 0; nt < 4; ++nt) {
         const int dim = 32 * warp + 8 * nt + 2 * c4;
-        *reinterpret_cast<float2*>(&part_acc[((size_t) slot * G + g8) * HD + dim]) = make_float2(o[nt][0], o[nt][1]);
+        if (G >= 8 || g8 < G)
+            *reinterpret_cast<float2*>(&part_acc[((size_t) slot * G + g8) * HD + dim]) = make_float2(o[nt][0], o[nt][1]);
         if (g8 + 8 < G)
             *reinterpret_cast<float2*>(&part_acc[((size_t) slot * G + g8 + 8) * HD + dim]) = make_float2(o[nt][2], o[nt][3]);
     }
@@ -722,9 +729,10 @@ template <int G, int MODE> void opt_in(void (*kernel)(AttnArgs), size_t bytes) {
     }
 }
 
-// The group sizes the kernels are built for: 12 (Flash-Next) and 8 (35B-A3B).
+// The group sizes the kernels are built for: 12 (Flash-Next), 8 (35B-A3B) and 6 (27B).
 bool group_built(const QsaShapes& s) {
-    return s.n_head_kv > 0 && (s.n_head == 12 * s.n_head_kv || s.n_head == 8 * s.n_head_kv);
+    return s.n_head_kv > 0 &&
+           (s.n_head == 12 * s.n_head_kv || s.n_head == 8 * s.n_head_kv || s.n_head == 6 * s.n_head_kv);
 }
 
 // qsa_dec_attn's chunk and merge launches for one group size
@@ -803,7 +811,8 @@ void qsa_dec_attn(const float* q, const QsaAttnPools& pools, const int32_t* ids,
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     if (s.n_head == 12 * s.n_head_kv) dec_attn_launch<12>(a, mode, cap, s, n_q, st, merge_after);
-    else dec_attn_launch<8>(a, mode, cap, s, n_q, st, merge_after);
+    else if (s.n_head == 8 * s.n_head_kv) dec_attn_launch<8>(a, mode, cap, s, n_q, st, merge_after);
+    else dec_attn_launch<6>(a, mode, cap, s, n_q, st, merge_after);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "qsa_dec_attn: %s", cudaGetErrorString(e));
@@ -832,7 +841,8 @@ void qsa_dec_attn_seg(const float* q, const QsaSegTable& t, bool int8, const int
     cudaStream_t st = (cudaStream_t) stream;
     a.xq = a.attn_gated != nullptr ? xq : nullptr;
     if (s.n_head == 12 * s.n_head_kv) seg_launch<12>(a, int8, s, n_q, st);
-    else seg_launch<8>(a, int8, s, n_q, st);
+    else if (s.n_head == 8 * s.n_head_kv) seg_launch<8>(a, int8, s, n_q, st);
+    else seg_launch<6>(a, int8, s, n_q, st);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "qsa_dec_attn_seg: %s", cudaGetErrorString(e));

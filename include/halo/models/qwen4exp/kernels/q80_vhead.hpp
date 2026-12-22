@@ -18,7 +18,8 @@
 
 namespace halo::kernels {
 
-/// n_in 2560 (Flash-Next, 80 blocks of 32 per row) or 2048 (the A3B, 64 blocks), 1..8 columns.
+/// n_in 2560 (Flash-Next, 80 blocks of 32 per row), 2048 (the A3B, 64 blocks) or 5120 (the 27B, 160 blocks), 1..8
+/// columns.
 bool q80p_supported(int n_in, int ncols);
 /// Rows [0, n) of a Q8_0 head (34 bytes per 32 values: 2720 at n_in 2560) rewritten as planes, in place.
 void q80p_pack(void* rows, int64_t n, void* stream, int n_in);   // no default width (see q80p_unpack)

@@ -275,7 +275,10 @@ __global__ void __launch_bounds__(256, 2) gr_up_mix_kernel(const uint16_t* __res
 // F-2: gr_write_kernel for one row (t, c), then gr_norm_rs_kernel's reduction over it with the next half's norm
 // weights - the same thread-to-element mapping (256 threads, stride 256) and block_sum, so rs and the BF16 image are
 // the same bits, and R is not read back
-constexpr int GRW_PER = (2560 + 255) / 256;   // the widest n_embd / 256, held in registers
+// The narrow build holds kGrWriteNormRsPer values of a row per thread (n_embd 2560 and 2048); the wide build holds
+// kGrWriteNormRsPerWide for the 27B's 5120 (both in kernels.hpp).  Each kernel keeps its own __shared__ array and
+// body: the 2560/2048 kernel's source is the one it had before this width, so its PTX is unchanged.
+constexpr int GRW_PER = kGrWriteNormRsPer;
 __global__ void __launch_bounds__(256) gr_write_norm_rs_kernel(float* __restrict__ R, const float* __restrict__ bo,
                                                                const float* __restrict__ inj, int64_t inj_ld,
                                                                const float* __restrict__ w, float eps,
@@ -288,6 +291,39 @@ __global__ void __launch_bounds__(256) gr_write_norm_rs_kernel(float* __restrict
     float* r = R + row * n;
     const float sc = 2.0f * sigm(inj[t * inj_ld + c] / (float) HC);
     float v[GRW_PER];
+    float ss = 0.0f;
+    int k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < n; d += 256, ++k) {
+        const float x = fmaf(bo[t * n + d], sc, r[d]);
+        r[d] = x;
+        v[k] = x;
+        ss += x * x;
+    }
+    const float rs = rsqrtf(block_sum(ss, sh) / (float) n + eps);
+    if (threadIdx.x == 0) rs_out[row] = rs;
+    k = 0;
+#pragma unroll
+    for (int d = threadIdx.x; d < n; d += 256, ++k) {
+        const float x = v[k] * rs * w[c * n + d];
+        const uint16_t h = bf(x);
+        xn16[row * n + d] = h;
+        if (xn16_lo) xn16_lo[row * n + d] = bf_lo(x, h);
+    }
+}
+__global__ void __launch_bounds__(256) gr_write_norm_rs_wide_kernel(float* __restrict__ R, const float* __restrict__ bo,
+                                                                    const float* __restrict__ inj, int64_t inj_ld,
+                                                                    const float* __restrict__ w, float eps,
+                                                                    float* __restrict__ rs_out,
+                                                                    uint16_t* __restrict__ xn16,
+                                                                    uint16_t* __restrict__ xn16_lo, int n) {
+    __shared__ float sh[32];
+    const int64_t row = blockIdx.x;                 // t * 4 + c
+    const int64_t t = row / HC;
+    const int c = (int) (row % HC);
+    float* r = R + row * n;
+    const float sc = 2.0f * sigm(inj[t * inj_ld + c] / (float) HC);
+    float v[kGrWriteNormRsPerWide];
     float ss = 0.0f;
     int k = 0;
 #pragma unroll
@@ -554,6 +590,52 @@ __global__ void kv_append_kernel(const float* __restrict__ K, const float* __res
         if (threadIdx.x == 0) (is_v ? stage.v_scale : stage.k_scale)[row_id * 4 + g] = gs.sbits;
     }
 }
+// The narrow kernel above stays 2 KV heads x 256 (its PTX is the pre-27B one); this one takes the head count and
+// head width the pack's geometry carries (4 x 256 for the 27B).
+__global__ void kv_append_kernel_geo(const float* __restrict__ K, const float* __restrict__ V, int64_t pos0,
+                                     const int32_t* __restrict__ table, int64_t page_size, int n_kv_heads, int head_dim,
+                                     uint16_t* k_pool, uint16_t* v_pool, int8_t* k_q, int8_t* v_q, uint16_t* k_scale,
+                                     uint16_t* v_scale, halo::kernels::KvHostPools host,
+                                     halo::kernels::KvHostPools stage) {
+    const int64_t t = blockIdx.x;
+    const int kvh = blockIdx.y, ng = head_dim / 64, g = blockIdx.z >> 1;
+    const bool is_v = (blockIdx.z & 1) != 0;
+    const int d = g * 64 + threadIdx.x;
+    const float x = (is_v ? V : K)[(t * n_kv_heads + kvh) * head_dim + d];
+    const int64_t pos = pos0 + t;
+    const int64_t page = table[pos / page_size];
+    const int64_t row = (page * n_kv_heads + kvh) * page_size + pos % page_size;
+    const int64_t row_id = ((pos / page_size) * n_kv_heads + kvh) * page_size + pos % page_size;
+    if (k_pool != nullptr) {
+        const uint16_t h = hf(x);
+        if (page >= 0) (is_v ? v_pool : k_pool)[row * head_dim + d] = h;
+        if (host.k_pool != nullptr) (is_v ? host.v_pool : host.k_pool)[row_id * head_dim + d] = h;
+        if (stage.k_pool != nullptr) (is_v ? stage.v_pool : stage.k_pool)[row_id * head_dim + d] = h;
+        return;
+    }
+    float a = fabsf(x);
+    for (int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
+    __shared__ float wm[2];
+    if ((threadIdx.x & 31) == 0) wm[threadIdx.x >> 5] = a;
+    __syncthreads();
+    const float amax = fmaxf(wm[0], wm[1]);
+    const uint16_t sb = hf(amax / 127.0f);
+    const float sf = __half2float(__ushort_as_half(sb));
+    int q = 0;
+    if (sf > 0.0f) { q = __float2int_rn(x / sf); q = q < -127 ? -127 : (q > 127 ? 127 : q); }
+    if (page >= 0) {
+        (is_v ? v_q : k_q)[row * head_dim + d] = (int8_t) q;
+        if (threadIdx.x == 0) (is_v ? v_scale : k_scale)[row * ng + g] = sb;
+    }
+    if (host.k_q != nullptr) {
+        (is_v ? host.v_q : host.k_q)[row_id * head_dim + d] = (int8_t) q;
+        if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[row_id * ng + g] = sb;
+    }
+    if (stage.k_q != nullptr) {
+        (is_v ? stage.v_q : stage.k_q)[row_id * head_dim + d] = (int8_t) q;
+        if (threadIdx.x == 0) (is_v ? stage.v_scale : stage.k_scale)[row_id * ng + g] = sb;
+    }
+}
 __global__ void to_f16_kernel(const float* __restrict__ x, uint16_t* __restrict__ y, int64_t n) {
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (int64_t) gridDim.x * blockDim.x)
         y[i] = hf(x[i]);
@@ -574,12 +656,23 @@ __global__ void to_bf16_kernel(const float* __restrict__ x, uint16_t* __restrict
 }  // namespace
 
 void kv_append(const float* K, const float* V, int64_t T, int64_t pos0, const int32_t* page_table, int64_t page_size,
-               uint16_t* k_pool, uint16_t* v_pool, int8_t* k_q, int8_t* v_q, uint16_t* k_scale, uint16_t* v_scale,
-               void* stream, const halo::kernels::KvHostPools* host, const halo::kernels::KvHostPools* stage) {
+               int n_kv_heads, int head_dim, uint16_t* k_pool, uint16_t* v_pool, int8_t* k_q, int8_t* v_q,
+               uint16_t* k_scale, uint16_t* v_scale, void* stream, const halo::kernels::KvHostPools* host,
+               const halo::kernels::KvHostPools* stage) {
     if (T <= 0) return;
-    kv_append_kernel<<<dim3((unsigned) T, 2, 8), 64, 0, (cudaStream_t) stream>>>(
-        K, V, pos0, page_table, page_size, k_pool, v_pool, k_q, v_q, k_scale, v_scale,
-        host ? *host : halo::kernels::KvHostPools{}, stage ? *stage : halo::kernels::KvHostPools{});
+    if (n_kv_heads < 1 || head_dim < 64 || head_dim % 64 != 0) {
+        halo::log::error("halo", "prefill kv_append: unsupported %dx%d KV geometry", n_kv_heads, head_dim);
+        std::exit(1);
+    }
+    const halo::kernels::KvHostPools ho = host ? *host : halo::kernels::KvHostPools{};
+    const halo::kernels::KvHostPools st = stage ? *stage : halo::kernels::KvHostPools{};
+    if (n_kv_heads == 2 && head_dim == 256)
+        kv_append_kernel<<<dim3((unsigned) T, 2, 8), 64, 0, (cudaStream_t) stream>>>(
+            K, V, pos0, page_table, page_size, k_pool, v_pool, k_q, v_q, k_scale, v_scale, ho, st);
+    else
+        kv_append_kernel_geo<<<dim3((unsigned) T, (unsigned) n_kv_heads, (unsigned) (2 * (head_dim / 64))), 64, 0,
+                               (cudaStream_t) stream>>>(K, V, pos0, page_table, page_size, n_kv_heads, head_dim, k_pool,
+                                                        v_pool, k_q, v_q, k_scale, v_scale, ho, st);
     check("kv_append");
 }
 void to_f16(const float* x, uint16_t* y, int64_t n, void* stream) {
@@ -633,8 +726,18 @@ bool gr_up_mix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const
 }
 void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next, float eps,
                       float* rs, uint16_t* xn16, int64_t T, void* stream, uint16_t* xn16_lo) {
-    gr_write_norm_rs_kernel<<<(unsigned) (T * HC), 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps,
-                                                                                      rs, xn16, xn16_lo, (int) detail::N);
+    if (detail::N > (int64_t) kGrWriteNormRsPerWide * 256) {
+        halo::log::error("halo", "prefill gr_write_norm_rs: n_embd %lld needs more than the %d row slots this build has",
+                     (long long) detail::N, kGrWriteNormRsPerWide);
+        std::exit(1);
+    }
+    const unsigned grid = (unsigned) (T * HC);
+    if (gr_write_norm_rs_per(detail::N) == kGrWriteNormRsPer)
+        gr_write_norm_rs_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps, rs, xn16,
+                                                                         xn16_lo, (int) detail::N);
+    else
+        gr_write_norm_rs_wide_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(R, bo, inj, inj_ld, w_norm_next, eps, rs,
+                                                                              xn16, xn16_lo, (int) detail::N);
     check("gr_write_norm_rs");
 }
 void gr_silu(const float* lo, uint16_t* lo16, int64_t T, void* stream, uint16_t* lo16_lo) {

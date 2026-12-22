@@ -1,6 +1,6 @@
 // tests/core/gguf_fixture.hpp - synthetic GGUF v3 files for the loader tests (no gguf-py, no model, no GPU).
 //
-// A file is a header, metadata (strings and integers only), a tensor directory whose offsets are 32-byte aligned
+// A file is a header, metadata (strings, integers, and arrays of strings or u64), a tensor directory whose offsets are 32-byte aligned
 // in the data section, and the tensors' payloads, each filled with a pattern the test can recognise.
 #pragma once
 
@@ -18,12 +18,13 @@ namespace fixture {
 
 struct Kv {
     std::string key;
-    uint32_t type = 8;         ///< GGUF value type: 8 string, 2 u16, 4 u32, 5 i32
+    uint32_t type = 8;         ///< GGUF value type: 8 string, 2 u16, 4 u32, 5 i32, 9 array
     std::string s;
     uint64_t u = 0;
     float f = 0.0f;
-    uint32_t elem = 4;         ///< array element type
-    std::vector<uint64_t> arr;
+    uint32_t elem = 4;                 ///< an array's element type: 4 u32, 5 i32, 7 bool, 8 string, 10 u64
+    std::vector<uint64_t> arr;         ///< an array's numbers
+    std::vector<std::string> strings;  ///< an array of strings
 };
 inline Kv str(const std::string& k, const std::string& v) { Kv x; x.key = k; x.type = 8; x.s = v; return x; }
 inline Kv u16(const std::string& k, uint64_t v) { Kv x; x.key = k; x.type = 2; x.u = v; return x; }
@@ -34,6 +35,8 @@ inline Kv f32(const std::string& k, float v) { Kv x; x.key = k; x.type = 6; x.f 
 inline Kv boolean(const std::string& k, bool v) { Kv x; x.key = k; x.type = 7; x.u = v ? 1u : 0u; return x; }
 inline Kv arr_u32(const std::string& k, const std::vector<uint64_t>& v) { Kv x; x.key = k; x.type = 9; x.elem = 4; x.arr = v; return x; }
 inline Kv arr_bool(const std::string& k, const std::vector<uint64_t>& v) { Kv x; x.key = k; x.type = 9; x.elem = 7; x.arr = v; return x; }
+inline Kv str_array(const std::string& k, std::vector<std::string> v) { Kv x; x.key = k; x.type = 9; x.elem = 8; x.strings = std::move(v); return x; }
+inline Kv u64_array(const std::string& k, std::vector<uint64_t> v) { Kv x; x.key = k; x.type = 9; x.elem = 10; x.arr = std::move(v); return x; }
 
 struct Tensor {
     std::string name;
@@ -76,7 +79,11 @@ inline Written write(const std::filesystem::path& path, const std::vector<Kv>& k
         else if (k.type == 6) put(&k.f, 4);
         else if (k.type == 7) { const uint8_t v = k.u ? 1 : 0; put(&v, 1); }
         else if (k.type == 10) put64(k.u);
-        else if (k.type == 9) {
+        else if (k.type == 9 && k.elem == 8) {
+            put32(8);
+            put64(k.strings.size());
+            for (const std::string& v : k.strings) puts(v);
+        } else if (k.type == 9) {
             put32(k.elem);
             put64(k.arr.size());
             for (uint64_t v : k.arr) {

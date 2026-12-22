@@ -1,0 +1,29 @@
+# Step 3 (a), QSA query group 6 (docs/qwen4-27b.md): the three QSA attention files against main 1d44365, per PTX
+# function, 2026-12-18.  This host has no cuobjdump or nvdisasm, so the record is PTX, not SASS: each file compiled
+# with the build's own nvcc command (cu13 from /var/tmp/halo-cuda/p135, -arch=sm_89 -ptx), once from this branch and
+# once from `git archive 1d44365`; comment lines dropped, and three names normalized because nvcc derives them from
+# the file's path or the function's place in the file (_GLOBAL__N__<hash>_..._cu_<hash>, _INTERNAL_<hash>_..._cu_<hash>,
+# $L__BB<function index>_).  Each .entry / .func body is then hashed and matched by name.  Every Flash-Next (G 12)
+# and A3B (G 8) function is identical; the new ones are the G 6 instantiations.  Re-check SASS on a host with
+# cuobjdump: tools/halocline/sass_gate.py.
+# Compile time of the file alone (full build command, one core): qsa_decode_attn.cu 3.5 s (main 3.1 s),
+# qsa_dec_attn.cu 5.4 s (main 4.3 s), qsa_prompt_attn.cu 5.9 s (main 4.4 s).
+src/models/qwen4exp/kernels/qsa_decode_attn.cu: 10 identical, 0 differ, 0 gone, 5 new
+  new _ZN4halo7kernels51ANON17attn_chunk_kernelILi6ELi3EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfS8_S8_iix
+  new _ZN4halo7kernels51ANON17attn_chunk_kernelILi6ELi2EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfS8_S8_iix
+  new _ZN4halo7kernels51ANON17attn_chunk_kernelILi6ELi1EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfS8_S8_iix
+  new _ZN4halo7kernels51ANON17attn_chunk_kernelILi6ELi0EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfS8_S8_iix
+  new _ZN4halo7kernels51ANON17attn_merge_kernelILi6EEEvPKfS4_S4_iPfx
+src/models/qwen4exp/kernels/qsa_dec_attn.cu: 14 identical, 0 differ, 0 gone, 7 new
+  new _ZN4halo7kernels48ANON16draft_attn_chunkILi6EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON13attn_chunk_v2ILi6ELi1ELb0EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON13attn_chunk_v2ILi6ELi0ELb0EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON11draft_mergeILi6EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON13attn_merge_v2ILi6EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON13attn_chunk_v2ILi6ELi1ELb1EEEvNS1_8AttnArgsE
+  new _ZN4halo7kernels48ANON13attn_chunk_v2ILi6ELi0ELb1EEEvNS1_8AttnArgsE
+src/models/qwen4exp/kernels/qsa_prompt_attn.cu: 8 identical, 0 differ, 0 gone, 4 new
+  new _ZN4halo7kernels51ANON18prompt_attn_kernelILi6ELi4EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfi
+  new _ZN4halo7kernels51ANON18prompt_attn_kernelILi6ELi3EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfi
+  new _ZN4halo7kernels51ANON21prompt_attn_i8_kernelILi6EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfi
+  new _ZN4halo7kernels51ANON18prompt_attn_kernelILi6ELi0EEEvPKfNS0_12QsaAttnPoolsEPKiS7_iifPfi

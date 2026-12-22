@@ -37,8 +37,8 @@ double g_pinned_share = 1.0;
 bool fused_ring() {
     if (!fused::enabled()) return false;
     // The fused prompt kernels carry Flash-Next's widths as compile-time constants.  An A3B pack takes the generic
-    // MMQ path until the A3B variants exist (docs/qwen4-a3b.md, wave 6).
-    if (halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) return false;
+    // MMQ path until the A3B variants exist (docs/qwen4-a3b.md, wave 6).  Only Flash-Next takes them.
+    if (halo::kernels::active_shape() != halo::kernels::Qwen4Shape::FlashNext) return false;
     const halo::kernels::cpu::ExpertLayout& lay = halo::kernels::cpu::expert_layout();
     if (!lay.native) return true;
     // EVERY layer: fused_layout() shrinks the MoE buffers to the fused path's needs, so a layer the native kernels do
@@ -102,10 +102,10 @@ uint64_t hc_set_bytes(size_t T) {
 uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_batch, int64_t attn_batch,
                        const halo::kernels::QsaShapes& s) {
     Alloc a; a.count_only = true; bool ok = true;
-    a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * 2 * QD, ok); a.take<float>(T * QD, ok);
-    a.take<float>(T * (size_t) s.idx_dim, ok);
-    a.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
-    a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
+    const size_t kv_row = (size_t) (s.n_head_kv * s.head_dim);
+    const size_t q_idx_row = (size_t) (s.idx_n_head * s.idx_dim);
+    a.take<float>(T * kv_row, ok); a.take<float>(T * kv_row, ok); a.take<float>(T * 2 * QD, ok); a.take<float>(T * QD, ok);
+    a.take<float>(T * (size_t) s.idx_dim, ok); a.take<float>(T * q_idx_row, ok); a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
@@ -158,6 +158,7 @@ struct MoeBufs { size_t gu, h, xq, hq; };
 // Rows of GU and H a group's products hold at once: MMQ indexes them by the layer's absolute row.
 size_t group_rows_cap(size_t T) { return T * K; }
 MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
+    if (n_expert == 0) return {0, 0, 0, 0};   // a dense pack: no expert groups (its FFN takes sgate / sup / sh_h)
     if (!fused) {
         const size_t gr = group_rows_cap(T);
         return {gr * 2 * FF, gr * FF, mmq::q8_bytes((int64_t) (T * K), N), mmq::q8_bytes((int64_t) (T * K), FF)};
@@ -231,9 +232,10 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.y = a.take<float>(T * ZV, ok); m.y_h = a.take<uint16_t>(T * ZV, ok);
         Alloc b;
         b.base = base; b.cap = region; b.owned = &m.owned;
-        m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
+        const size_t kv_row = (size_t) (s.n_head_kv * s.head_dim), q_idx_row = (size_t) (s.idx_n_head * s.idx_dim);
+        m.Kc = b.take<float>(T * kv_row, ok); m.Vc = b.take<float>(T * kv_row, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
         m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
-        m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
+        m.q_idx = b.take<float>(T * q_idx_row, ok);
         m.attn = b.take<float>(T * QD, ok); m.attn_h = b.take<uint16_t>(T * QD, ok);
         m.sel_ids = b.take<int32_t>(T * (size_t) m.cap, ok);
         m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
@@ -256,7 +258,11 @@ bool Prefill::carve(size_t T, void* alloc) {
         }
         if (base == nullptr) ok = false;
     }
-    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
+    // the experts' dequantized blobs; a dense pack has none (its FFN projections dequantize through the GEMM scratch)
+    for (int i = 0; i < (NE > 0 ? DQ : 0); ++i) {
+        m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok);
+        m.dq_d[i] = o.take<uint16_t>(N * FF, ok);
+    }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         m.ids_identity = o.take<int32_t>(T * K, ok);
@@ -341,7 +347,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
                                        hc_set_bytes(T)}), ok);
-    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
+    for (int i = 0; i < (NE > 0 ? DQ : 0); ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         o.take<int32_t>(T * K, ok);

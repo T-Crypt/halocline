@@ -5,6 +5,7 @@
 #include "halo/kernels/dp4a.hpp"
 #include "halo/kernels/packed_byte.hpp"
 #include "halo/kernels/pdl.hpp"
+#include "halo/models/qwen4exp/kernels/dims.hpp"
 #include "head_proxy.cuh"
 #include "smem_opt_in.cuh"
 
@@ -510,6 +511,8 @@ size_t q5k_proxy_bytes(int64_t n_cap) { return px::bytes(n_cap); }
 size_t q5k_proxy_scratch_bytes(int64_t n_cap) { return px::scratch_bytes(n_cap); }
 
 void q5k_proxy_pack(const void* q5k_rows, int64_t row0, int64_t n, void* proxy, int64_t n_cap, void* stream) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q5k_proxy_pack");
     if (n <= 0) return;
     const int64_t total = n * 80;
     q5k_proxy_pack_kernel<<<(unsigned) ((total + 127) / 128), 128, 0, (cudaStream_t) stream>>>(
@@ -523,6 +526,8 @@ void q5k_proxy_pack(const void* q5k_rows, int64_t row0, int64_t n, void* proxy, 
 
 bool q5k_proxy_top1(const void* proxy, const void* q5k_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
                     const int32_t* map, int* out_id, float* out_prob, void* scratch, void* stream) {
+    // built at n_in 2560 only and given no width: the 27B (n_in 5120) must not reach it (docs/qwen4-27b.md)
+    if (active_shape() == Qwen4Shape::Q27) refuse_active_shape("q5k_proxy_top1");
     if (n_rows <= 0 || n_rows > n_cap || !proxy || !q5k_rows || !x_q8_1 || !map || !out_id || !out_prob || !scratch)
         return false;
     const int tiles = (int) px::tiles(n_rows);
