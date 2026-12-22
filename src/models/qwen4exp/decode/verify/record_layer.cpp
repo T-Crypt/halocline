@@ -13,7 +13,7 @@
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
 #include "halo/models/qwen4exp/kernels/mid_chain.hpp"
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/kernels/gdn_window.hpp"
 #include "halo/models/qwen4exp/kernels/dense_tc.hpp"
 #include "halo/models/qwen4exp/kernels/gr.hpp"

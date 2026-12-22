@@ -39,11 +39,7 @@ int resident_load(Context& context) {
                 "limit or memory.stat), which the resident RAM mode (--resident-experts) sizes its copy of the "
                 "experts from");
         if (adapt_fast_on) src.set_spares(o.adapt_swaps * kSatBoost);
-        // the copy leaves the reserve free (or the legacy headroom, when larger), and the driver's tracking of the
-        // buffers whose RAM is held for them
-        const uint64_t reserve = halo::core::plan_reserve(halo::platform::ram_reserve());
-        uint64_t resident_headroom =
-            std::max(o.resident_headroom, reserve) + halo::core::pin_tracking_bytes(halo::core::host_plan_bytes());
+        uint64_t resident_headroom = 0;
         // the adaptive swaps' exchange buffers, before the copy reads the free memory
         if (o.adapt_every > 0 && o.adapt_swaps > 0 && !adapt_fast_on &&
             !src.reserve_exchanges(std::min<int64_t>(o.adapt_swaps, 96), err)) {
@@ -60,10 +56,11 @@ int resident_load(Context& context) {
             const uint64_t complement = expert_total_bytes - gpu_held;
             halo::platform::HostMemory hm;
             const uint64_t avail = halo::platform::host_available_memory(hm) ? hm.available : 0;
-            const uint64_t cache_keep =
-                halo::core::file_cache_keep(avail, resident_headroom, o.resident_pin, complement, *context.file_cache);
-            resident_headroom += cache_keep;
-            const uint64_t room = halo::core::ram_tier_room(avail, resident_headroom, o.resident_pin);
+            const halo::core::ResidentRamRoom ram = halo::core::resident_ram_room(
+                avail, o.resident_headroom, o.resident_pin, complement, *context.file_cache);
+            const uint64_t cache_keep = ram.cache_keep;
+            resident_headroom = ram.headroom;
+            const uint64_t room = ram.room;
             const uint64_t copy =
                 std::min({o.resident_budget > 0 ? o.resident_budget : auto_resident_bytes, complement, room});
             const uint64_t file_bytes = complement - copy;

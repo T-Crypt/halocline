@@ -6,10 +6,12 @@
 #include "halo/core/diag.hpp"
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
+#include "halo/models/mistral5/options.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <memory>
@@ -19,16 +21,19 @@ namespace {
 
 class Loaded final : public model::LoadedModel {
 public:
-    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, bool draft, bool kv_fp8,
-           bool no_gdp_graphs)
-        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), draft_(draft), kv_fp8_(kv_fp8),
-          no_gdp_graphs_(no_gdp_graphs) {}
+    Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, int64_t mtp_window, bool draft,
+           bool kv_fp8, bool kv_host, bool no_gdp_graphs, std::string sparse_force, bool diag_mistral_timing)
+        : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), mtp_window_(mtp_window), draft_(draft),
+          kv_fp8_(kv_fp8), kv_host_(kv_host),
+          no_gdp_graphs_(no_gdp_graphs), sparse_force_(std::move(sparse_force)),
+          diag_mistral_timing_(diag_mistral_timing) {}
 
     const model::ModelDesc& desc() const override { return d_; }
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
-        out = mistral5::make_session(m_, ctx_, spec_, draft_, kv_fp8_, no_gdp_graphs_, err);
+        out = mistral5::make_session(m_, ctx_, spec_, mtp_window_, draft_, kv_fp8_, kv_host_, no_gdp_graphs_,
+                                     sparse_force_, diag_mistral_timing_, err);
         if (!out) return {model::Status::Error, err};
         return {};
     }
@@ -38,9 +43,13 @@ private:
     model::ModelDesc d_;
     int64_t ctx_ = 0;
     int spec_ = 0;
+    int64_t mtp_window_ = 0;
     bool draft_ = false;
     bool kv_fp8_ = false;
+    bool kv_host_ = false;
     bool no_gdp_graphs_ = false;
+    std::string sparse_force_;
+    bool diag_mistral_timing_ = false;
 };
 
 class Adapter final : public model::ModelAdapter {
@@ -67,9 +76,29 @@ public:
     const char* quality_flags() const override { return "--spec 0"; }
     int quality_window() const override { return 1; }
 
-    std::optional<int> finish_flags(program::CommonOptions& o) const override {
-        if (o.spec_given && (o.spec < 0 || o.spec > 4)) {
-            halo::log::error("halo mistral5", "--spec %d: 0 (off) to 4 (the MTP window)", o.spec);
+    std::optional<int> finish_flags(program::CommonOptions& common) const override {
+        Options& o = static_cast<Options&>(common);
+        if (const auto code = program::validate_common_options(o, program::common_vram_floor_mib())) return code;
+        if (o.resident_budget_given) {
+            o.mmap_experts = o.resident_cpu_experts = o.resident_pin = true;
+            o.resident_headroom = 0;
+        }
+        if (!o.mmap_experts && !o.resident_cpu_experts && !o.expert_profile.empty()) {
+            o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
+            o.resident_headroom = 0;
+        }
+        if (o.resident_cpu_experts && !o.mmap_experts) {
+            halo::log::error("halo mistral5", "--resident-cpu-experts requires --mmap-experts");
+            return 2;
+        }
+        if (o.no_capture) o.diag_no_gdp_graphs = true;
+        if (o.prefill_given && o.prefill_auto) o.prefill_auto_max = std::min<int64_t>(o.prefill_auto_max, 16384);
+        if (o.prefill_given && !o.prefill_auto && (o.prefill_chunk < 8 || o.prefill_chunk > 16384)) {
+            halo::log::error("halo mistral5", "--prefill must be auto or 8..16384 tokens");
+            return 2;
+        }
+        if (o.spec_given && (o.spec < 0 || o.spec > 8)) {
+            halo::log::error("halo mistral5", "--spec %d: 0 (off) to 8 (the MTP window)", o.spec);
             return 2;
         }
         if (!o.spec_given) o.spec = has_drafter(o.model) ? kDefaultSpec : 0;
@@ -77,41 +106,63 @@ public:
             halo::log::warn("halo mistral5", "--spec %d off: the pack has no MTP drafter", o.spec);
             o.spec = 0;
         }
-        if (const int dw = halo::core::diagnostics().draft_window; dw != 0 && (dw < 1 || dw > 4)) {
-            halo::log::error("halo mistral5", "--draft-window %d: 0 (the policy chooses) or a width of 1 to 4 rows",
+        if (o.mtp_window < 0) {
+            halo::log::error("halo mistral5", "--mtp-window %lld: 0 (every cell) or the cells the drafter reads",
+                             (long long) o.mtp_window);
+            return 2;
+        }
+        if (o.mtp_window > 0 && o.spec < 2) {
+            halo::log::error("halo mistral5", "--mtp-window needs the pack's MTP drafter (--spec 2..4)");
+            return 2;
+        }
+        if (const int dw = halo::core::diagnostics().draft_window; dw != 0 && (dw < 1 || dw > 8)) {
+            halo::log::error("halo mistral5", "--draft-window %d: 0 (the policy chooses) or a width of 1 to 8 rows",
                              dw);
             return 2;
         }
         if (!o.kv.empty() && o.kv != "fp16" && o.kv != "bf16" && o.kv != "fp8") {
-            halo::log::error("halo mistral5", "--kv %s: bf16 (default, stores as stored) or fp8 (reference FP8 KV and indexer caches)",
+            halo::log::error("halo mistral5", "--kv %s: bf16 (default), fp16 (same rows), or fp8 (reference FP8 caches)",
                              o.kv.c_str());
             return 2;
+        }
+        if (o.suffix_draft > 0 && o.spec >= 2 && o.mtp_max_t == 0) {
+            o.mtp_max_t = o.spec;
+            o.spec = std::min(o.spec + 2, 8);
+        }
+        if (o.serve && o.spec < 2) {
+            o.spec = 1;
+            o.suffix_draft = 0;
         }
         return std::nullopt;
     }
 
-    bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
-        if (a == "--spec") {
-            o.spec = std::atoi(args.next("--spec"));
-            o.spec_given = true;
-        } else if (a == "--draft-log") {
-            halo::core::diagnostics().draft_log = args.next("--draft-log");
+    bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& common, int& code) const override {
+        Options& o = static_cast<Options&>(common);
+        if (program::parse_common_flag(a, args, o, code)) {
         } else if (a == "--draft-window") {
             const std::string text = args.next("--draft-window");
             char* end = nullptr;
             errno = 0;
             const long value = std::strtol(text.c_str(), &end, 10);
-            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 4) {
-                halo::log::error("halo mistral5", "--draft-window %s: expected 0 (the policy chooses) or 1 to 4 rows",
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 8) {
+                halo::log::error("halo mistral5", "--draft-window %s: expected 0 (the policy chooses) or 1 to 8 rows",
                                  text.c_str());
                 code = 2;
                 return true;
             }
             halo::core::diagnostics().draft_window = (int) value;
-        } else if (a == "--draft-vocab") {
-            o.draft_vocab = args.next("--draft-vocab");
-        } else if (a == "--kv") {
-            o.kv = args.next("--kv");
+        } else if (a == "--kv-host") {
+            o.kv_host = true;
+        } else if (a == "--kv-resident") {
+            (void) args.next("--kv-resident");
+            halo::log::error("halo mistral5", "--kv-resident is not supported; use --kv-host");
+            code = 2;
+        } else if (a == "--diag-mistral-timing") {
+            o.diag_mistral_timing = true;
+        } else if (a == "--diag-no-gdp-graphs") {
+            o.diag_no_gdp_graphs = true;
+        } else if (a == "--diag-sparse-force") {
+            o.diag_sparse_force = args.next("--diag-sparse-force");
         } else {
             return false;
         }
@@ -123,15 +174,35 @@ public:
         if (req.vision && !req.vision_in_engine)
             return {model::Status::Error, "mistral5: --vision-external is not supported; use --vision (dynamic)"};
         if (!req.kv.empty() && req.kv != "fp16" && req.kv != "bf16" && req.kv != "fp8")
-            return {model::Status::Error, "mistral5: --kv " + req.kv + " is not supported; choices are bf16 (default, stores as stored) and fp8 (reference FP8 KV 528-byte rows + FP8 indexer 132-byte rows, BF16 MTP KV + FP8 MTP indexer)"};
-        if (req.spec > 4) return {model::Status::Error, "mistral5: --spec " + std::to_string(req.spec) + " is above the 4-row MTP window"};
+            return {model::Status::Error, "mistral5: --kv " + req.kv + " is not supported; choices are bf16 (default, stores as stored), fp16 (same BF16 rows), and fp8 (reference FP8 KV 528-byte rows + FP8 indexer 132-byte rows, BF16 MTP KV + FP8 MTP indexer)"};
+        if (req.spec > 8) return {model::Status::Error, "mistral5: --spec " + std::to_string(req.spec) + " is above the 8-row MTP window"};
+        if (req.mtp_window < 0) return {model::Status::Error, "mistral5: --mtp-window must be 0 or more"};
         std::string err;
         auto m = load_model(req.paths.front(), req, err);
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
-                                       req.spec, req.draft, req.kv == "fp8", req.diag_no_gdp_graphs);
+                                       req.spec, req.mtp_window, req.draft, req.kv == "fp8", req.kv_host,
+                                       req.diag_no_gdp_graphs, req.diag_sparse_force, req.diag_mistral_timing);
         return {};
+    }
+
+    void fill_load_request(const program::CommonOptions& common, model::LoadRequest& req) const override {
+        const Options& o = static_cast<const Options&>(common);
+        req.mtp_window = o.mtp_window;
+        req.cvec_files = o.cvec_files;
+        req.cvec_first = o.cvec_first;
+        req.cvec_last = o.cvec_last;
+        req.cvec_mode = o.cvec_mode;
+        req.cvec_single = o.cvec_single;
+        req.kv_host = o.kv_host;
+        req.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
+        req.diag_sparse_force = o.diag_sparse_force;
+        req.diag_mistral_timing = o.diag_mistral_timing;
+    }
+
+    std::unique_ptr<program::CommonOptions> make_options() const override {
+        return std::make_unique<Options>();
     }
 
     model::TokenizerSpec tokenizer_spec() const override { return {"tokenizer/tekken.json", "mistral5"}; }

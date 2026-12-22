@@ -1072,7 +1072,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             if (eng.info.count("host_embedding_bytes") && std::atof(eng.info["host_embedding_bytes"].c_str()) > 0.0)
-                halo::log::info("halocline-bench", "note: the token embedding (%.2f GiB) stays in page-locked host RAM by design; not counted as spill",
+                halo::log::info("halocline-bench", "note: the token embedding (%.2f GiB) is on the host and does not count as spill",
                                   std::atof(eng.info["host_embedding_bytes"].c_str()) / 1073741824.0);
             if (eng.info.count("host_vision_bytes") && std::atof(eng.info["host_vision_bytes"].c_str()) > 0.0)
                 halo::log::info("halocline-bench", "note: the vision encoder (%.2f GiB) waits in host RAM and loads per request; not counted as spill",

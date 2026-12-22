@@ -10,7 +10,9 @@ namespace halo::models::mistral5 {
 
 model::ModelDesc describe_model();
 std::shared_ptr<struct Model> load_model(const std::string& path, const model::LoadRequest& req, std::string& err);
-std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec, bool draft,
-                                                  bool kv_fp8, bool no_gdp_graphs, std::string& err);
+std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec,
+                                                  int64_t mtp_window, bool draft, bool kv_fp8, bool kv_host,
+                                                  bool no_gdp_graphs, const std::string& sparse_force,
+                                                  bool diag_mistral_timing, std::string& err);
 
 }  // namespace halo::models::mistral5

@@ -13,9 +13,34 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace halo::models::mistral5 {
+
+inline constexpr int kMoeLayers = 28;
+inline constexpr int kGroupEntries = 2048;
+inline constexpr int kGroupScratchBlobs = 32;
+
+// The first six Nano routers spread traffic across more experts. The drafter visits its
+// layer repeatedly. Give these layers more of the surplus, preserving one full top-k per layer.
+inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft) {
+    constexpr int broad = 6;
+    const int layers = kMoeLayers + (draft ? 1 : 0);
+    std::vector<int> offsets((size_t) layers + 1);
+    if (total < layers * topk) return offsets;
+    total = std::min(total, layers * experts);
+    const int mean = total / layers;
+    const int bonus = std::min((mean - topk) * 3 / 5, experts - mean);
+    int remaining = total - (draft ? mean + 2 * bonus / 3 : 0);
+    for (int l = 0; l < kMoeLayers; ++l) {
+        const int n = l < broad ? mean + bonus : remaining / (kMoeLayers - l);
+        offsets[l + 1] = offsets[l] + n;
+        remaining -= n;
+    }
+    offsets[layers] = total;
+    return offsets;
+}
 
 struct ExpertUse {
     int32_t expert;
@@ -40,31 +65,35 @@ inline ExpertGroupPlan build_expert_group_plan(const int32_t* ids, int rows, int
     ExpertGroupPlan p;
     if (rows < 0 || topk <= 0 || n_experts <= 0) throw std::invalid_argument("expert_group: bad geometry");
     p.entries = rows * topk;
-    p.uses.reserve((size_t) p.entries);
+    std::vector<int> cursor((size_t) n_experts, 0);
+    for (int i = 0; i < p.entries; ++i) {
+        const int e = ids[i];
+        if (e < 0 || e >= n_experts) throw std::invalid_argument("expert_group: expert id outside range");
+        ++cursor[(size_t) e];
+    }
+    const int limit = std::min(n_experts, p.entries);
+    p.group_expert.reserve(limit);
+    p.group_offset.reserve(limit);
+    p.group_count.reserve(limit);
+    int offset = 0;
+    for (int e = 0; e < n_experts; ++e) {
+        const int count = cursor[(size_t) e];
+        if (!count) continue;
+        p.group_expert.push_back(e);
+        p.group_offset.push_back(offset);
+        p.group_count.push_back(count);
+        cursor[(size_t) e] = offset;
+        offset += count;
+    }
+    p.uses.resize((size_t) p.entries);
     for (int r = 0; r < rows; ++r) {
         for (int s = 0; s < topk; ++s) {
-            const int32_t e = ids[(size_t) r * topk + s];
-            if (e < 0 || e >= n_experts) throw std::invalid_argument("expert_group: expert id outside range");
-            p.uses.push_back({e, r, s});
+            const int e = ids[(size_t) r * topk + s];
+            p.uses[(size_t) cursor[(size_t) e]++] = {e, r, s};
         }
-    }
-    std::sort(p.uses.begin(), p.uses.end(), [](const ExpertUse& a, const ExpertUse& b) {
-        if (a.expert != b.expert) return a.expert < b.expert;
-        if (a.row != b.row) return a.row < b.row;
-        return a.sel < b.sel;
-    });
-    for (int i = 0; i < p.entries;) {
-        const int32_t e = p.uses[(size_t) i].expert;
-        int j = i;
-        while (j < p.entries && p.uses[(size_t) j].expert == e) ++j;
-        p.group_expert.push_back(e);
-        p.group_offset.push_back(i);
-        p.group_count.push_back(j - i);
-        i = j;
     }
     return p;
 }
-
 
 // Adds this block's selection counts to each expert's heat (LFU counters).  plan is the original expert-sorted plan.
 inline void add_expert_group_heat(const ExpertGroupPlan& plan, uint64_t* heat, int n_experts) {
@@ -76,9 +105,17 @@ inline void add_expert_group_heat(const ExpertGroupPlan& plan, uint64_t* heat, i
     }
 }
 
-// Chooses the resident (cache) set for one block: the hottest experts by cumulative heat among the experts
-// already cached or used in this block, with a tie preferring already-cached experts and then the lower id.
-// Experts that are not selected stream through the scratch blobs and never evict a hotter cached entry.
+// Forget stale prompt traffic gradually, without changing the router's choices.
+inline void update_expert_history(const ExpertGroupPlan& plan, uint64_t* heat, int n_experts, unsigned& windows) {
+    if (++windows == 16) {
+        for (int e = 0; e < n_experts; ++e) heat[e] >>= 1;
+        windows = 0;
+    }
+    add_expert_group_heat(plan, heat, n_experts);
+}
+
+// Rank the union of resident and requested experts. When the whole window fits, prefer its
+// current choices on equal heat. Otherwise avoid evicting an equally hot resident.
 inline std::vector<uint8_t> select_resident_experts(const ExpertGroupPlan& plan, const uint8_t* cached,
                                                     const uint64_t* heat, int n_experts, int slots) {
     if (n_experts <= 0 || slots < 0) throw std::invalid_argument("expert_group: bad cache geometry");
@@ -91,13 +128,16 @@ inline std::vector<uint8_t> select_resident_experts(const ExpertGroupPlan& plan,
     cand.reserve((size_t) n_experts);
     for (int e = 0; e < n_experts; ++e)
         if (cached[e] || used[(size_t) e]) cand.push_back(e);
-    std::sort(cand.begin(), cand.end(), [&](int32_t a, int32_t b) {
-        if (heat[a] != heat[b]) return heat[a] > heat[b];
-        if (cached[a] != cached[b]) return cached[a] > cached[b];
-        return a < b;
-    });
-    std::vector<uint8_t> resident((size_t) n_experts, 0);
     const int n = std::min(slots, (int) cand.size());
+    if (n < (int) cand.size()) {
+        std::nth_element(cand.begin(), cand.begin() + n, cand.end(), [&](int32_t a, int32_t b) {
+            if (heat[a] != heat[b]) return heat[a] > heat[b];
+            if (plan.entries <= slots && used[a] != used[b]) return used[a] > used[b];
+            if (cached[a] != cached[b]) return cached[a] > cached[b];
+            return a < b;
+        });
+    }
+    std::vector<uint8_t> resident((size_t) n_experts, 0);
     for (int i = 0; i < n; ++i) resident[(size_t) cand[(size_t) i]] = 1;
     return resident;
 }
@@ -138,7 +178,7 @@ inline ExpertGroupPlan reorder_expert_group_plan_for_cache(const ExpertGroupPlan
 // scratch slot.  A single expert's uses may span chunks; each fragment is contiguous and deterministic.
 inline std::vector<ExpertGroupChunk> chunk_expert_group_plan(const ExpertGroupPlan& plan, const uint8_t* resident,
                                                              int n_experts, int max_entries,
-                                                             int max_bypass_experts) {
+                                                             int max_bypass_experts, const uint8_t* skip = nullptr) {
     if (max_entries <= 0 || max_bypass_experts <= 0 || n_experts <= 0)
         throw std::invalid_argument("expert_group: bad chunk geometry");
     std::vector<ExpertGroupChunk> chunks;
@@ -154,6 +194,11 @@ inline std::vector<ExpertGroupChunk> chunk_expert_group_plan(const ExpertGroupPl
     for (size_t g = 0; g < plan.group_expert.size(); ++g) {
         const int32_t e = plan.group_expert[g];
         if (e < 0 || e >= n_experts) throw std::invalid_argument("expert_group: expert id outside range");
+        if (skip != nullptr && skip[(size_t) e]) {
+            flush();
+            cur_start = plan.group_offset[g] + plan.group_count[g];
+            continue;
+        }
         const bool res = resident[e] != 0;
         int32_t rem = plan.group_count[g];
         if (rem <= 0) continue;
@@ -168,6 +213,32 @@ inline std::vector<ExpertGroupChunk> chunk_expert_group_plan(const ExpertGroupPl
     }
     flush();
     return chunks;
+}
+
+struct ExpertSchedule {
+    std::vector<ExpertGroupChunk> chunks;
+    int ready = 0;
+};
+
+inline ExpertSchedule schedule_experts(ExpertGroupPlan& plan, const uint8_t* cached, const uint8_t* resident,
+                                       const uint64_t* heat, int n_experts, bool pipeline,
+                                       const uint8_t* skip = nullptr) {
+    // Two adjacent prompt chunks must fit together. Count new admissions against the upload limit too.
+    if (pipeline)
+        return {chunk_expert_group_plan(plan, cached, n_experts, kGroupEntries, kGroupScratchBlobs / 2, skip), 0};
+
+    // Launch verification hits before staging any misses. Only retained residents are ready.
+    plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts);
+    int ready = 0;
+    for (size_t g = 0; g < plan.group_expert.size() && cached[plan.group_expert[g]]; ++g)
+        ready += plan.group_count[g];
+    auto chunks = chunk_expert_group_plan(plan, resident, n_experts, kGroupEntries, kGroupScratchBlobs, skip);
+    if (ready && ready < plan.entries) {
+        chunks.front().start += ready;
+        chunks.front().count -= ready;
+        chunks.insert(chunks.begin(), {0, ready});
+    }
+    return {std::move(chunks), ready};
 }
 
 // The grouped path needs a VRAM expert cache and at least two rows; one-row decode keeps the old 10-blob call.

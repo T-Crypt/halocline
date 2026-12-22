@@ -180,9 +180,8 @@ int main() {
         const size_t save_total = c.total_bf16() - c.total_fp8();
         check(save_target == 1300234240ull, "target-only saving 1,300,234,240 bytes (1.211 GiB)");
         check(save_total == 1332740096ull, "target+MTP saving 1,332,740,096 bytes (1.241 GiB)");
-        const size_t per_layer_slot = (size_t) 28 * 3342336;
-        check(save_total / per_layer_slot == 14, "saving buys 14 more expert slots per layer (+14 blobs/layer)");
-        check(save_target / per_layer_slot == 13, "target-only saving buys 13 more slots per layer");
+        check(save_total / 3342336 == 398, "total saving in whole expert slots");
+        check(save_target / 3342336 == 389, "target-only saving in whole expert slots");
     }
     if (failures) {
         std::printf("%d FAILURE(S)\n", failures);

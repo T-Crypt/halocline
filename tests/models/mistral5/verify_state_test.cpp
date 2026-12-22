@@ -169,8 +169,6 @@ bool reset(FakeCache& f, size_t& spans, size_t& bytes, size_t fail_at = kNoFailu
 
 int main() {
     for (int T = 1; T <= 4; ++T) {
-        for (int row = 0; row < T - 1; ++row) check(state_slot_after_row(row) == row + 1, "slot after row");
-        check(state_slot_after_row(T - 1) == T, "the last row stays primary");
         for (int kept = 0; kept <= T; ++kept) {
             const int slot = state_restore_slot(kept, T);
             if (kept == T) check(slot == -1, "all rows kept: primary state");

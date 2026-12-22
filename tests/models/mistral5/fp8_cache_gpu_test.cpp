@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -30,7 +31,7 @@ bool cuda_ok(const char* what) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("starting fp8 cache GPU parity test\n");
     // 1. 528-byte KV row, byte-for-byte against the CPU helper
@@ -235,6 +236,151 @@ int main() {
             check(maxerr <= 1e-5f, "FP8 sparse attention matches CPU reference");
         }
         cudaFree(q_d); cudaFree(cache_d); cudaFree(out_d); cudaFree(idx_d);
+    }
+    // 5. multi-row FP8 indexer scoring tiles are bitwise equal to one call per row
+    {
+        constexpr int n_rows = 9, n_base = 5, n_inc = 3, heads = 4, head_dim = 128;
+        constexpr int n_cache = n_base + (n_rows - 1) * n_inc, score_stride = 64;
+        std::vector<uint8_t> q_codes((size_t) n_rows * heads * head_dim);
+        std::vector<float> weights((size_t) n_rows * heads);
+        for (size_t i = 0; i < q_codes.size(); ++i) q_codes[i] = (uint8_t) ((i * 37 + 11) % 0x7e);
+        for (size_t i = 0; i < weights.size(); ++i) weights[i] = std::sin((float) i * 0.17f);
+        std::vector<uint8_t> cache((size_t) n_cache * kIndexerRowBytes, 0);
+        for (int s = 0; s < n_cache; ++s) {
+            uint8_t* row = cache.data() + (size_t) s * kIndexerRowBytes;
+            for (int d = 0; d < kIndexerDim; ++d) row[d] = (uint8_t) ((s * 13 + d * 7 + 3) % 0x7e);
+            const float scale = 0.5f + 0.01f * (float) (s % 7);
+            std::memcpy(row + kIndexerDim, &scale, sizeof(scale));
+        }
+        uint8_t *q_d = nullptr, *cache_d = nullptr;
+        float *w_d = nullptr, *single_d = nullptr, *rows_d = nullptr;
+        check(cudaMalloc(&q_d, q_codes.size()) == cudaSuccess && cudaMalloc(&cache_d, cache.size()) == cudaSuccess &&
+                  cudaMalloc(&w_d, weights.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&single_d, (size_t) n_rows * score_stride * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&rows_d, (size_t) n_rows * score_stride * sizeof(float)) == cudaSuccess,
+              "allocate FP8 row score buffers");
+        check(cudaMemcpy(q_d, q_codes.data(), q_codes.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(cache_d, cache.data(), cache.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(w_d, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload FP8 row score inputs");
+        for (int r = 0; r < n_rows; ++r)
+            kernels::indexer_scores_fp8(q_d + (size_t) r * 512, w_d + (size_t) r * 4, cache_d,
+                                        n_base + r * n_inc, heads, head_dim,
+                                        single_d + (size_t) r * score_stride, nullptr);
+        kernels::indexer_scores_fp8_rows(q_d, w_d, 512, 4, cache_d, n_base, n_inc, n_rows, heads, head_dim,
+                                         rows_d, score_stride, nullptr);
+        if (cuda_ok("indexer_scores_fp8_rows")) {
+            std::vector<float> single((size_t) n_rows * score_stride), rows((size_t) n_rows * score_stride);
+            check(cudaMemcpy(single.data(), single_d, single.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(rows.data(), rows_d, rows.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "download FP8 row scores");
+            bool exact = true;
+            for (int r = 0; r < n_rows; ++r)
+                exact = exact && std::memcmp(single.data() + (size_t) r * score_stride,
+                                             rows.data() + (size_t) r * score_stride,
+                                             (size_t) (n_base + r * n_inc) * sizeof(float)) == 0;
+            check(exact, "multi-row FP8 indexer scores are bitwise equal to single-row calls");
+        }
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(single_d); cudaFree(rows_d);
+    }
+    // 6. batched FP8 sparse attention is bitwise equal to one call per row
+    {
+        constexpr int n = 4, heads = 16, head_dim = 256, k_base = 2, idx_stride = 2048;
+        std::vector<uint8_t> rows_host((size_t) n * kKvRowBytes, 0);
+        for (int r = 0; r < n; ++r) {
+            std::vector<float> k(256), v(256);
+            for (int d = 0; d < 256; ++d) {
+                k[d] = std::sin((float) (r * 257 + d) * 0.04f);
+                v[d] = std::cos((float) (r * 131 + d) * 0.025f) * 0.5f;
+            }
+            quantize_kv_row(k.data(), v.data(), rows_host.data() + (size_t) r * kKvRowBytes);
+        }
+        for (const int n_rows : {3, 9, 33, 65}) {
+            std::vector<float> q((size_t) n_rows * heads * head_dim);
+            for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin((float) i * 0.019f);
+            std::vector<int32_t> idx((size_t) n_rows * idx_stride, 0);
+            for (int r = 0; r < n_rows; ++r)
+                for (int j = 0; j < k_base + r; ++j) idx[(size_t) r * idx_stride + j] = (r + j * 3) % n;
+            float *q_d = nullptr, *single_d = nullptr, *batch_d = nullptr;
+            uint8_t* cache_d = nullptr;
+            int32_t* idx_d = nullptr;
+            check(cudaMalloc(&q_d, q.size() * sizeof(float)) == cudaSuccess &&
+                      cudaMalloc(&cache_d, rows_host.size()) == cudaSuccess &&
+                      cudaMalloc(&idx_d, idx.size() * sizeof(int32_t)) == cudaSuccess &&
+                      cudaMalloc(&single_d, q.size() * sizeof(float)) == cudaSuccess &&
+                      cudaMalloc(&batch_d, q.size() * sizeof(float)) == cudaSuccess,
+                  "allocate FP8 batched attention buffers");
+            check(cudaMemcpy(q_d, q.data(), q.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(cache_d, rows_host.data(), rows_host.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(idx_d, idx.data(), idx.size() * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess,
+                  "upload FP8 batched attention inputs");
+            for (int r = 0; r < n_rows; ++r)
+                kernels::sparse_attn_fp8(q_d + (size_t) r * heads * head_dim, cache_d,
+                                         idx_d + (size_t) r * idx_stride, k_base + r, heads, 1.0f / 16.0f,
+                                         single_d + (size_t) r * heads * head_dim, nullptr);
+            kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, batch_d,
+                                           nullptr);
+            if (cuda_ok("sparse_attn_fp8_batch")) {
+                std::vector<float> single(q.size()), batch(q.size());
+                check(cudaMemcpy(single.data(), single_d, single.size() * sizeof(float),
+                                 cudaMemcpyDeviceToHost) == cudaSuccess &&
+                          cudaMemcpy(batch.data(), batch_d, batch.size() * sizeof(float),
+                                     cudaMemcpyDeviceToHost) == cudaSuccess,
+                      "download FP8 batched attention");
+                check(std::memcmp(single.data(), batch.data(), single.size() * sizeof(float)) == 0,
+                      "batched FP8 sparse attention is bitwise equal to single-row calls");
+            }
+            cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(single_d); cudaFree(batch_d);
+        }
+    }
+    if (argc > 1 && std::string(argv[1]) == "--bench") {
+        constexpr int n = 1048576, n_rows = 8, heads = 4, head_dim = 128;
+        uint8_t *q_d = nullptr, *cache_d = nullptr;
+        float *w_d = nullptr, *single_d = nullptr, *rows_d = nullptr;
+        check(cudaMalloc(&q_d, (size_t) n_rows * 512) == cudaSuccess &&
+                  cudaMalloc(&cache_d, (size_t) n * kIndexerRowBytes) == cudaSuccess &&
+                  cudaMalloc(&w_d, (size_t) n_rows * heads * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&single_d, (size_t) n_rows * n * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&rows_d, (size_t) n_rows * n * sizeof(float)) == cudaSuccess,
+              "allocate FP8 indexer bench buffers");
+        check(cudaMemset(q_d, 0x3c, (size_t) n_rows * 512) == cudaSuccess &&
+                  cudaMemset(cache_d, 0x38, (size_t) n * kIndexerRowBytes) == cudaSuccess &&
+                  cudaMemset(w_d, 0, (size_t) n_rows * heads * sizeof(float)) == cudaSuccess,
+              "initialize FP8 indexer bench buffers");
+        cudaEvent_t a, b;
+        check(cudaEventCreate(&a) == cudaSuccess && cudaEventCreate(&b) == cudaSuccess, "FP8 indexer bench events");
+        const int reps = 5;
+        for (int warm = 0; warm < 20; ++warm) {
+            for (int r = 0; r < n_rows; ++r)
+                kernels::indexer_scores_fp8(q_d + (size_t) r * 512, w_d + (size_t) r * 4, cache_d, n, heads, head_dim,
+                                            single_d + (size_t) r * n, nullptr);
+            kernels::indexer_scores_fp8_rows(q_d, w_d, 512, 4, cache_d, n, 0, n_rows, heads, head_dim, rows_d, n,
+                                             nullptr);
+        }
+        check(cudaDeviceSynchronize() == cudaSuccess, "warm FP8 indexer benchmark");
+        float single_ms = 0.0f, rows_ms = 0.0f;
+        for (int rep = 0; rep < reps; ++rep) {
+            check(cudaEventRecord(a) == cudaSuccess, "record single start");
+            for (int r = 0; r < n_rows; ++r)
+                kernels::indexer_scores_fp8(q_d + (size_t) r * 512, w_d + (size_t) r * 4, cache_d, n, heads, head_dim,
+                                            single_d + (size_t) r * n, nullptr);
+            check(cudaEventRecord(b) == cudaSuccess && cudaEventSynchronize(b) == cudaSuccess,
+                  "time single-row FP8 indexer");
+            float ms = 0.0f;
+            check(cudaEventElapsedTime(&ms, a, b) == cudaSuccess, "read single-row FP8 indexer time");
+            single_ms += ms;
+            check(cudaEventRecord(a) == cudaSuccess, "record rows start");
+            kernels::indexer_scores_fp8_rows(q_d, w_d, 512, 4, cache_d, n, 0, n_rows, heads, head_dim, rows_d, n,
+                                             nullptr);
+            check(cudaEventRecord(b) == cudaSuccess && cudaEventSynchronize(b) == cudaSuccess,
+                  "time multi-row FP8 indexer");
+            check(cudaEventElapsedTime(&ms, a, b) == cudaSuccess, "read multi-row FP8 indexer time");
+            rows_ms += ms;
+        }
+        std::printf("FP8 indexer 1M positions x 8 rows: single %.3f ms, rows %.3f ms\n", single_ms / reps,
+                    rows_ms / reps);
+        cudaEventDestroy(a); cudaEventDestroy(b);
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(single_d); cudaFree(rows_d);
     }
     if (failures) {
         std::printf("%d FAILURE(S)\n", failures);

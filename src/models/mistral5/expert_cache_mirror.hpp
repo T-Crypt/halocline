@@ -20,11 +20,6 @@
 
 namespace halo::models::mistral5 {
 
-// The chunk limits the engine passes to chunk_expert_group_plan (model.cpp:68-69).  A production change must change
-// these values with it; every test that builds a chunk asserts both bounds.
-inline constexpr int kMirrorGroupEntries = 2048;
-inline constexpr int kMirrorGroupScratchBlobs = 32;
-
 // An expert that needs a blob copy into cache slot `slot`.
 struct MirrorAdmission {
     int32_t expert;
@@ -50,13 +45,17 @@ class ExpertCacheMirror {
           slot_stamp_((size_t) slots, 0),
           heat_((size_t) n_experts, 0) {}
 
+    ExpertSchedule schedule(ExpertGroupPlan& plan, const std::vector<uint8_t>& resident,
+                            const std::vector<MirrorAdmission>& admissions) const {
+        auto cached = resident;
+        for (const auto& a : admissions) cached[(size_t) a.expert] = 0;
+        return schedule_experts(plan, cached.data(), resident.data(), heat_.data(), experts_, false);
+    }
+
     int experts() const { return experts_; }
     int slots() const { return slots_; }
     int32_t slot_of(int32_t expert) const { return expert_slot_[(size_t) expert]; }
     int32_t expert_at(int32_t slot) const { return slot_expert_[(size_t) slot]; }
-    const std::vector<uint64_t>& heat() const { return heat_; }
-    const std::vector<uint64_t>& slot_stamp() const { return slot_stamp_; }
-    uint64_t clock() const { return clock_; }
 
     int occupied_slots() const {
         int n = 0;
@@ -80,7 +79,7 @@ class ExpertCacheMirror {
         admissions.clear();
         std::vector<uint8_t> cached((size_t) experts_, 0);
         for (int e = 0; e < experts_; ++e) cached[(size_t) e] = expert_slot_[(size_t) e] >= 0 ? 1 : 0;
-        add_expert_group_heat(plan, heat_.data(), experts_);
+        update_expert_history(plan, heat_.data(), experts_, windows_);
         resident = select_resident_experts(plan, cached.data(), heat_.data(), experts_, slots_);
         for (int e = 0; e < experts_; ++e) {
             if (!cached[(size_t) e] || resident[(size_t) e]) continue;
@@ -107,7 +106,10 @@ class ExpertCacheMirror {
                 admissions.push_back({e, slot});
                 ++c.admitted;
             }
-            slot_stamp_[(size_t) slot] = ++clock_;
+        }
+        for (int e : plan.group_expert) {
+            const int slot = expert_slot_[(size_t) e];
+            if (slot >= 0) slot_stamp_[(size_t) slot] = ++clock_;
         }
         return c;
     }
@@ -176,6 +178,7 @@ class ExpertCacheMirror {
     int experts_, slots_;
     std::vector<int32_t> slot_expert_, expert_slot_;
     std::vector<uint64_t> slot_stamp_, heat_;
+    unsigned windows_ = 0;
     uint64_t clock_ = 0;
 };
 

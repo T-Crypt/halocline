@@ -1,0 +1,5 @@
+expert 5 row 2202: dot 0x1.eb94p+2, host warp 0x1.eb94p+2, clamp bits 40e48000, CPU 50.75, GPU 51.25
+expert 7 row 2971: dot 0x1.c4d6p+0, host warp 0x1.c4d6p+0, clamp bits 3fe17fff, CPU 3.09375, GPU 3.125
+W1 after activation: 40960 values, 2 differ, max abs 0.5, max rel 0.0101010101, max scaled 0.0101010101
+W2 after expert combination: 768 values, 768 differ, max abs 7.814686029e-05, max rel 0.0001736782304, max scaled 9.809666691e-09
+exit: 1

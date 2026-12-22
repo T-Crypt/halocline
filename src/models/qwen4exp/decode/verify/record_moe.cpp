@@ -10,7 +10,7 @@
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/models/qwen4exp/kernels/native_moe.hpp"
 #include "halo/kernels/elementwise.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/models/qwen4exp/kernels/gr.hpp"
 #include "halo/kernels/pdl.hpp"
 #include "halo/models/qwen4exp/kernels/s2_expert_grouped.hpp"

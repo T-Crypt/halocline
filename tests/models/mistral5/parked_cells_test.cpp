@@ -15,6 +15,7 @@
 namespace {
 
 namespace parked = halo::models::mistral5::parked;
+namespace fp8 = halo::models::mistral5::fp8;
 
 int failures = 0;
 int checks = 0;
@@ -188,6 +189,63 @@ void test_row_marks_survive_a_cut() {
     CHECK(marks_ok);
 }
 
+halo::core::ConversationKv make_fp8_layer(int64_t positions) {
+    halo::core::ConversationKv k;
+    k.format = parked::kFormatFp8Rows;
+    k.cells = positions;
+    k.heads = parked::kHeads;
+    k.head_dim = kSparseHeadDim;
+    k.page_size = parked::kPageSize;
+    k.idx_dim = kIdxDim;
+    k.k.resize_for_overwrite((size_t) positions * (size_t) fp8::kKvRowBytes);
+    k.k_scale.resize_for_overwrite((size_t) positions * (size_t) fp8::kIndexerRowBytes);
+    return k;
+}
+
+halo::core::ConversationKv make_drafter_layer(int64_t positions, bool fp8_index) {
+    halo::core::ConversationKv k;
+    k.format = fp8_index ? parked::kFormat16BitFp8Index : parked::kFormat16Bit;
+    k.cells = positions;
+    k.heads = parked::kHeads;
+    k.head_dim = kSparseHeadDim;
+    k.page_size = parked::kPageSize;
+    k.idx_dim = kIdxDim;
+    k.k.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
+    k.v.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
+    k.k_scale.resize_for_overwrite(fp8_index ? (size_t) positions * (size_t) fp8::kIndexerRowBytes
+                                            : parked::scale_bytes(kIdxDim, positions));
+    return k;
+}
+
+void test_fp8_and_drafter() {
+    CHECK(parked::fp8_layer_bytes(kPositions) ==
+          (size_t) kPositions * (size_t) (fp8::kKvRowBytes + fp8::kIndexerRowBytes));
+    const auto f = make_fp8_layer(kPositions);
+    CHECK(parked::image_matches_fp8(f, kSparseHeadDim, kIdxDim, kPositions));
+    CHECK(!parked::image_matches(f, kSparseHeadDim, kIdxDim, kPositions));
+    CHECK(!parked::image_matches_fp8(f, kSparseHeadDim, kIdxDim, kPositions + 1));
+    auto wrong = f;
+    wrong.v.resize_for_overwrite(1);
+    CHECK(!parked::image_matches_fp8(wrong, kSparseHeadDim, kIdxDim, kPositions));
+    wrong = f;
+    wrong.k.resize(wrong.k.size() - 1);
+    CHECK(!parked::image_matches_fp8(wrong, kSparseHeadDim, kIdxDim, kPositions));
+    const auto d = make_drafter_layer(kPositions, false);
+    const auto df = make_drafter_layer(kPositions, true);
+    CHECK(parked::image_matches_drafter(d, kSparseHeadDim, kIdxDim, kPositions, false));
+    CHECK(!parked::image_matches_drafter(d, kSparseHeadDim, kIdxDim, kPositions, true));
+    CHECK(parked::image_matches_drafter(df, kSparseHeadDim, kIdxDim, kPositions, true));
+    CHECK(!parked::image_matches_drafter(df, kSparseHeadDim, kIdxDim, kPositions, false));
+    auto short_idx = df;
+    short_idx.k_scale.resize(short_idx.k_scale.size() - 1);
+    CHECK(!parked::image_matches_drafter(short_idx, kSparseHeadDim, kIdxDim, kPositions, true));
+
+    std::vector<halo::core::ConversationKv> mixed;
+    for (int si = 0; si < kSparseLayers; ++si) mixed.push_back(make_fp8_layer(kPositions));
+    mixed.push_back(df);
+    CHECK(store_writes_as_blocks(mixed, kPositions));
+}
+
 }  // namespace
 
 int main() {
@@ -195,6 +253,7 @@ int main() {
     test_store_rule();
     test_matches_and_refusals();
     test_row_marks_survive_a_cut();
+    test_fp8_and_drafter();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;
 }

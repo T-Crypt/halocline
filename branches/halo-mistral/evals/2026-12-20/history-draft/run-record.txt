@@ -1,0 +1,35 @@
+RTX 4090 sm_89 Release, driver 620.85.02, 450 W
+Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV, 8192 context, --spec 4, 124 slots/layer (3596 slots)
+halocline.service inactive, last activation 2026-12-18 20:59:43 EST, NRestarts=0
+A 20d1888afd9c0c69c34e468a9e3f4bffd538ec54 halocline SHA256 0380b89580aec6f8f591310949099532421184f8e7ffe86172fc992056243ab7
+B e6c7d51ef243c5cfd302ea774c11e89e1c9d44c7 halocline SHA256 737dd48404570618d306c51e139313dccddf2fe6db1b70d130351e1e8654b3b3
+
+run natural load 0.251953125 1.3740234375 1.97802734375
+PP 32 33 8357 3.8
+PP 32 33 8357 3.8
+DONE 518 33 8357.3 16274.3 stop 280 340 0 137568 167850 0 0 0.0 33 0
+pswpin=9 pswpout=16140 pgscan_direct=956 pgscan_kswapd=8786227 pgmajfault=4597 read_bytes=46484840448 time_ns=24632102886
+
+run A0 load 0.103515625 0.8603515625 1.66650390625
+PP 32 33 8525 3.8
+PP 32 33 8525 3.8
+DONE 160 33 8525.5 8443.6 length 56 81 0 42648 54230 0 0 0.0 33 0
+pswpin=7 pswpout=92 pgscan_direct=6138 pgscan_kswapd=906876 pgmajfault=4110 read_bytes=43426824192 time_ns=16969466295
+
+run B1 load 0.4716796875 0.8876953125 1.6533203125
+PP 32 33 1081 29.6
+PP 32 33 1081 29.6
+DONE 160 33 1081.5 4438.8 length 69 111 0 46862 58910 0 0 0.0 33 0
+pswpin=0 pswpout=0 pgscan_direct=0 pgscan_kswapd=8076 pgmajfault=43 read_bytes=222101504 time_ns=5520703547
+
+run B2 load 0.47265625 0.87451171875 1.64013671875
+PP 32 33 1124 28.5
+PP 32 33 1124 28.5
+DONE 160 33 1124.3 4455.8 length 69 111 0 46862 58910 0 0 0.0 33 0
+pswpin=3 pswpout=0 pgscan_direct=0 pgscan_kswapd=7494 pgmajfault=575 read_bytes=48107520 time_ns=5580494240
+
+run A3 load 0.4736328125 0.8623046875 1.62744140625
+PP 32 33 1162 27.5
+PP 32 33 1162 27.5
+DONE 160 33 1162.2 4661.8 length 69 111 0 46862 58910 0 0 0.0 33 0
+pswpin=0 pswpout=0 pgscan_direct=0 pgscan_kswapd=117733 pgmajfault=451 read_bytes=203767808 time_ns=5824497039

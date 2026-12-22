@@ -69,6 +69,9 @@ Flow Request::read_prompt() {
     }
     limit_parts();
     at = read_from;
+    runtime_.pp_next_check = runtime_.o.prompt_cache_every > 0
+                                 ? resume + runtime_.o.prompt_cache_every
+                                 : 0;
     // the last window of the last windowed part carries the last prompt token too: the first generated
     // token is sampled from it, and the draft layer takes its rows like any accepted window
     fold_p0 = n - 1;

@@ -1,0 +1,41 @@
+RTX 4090, 450 W. Release sm_89. Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV, spec 4, 8192 context, 124 slots per layer.
+A: 20d1888afd9c0c69c34e468a9e3f4bffd538ec54, Mistral only.
+B: 0ee49aaf175877427cc40e309e53a1033a5f55c2, all models. Only documentation changed through f7a3e3b.
+The diagnostic links a scratch copy of B's session before the original library. It changes no CUDA unit.
+Extract raw.tar.gz for the original commands, transcripts and logs. See job.json for executable, model and input hashes.
+The lease records the driver, service state, load and power limit. These are identity checks, not matched timings.
+
+Build bin/halocline with Release Ninja on both revisions. Use the model sets above.
+From the PR root, use absolute paths for the eval directory, build, output, engines and model.
+Build the diagnostic outside the checkout:
+```
+python3 -B EVAL/diagnostic.py PR_ROOT B_BUILD INSPECTION
+```
+
+Under an exclusive lease with production inactive, create new directories A, B and trace. Run these commands in order:
+```
+python3 -B EVAL/history.py ENGINE_A PACK A normal
+python3 -B EVAL/history.py ENGINE_B PACK B normal
+python3 -B EVAL/history.py INSPECTION PACK trace diagnostic
+```
+
+Run score138.py in the extracted directory. The normal runs also check the hashes in ../../2026-12-19/history-active/steps.py.
+All three arms exited 0. Both normal arms stopped at the length limits without prefix reuse.
+```
+Prompt       IDs  distinct  A accepted/offered  B accepted/offered
+structured    64    25             32/40               32/46
+conversation  48     5             21/22               32/33
+prose         32     5             18/21               21/24
+Total        144                   71/83               85/103
+```
+
+The replies repeat tokens. Exact identity does not establish language quality or explain the different draft counts.
+The policy uses measured cost and confidence. See src/program/serve/session_engine.cpp:429-431,536-537 and src/spec/draft_policy.cpp:163-202.
+
+The diagnostic stops inside the first structured prefill after checking the following cases:
+The normal dispatch used twelve tiles of eight for 97 input rows, with FP8 KV and tensor cores off.
+The replay used the first eleven hidden rows from that forward pass. Token 15 was the next anchor.
+Mode 0: per-row history. Mode 1: one chunk with tiles of eight and two. Mode 2: chunks of nine, one and one.
+At each boundary the tail matched the last hidden row. All unused cache words retained their sentinel.
+Every K, V and indexer word through cell 9 matched mode 0 after both batched updates.
+All three modes returned draft IDs 4566, 1063 and 3643. This is not a comparison of entire draft streams.

@@ -68,38 +68,37 @@ inline void check(const char* what) {
     }
 }
 
-// One block per token row.  Shared: scores[n_expert], keys[n_expert], selected scores[k].  The selection is by
-// rank (count of experts with a larger key, or an equal key and lower index), which is the stable descending
-// order the CPU comparator's partial_sort produced.
+// The lowest winning warp and lane reproduce the expert-ID tie break. Only the key
+// includes the router bias. Accumulate the selected scores in rank order.
 __global__ void router_topk_kernel(const float* __restrict__ logits, const float* __restrict__ bias, int n_expert, int k,
                                    int32_t* __restrict__ ids, float* __restrict__ weights) {
-    extern __shared__ float smem[];
-    float* s_score = smem;
-    float* s_key = smem + n_expert;
-    float* s_sel = smem + 2 * n_expert;
+    __shared__ unsigned winners[16];
+    __shared__ float s_sel[64];
     const int row = (int) blockIdx.x;
-    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
-    const float* l = logits + (size_t) row * n_expert;
-    for (int e = tid; e < n_expert; e += nt) {
-        const float sc = 1.0f / (1.0f + glibc_expf(-l[e]));
-        s_score[e] = sc;
-        s_key[e] = sc + bias[e];
+    const int tid = (int) threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    float score = 0.f;
+    unsigned key = 0;
+    if (tid < n_expert) {
+        score = 1.0f / (1.0f + glibc_expf(-logits[(size_t) row * n_expert + tid]));
+        const float value = score + bias[tid];
+        const unsigned bits = __float_as_uint(value == 0.f ? 0.f : value);
+        key = (bits & 0x80000000u) ? ~bits : bits ^ 0x80000000u;
     }
-    __syncthreads();
-    for (int e = tid; e < n_expert; e += nt) {
-        const float ke = s_key[e];
-        int rank = 0;
-        for (int f = 0; f < n_expert; ++f) {
-            if (f == e) continue;
-            const float kf = s_key[f];
-            if (kf > ke || (kf == ke && f < e)) ++rank;
+    for (int rank = 0; rank < k; ++rank) {
+        const unsigned best = __reduce_max_sync(0xffffffffu, key);
+        const int best_lane = __ffs(__ballot_sync(0xffffffffu, key == best)) - 1;
+        if (lane == 0) winners[warp] = best;
+        __syncthreads();
+        const unsigned candidate = lane < 16 ? winners[lane] : 0;
+        const unsigned winner = __reduce_max_sync(0xffffffffu, candidate);
+        const int best_warp = __ffs(__ballot_sync(0xffffffffu, candidate == winner)) - 1;
+        if (warp == best_warp && lane == best_lane) {
+            ids[(size_t) row * k + rank] = tid;
+            s_sel[rank] = score;
+            key = 0;
         }
-        if (rank < k) {
-            ids[(size_t) row * k + rank] = e;
-            s_sel[rank] = s_score[e];
-        }
+        __syncthreads();
     }
-    __syncthreads();
     if (tid == 0) {
         float sum = 0.f;
         for (int i = 0; i < k; ++i) sum += s_sel[i];
@@ -111,12 +110,11 @@ __global__ void router_topk_kernel(const float* __restrict__ logits, const float
 
 void router_topk(const float* logits, const float* bias, int n_rows, int n_expert, int k, int32_t* ids, float* weights,
                  void* stream) {
-    if (n_rows <= 0 || n_expert <= 0 || n_expert > 512 || k <= 0 || k > 64) {
+    if (n_rows <= 0 || n_expert <= 0 || n_expert > 512 || k <= 0 || k > n_expert || k > 64) {
         halo::log::error("halo mistral5", "router_topk: bad geometry rows=%d experts=%d k=%d", n_rows, n_expert, k);
         std::abort();
     }
-    const size_t shmem = (size_t) (2 * n_expert + k) * sizeof(float);
-    router_topk_kernel<<<(unsigned) n_rows, 512, shmem, (cudaStream_t) stream>>>(logits, bias, n_expert, k, ids, weights);
+    router_topk_kernel<<<(unsigned) n_rows, 512, 0, (cudaStream_t) stream>>>(logits, bias, n_expert, k, ids, weights);
     check("router_topk");
 }
 

@@ -1,0 +1,7 @@
+history cells, differing BF16 K/V and indexer elements: [(1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0), (6, 0, 0), (7, 0, 0), (8, 0, 0), (9, 0, 0), (15, 0, 0), (16, 0, 0), (31, 0, 0)]
+450 W. CUDA event medians in us per update. First four samples warm up each size.
+cells  per-row  tile  tile delta (%)  per-row and tile logical projection TFLOP/s
+1 34.167 101.605 197.38 1.22 0.41
+8 263.472 117.928 -55.24 1.266 2.828
+9 296.521 218.313 -26.38 1.265 1.718
+31 1017.792 460.576 -54.75 1.27 2.805

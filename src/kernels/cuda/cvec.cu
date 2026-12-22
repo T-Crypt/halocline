@@ -1,5 +1,5 @@
-// src/models/qwen4exp/kernels/cvec.cu - see include/halo/models/qwen4exp/kernels/cvec.hpp.
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+// src/kernels/cvec.cu - see include/halo/kernels/cvec.hpp.
+#include "halo/kernels/cvec.hpp"
 
 #include <cuda_runtime.h>
 
@@ -41,6 +41,13 @@ bool upload_here(std::string& err) {
 
 // the fused hyper-connection read's gate (fused_gr.cu), so a write done here is bitwise the one it would have folded
 __device__ __forceinline__ float sigmoidf_(float x) { return 1.0f / (1.0f + __expf(-x)); }
+__device__ __forceinline__ float bf16_to_f(uint16_t h) { return __uint_as_float((uint32_t) h << 16); }
+__device__ __forceinline__ uint16_t f_to_bf16(float f) {
+    uint32_t u = __float_as_uint(f);
+    if ((u & 0x7fffffffU) > 0x7f800000U) return (uint16_t) ((u >> 16) | 64U);
+    u = (u + ((u >> 16) & 1U) + 0x7fffU) & 0xffff0000U;
+    return (uint16_t) (u >> 16);
+}
 
 // one block per (stream, token): the pending write, then h . v over the stream, then the update
 __global__ void cvec_kernel(float* __restrict__ R, const float* __restrict__ dir, const float* __restrict__ s_l,
@@ -90,6 +97,53 @@ __global__ void cvec_kernel(float* __restrict__ R, const float* __restrict__ dir
             float xv = x[k];
             if (steer) xv = mode == 0 ? fmaf(-dot, v[d], xv) : xv + v[d];
             r[d] = xv;
+        }
+    }
+}
+
+__global__ void cvec_bf16_kernel(uint16_t* __restrict__ R, const float* __restrict__ dir,
+                                 const float* __restrict__ s_l, const int* __restrict__ on, int mode, int64_t layer,
+                                 int n, int hc, int64_t r_ld) {
+    const int c = blockIdx.x;
+    const int64_t t = blockIdx.y;
+    uint16_t* r = R + t * r_ld + (int64_t) c * n;
+    const float s = s_l[layer];
+    const bool steer = *on != 0 && s != 0.0f;   // uniform over the block
+    if (!steer) return;
+    const float* v = dir + layer * n;
+    float x[MAXK];
+    float dot = 0.0f;
+#pragma unroll
+    for (int k = 0; k < MAXK; ++k) {
+        const int d = threadIdx.x + k * THREADS;
+        if (d < n) {
+            const float xv = bf16_to_f(r[d]);
+            x[k] = xv;
+            if (mode == 0) dot = fmaf(xv, v[d], dot);
+        }
+    }
+    if (mode == 0) {
+        __shared__ float part[THREADS / 32];
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) dot += __shfl_xor_sync(0xffffffffu, dot, o);
+        if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5] = dot;
+        __syncthreads();
+        if (threadIdx.x < 32) {
+            float p = threadIdx.x < THREADS / 32 ? part[threadIdx.x] : 0.0f;
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) p += __shfl_xor_sync(0xffffffffu, p, o);
+            if (threadIdx.x == 0) part[0] = p;
+        }
+        __syncthreads();
+        dot = part[0] * s;
+    }
+#pragma unroll
+    for (int k = 0; k < MAXK; ++k) {
+        const int d = threadIdx.x + k * THREADS;
+        if (d < n) {
+            float xv = x[k];
+            xv = mode == 0 ? fmaf(-dot, v[d], xv) : xv + v[d];
+            r[d] = f_to_bf16(xv);
         }
     }
 }
@@ -161,6 +215,17 @@ void cvec_apply(float* R, int64_t layer, int64_t T, int64_t r_ld, const float* b
                                                             (int) g_cvec.n_embd, (int) g_cvec.hc, r_ld, bo, bo_ld,
                                                             inj, inj_ld, write ? 1 : 0);
     if (cudaPeekAtLastError() != cudaSuccess) throw std::runtime_error("cvec_apply: launch failed");
+}
+
+void cvec_apply_bf16(uint16_t* streams, int64_t layer, int64_t T, int64_t n_embd, int64_t hc, int64_t r_ld,
+                     void* stream) {
+    if (!g_cvec.loaded() || !g_on_host || T < 1 || !g_cvec.covers(layer)) return;
+    const DevTables& t = g_dev[cur_device()];
+    if (t.dir == nullptr) throw std::runtime_error("cvec_apply_bf16: the control vector is not on this device");
+    const dim3 grid((unsigned) hc, (unsigned) T);
+    cvec_bf16_kernel<<<grid, THREADS, 0, (cudaStream_t) stream>>>(streams, t.dir, t.s, t.on, g_cvec.mode, layer,
+                                                                 (int) n_embd, (int) hc, r_ld);
+    if (cudaPeekAtLastError() != cudaSuccess) throw std::runtime_error("cvec_apply_bf16: launch failed");
 }
 
 }  // namespace halo::kernels

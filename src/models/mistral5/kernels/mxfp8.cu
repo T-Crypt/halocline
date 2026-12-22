@@ -1,6 +1,6 @@
 // src/models/mistral5/kernels/mxfp8.cu - MXFP8 block-32 trunk projection (E4M3 codes, UE8M0 scales).
 #include "halo/models/mistral5/kernels.hpp"
-#include "halo/kernels/bf16_bits.hpp"
+#include "mxfp_scale.cuh"
 #include "halo/log.hpp"
 
 #include <cuda_fp8.h>
@@ -35,7 +35,7 @@ __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8
     for (int t = 0; t < 8; ++t) acc[t] = 0.f;
     for (int b = 0; b < blocks; ++b) {
         const int k = b * 32 + lane;
-        const float sc = ldexpf(1.0f, (int) s[b] - 127);
+        const float sc = group_scale(s[b]);
         const float scale_code = sc * e4m3_to_f32(c[k]);
 #pragma unroll
         for (int t = 0; t < 8; ++t)
@@ -71,7 +71,7 @@ __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const 
         float acc = 0.f;
         for (int b = 0; b < blocks; ++b) {
             const int k = b * 32 + lane;
-            const float sc = ldexpf(1.0f, (int) sscales[b] - 127);
+            const float sc = group_scale(sscales[b]);
             const float scale_code = sc * e4m3_to_f32(scodes[k]);
             acc += scale_code * xt[k];
         }
@@ -90,7 +90,7 @@ __global__ void mxfp8_to_bf16_kernel(const uint8_t* __restrict__ codes, const ui
     const int row = warp_id / blocks_per_row;
     const int blk = warp_id - row * blocks_per_row;
     float scale = 0.0f;
-    if (lane == 0) scale = ldexpf(1.0f, (int) scales[warp_id] - 127);
+    if (lane == 0) scale = group_scale(scales[warp_id]);
     scale = __shfl_sync(0xFFFFFFFFu, scale, 0);
     const size_t k = (size_t) row * (size_t) n_in + (size_t) blk * 32 + (size_t) lane;
     const float v = scale * e4m3_to_f32(codes[k]);

@@ -16,8 +16,7 @@ namespace {
 int run_child(int argc, char** argv) {
     const std::string mode = argc > 2 ? argv[2] : "";
     if (mode == "rows") {
-        // T = 5 is outside the window the kernels are templated for.
-        rmsnorm_gated_groups_window(nullptr, nullptr, nullptr, 24, 64, 1e-6f, 5, 1536, nullptr, 1536, nullptr);
+        rmsnorm_gated_groups_window(nullptr, nullptr, nullptr, 24, 64, 1e-6f, 0, 1536, nullptr, 1536, nullptr);
         std::printf("no abort\n");
         return 0;
     }
@@ -46,7 +45,7 @@ struct Expect {
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--child") == 0) return run_child(argc, argv);
 
-    const Expect expects[] = {{"rows", "bad rows T=5"},
+    const Expect expects[] = {{"rows", "bad rows T=0"},
                               {"geom", "unsupported geometry"},
                               {"slot", "missing slot buffer"}};
     int failures = 0;

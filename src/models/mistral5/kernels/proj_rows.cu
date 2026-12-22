@@ -1,22 +1,16 @@
 // src/models/mistral5/kernels/proj_rows.cu - BF16 trunk projection over a large prefill block, bitwise per column.
 //
-// One warp computes one output element using the exact accumulation tree of the small-row MMVF kernel:
-// the block size B = mmvf_block_size(n_in) determines the logical thread assignment of weight pairs (pairs p =
-// logical_t + B*i ascending); a physical warp lane l holds the WLOG = B / 32 logical accumulators t = w*32 + l.
-// The warp reduces each logical warp with the same xor tree, selects the WLOG warp sums into lanes 0..WLOG-1
-// (zero above) and reduces again, which is exactly the old two-stage warp/block reduction.
-//
-// The block tiles BN = 8 output rows by NT = 8 tokens.  The eight warps own the eight output rows and each keeps
-// 8 x WLOG accumulators for the eight tokens.  Every K tile of B pairs loads the 8-token x tile and the 8-row
-// weight tile into shared memory once, so x traffic falls by BN and weight traffic by NT while each column keeps
-// the small-row order bit for bit.
+// One thread owns the same column pairs as the decode matvec. Its outer product reuses eight
+// activations and eight weights across a tile, then reduces each output in the decode order.
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
+#include "halo/log.hpp"
 
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <cstdlib>
 
 namespace halo::models::mistral5::kernels {
 namespace {
@@ -32,78 +26,104 @@ __device__ __forceinline__ float mmvf_warp_sum(float value) {
     return value;
 }
 
-template <int BLOCK_SIZE>
-__global__ void __launch_bounds__(256) bf16_proj_rows_kernel(const uint16_t* __restrict__ w, const float* __restrict__ x,
-                                                            float* __restrict__ y, int n_in, int n_out, int n_tok) {
-    constexpr int WLOG = BLOCK_SIZE / 32;
-    extern __shared__ unsigned char smem[];
-    float2* xt = reinterpret_cast<float2*>(smem);                            // [kNT][BLOCK_SIZE]
-    uint32_t* wt = reinterpret_cast<uint32_t*>(xt + kNT * BLOCK_SIZE);      // [kBN][BLOCK_SIZE]
-    const int tid = (int) threadIdx.x;
-    const int warp = tid >> 5, lane = tid & 31;
-    const int o0 = (int) blockIdx.x * kBN;
-    const int t0 = (int) blockIdx.y * kNT;
+template <int Rows>
+__global__ void gdp_project_kernel(GdpProjections matrices, const float* __restrict__ x) {
+    const int tid = (int) threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    constexpr int widths[] = {3072, 9216, 4608, 1536, 24, 72};
+    int col = (int) blockIdx.x, stride = 0;
+    const uint32_t* weights = nullptr;
+    float* output = nullptr;
+#pragma unroll
+    for (int i = 0; i < 6; ++i) {
+        if (col < widths[i]) {
+            stride = widths[i];
+            weights = reinterpret_cast<const uint32_t*>(matrices.weights[i]) + (size_t) col * 1536;
+            output = matrices.outputs[i] + col;
+            break;
+        }
+        col -= widths[i];
+    }
+    float acc[Rows]{};
+#pragma unroll
+    for (int p = tid; p < 1536; p += 256) {
+        const uint32_t w = weights[p];
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const float2 v = reinterpret_cast<const float2*>(x)[r * 1536 + p];
+            acc[r] = __fmaf_rn(f32_from_bf16((uint16_t) w), v.x, acc[r]);
+            acc[r] = __fmaf_rn(f32_from_bf16((uint16_t) (w >> 16)), v.y, acc[r]);
+        }
+    }
+    __shared__ float partial[Rows][8];
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        const float value = mmvf_warp_sum(acc[r]);
+        if (lane == 0) partial[r][warp] = value;
+    }
+    __syncthreads();
+    if (warp < Rows) {
+        const float sum = mmvf_warp_sum(lane < 8 ? partial[warp][lane] : 0.f);
+        if (lane == 0) output[warp * stride] = sum;
+    }
+}
+
+template <int B, bool Full>
+__global__ void __launch_bounds__(B) bf16_proj_rows_kernel(const uint16_t* __restrict__ w, const float* __restrict__ x,
+                                                         float* __restrict__ y, int n_in, int n_out, int n_tok) {
+    constexpr int warps = B / 32;
+    const int tid = (int) threadIdx.x, warp = tid >> 5, lane = tid & 31;
+    const int o0 = (int) blockIdx.x * kBN, t0 = (int) blockIdx.y * kNT;
     const int pairs = n_in / 2;
-    const int tiles = (pairs + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    float acc[kNT][WLOG];
+    float acc[kBN][kNT]{};
+    for (int p = tid; p < pairs; p += B) {
+        float2 in[kNT];
 #pragma unroll
-    for (int j = 0; j < kNT; ++j)
+        for (int t = 0; t < kNT; ++t)
+            in[t] = Full || t0 + t < n_tok ? reinterpret_cast<const float2*>(x)[(size_t) (t0 + t) * pairs + p]
+                                   : make_float2(0.f, 0.f);
 #pragma unroll
-        for (int w = 0; w < WLOG; ++w) acc[j][w] = 0.0f;
-    for (int tile = 0; tile < tiles; ++tile) {
-        const int pbase = tile * BLOCK_SIZE;
-        for (int idx = tid; idx < kNT * BLOCK_SIZE; idx += 256) {
-            const int j = idx / BLOCK_SIZE, off = idx - j * BLOCK_SIZE;
-            const int p = pbase + off, t = t0 + j;
-            float2 v = make_float2(0.f, 0.f);
-            if (t < n_tok && p < pairs) v = reinterpret_cast<const float2*>(x + (size_t) t * (size_t) n_in)[p];
-            xt[idx] = v;
-        }
-        for (int idx = tid; idx < kBN * BLOCK_SIZE; idx += 256) {
-            const int o = idx / BLOCK_SIZE, off = idx - o * BLOCK_SIZE;
-            const int p = pbase + off, row = o0 + o;
-            uint32_t v = 0;
-            if (row < n_out && p < pairs)
-                v = reinterpret_cast<const uint32_t*>(w + (size_t) row * (size_t) n_in)[p];
-            wt[idx] = v;
-        }
-        __syncthreads();
-        const int row = o0 + warp;
-        if (row < n_out) {
+        for (int o = 0; o < kBN; ++o) {
+            const uint32_t v = Full || o0 + o < n_out ? reinterpret_cast<const uint32_t*>(w)[(size_t) (o0 + o) * pairs + p] : 0;
+            const float lo = f32_from_bf16((uint16_t) v);
+            const float hi = f32_from_bf16((uint16_t) (v >> 16));
 #pragma unroll
-            for (int w = 0; w < WLOG; ++w) {
-                const int off = w * 32 + lane;
-                const int p = pbase + off;
-                if (p < pairs) {
-                    const uint32_t weight = wt[warp * BLOCK_SIZE + off];
-                    const float w0 = f32_from_bf16((uint16_t) weight);
-                    const float w1 = f32_from_bf16((uint16_t) (weight >> 16));
-#pragma unroll
-                    for (int j = 0; j < kNT; ++j) {
-                        if (t0 + j < n_tok) {
-                            const float2 input = xt[j * BLOCK_SIZE + off];
-                            acc[j][w] = __fmaf_rn(w0, input.x, acc[j][w]);
-                            acc[j][w] = __fmaf_rn(w1, input.y, acc[j][w]);
-                        }
-                    }
-                }
+            for (int t = 0; t < kNT; ++t) {
+                acc[o][t] = __fmaf_rn(lo, in[t].x, acc[o][t]);
+                acc[o][t] = __fmaf_rn(hi, in[t].y, acc[o][t]);
             }
         }
-        __syncthreads();
     }
-    const int row = o0 + warp;
-    if (row >= n_out) return;
+    // At XOR distance d, the two lanes retain opposite halves of the outputs.
+    // Each exchange reduces both outputs, in the same order as the decode dot product.
+    constexpr int cells = kBN * kNT;
+    __shared__ float partial[warps][cells];
 #pragma unroll
-    for (int j = 0; j < kNT; ++j) {
-        const int t = t0 + j;
-        float v = 0.0f;
+    for (int start = 0; start < cells; start += 32) {
+        float sums[32];
 #pragma unroll
-        for (int w = 0; w < WLOG; ++w) {
-            const float ws = mmvf_warp_sum(acc[j][w]);
-            if (lane == w) v = ws;
+        for (int i = 0; i < 32; ++i) sums[i] = acc[(start + i) % kBN][(start + i) / kBN];
+#pragma unroll
+        for (int d = 16; d; d >>= 1) {
+#pragma unroll
+            for (int i = 0; i < d; ++i) {
+                const float lo = sums[i], hi = sums[i + d];
+                const float peer = __shfl_xor_sync(0xffffffffu, (lane & d) ? lo : hi, d);
+                sums[i] = ((lane & d) ? hi : lo) + peer;
+            }
         }
-        v = mmvf_warp_sum(v);
-        if (lane == 0 && t < n_tok) y[(size_t) t * (size_t) n_out + (size_t) row] = v;
+        partial[warp][start + lane] = sums[0];
+    }
+    __syncthreads();
+    for (int i = tid; i < cells; i += B) {
+        float v[8]{};
+#pragma unroll
+        for (int j = 0; j < warps; ++j) v[j] = partial[j][i];
+#pragma unroll
+        for (int d = 4; d; d >>= 1)
+#pragma unroll
+            for (int j = 0; j < d; ++j) v[j] += v[j + d];
+        const int o = o0 + i % kBN, t = t0 + i / kBN;
+        if (Full || (o < n_out && t < n_tok)) y[(size_t) t * n_out + o] = warps == 1 ? partial[0][i] : v[0];
     }
 }
 
@@ -120,30 +140,78 @@ int mmvf_block_size(int64_t n_in) {
     return best;
 }
 
-__global__ void f32_to_bf16_kernel(const float* __restrict__ x, uint16_t* __restrict__ out, int64_t n) {
+__global__ void f32_to_bf16_split_kernel(const float* __restrict__ x, uint16_t* __restrict__ hi,
+                                         uint16_t* __restrict__ mid, int64_t n) {
     const int64_t step = (int64_t) gridDim.x * blockDim.x;
-    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step)
-        out[i] = ::halo::kernels::bf16_from_f32(x[i]);
+    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step) {
+        const float v = x[i];
+        const uint16_t h = ::halo::kernels::bf16_from_f32(v);
+        hi[i] = h;
+        mid[i] = ::halo::kernels::bf16_from_f32(v - f32_from_bf16(h));
+    }
+}
+
+__global__ void f32_to_bf16_residual_kernel(const float* __restrict__ x, const uint16_t* __restrict__ hi,
+                                            uint16_t* __restrict__ mid_lo, int64_t n) {
+    const int64_t step = (int64_t) gridDim.x * blockDim.x;
+    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step) {
+        const uint16_t m = mid_lo[i];
+        mid_lo[i] = ::halo::kernels::bf16_from_f32(x[i] - f32_from_bf16(hi[i]) - f32_from_bf16(m));
+    }
+}
+
+template <int B>
+void project_tiles(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, cudaStream_t stream) {
+    const int full = n_out % kBN == 0 ? n_tok / kNT : 0;
+    if (full) {
+        const dim3 grid(n_out / kBN, full);
+        bf16_proj_rows_kernel<B, true><<<grid, B, 0, stream>>>(w, x, y, n_in, n_out, n_tok);
+    }
+    const size_t offset = (size_t) full * kNT;
+    const int tail = n_tok - (int) offset;
+    if (tail) {
+        const dim3 grid((n_out + kBN - 1) / kBN, (tail + kNT - 1) / kNT);
+        bf16_proj_rows_kernel<B, false><<<grid, B, 0, stream>>>(w, x + offset * n_in, y + offset * n_out, n_in, n_out, tail);
+    }
 }
 
 }  // namespace
 
-void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream) {
+void gdp_project_window(GdpProjections matrices, const float* x, int rows, void* stream) {
+    constexpr int outputs = 3072 + 9216 + 4608 + 1536 + 24 + 72;
+    const cudaStream_t st = (cudaStream_t) stream;
+    switch (rows) {
+        case 1: gdp_project_kernel<1><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 2: gdp_project_kernel<2><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 3: gdp_project_kernel<3><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 4: gdp_project_kernel<4><<<outputs, 256, 0, st>>>(matrices, x); break;
+        default:
+            halo::log::error("halo mistral5", "gdp_project_window: bad rows T=%d", rows);
+            std::abort();
+    }
+}
+
+void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream) {
     if (n <= 0) return;
     const int64_t blocks64 = (n + 255) / 256;
     const unsigned blocks = (unsigned) (blocks64 > 65535 ? 65535 : blocks64);
-    f32_to_bf16_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(x, out, n);
+    f32_to_bf16_split_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(x, hi, mid, n);
+}
+
+void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream) {
+    if (n <= 0) return;
+    const int64_t blocks64 = (n + 255) / 256;
+    const unsigned blocks = (unsigned) (blocks64 > 65535 ? 65535 : blocks64);
+    f32_to_bf16_residual_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(x, hi, mid_lo, n);
 }
 
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream) {
     if (n_in <= 0 || (n_in & 1) != 0 || n_out <= 0 || n_tok <= 0) return;
     const int block = mmvf_block_size(n_in);
-    const dim3 grid((unsigned) ((n_out + kBN - 1) / kBN), (unsigned) ((n_tok + kNT - 1) / kNT));
     const cudaStream_t st = (cudaStream_t) stream;
 #define HALO_M5_PROJ_CASE(N) \
     if (block == N) { \
-        const size_t shmem = (size_t) kNT * N * sizeof(float2) + (size_t) kBN * N * sizeof(uint32_t); \
-        bf16_proj_rows_kernel<N><<<grid, 256, shmem, st>>>(w, x, y, n_in, n_out, n_tok); \
+        project_tiles<N>(w, x, y, n_in, n_out, n_tok, st); \
         return; \
     }
     HALO_M5_PROJ_CASE(32);

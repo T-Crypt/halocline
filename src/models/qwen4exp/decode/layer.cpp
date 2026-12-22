@@ -27,7 +27,7 @@
 #include "halo/models/qwen4exp/kernels/mrope.hpp"
 #include "halo/models/qwen4exp/kernels/native_rope.hpp"
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_decode_attn.hpp"
 #include "halo/models/qwen4exp/kernels/fused_gdn.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_select.hpp"

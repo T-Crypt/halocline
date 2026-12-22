@@ -35,7 +35,7 @@ public:
     Encoder& operator=(const Encoder&) = delete;
 
     /// Opens the vision/mmproj GGUF section and checks the projector hyper-parameters and tensors.
-    bool open(const core::FileRange& range, std::string& err);
+    bool open(const core::FileRange& range, bool on_demand, std::string& err);
 
     /// Decodes, resizes (area), normalizes (CLIP mean/std), patches in raster order and encodes.
     /// rows: [grid_nx*grid_ny][3072] floats; n_rows: grid_nx*grid_ny.

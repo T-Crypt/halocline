@@ -7,6 +7,7 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -62,24 +63,39 @@ __device__ __forceinline__ uint64_t score_key(float score, int32_t index) {
     return halo::models::mistral5::topk_order_key(score, index);
 }
 
-// Bitonic sort of n keys (n a power of two) in shared memory, descending by key.
+// Each warp completes the last five merge distances in registers. Only cross-warp
+// partners need the shared array and a block barrier.
+__device__ __forceinline__ uint64_t warp_merge(uint64_t v, int span, int i, unsigned mask) {
+    for (int d = min(16, span / 2); d; d >>= 1) {
+        const uint64_t other = __shfl_xor_sync(mask, v, d);
+        const bool high = ((i & span) == 0) == ((i & d) == 0);
+        if ((other > v) == high) v = other;
+    }
+    return v;
+}
+
 __device__ void bitonic_sort_desc(uint64_t* keys, int n) {
-    for (int k = 2; k <= n; k <<= 1) {
-        for (int j = k >> 1; j > 0; j >>= 1) {
-            for (int i = (int) threadIdx.x; i < n; i += (int) blockDim.x) {
-                const int ixj = i ^ j;
-                if (ixj > i) {
-                    const bool desc = ((i & k) == 0);
-                    const uint64_t a = keys[i], b = keys[ixj];
-                    const bool swap = desc ? (a < b) : (a > b);
-                    if (swap) {
-                        keys[i] = b;
-                        keys[ixj] = a;
-                    }
-                }
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const unsigned mask = __ballot_sync(0xffffffffu, tid < n);
+    for (int i = tid; i < n; i += nt) {
+        uint64_t v = keys[i];
+        for (int span = 2; span <= min(n, 32); span <<= 1) v = warp_merge(v, span, i, mask);
+        keys[i] = v;
+    }
+    __syncthreads();
+    for (int span = 64; span <= n; span <<= 1) {
+        for (int d = span / 2; d >= 32; d >>= 1) {
+            for (int pair = tid; pair < n / 2; pair += nt) {
+                const int i = pair + (pair & -d);
+                const uint64_t a = keys[i], b = keys[i + d];
+                const bool swap = (a < b) == ((i & span) == 0);
+                keys[i] = swap ? b : a;
+                keys[i + d] = swap ? a : b;
             }
             __syncthreads();
         }
+        for (int i = tid; i < n; i += nt) keys[i] = warp_merge(keys[i], span, i, mask);
+        __syncthreads();
     }
 }
 
@@ -126,18 +142,30 @@ __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t ro
             }
         }
         __syncthreads();
-        if (tid == 0) {
-            int b = 255, acc = 0;
-            while (b > 0 && acc + (int) s_hist[b] < remaining) {
-                acc += (int) s_hist[b];
-                --b;
+        if (tid < 32) {
+            const int hi = 255 - tid * 8;
+            int count = 0;
+#pragma unroll
+            for (int i = 0; i < 8; ++i) count += (int) s_hist[hi - i];
+            int end = count;
+#pragma unroll
+            for (int d = 1; d < 32; d <<= 1) {
+                const int prev = __shfl_up_sync(0xffffffffu, end, d);
+                if (tid >= d) end += prev;
             }
-            s_prefix = prefix | ((uint64_t) (uint32_t) b << shift);
-            s_remaining = remaining - acc;
+            int before = end - count;
+            if (before < remaining && end >= remaining) {
+                int b = hi;
+                while (before + (int) s_hist[b] < remaining) before += (int) s_hist[b--];
+                s_prefix = prefix | ((uint64_t) b << shift);
+                // A complete bucket ends the search, including exact ties on score bits.
+                s_remaining = before + (int) s_hist[b] == remaining ? 0 : remaining - before;
+            }
         }
         __syncthreads();
         prefix = s_prefix;
         remaining = s_remaining;
+        if (remaining == 0) break;
     }
     if (tid == 0) s_count = 0;
     __syncthreads();
@@ -159,6 +187,25 @@ __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t ro
 
 }  // namespace
 
+__global__ void sum_heads_kernel(const float* __restrict__ dots, const float* __restrict__ weights, int width,
+                                 float scale, float* __restrict__ scores, int64_t stride) {
+    const int pos = (int) blockIdx.x * 256 + (int) threadIdx.x;
+    const int row = (int) blockIdx.y;
+    if (pos >= width - ((int) gridDim.y - 1 - row)) return;
+    float sum = 0.f;
+#pragma unroll
+    for (int h = 0; h < 4; ++h)
+        sum += fmaxf(dots[(row * 4 + h) * width + pos], 0.f) * weights[row * 4 + h];
+    scores[row * stride + pos] = sum * scale;
+}
+
+void indexer_sum_heads(const float* dots, const float* weights, int width, int rows, float scale,
+                       float* scores, int64_t stride, void* stream) {
+    sum_heads_kernel<<<dim3((width + 255) / 256, rows), 256, 0, (cudaStream_t) stream>>>(
+        dots, weights, width, scale, scores, stride);
+    check("indexer_sum_heads");
+}
+
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream) {
     if (head_dim != 128 || heads <= 0 || n <= 0) {
@@ -178,10 +225,18 @@ void indexer_scores(const float* q, const float* weights, float weights_scale, c
 // indexer_scores_kernel's, statement for statement, so every score is bit-identical to the single-row kernel on the
 // same inputs; only the key reads are shared. Row r's causal length is n_base + r * n_inc, the same convention
 // indexer_topk_kernel uses for the rows that consume these scores, and scores carries row stride score_stride.
+constexpr int kQueryTile = 8;
+
 __global__ void indexer_scores_rows_kernel(const float* __restrict__ q, const float* __restrict__ weights,
                                            int64_t q_stride, int64_t w_stride, float wscale,
                                            const uint16_t* __restrict__ k_cache, int n_base, int n_inc, int n_rows,
                                            int heads, int head_dim, int64_t score_stride, float* __restrict__ scores) {
+    const int first = (int) blockIdx.y * kQueryTile;
+    n_rows = min(kQueryTile, n_rows - first);
+    n_base += first * n_inc;
+    q += first * q_stride;
+    weights += first * w_stride;
+    scores += first * score_stride;
     extern __shared__ float s_q[];
     const int tid = (int) threadIdx.x;
     for (int i = tid; i < n_rows * heads * head_dim; i += (int) blockDim.x) {
@@ -218,15 +273,15 @@ __global__ void indexer_scores_rows_kernel(const float* __restrict__ q, const fl
 void indexer_scores_rows(const float* q, const float* weights, int64_t q_row_stride, int64_t w_row_stride,
                          float weights_scale, const uint16_t* k_cache, int n_base, int n_inc, int n_rows, int heads,
                          int head_dim, float* scores, int64_t score_row_stride, void* stream) {
-    if (head_dim != 128 || heads <= 0 || n_rows <= 0 || n_rows > 8 || n_base <= 0 || n_inc < 0) {
+    if (head_dim != 128 || heads <= 0 || n_rows <= 0 || n_rows > 128 || n_base <= 0 || n_inc < 0) {
         halo::log::error("halo mistral5", "indexer_scores_rows: bad geometry rows=%d heads=%d head_dim=%d n_base=%d",
                          n_rows, heads, head_dim, n_base);
         std::abort();
     }
     const int warps = 8, threads = warps * 32;
     const int n_max = n_base + (n_rows - 1) * n_inc;
-    const unsigned grid = (unsigned) ((n_max + warps - 1) / warps);
-    const size_t shmem = (size_t) n_rows * heads * head_dim * sizeof(float);
+    const dim3 grid((n_max + warps - 1) / warps, (n_rows + kQueryTile - 1) / kQueryTile);
+    const size_t shmem = (size_t) std::min(n_rows, kQueryTile) * heads * head_dim * sizeof(float);
     indexer_scores_rows_kernel<<<grid, threads, shmem, (cudaStream_t) stream>>>(
         q, weights, q_row_stride, w_row_stride, weights_scale, k_cache, n_base, n_inc, n_rows, heads, head_dim,
         score_row_stride, scores);
@@ -241,6 +296,21 @@ void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_bas
     }
     indexer_topk_kernel<<<(unsigned) n_rows, 512, 0, (cudaStream_t) stream>>>(scores, row_stride, n_base, n_inc, k, out_idx);
     check("indexer_topk");
+}
+
+__global__ void indexer_add_mod_kernel(int32_t* idx, int n, int add, int mod) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    const long long v = (long long) idx[i] + (long long) add;
+    idx[i] = (int32_t) (v % (long long) mod);
+}
+
+void indexer_add_mod(int32_t* idx, int n, int add, int mod, void* stream) {
+    if (n <= 0 || mod <= 0) return;
+    const int threads = 256;
+    const int blocks = (n + threads - 1) / threads;
+    indexer_add_mod_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(idx, n, add, mod);
+    check("indexer_add_mod");
 }
 
 }  // namespace halo::models::mistral5::kernels

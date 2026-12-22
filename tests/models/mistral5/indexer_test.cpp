@@ -81,11 +81,38 @@ int main() {
         cudaFree(dq); cudaFree(dw); cudaFree(ds); cudaFree(dk);
     }
 
+    {
+        constexpr int rows = 7, width = 259, pitch = 277;
+        std::vector<float> dots(rows * 4 * width), weights(rows * 4), got(rows * pitch, -777.f), expected = got;
+        for (int i = 0; i < rows * 4; ++i) {
+            weights[i] = (float) (i % 5 - 2);
+            for (int j = 0; j < width; ++j) dots[i * width + j] = (float) ((i + j) % 17 - 8);
+        }
+        for (int r = 0; r < rows; ++r) {
+            for (int j = 0; j <= width - rows + r; ++j) {
+                float sum = 0.f;
+                for (int h = 4 * r; h < 4 * r + 4; ++h)
+                    sum += weights[h] * std::max(0.f, dots[h * width + j]);
+                expected[r * pitch + j] = sum * 0.5f;
+            }
+        }
+        float *dd = nullptr, *dw = nullptr, *ds = nullptr;
+        if (cudaMalloc(&dd, dots.size() * 4) != cudaSuccess || cudaMalloc(&dw, weights.size() * 4) != cudaSuccess ||
+            cudaMalloc(&ds, got.size() * 4) != cudaSuccess) return 1;
+        check(cudaMemcpy(dd, dots.data(), dots.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "head dots");
+        check(cudaMemcpy(dw, weights.data(), weights.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "head weights");
+        check(cudaMemcpy(ds, got.data(), got.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "head sentinel");
+        indexer_sum_heads(dd, dw, width, rows, 0.5f, ds, pitch, nullptr);
+        check(cudaMemcpy(got.data(), ds, got.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess, "head result");
+        check(got == expected, "tensor scores preserve head order, causal limit and pitch");
+        cudaFree(ds); cudaFree(dw); cudaFree(dd);
+    }
+
     // top-k: exact indices and order against score-desc, index-asc.
-    for (int n : {1, 2, 17, 2047, 2048, 2049, 5000, 65536}) {
+    for (int n : {1, 2, 17, 32, 33, 128, 512, 1023, 1024, 2047, 2048, 2049, 5000, 65536, 65537}) {
         std::vector<float> s((size_t) n);
         for (int i = 0; i < n; ++i) {
-            const int kind = (int) (rng() % 4);
+            const int kind = n == 65537 ? 1 : (int) (rng() % 4);
             if (kind == 0) s[(size_t) i] = (float) ((int) (rng() % 9) - 4);
             else if (kind == 1) s[(size_t) i] = (rng() & 1) ? 0.f : -0.f;
             else s[(size_t) i] = dist(rng);

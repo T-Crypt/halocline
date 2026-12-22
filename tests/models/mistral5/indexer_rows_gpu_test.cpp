@@ -79,8 +79,8 @@ int main() {
     std::uniform_real_distribution<float> dist(-2.f, 2.f);
     double max_abs = 0.0, max_rel = 0.0, gpu_abs = 0.0, gpu_rel = 0.0;
 
-    // rows {1,2,5,8}, causal starts {1,17,300}, strides {1,2}: against per-row indexer_scores, bit for bit.
-    for (int rows : {1, 2, 5, 8})
+    // one or more tiles, causal starts {1,17,300}, strides {1,2}: against per-row indexer_scores, bit for bit.
+    for (int rows : {1, 2, 5, 8, 9, 19, 128})
         for (int n_base : {1, 17, 300})
             for (int n_inc : {1, 2}) {
                 const int n_max = n_base + (rows - 1) * n_inc;

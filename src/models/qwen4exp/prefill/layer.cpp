@@ -3,7 +3,7 @@
 #include "halo/models/qwen4exp/decode/mtp.hpp"
 #include "halo/core/progress.hpp"
 #include "halo/models/qwen4exp/decode/layout.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/models/qwen4exp/prefill/kernels.hpp"
 #include <algorithm>
 #include <string>

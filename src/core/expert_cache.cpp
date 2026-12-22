@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <utility>
 #include <cstring>
 
@@ -375,6 +376,39 @@ bool ExpertCache::open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_l
     return true;
 }
 
+bool ExpertCache::open_layered(const std::vector<int32_t>& layer_slots, int64_t n_expert, int64_t blob_bytes,
+                               std::string& err) {
+    close();
+    if (layer_slots.empty() || blob_bytes <= 0) {
+        err = "ExpertCache: the layered geometry is empty";
+        return false;
+    }
+    uint64_t total = 0;
+    for (int32_t n : layer_slots) {
+        if (n < 0 || total > std::numeric_limits<uint64_t>::max() - (uint64_t) n) {
+            err = "ExpertCache: the layered geometry is invalid";
+            return false;
+        }
+        total += (uint64_t) n;
+    }
+    if (total == 0 || total > (uint64_t) std::numeric_limits<int64_t>::max()) {
+        err = "ExpertCache: the layered geometry has no slots";
+        return false;
+    }
+    if (!open((int64_t) total, (int64_t) layer_slots.size(), n_expert, blob_bytes, err)) return false;
+    layer_lo_.resize(layer_slots.size());
+    layer_hi_.resize(layer_slots.size());
+    int32_t at = 0;
+    for (size_t l = 0; l < layer_slots.size(); ++l) {
+        layer_lo_[l] = at;
+        at += layer_slots[l];
+        layer_hi_[l] = at;
+        layer_next_[l] = layer_lo_[l];
+    }
+    per_layer_ = true;
+    return true;
+}
+
 void ExpertCache::close() {
     off_.clear();
     if (!segs_.empty()) {
@@ -393,6 +427,8 @@ void ExpertCache::close() {
     fills_ = 0;
     admitted_ = 0;
     layer_next_.clear();
+    layer_lo_.clear();
+    layer_hi_.clear();
 }
 
 /// Layer `l` owns `[l*q, (l+1)*q)` with `q = slots_ / n_layers_`; the LAST layer takes whatever is
@@ -401,6 +437,11 @@ void ExpertCache::layer_slot_range(int64_t layer, int64_t& lo, int64_t& hi) cons
     lo = 0;
     hi = 0;
     if (n_layers_ <= 0 || slots_ <= 0 || layer < 0 || layer >= n_layers_) return;
+    if (!layer_lo_.empty() && (size_t) layer < layer_lo_.size()) {
+        lo = layer_lo_[(size_t) layer];
+        hi = layer_hi_[(size_t) layer];
+        return;
+    }
     const int64_t q = slots_ / n_layers_;
     lo = layer * q;
     hi = (layer == n_layers_ - 1) ? slots_ : (layer + 1) * q;
@@ -429,6 +470,20 @@ int32_t ExpertCache::admit(int64_t layer, int64_t expert) {
     if (next_free_ >= slots_) return kNotResident;   // full: no eviction, deliberately - see the header
     residency_[at] = (int32_t) next_free_;
     return (int32_t) next_free_++;
+}
+
+void ExpertCache::evict(int64_t layer, int64_t expert) {
+    if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) return;
+    residency_[(size_t) (layer * n_expert_ + expert)] = kNotResident;
+}
+
+bool ExpertCache::place(int64_t layer, int32_t slot, int64_t expert) {
+    if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) return false;
+    int64_t lo = 0, hi = 0;
+    layer_slot_range(layer, lo, hi);
+    if ((int64_t) slot < lo || (int64_t) slot >= hi || slot >= slots_) return false;
+    residency_[(size_t) (layer * n_expert_ + expert)] = slot;
+    return true;
 }
 
 uint8_t* ExpertCache::device_slot(int32_t slot) {

@@ -71,6 +71,9 @@ public:
     /// slots of the given sizes, back to back (a native pack's blobs differ per layer, and a profile-filled tier never
     /// moves an expert to another layer's slot, so each slot keeps its first size).
     bool open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_layers, int64_t n_expert, std::string& err);
+    /// Uniform blobs, with an explicit number of slots for each layer (a model's own per-layer cache geometry).
+    bool open_layered(const std::vector<int32_t>& layer_slots, int64_t n_expert, int64_t blob_bytes,
+                      std::string& err);
     /// Byte offset of each slot in the arena (null for uniform slots).
     const uint64_t* slot_offsets() const { return off_.empty() ? nullptr : off_.data(); }
     void close();
@@ -128,6 +131,10 @@ public:
     /// full - **it never evicts**, because an eviction policy has to be chosen from measurements, and a placeholder policy would set the hit
     /// rate that everything downstream is then sized against.
     int32_t admit(int64_t layer, int64_t expert);
+    /// Removes one expert from the residency table; the caller owns slot reuse.
+    void evict(int64_t layer, int64_t expert);
+    /// Publishes `(layer, expert)` at a caller-chosen slot within that layer's slot range.
+    bool place(int64_t layer, int32_t slot, int64_t expert);
 
     /// Publish a same-layer replacement after its slot copy has completed.
     void replace(int64_t layer, int32_t old_expert, int32_t new_expert) {
@@ -209,6 +216,7 @@ private:
     /// `per_layer_` off (the default) leaves `next_free_` as the only admission counter.
     bool per_layer_ = false;
     std::vector<int32_t> layer_next_;   ///< [n_layers] -> that layer's next free slot
+    std::vector<int32_t> layer_lo_, layer_hi_;   ///< explicit per-layer ranges from open_layered
     std::vector<uint64_t> off_;   // slot offsets (slots + 1 entries) when sized
     int64_t admitted_ = 0;
 };

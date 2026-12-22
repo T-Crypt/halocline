@@ -45,7 +45,7 @@ int main() {
     // The key covers every baked dimension: layer, KV format and the tensor-core flag.
     check(graph_plan_key(0, false, false) != graph_plan_key(1, false, false), "distinct layers get distinct keys");
     check(graph_plan_key(3, false, false) != graph_plan_key(3, true, false), "the KV format changes the key");
-    check(graph_plan_key(3, false, false) != graph_plan_key(3, false, true), "HALO_MISTRAL_TC changes the key");
+    check(graph_plan_key(3, false, false) != graph_plan_key(3, false, true), "bf16_tc_on() changes the key");
     check(graph_plan_key(41, true, true) == graph_plan_key(41, true, true), "equal dimensions give equal keys");
 
     // Exhaustive key distinctness: a key that dropped the layer index or either flag, or whose bit fields

@@ -4,6 +4,7 @@
 #include "halo/kernels/cpu/expert_layout.hpp"
 
 #include "halo/core/pinned.hpp"
+#include "halo/core/host_plan.hpp"
 #include "halo/core/ram_load.hpp"
 #include "halo/platform/file.hpp"
 #include "halo/platform/direct_file.hpp"
@@ -34,6 +35,22 @@
 #include "halo/log.hpp"
 
 namespace halo::core {
+
+uint64_t resident_headroom_bytes(uint64_t configured_headroom) {
+    return std::max(configured_headroom, plan_reserve(platform::ram_reserve())) +
+           pin_tracking_bytes(host_plan_bytes());
+}
+
+ResidentRamRoom resident_ram_room(uint64_t available, uint64_t configured_headroom, bool pinned,
+                                  uint64_t complement_bytes, const FileCache& file_cache) {
+    ResidentRamRoom out;
+    out.available = available;
+    const uint64_t base = resident_headroom_bytes(configured_headroom);
+    out.cache_keep = file_cache_keep(available, base, pinned, complement_bytes, file_cache);
+    out.headroom = base + out.cache_keep;
+    out.room = ram_tier_room(available, out.headroom, pinned);
+    return out;
+}
 
 namespace detail {
 
@@ -234,6 +251,46 @@ bool FileExpertSource::open(const FileRange& experts, int64_t n_layers, int64_t 
     }
     if (at != want) {
         err = "FileExpertSource: the native expert layout has an inconsistent size";
+        return false;
+    }
+    return open_geometry(experts, n_layers, n_expert, std::move(layer_offsets), std::move(layer_blob_bytes), want,
+                         err);
+}
+
+bool FileExpertSource::open_uniform(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                                    uint64_t blob_bytes, std::string& err) {
+    close();
+    if (n_layers <= 0 || n_expert <= 0 || blob_bytes == 0) {
+        err = "FileExpertSource: the geometry is empty";
+        return false;
+    }
+    if ((uint64_t) n_expert > std::numeric_limits<uint64_t>::max() / blob_bytes ||
+        (uint64_t) n_layers > std::numeric_limits<uint64_t>::max() / ((uint64_t) n_expert * blob_bytes)) {
+        err = "FileExpertSource: the expert count overflows";
+        return false;
+    }
+    const uint64_t layer_bytes = (uint64_t) n_expert * blob_bytes;
+    const uint64_t want = (uint64_t) n_layers * layer_bytes;
+    std::vector<uint64_t> layer_offsets((size_t) n_layers), layer_blob_bytes((size_t) n_layers);
+    for (int64_t l = 0; l < n_layers; ++l) {
+        layer_offsets[(size_t) l] = (uint64_t) l * layer_bytes;
+        layer_blob_bytes[(size_t) l] = blob_bytes;
+    }
+    return open_geometry(experts, n_layers, n_expert, std::move(layer_offsets), std::move(layer_blob_bytes), want,
+                         err);
+}
+
+bool FileExpertSource::open_geometry(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                                     std::vector<uint64_t> layer_offsets, std::vector<uint64_t> layer_blob_bytes,
+                                     uint64_t want, std::string& err) {
+    if ((uint64_t) n_layers > (uint64_t) std::numeric_limits<int64_t>::max() / (uint64_t) n_expert) {
+        err = "FileExpertSource: the expert count overflows";
+        return false;
+    }
+    const uint64_t blob_count = (uint64_t) n_layers * (uint64_t) n_expert;
+    if (blob_count > (uint64_t) std::numeric_limits<int64_t>::max() ||
+        (uint64_t) n_layers > (uint64_t) std::numeric_limits<size_t>::max()) {
+        err = "FileExpertSource: the expert count overflows";
         return false;
     }
     const std::string& path = experts.path;
@@ -492,8 +549,12 @@ bool FileExpertSource::read_blobs(const std::pair<int32_t, int32_t>* pairs, int6
     return true;
 }
 
-bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const std::pair<int32_t, int32_t>* pairs,
-                      const int32_t* slots, int64_t n, const std::function<void(uint64_t)>& on_bytes, std::string& err) {
+namespace {
+
+bool fill_cache_slots_with(ExpertSource& src, ExpertCache& cache, int device,
+                           const std::pair<int32_t, int32_t>* pairs, const int32_t* slots, int64_t n,
+                           const std::function<uint64_t(int64_t)>& bytes_of,
+                           const std::function<void(uint64_t)>& on_bytes, std::string& err) {
     std::vector<cudaStream_t> streams((size_t) ExpertSource::kBlobReaders, nullptr);
     struct Destroy {
         std::vector<cudaStream_t>& v;
@@ -511,10 +572,9 @@ bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const s
         cudaSetDevice(prev);
         return false;
     }
-    const auto& lay = halo::kernels::cpu::expert_layout();
     const bool done = src.read_blobs(pairs, n, [&](int64_t i, int w, const uint8_t* blob, std::string& e) {
         if (cudaSetDevice(device) != cudaSuccess) { e = "cannot select the device for the cache fill"; return false; }
-        const int64_t bytes = (int64_t) lay.blob_bytes(pairs[i].first);
+        const int64_t bytes = (int64_t) bytes_of(pairs[i].first);
         if (!cache.fill_slot(slots[i], blob, streams[(size_t) w], e, bytes)) return false;
         const cudaError_t sync = cudaStreamSynchronize(streams[(size_t) w]);   // the staging buffer is reused next
         if (sync != cudaSuccess) { e = std::string("cache fill: ") + cudaGetErrorString(sync); return false; }
@@ -523,6 +583,22 @@ bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const s
     }, err);
     cudaSetDevice(prev);
     return done;
+}
+
+}  // namespace
+
+bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const std::pair<int32_t, int32_t>* pairs,
+                      const int32_t* slots, int64_t n, const std::function<void(uint64_t)>& on_bytes, std::string& err) {
+    return fill_cache_slots_with(
+        src, cache, device, pairs, slots, n,
+        [](int64_t layer) { return halo::kernels::cpu::expert_layout().blob_bytes(layer); }, on_bytes, err);
+}
+
+bool fill_cache_slots_uniform(ExpertSource& src, ExpertCache& cache, int device,
+                              const std::pair<int32_t, int32_t>* pairs, const int32_t* slots, int64_t n,
+                              uint64_t blob_bytes, const std::function<void(uint64_t)>& on_bytes, std::string& err) {
+    return fill_cache_slots_with(
+        src, cache, device, pairs, slots, n, [blob_bytes](int64_t) { return blob_bytes; }, on_bytes, err);
 }
 
 bool FileExpertSource::advise_pairs(const std::pair<int32_t, int32_t>* pairs, int64_t n) const {
@@ -596,30 +672,16 @@ bool FileExpertSource::pin_cache_complement(
     const ExpertCache& cache, std::string& err, bool pin,
     const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs, int64_t lend_from_slot,
     uint64_t headroom_bytes, uint64_t budget_bytes, const std::vector<std::pair<int32_t, int32_t>>* rank) {
-    err.clear();
-    headroom_bytes = std::max(headroom_bytes, platform::ram_reserve());   // never lock into the reserve
-    const auto pin_t0 = std::chrono::steady_clock::now();
     if (base_ == nullptr) { err = "FileExpertSource: open the mapped experts before pinning a complement"; return false; }
-    if (complement_ready_) { err = "FileExpertSource: the cache complement is already pinned"; return false; }
     if (!cache.valid()) { err = "FileExpertSource: the GPU expert cache is not open"; return false; }
     if (cache.fills() != cache.resident()) {
         err = "FileExpertSource: the GPU expert cache is not fully filled";
         return false;
     }
-    const cudaError_t sync = cudaDeviceSynchronize();
-    if (sync != cudaSuccess) {
-        err = std::string("FileExpertSource: GPU expert cache is not ready: ") + cudaGetErrorString(sync);
-        (void) cudaGetLastError();
-        return false;
-    }
-
-    // The GPU cache's experts, and the bytes each slot's expert takes here (for the lend region below).
     const int64_t n_slots = cache.slots();
     std::vector<std::pair<int32_t, int32_t>> primary_gpu_pairs;
     std::vector<int32_t> pair_slot;
     std::vector<uint64_t> slot_bytes((size_t) std::max<int64_t>(n_slots, 0), 0);
-    std::vector<uint8_t> on_gpu((size_t) n_layers_ * (size_t) n_expert_, 0);   // held by the cache (counted when filled)
-    uint64_t gpu_bytes = 0;
     primary_gpu_pairs.reserve((size_t) cache.resident());
     pair_slot.reserve((size_t) cache.resident());
     for (int64_t layer = 0; layer < n_layers_; ++layer) {
@@ -627,11 +689,45 @@ bool FileExpertSource::pin_cache_complement(
             const int32_t slot = cache.slot_of(layer, expert);
             if (slot == kNotResident) continue;
             primary_gpu_pairs.emplace_back((int32_t) layer, (int32_t) expert);
-            on_gpu[(size_t) layer * (size_t) n_expert_ + (size_t) expert] = 1;
-            gpu_bytes += layer_blob_bytes_[(size_t) layer];
             pair_slot.push_back(slot);
             if (slot >= 0 && slot < n_slots) slot_bytes[(size_t) slot] = layer_blob_bytes_[(size_t) layer];
         }
+    }
+    return pin_cache_complement_pairs(primary_gpu_pairs, slot_bytes, err, pin, additional_gpu_pairs, lend_from_slot,
+                                      headroom_bytes, budget_bytes, rank, pair_slot);
+}
+
+bool FileExpertSource::pin_cache_complement_pairs(
+    const std::vector<std::pair<int32_t, int32_t>>& primary_gpu_pairs, const std::vector<uint64_t>& slot_bytes_in,
+    std::string& err, bool pin, const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs,
+    int64_t lend_from_slot, uint64_t headroom_bytes, uint64_t budget_bytes,
+    const std::vector<std::pair<int32_t, int32_t>>* rank, const std::vector<int32_t>& pair_slot) {
+    err.clear();
+    headroom_bytes = std::max(headroom_bytes, platform::ram_reserve());   // never lock into the reserve
+    const auto pin_t0 = std::chrono::steady_clock::now();
+    if (base_ == nullptr) { err = "FileExpertSource: open the mapped experts before pinning a complement"; return false; }
+    if (complement_ready_) { err = "FileExpertSource: the cache complement is already pinned"; return false; }
+    const cudaError_t sync = cudaDeviceSynchronize();
+    if (sync != cudaSuccess) {
+        err = std::string("FileExpertSource: GPU expert cache is not ready: ") + cudaGetErrorString(sync);
+        (void) cudaGetLastError();
+        return false;
+    }
+
+    // The GPU-held experts, and the bytes each slot's expert takes here (for the lend region below).
+    const int64_t n_slots = (int64_t) slot_bytes_in.size();
+    const std::vector<uint64_t>& slot_bytes = slot_bytes_in;
+    std::vector<uint8_t> on_gpu((size_t) n_layers_ * (size_t) n_expert_, 0);
+    uint64_t gpu_bytes = 0;
+    for (const auto& [layer, expert] : primary_gpu_pairs) {
+        if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) {
+            err = "FileExpertSource: a GPU-held expert is outside the model";
+            return false;
+        }
+        const size_t index = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
+        if (on_gpu[index]) continue;
+        on_gpu[index] = 1;
+        gpu_bytes += layer_blob_bytes_[(size_t) layer];
     }
     std::vector<uint64_t> offsets;
     uint64_t bytes = 0;
@@ -681,7 +777,8 @@ bool FileExpertSource::pin_cache_complement(
     }
 
     uint64_t lend_cap = std::numeric_limits<uint64_t>::max();   // the RAM the lend region and the spares may fill up to
-    const uint64_t lend_room = what_fits ? 0 : detail::budget_lend_room(budget_bytes, bytes + spare_bytes);
+    const uint64_t lend_room =
+        (n_slots > 0 && !what_fits) ? detail::budget_lend_room(budget_bytes, bytes + spare_bytes) : 0;
     if (lend_room > 0) {
         // the budget holds every expert of the complement and the free places for the adaptive swaps: none is left to
         // the files, and the prompt path's lend region is kept in what the budget has left (a budget that holds the

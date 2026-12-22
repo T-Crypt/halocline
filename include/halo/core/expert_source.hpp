@@ -41,6 +41,21 @@ struct ExpertLayout;
 
 namespace halo::core {
 
+/// The RAM kept free before a resident expert copy: the configured headroom and the engine's RAM reserve, whichever
+/// is larger, plus the driver's page tracking for host buffers the engine already holds.
+uint64_t resident_headroom_bytes(uint64_t configured_headroom);
+
+struct ResidentRamRoom {
+    uint64_t available = 0;
+    uint64_t cache_keep = 0;
+    uint64_t headroom = 0;   ///< the base headroom plus the OS file-cache floor
+    uint64_t room = 0;       ///< bytes a resident copy may take
+};
+
+/// Sizes a resident expert copy with the shared headroom, file-cache floor and pinned-tracking rules.
+ResidentRamRoom resident_ram_room(uint64_t available, uint64_t configured_headroom, bool pinned,
+                                  uint64_t complement_bytes, const FileCache& file_cache);
+
 namespace detail {
 
 /// Sentinel used by the pure complement planner for a blob that remains in the mmap fallback.
@@ -185,6 +200,11 @@ public:
 /// it lands (from several threads).  The copies are complete when this returns.
 bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const std::pair<int32_t, int32_t>* pairs,
                       const int32_t* slots, int64_t n, const std::function<void(uint64_t)>& on_bytes, std::string& err);
+/// fill_cache_slots for a uniform-blob cache (a model whose expert layout is not the native QFN layout); `blob_bytes`
+/// is each expert's size, and the cache's own slot size is used for the copy.
+bool fill_cache_slots_uniform(ExpertSource& src, ExpertCache& cache, int device,
+                              const std::pair<int32_t, int32_t>* pairs, const int32_t* slots, int64_t n,
+                              uint64_t blob_bytes, const std::function<void(uint64_t)>& on_bytes, std::string& err);
 
 /// What the GPU computes in a verify window's layer, written by the pool (mapped host memory) right after the ring
 /// and published before the CPU starts its own share.  Groups of entries that share a blob; the blob is a VRAM slot or
@@ -243,6 +263,9 @@ public:
     /// The size check is not a formality: a short file would fault at the END of a long sequence, and an over-long one
     /// means the file is not the one the geometry came from.  Refuses with the two numbers.
     bool open(const FileRange& experts, int64_t n_layers, int64_t n_expert, std::string& err);
+    /// Maps a uniform-blob experts section for models with their own expert layout (Mistral5).
+    bool open_uniform(const FileRange& experts, int64_t n_layers, int64_t n_expert, uint64_t blob_bytes,
+                      std::string& err);
     /// Pin a compact host mirror of experts absent from a fully filled static GPU cache. The mmap remains open as a
     /// fallback for later cache reloads. This is opt-in because the complement may still be a large allocation.
     ///
@@ -267,6 +290,15 @@ public:
         const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs = {}, int64_t lend_from_slot = -1,
         uint64_t headroom_bytes = 8ull << 30, uint64_t budget_bytes = 0,
         const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr);
+    /// As pin_cache_complement, with the GPU-held pairs and slot sizes supplied directly by a model whose cache is
+    /// not an ExpertCache.  An empty slot_bytes vector means the caller has no lend region.
+    bool pin_cache_complement_pairs(
+        const std::vector<std::pair<int32_t, int32_t>>& primary_gpu_pairs,
+        const std::vector<uint64_t>& slot_bytes, std::string& err, bool pin = true,
+        const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs = {}, int64_t lend_from_slot = -1,
+        uint64_t headroom_bytes = 8ull << 30, uint64_t budget_bytes = 0,
+        const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr,
+        const std::vector<int32_t>& pair_slot = {});
     void close();
 
     bool mapped() const { return base_ != nullptr; }
@@ -392,6 +424,9 @@ private:
     struct AdviseWorker;
     mutable std::unique_ptr<AdviseWorker> advise_worker_;
     mutable std::once_flag advise_once_;
+    bool open_geometry(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                       std::vector<uint64_t> layer_offsets, std::vector<uint64_t> layer_blob_bytes, uint64_t want,
+                       std::string& err);
     const uint8_t* mapped_blob(int64_t layer, int64_t expert) const;
     /// The blob's bytes from the mapped file into `dst`.
     bool copy_from_files(int64_t layer, int64_t expert, uint8_t* dst) const;

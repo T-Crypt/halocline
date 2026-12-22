@@ -37,12 +37,8 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
         }
         else if (a == "--max-new") o.max_new = std::atoll(next("--max-new"));
         else if (a == "--max-context") { o.max_context = std::atoll(next("--max-context")); o.max_context_given = true; }
-        else if (a == "--diag-dump") o.diag_dump = next("--diag-dump");
-        else if (a == "--diag-tier-ram") o.diag_tier_ram = std::atoi(next("--diag-tier-ram"));
-        else if (a == "--diag-tier-vram") o.diag_tier_vram = std::atoi(next("--diag-tier-vram"));
         else if (a == "--diag-serial-prompt") o.diag_serial_prompt = true;
         else if (a == "--diag-logits") o.diag_logits = next("--diag-logits");
-        else if (a == "--diag-no-gdp-graphs") o.diag_no_gdp_graphs = true;
         else if (a == "--image") o.images.push_back(next("--image"));
         else if (a == "--image-at") o.image_at.push_back(std::atoll(next("--image-at")));
         else if (a == "--image-pad-id") { o.image_pad_id = std::atoll(next("--image-pad-id")); o.image_pad_given = true; }
@@ -127,7 +123,9 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             // tokens would look like a working run.  A flag another model takes is unknown to this one.
             int code = 0;
             model::FlagArgs args(argc, argv, i);
-            if (adapter == nullptr || !adapter->parse_flag(a, args, o, code)) {
+            if (parse_common_flag(a, args, o, code)) {
+                // Shared option parsed without a model-specific hook.
+            } else if (adapter == nullptr || !adapter->parse_flag(a, args, o, code)) {
                 halo::log::error("halo", "unknown argument: %s", a.c_str());
                 usage();
                 return 2;

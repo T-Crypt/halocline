@@ -1,4 +1,4 @@
-// include/halo/models/qwen4exp/kernels/cvec.hpp - a control vector on the residual stream: the engine's side of llama.cpp's
+// include/halo/kernels/cvec.hpp - a control vector on the residual stream: the engine's side of llama.cpp's
 // `llama_adapter_cvec` with the `--cvec-mode` / `--cvec-dir` extension of the `experimental-speed-projection`
 // package (its `02-cvec-projection-mode.patch`, and `01-qwen4exp-cvec-hooks.patch` for WHERE it applies).
 //
@@ -58,5 +58,10 @@ bool cvec_enabled();
 /// whose writes are folded into the next layer's read; without it, R must already hold the layer's output.
 void cvec_apply(float* R, int64_t layer, int64_t T, int64_t r_ld, const float* bo, int64_t bo_ld, const float* inj,
                 int64_t inj_ld, bool write, void* stream);
+
+/// The same vector on BF16 hyper-connection streams laid out as `streams[t][hc][n_embd]`, stride `r_ld` BF16
+/// elements per token.  Each stream is decoded to FP32, updated and rounded back to BF16.
+void cvec_apply_bf16(uint16_t* streams, int64_t layer, int64_t T, int64_t n_embd, int64_t hc, int64_t r_ld,
+                     void* stream);
 
 }  // namespace halo::kernels

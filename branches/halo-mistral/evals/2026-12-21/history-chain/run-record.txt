@@ -1,0 +1,18 @@
+MTP history. RTX 4090 at 450 W, driver 620.85.02. Release sm_89. Lease 2087.
+Implementation 5adcf5b05daa77d3328c6a7dc3a199d0921b716b. The diagnostic calls both methods in the same session.
+Mistral-5-Nano-MXFP4-mtp.halo SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+Production stayed inactive. See test.lease for timestamp, zero restarts and load. See job.json for commands and hashes.
+
+Extract raw.tar.gz into an empty directory. Run `python3 EVAL/check138.py` there with an absolute EVAL path.
+For a new run, use the Ninja build and conv.ids from ../integrated-history.
+Run `python3 EVAL/profile.py ROOT OUT historyrows`. Create a fresh RESULTS directory.
+Under exclusive GPU admission, run `python3 EVAL/history_run.py OUT/historyrows PACK CONV_IDS RESULTS`.
+
+The first fixture expected 33 prefill rows. It stopped before measurement. The engine reserves the final prompt token for verification.
+The corrected fixture confirms 32 prefill rows. It replays the same hidden rows at 12 prefix lengths.
+K, V, indexer keys, cache guards and the pending tail matched. This checks stored values, not intermediate floats.
+Each update includes the four projections, normalization, stores and tail copy. The tiled path includes token upload.
+Each sample covers floor(512 / cells) updates. Each size has five per-row, tile, tile, per-row rounds.
+The medians exclude the first round. The rate counts projection operations only, with two operations per multiply-add.
+Eight cells took 263.472 versus 117.928 us. One cell regressed from 34.167 to 101.605 us.
+These are warm stream intervals on one prefix. They exclude the trunk, pending-tail consumption and decode.

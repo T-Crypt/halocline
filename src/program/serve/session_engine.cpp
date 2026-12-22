@@ -5,6 +5,7 @@
 #include "decode_loop.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/core/device.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/program/community_row.hpp"
 #include "halo/program/conv_cache.hpp"
 #include "halo/program/probe_rates.hpp"
@@ -52,6 +53,10 @@ public:
         for (auto& s : sessions_) {
             const halo::model::Result r = model_.make_session(s);
             if (!r.ok()) { halo::log::error("halo serve", "%s", r.message.c_str()); return 1; }
+        }
+        if (const halo::model::Result r = sessions_[0]->prepare(); !r.ok()) {
+            halo::log::error("halo serve", "%s", r.message.c_str());
+            return 1;
         }
         // one policy for the solo windows and one for the batch windows, whose rounds cost differently
         policy.emplace(session().max_window());
@@ -140,8 +145,9 @@ public:
         const std::string slots = o.batch > 0 ? " batch_slots=" + std::to_string(o.batch) + " slot_cache=" +
                                                     std::to_string(o.prompt_cache > 0 ? 1 : 0) + " slot0_solo=1 solo_any_slot=1"
                                               : std::string();
-        std::printf("INFO logit_bias=%lld context=%lld spec=%d mtp_max=0 lookup=0%s engine=" HALO_VERSION "\n",
-                    (long long) n_vocab, (long long) o.max_context, o.spec, slots.c_str());
+        const int lookup = lookup_on() ? o.suffix_draft : 0;
+        std::printf("INFO logit_bias=%lld context=%lld spec=%d mtp_max=%d lookup=%d%s engine=" HALO_VERSION "\n",
+                    (long long) n_vocab, (long long) o.max_context, o.spec, o.mtp_max_t, lookup, slots.c_str());
     }
     bool next_batch_window() override;
     void slot_window_begin(int b, SlotWin& w, int limit);
@@ -159,10 +165,14 @@ public:
             std::istringstream kvs(line.substr(10));
             for (std::string kv; kvs >> kv;) {
                 const int v = kv.rfind("workers=", 0) == 0 ? std::atoi(kv.c_str() + 8) : -1;
-                if (v >= 1) env.pool->set_active_workers(v);
+                if (v >= 1 && env.pool) env.pool->set_active_workers(v);
+                else if (v >= 1 && env.set_host_workers) env.host_active_workers = env.set_host_workers(v);
                 else e = "PROBE: bad setting " + kv;
             }
-            if (e.empty()) std::printf("PROBE end workers=%d\n", env.pool->active_workers());
+            if (e.empty()) {
+                const int active = env.pool ? env.pool->active_workers() : env.host_active_workers;
+                std::printf("PROBE end workers=%d\n", active);
+            }
         } else if (line == "PROBE rates") {
             halo::program::probe_rates(env, stdout, e);
         } else {
@@ -171,15 +181,21 @@ public:
     }
     // VRAM <mib>: the session leaves that much free from now on; VRAM alone: the start's reserve.  One reply line.
     bool vram_command(const std::string& cmd, std::string& e, bool, std::string* reply) override {
+        const bool bare = cmd.find_first_not_of(' ', 4) == std::string::npos;
         char* end = nullptr;
-        const long long reserve = cmd.size() > 4 ? std::strtoll(cmd.c_str() + 4, &end, 10) : -1;
-        if (cmd.size() > 4 && (end == cmd.c_str() + 4 || reserve < 0)) { e = "expected: VRAM [reserve_mib]"; return false; }
+        const long long parsed = bare ? (long long) o.vram_reserve_mib : std::strtoll(cmd.c_str() + 4, &end, 10);
+        if (!bare && (end == cmd.c_str() + 4 || parsed < 0)) { e = "expected: VRAM [reserve_mib]"; return false; }
+        if (parsed < vram_floor_mib()) {
+            e = "VRAM: a reserve below " + std::to_string(vram_floor_mib()) + " MiB is too small for what is allocated "
+                "after loading; the smallest safe value is " + std::to_string(vram_floor_mib());
+            return false;
+        }
         int64_t slots = 0;
-        if (const halo::model::Result r = session().set_vram_reserve(reserve, slots); !r.ok()) {
+        if (const halo::model::Result r = session().set_vram_reserve(bare ? -1 : parsed, slots); !r.ok()) {
             e = r.message;
             return false;
         }
-        return memory_reply(reserve, slots, reply);
+        return memory_reply(parsed, slots, reply);
     }
     void sleep_command(bool down, std::string& e) override {
         std::string reply;
@@ -188,10 +204,22 @@ public:
             e = r.message;
             return;
         }
-        memory_reply(-1, slots, &reply);
+        memory_reply(down ? 1024 : o.vram_reserve_mib, slots, &reply);
         std::fputs(reply.c_str(), stdout);
     }
-    void between_requests(const std::string&) override {}
+    void save_profile(const char* why) {
+        if (o.expert_profile_save.empty() || sessions_.empty()) return;
+        const halo::model::Result r = sessions_[0]->save_expert_profile(o.expert_profile_save);
+        if (r.ok()) halo::log::info("halo serve", "expert profile saved to %s (%s)", o.expert_profile_save.c_str(), why);
+        else halo::log::warn("halo serve", "the expert profile was not saved: %s", r.message.c_str());
+        profile_saved_at = Clock::now();
+    }
+    void between_requests(const std::string&) override {
+        if (!o.expert_profile_save.empty() && o.expert_profile_save_min > 0 &&
+            Clock::now() - profile_saved_at >= std::chrono::duration<double>(o.expert_profile_save_min * 60.0))
+            save_profile("periodic");
+    }
+    void at_exit() override { save_profile("exit"); }
     Flow run_request() override;
     void enc_command(const std::string& cmd) override;
     // The conversations the engine holds go to the disk tier when no stored copy reaches them: the RAM tier's at exit,
@@ -363,6 +391,7 @@ public:
     std::optional<halo::spec::DraftPolicy> policy, bpolicy;
     /// Prompt lookup (--suffix-draft) for a model whose sessions take copied drafts: the solo request's history.
     bool lookup_on() const { return o.suffix_draft > 0 && sessions_[0]->copy_drafts(); }
+    bool cvec_wanted(bool requested) const override { return requested || !halo::kernels::cvec().loaded(); }
     std::optional<halo::spec::SuffixDrafter> sfx;
     /// --draft-log FILE, opened once.
     FILE* draft_log() {
@@ -385,6 +414,7 @@ private:
     }
 
     std::optional<halo::program::grammar::PackVocab> vocab_;
+    Clock::time_point profile_saved_at = Clock::now();
     halo::model::LoadedModel& model_;
     std::vector<std::unique_ptr<halo::model::ModelSession>> sessions_;
     std::vector<halo::kernels::SamplerParams> slot_sampling_;
@@ -529,7 +559,8 @@ public:
         draft_restore_ms_ = 0;
         if (!will_draft || max_window() < 2) return true;
         const int forced = halo::core::diagnostics().draft_window;
-        const int n = forced > 0 ? forced - 1 : drafts_ahead(T, max_window());
+        int n = forced > 0 ? forced - 1 : drafts_ahead(T, max_window());
+        if (runtime_.o.mtp_max_t > 0) n = std::min(n, std::max(0, runtime_.o.mtp_max_t - 1));
         if (n < 1) return true;
         requested_drafts_ = n;
         const Clock::time_point d0 = draft_log_ ? Clock::now() : Clock::time_point{};
@@ -593,7 +624,9 @@ private:
         return Flow::proceed;
     }
     Flow read_to(int64_t to) override;
+    halo::model::Result read_short_span(int64_t end);
     Flow slot_bind() override { rt_.set_active(slot_b); return Flow::proceed; }
+    void set_cvec() override { if (halo::kernels::cvec().loaded()) halo::kernels::cvec_set_enabled(want_cvec); }
     // a slot's prompt lookup history: the conversation, then the token its first window feeds
     void slot_init(BSlot& sl) override {
         if (!rt_.lookup_on()) return;
@@ -973,26 +1006,46 @@ Flow SessionRequest::read_to(int64_t to) {
     if (at == read_from)
         for (next_block_ = 0; next_block_ < blocks_.size() && blocks_[next_block_].end() <= at;) ++next_block_;
     auto text_span = [&](int64_t end) -> halo::model::Result {
-        halo::model::PrefillRequest pr;
-        pr.tokens = ids32.data() + at;
-        pr.n_tokens = (int) (end - at);
-        pr.pos = at;
-        pr.total_tokens = (int) (n - 1 - at);
-        pr.rows_after = to - end;
-        pr.more = end < n - 1;
-        const int64_t base = at;
-        pr.progress = [this, base](int k) { progress_line("PP", base + k); halo::core::progress_beat(); };
-        pr.live = [this, base](int k) {
-            halo::core::progress_beat();
-            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
-            if (ms - live_ms_ < 500.0 && ms >= live_ms_) return;
-            live_ms_ = ms;
-            progress_line("PL", base + k);
-        };
-        pr.stop = [this] { return runtime_.halted(); };
-        const halo::model::Result r = rt_.session().prefill_chunk(pr);
-        at = end;
-        return r;
+        while (at < end) {
+            int64_t step_end = end;
+            if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
+                rt_.session().supports_periodic_checkpoints()) {
+                const int64_t next = runtime_.pp_next_check > at ? runtime_.pp_next_check
+                                                                 : at + runtime_.o.prompt_cache_every;
+                step_end = std::min(end, next);
+                if (step_end <= at) step_end = std::min(end, at + 1);
+            }
+            halo::model::PrefillRequest pr;
+            pr.tokens = ids32.data() + at;
+            pr.n_tokens = (int) (step_end - at);
+            pr.pos = at;
+            pr.total_tokens = (int) (n - 1 - at);
+            pr.rows_after = to - step_end;
+            pr.more = step_end < n - 1;
+            const int64_t base = at;
+            pr.progress = [this, base](int k) { progress_line("PP", base + k); halo::core::progress_beat(); };
+            pr.live = [this, base](int k) {
+                halo::core::progress_beat();
+                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
+                if (ms - live_ms_ < 500.0 && ms >= live_ms_) return;
+                live_ms_ = ms;
+                progress_line("PL", base + k);
+            };
+            pr.stop = [this] { return runtime_.halted(); };
+            const halo::model::Result r = rt_.session().prefill_chunk(pr);
+            if (!r.ok()) return r;
+            at = step_end;
+            if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
+                rt_.session().supports_periodic_checkpoints() &&
+                at >= runtime_.pp_next_check) {
+                if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
+                    !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids)) {
+                    return {halo::model::Status::Error, runtime_.err};
+                }
+                runtime_.pp_next_check = at + runtime_.o.prompt_cache_every;
+            }
+        }
+        return {};
     };
     while (at < to) {
         while (next_block_ < blocks_.size() && blocks_[next_block_].end() <= at) ++next_block_;
@@ -1030,7 +1083,13 @@ Flow SessionRequest::read_to(int64_t to) {
             int64_t end = to;
             if (next_block_ < blocks_.size()) end = std::min(end, blocks_[next_block_].at);
             if (end <= at) end = at + 1;
-            r = text_span(end);
+            if (runtime_.o.short_read > 0 && rt_.session().supports_short_read() && max_window() > 1 &&
+                blocks_.empty() &&
+                end - at <= runtime_.o.short_read) {
+                r = read_short_span(end);
+            } else {
+                r = text_span(end);
+            }
         }
         if (!r.ok()) {
             halo::log::error("halo serve", "%s", r.message.c_str());
@@ -1046,6 +1105,36 @@ Flow SessionRequest::read_to(int64_t to) {
         return Flow::error;
     }
     return Flow::proceed;
+}
+
+// A short text span goes through decode windows instead of a prefill chunk. The window state is settled by the
+// next call (or by checkpoint_at), as in the decode loop.
+halo::model::Result SessionRequest::read_short_span(int64_t end) {
+    const int cap = max_window();
+    std::vector<int32_t> picks((size_t) cap);
+    while (at < end) {
+        if (runtime_.halted()) break;
+        const int T = (int) std::min<int64_t>(cap, end - at);
+        halo::model::DecodeRequest d;
+        d.tokens = ids32.data() + at;
+        d.n_tokens = T;
+        d.pos = at;
+        d.row_tokens = picks.data();
+        const halo::model::Result r = rt_.session().decode_window(d);
+        if (!r.ok()) return r;
+        at += T;
+        if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
+            rt_.session().supports_periodic_checkpoints() && at >= runtime_.pp_next_check) {
+            if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
+                !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids)) {
+                return {halo::model::Status::Error, runtime_.err};
+            }
+            runtime_.pp_next_check = at + runtime_.o.prompt_cache_every;
+        }
+        progress_line("PP", at);
+        halo::core::progress_beat();
+    }
+    return {};
 }
 
 // ENC <image> <out> [<image> <out> ...]: one `ENC OK <n> <nx> <ny> <ms>` per image, or one `ENC ERR <message>`.

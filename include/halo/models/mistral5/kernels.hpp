@@ -14,23 +14,17 @@ void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, floa
 void residual_add(const float* a, const float* b, int n, float* out, void* stream);
 
 // Initial wide residual streams: all three streams copy the embedding row as BF16.
-void wide_init(const float* embed, int H, uint16_t* streams, void* stream);
+void wide_init(const float* embed, int H, int rows, uint16_t* streams, void* stream);
+void wide_init(const uint16_t* embed, int H, int rows, uint16_t* streams, void* stream);
 
 // RMSNorm over one vector with a BF16 weight.
 void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream);
 
-// Wide residual: read one or more streams, mix with sigmoid(read_logit), RMSNorm with norm_w.
-// streams: [3][H] BF16; read_logit: [3] BF16; norm_w: [H] BF16.
-void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, float eps, float* out,
-                   void* stream);
-
-// Wide residual write: stream[s] = BF16(update * write[s] + stream[s] * retention[s]).
+// Each row has three BF16 streams of width H. The read, write and retention gates are shared across rows.
+void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, int rows,
+                   float eps, float* out, void* stream);
 void wide_write(uint16_t* streams, const float* update, const uint16_t* write_logit, const uint16_t* retention_logit, int H,
-                float max_forget, void* stream);
-
-// Final readout: mix the streams with read_logit, RMSNorm with norm_w.
-void wide_readout_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, float eps, float* out,
-                      void* stream);
+                int rows, float max_forget, const float* add, void* stream);
 
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
@@ -41,22 +35,28 @@ inline int conv4_window_section_offset(int C) {
     return C == 3072 ? 0 : C == 9216 ? 3 * 3072 : C == 4608 ? 3 * 3072 + 3 * 9216 : -1;
 }
 
-// The same conv for a window of T rows (T in [1, 4]). raw and out carry T rows at stride C. Thread i owns
+// With state slots, T is at most 4. Without slots, T can span a prefill block.
+// raw and out carry T rows at stride C. Thread i owns
 // channel i across all rows, so the history shift across rows needs no barrier. conv_slot stores row t's
 // post-row triple at conv_slot + (t+1) * slot_stride + gdp_index * 3 * 16896 + section offset. Slot 0 is
 // never written and row T-1 writes no slot. slot_stride == 0 selects no slot writes.
 void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, float* conv_slot,
                        size_t slot_stride, int gdp_index, int T, void* stream);
+// Covers 256-channel blocks (two 128-wide normalization groups) and writes normalized values.
+void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, int T,
+                            bool scale_q, void* stream);
 
-// GDP recurrence for one token: 24 heads, kdim 128, vdim 64, 3 householder updates.
+// Mixed-precision prompt scan. Overwrites Q, K, decay and beta. Never saves verification slots.
+void gdp_prefill(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
+                 const uint16_t* dt_bias, float* state, int rows, float* out, void* stream);
+// Same scan when Q and K already contain normalized conv outputs.
+void gdp_prefill_normalized(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
+                            const uint16_t* dt_bias, float* state, int rows, float* out, void* stream);
+
+// GDP recurrence: 24 heads, kdim 128, vdim 64, 3 householder updates.
 // q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
 // beta_logits: [heads][house], a_log/dt_bias: [heads] BF16, state: [heads][vdim][kdim] float.
-void gdp_recurrence(const float* q, const float* k, const float* v, const float* decay_logits, const float* beta_logits,
-                    const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
-                    float* out, void* stream);
-
-// The same recurrence for a window of T rows (T in [1, 4]): one block per head, the state row staged in
-// shared memory across the rows, and the row terms recomputed per row. q, k and v carry their rows at the
+// T rows (at most 4 with slots). Each head retains its state across rows. q, k and v carry their rows at the
 // given strides (the model passes 3072, 9216 and 4608), decay_logits T x heads and beta_logits T x heads x house.
 // After row t (t < T-1) the post-row state lands at gdp_slot + (t+1) * slot_stride + gdp_index * 24 * 64 * 128;
 // slot 0 is never written and the live state keeps the post-row-T-1 values. out is [T][heads][vdim].
@@ -69,7 +69,7 @@ void gdp_recurrence_window(const float* q, const float* k, const float* v, const
 void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
                           float* out, void* stream);
 
-// The same gated RMSNorm for a window of T rows (T in [1, 4]): one block per group per row, x and gate at
+// The same gated RMSNorm for T rows: one block per group per row, x and gate at
 // T rows of row_stride, out at T rows of out_stride, and the shared weight at g * group_size + thread.
 // The rows share nothing.
 void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size,
@@ -81,26 +81,61 @@ void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream);
-// n_rows <= 8 adjacent rows of one window scored against the same key cache in one launch: each position's key is
+// Score up to 128 adjacent rows in tiles of eight. Each position's key is
 // read and converted once for the whole tile. Row r reads q + r * q_row_stride, weights + r * w_row_stride, scores
 // scores + r * score_row_stride, and its causal length is n_base + r * n_inc, the indexer_topk row convention.
 // Per-row arithmetic is bit-identical to indexer_scores on the same inputs.
 void indexer_scores_rows(const float* q, const float* weights, int64_t q_row_stride, int64_t w_row_stride,
                          float weights_scale, const uint16_t* k_cache, int n_base, int n_inc, int n_rows, int heads,
                          int head_dim, float* scores, int64_t score_row_stride, void* stream);
+void indexer_sum_heads(const float* dots, const float* weights, int width, int rows, float scale,
+                       float* scores, int64_t stride, void* stream);
 // Top-k positions per row, descending score then ascending index, into out_idx[row][k].  Row r scores
 // scores + r * row_stride, first n_base + r * n_inc (>= 1) positions; k must be a power of two <= 2048.
 void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx,
                   void* stream);
+/// Map n selected local indices into a ring: idx[i] = (idx[i] + add) % mod.
+void indexer_add_mod(int32_t* idx, int n, int add, int mod, void* stream);
 
 // Store one sparse layer's KV row and one indexer K row.
 void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float* k, const float* v, int head_dim, void* stream);
+
+// Batched MTP history rows (branches/halo-mistral/MTP-HISTORY.md): the caller stages BF16 rows in token order,
+// hidden is [rows][H] device, cat is [rows][2H] device, and the K/V stores write rows at consecutive
+// positions p0, p0+1, ... The projections run through bf16_proj_rows in the caller, not proj().
+void embed_rmsnorm2_rows(const uint16_t* table, const float* hidden, int H, int rows, float eps,
+                         const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
+void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream);
+void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
+                    void* stream);
+void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
+                          int rows, void* stream);
+void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_dim, int rows, void* stream);
 void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
 
 // Sparse MQA attention over k selected positions. q: [heads][head_dim], kv caches: [max_ctx][head_dim] BF16,
-// idx: [k] selected positions, out: [heads][head_dim].
-void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int heads,
-                 int head_dim, float scale, float* out, void* stream);
+// Row r uses min(k + r, 2048) positions from idx[r][0..2048) or a contiguous prefix for null idx.
+// Queries and output have shape [rows][heads][head_dim].
+// One fast path: every call runs the shared K/V tile kernel (G heads per block, C-row K and V tiles in
+// dynamic shared). The model geometry is heads % 2 == 0, head_dim 256, 1 <= k <= 2048; any other geometry
+// is refused at launch. The tile kernel's barriers: __syncthreads after each K tile load before any dot
+// reads it, before the score phase writes shared, before each V tile load overwrites the tile buffer, and
+// before the next tile load; the softmax phases keep the per-head barriers of the per-head kernel. Threads
+// with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k when it is not null.
+void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int rows,
+                 int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride = 0);
+
+// The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
+// reject the kernel's own launch, so the gpu parity test reaches the frozen per-head kernel through the
+// test-only sparse_attn_ref_for_test entry in ops.cu (declared in the test) and reads the block constants
+// and shared-size helper above.
+inline constexpr int kSparseTileG = 2;
+inline constexpr int kSparseTileC = 128;
+inline constexpr int kSparseQStride = 257;
+constexpr size_t sparse_tile_shared_bytes(int g, int c) {
+    return static_cast<size_t>(g) * 2048 * 4 + static_cast<size_t>(g) * kSparseQStride * 4 +
+           static_cast<size_t>(c) * 516;
+}
 
 // Mistral MoE router: scores = sigmoid(logits), keys = scores + bias, top-k by key descending then index
 // ascending, weights = selected scores renormalised and multiplied by 3.16.  ids: [n_rows][k] int32,
@@ -113,13 +148,23 @@ void router_topk(const float* logits, const float* bias, int n_rows, int n_exper
 void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
                 void* stream);
 
-// BF16 projection over a large row block: weight row loaded to shared once, tokens processed in groups of eight
+// Six GDP input matrices in Q, K, V, gate, decay and beta order. Each output keeps its own stride.
+struct GdpProjections {
+    const uint16_t* weights[6];
+    float* outputs[6];
+};
+void gdp_project_window(GdpProjections matrices, const float* x, int rows, void* stream);
+
+// BF16 projection over a large row block: eight output columns and eight token rows per block
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
 
-// BF16 tensor-core prefill helpers (HALO_MISTRAL_TC=1): round fp32 activations to BF16 (RNE), and dequantize
+// BF16 tensor-core prefill helpers: round fp32 activations to BF16 (RNE), and dequantize
 // MXFP8 block-32 weights to BF16 exactly (E4M3 values have 4 significand bits, so scale * code fits BF16).
-void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream);
+// Three-term split of an fp32 vector: hi = bf16(x), mid = bf16(x - hi), lo = bf16(x - hi - mid).
+// f32_to_bf16_split writes hi and mid; f32_to_bf16_residual rewrites the mid buffer in place with lo.
+void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream);
+void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream);
 void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
 
 // Reference FP8 cache paths (selectable --kv fp8):
@@ -129,6 +174,24 @@ void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, i
 void store_sparse_kv_fp8(uint8_t* cache_rows, int pos, const float* k, const float* v, void* stream);
 void sparse_attn_fp8(const float* q, const uint8_t* cache_rows, const int32_t* idx, int k, int heads, float scale,
                      float* out, void* stream);
+// Batch form: row r reads q[r][heads][256], idx[r][2048], and computes min(k + r, 2048) selected rows.
+// Output is [n_rows][heads][256]. Per-row arithmetic matches sparse_attn_fp8 bit for bit.
+void sparse_attn_fp8_batch(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
+                           int k, int n_rows, int heads, float scale, float* out, void* stream);
+// Gather selected sparse KV rows, in ids order, from a host-backed (mapped) cache into a VRAM scratch.
+// ids == nullptr selects the contiguous prefix [0, n).  n must be in [1, 2048].
+void gather_kv_rows_bf16(const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* ids, int n,
+                         uint16_t* k_scratch, uint16_t* v_scratch, void* stream);
+// Gather selected BF16 rows for several query rows into per-row scratch segments. Row r selects
+// min(nk_base + r, 2048) cells from ids[r][2048] (or contiguous positions when ids is null) and writes
+// them at scratch + r * row_stride (row_stride in uint16 elements).
+void gather_kv_rows_bf16_batch(const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* ids, int nk_base,
+                               int n_rows, uint16_t* k_scratch, uint16_t* v_scratch, int64_t row_stride, void* stream);
+void gather_kv_rows_fp8(const uint8_t* cache_rows, const int32_t* ids, int n, uint8_t* scratch, void* stream);
+// Gather indexed FP8 rows for several query rows into per-row scratch segments. Row r selects
+// min(nk_base + r, 2048) cells from ids[r][2048] and writes them at scratch + r * row_stride.
+void gather_kv_rows_fp8_batch(const uint8_t* cache_rows, const int32_t* ids, int nk_base, int n_rows,
+                              uint8_t* scratch, int64_t row_stride, void* stream);
 // Quantize indexer queries q[n_tokens][heads][128] and weights[n_tokens][heads] into q_codes and
 // weights_out = bf16(weight) * q_scale * weights_scale (the q scale folded into the head weights).
 void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,
@@ -138,9 +201,17 @@ void store_indexer_k_norm_fp8(const float* k_raw, const uint16_t* norm_w, const 
                               float amax_floor, uint8_t* row, void* stream);
 void indexer_scores_fp8(const uint8_t* q_codes, const float* weights_out, const uint8_t* cache_rows, int n, int heads,
                         int head_dim, float* scores, void* stream);
+// Score adjacent FP8 query rows while each cached key row is read once. Row r has causal length
+// n_base + r * n_inc, q_codes at r * q_row_stride bytes, weights_out at r * w_row_stride floats, and
+// scores at r * score_stride. Per-row arithmetic matches indexer_scores_fp8 bit for bit.
+void indexer_scores_fp8_rows(const uint8_t* q_codes, const float* weights_out, int64_t q_row_stride,
+                             int64_t w_row_stride, const uint8_t* cache_rows, int n_base, int n_inc, int n_rows,
+                             int heads, int head_dim, float* scores, int64_t score_stride, void* stream);
 
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
+// Same activation written directly as BF16 bits, ready for a BF16 GEMM input.
+void clamped_relu2_bf16(const float* in, int n, uint16_t* out, void* stream);
 
 // One MoE layer's selected experts. blobs: device array of n_exp blob pointers, each blob_bytes; x: [latent];
 // weights: [n_exp] routing weights; scratch_h: [n_exp][hidden] float; out: [latent].
@@ -154,7 +225,11 @@ void mxfp4_expert_w1_group(const uint64_t* blob_ptrs, const int32_t* rows, int s
                            float* h_group, int latent, int hidden, void* stream);
 void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, int start, int count, const float* h_group,
                            float* partials, int latent, int hidden, void* stream);
-void mxfp4_expert_combine(const float* weights, const float* partials, int rows, int topk, int latent, float* out,
+// Split-activation tensor prefill: w1 multiplies three BF16 activation terms and sums them in FP32
+// before the reference activation rounding; w2 takes the reference's already BF16-rounded activation.
+bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
+                           uint16_t* scratch, float* hidden, float* out, void* stream);
+void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
 
 }  // namespace halo::models::mistral5::kernels

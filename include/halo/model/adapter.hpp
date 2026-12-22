@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace halo {
@@ -74,34 +75,47 @@ struct Result {
 
 struct LoadRequest {
     std::vector<std::string> paths;   ///< pack or GGUF shards
-    std::string diag_dump;            ///< diagnostic: directory for per-layer tensor dumps (empty = off)
-    int diag_tier_ram = -1;           ///< diagnostic: fixed RAM-tier experts per layer (-1 = sized from free memory)
-    int diag_tier_vram = -1;          ///< diagnostic: fixed VRAM-tier experts per layer (-1 = sized from free memory)
     int64_t max_context = 0;          ///< --max-context, or the default every model shares
     int sessions = 1;                 ///< sessions the model will be asked for (--batch)
     bool vision = false;              ///< --vision: requests may carry images (each slot keeps buffers for one)
     bool vision_in_engine = false;    ///< --vision (not --vision-external): the image encoder runs in this process
+    std::string vision_weights = "resident"; ///< --vision-weights: resident or on-demand encoder weights
     std::string expert_profile;       ///< the routing order of the experts (empty: the file's own order)
     int expert_cache = 0;             ///< VRAM expert slots over all layers (0 or -1: from the free memory)
     uint64_t resident_budget = 0;     ///< bytes the RAM tier may take (0: from the free memory)
+    bool mmap_experts = false;        ///< --mmap-experts: use the file mapping instead of a resident RAM copy
+    bool resident_cpu_experts = false; ///< --resident-cpu-experts: mirror non-cached experts in RAM
+    bool resident_pin = false;        ///< page-lock the resident expert copy when possible
+    bool resident_soft = false;       ///< --resident-experts: keep what fits when the complement does not
+    uint64_t resident_headroom = 8ull << 30;   ///< RAM left free by a resident expert copy
+    bool no_pool = false;             ///< --no-pool: do not start the CPU expert pool
+    bool prefill_given = false;       ///< --prefill was given
+    int64_t prefill_chunk = 0;        ///< --prefill tokens
+    bool prefill_auto = false;        ///< --prefill auto
+    int64_t prefill_auto_max = 8192;  ///< automatic block ceiling
+    bool prefill_auto_fit = false;    ///< bare --prefill auto
+    double prefill_cpu_share = 0.6;   ///< --prefill-cpu-share
     int pool_workers = 0;             ///< CPU pool workers (0: the machine's physical cores)
-    kernels::cpu::PoolAffinity pool_affinity = kernels::cpu::PoolAffinity::All;
-    bool pool_affinity_given = false;
-    bool prompt_skip = true;          ///< a prompt's far rows may stop at the layer a model says is the last they matter to
-    int vram_reserve_mib = 0;         ///< VRAM the main card leaves free beyond what the model needs (0: none)
+    kernels::cpu::PoolAffinity pool_affinity = kernels::cpu::PoolAffinity::Auto;
+    int vram_reserve_mib = 700;       ///< VRAM the main card leaves free beyond what the model needs (0: none)
+    bool vram_elastic = false;        ///< --vram-elastic: segmented VRAM expert cache
+    int64_t vram_segment_mib = 512;   ///< --vram-segment-mib: segment size for the elastic cache
     int spec = 0;                     ///< rows a decode window may hold (0 or 1: one)
     bool draft = false;               ///< run the drafter the pack carries, if any
-    int drafter_device = -1;          ///< diagnostic: the CUDA device it runs on (-1: the main card)
-    std::string profile_dir;          ///< the engine's data/profiles, where a model finds the files its name keys
-    int draft_experts = 32;           ///< the drafter's routed experts each stage keeps (0: all)
-    bool diag_tier_frozen = false;    ///< diagnostic: the VRAM tier keeps what it holds, no bus copy and no promotion
+    bool diag_mistral_timing = false; ///< --diag-mistral-timing (mistral5): teardown timing and counter lines
     bool diag_no_gdp_graphs = false;  ///< --diag-no-gdp-graphs: the mistral5 session runs the GDP mixer direct (eval control arm)
+    std::string diag_sparse_force;    ///< --diag-sparse-force: "full" or "bypass"; empty: the model's shipped default
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
+    bool kv_host = false;             ///< --kv-host: keep the target and MTP sparse K/V caches in pinned host RAM
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)
     int64_t mtp_window = 0;           ///< --mtp-window: cells of context the dense drafter reads (0: every cell)
     std::string draft_vocab;          ///< --draft-vocab: the MTP drafter's token subset (empty: the full head)
+    std::vector<std::pair<std::string, float>> cvec_files;   ///< --control-vector files and scales
+    int cvec_first = -1, cvec_last = -1;   ///< --control-vector-layer-range
+    int cvec_mode = 1;                     ///< 0 = project, 1 = add
+    int cvec_single = -1;                  ///< project mode: one direction layer everywhere
 };
 
 struct DecodeRequest {
@@ -186,6 +200,15 @@ public:
     virtual Result row_logprobs(int row0, int n, const int32_t* picks, int top, float* out) { (void) row0; (void) n; (void) picks; (void) top; (void) out; return {Status::NotImplemented, "this model keeps no logits"}; }
     /// The logits of row `row` of the last decoded window (n_vocab floats).
     virtual Result copy_logits(int row, float* out) { (void) row; (void) out; return {Status::NotImplemented, "this model keeps no logits"}; }
+    /// A short fresh prompt part may be read through decode windows (`--short-read`).
+    virtual bool supports_short_read() const { return false; }
+    /// The engine may checkpoint every N fresh prompt tokens (`--prompt-cache-every`).
+    virtual bool supports_periodic_checkpoints() const { return false; }
+    /// Saves the learned expert placement as an expert profile (`--expert-profile-save`).
+    virtual Result save_expert_profile(const std::string& path) {
+        (void) path;
+        return {Status::NotImplemented, "this model has no adaptive expert profile"};
+    }
     /// low: the VRAM the session can give back goes back to the driver; else it is taken again. The slots it holds now,
     /// left at -1 by a session with no cache to lend (it answers ok and SLEEP goes on to the driver). Without this the
     /// model cannot sleep.
@@ -327,6 +350,11 @@ public:
     }
     /// After the last flag: what the model's flags imply; an exit code when they conflict.
     virtual std::optional<int> finish_flags(program::CommonOptions& o) const { (void) o; return std::nullopt; }
+    /// Copies this model's options into the shared load request. Only a model with its own option fields overrides it.
+    virtual void fill_load_request(const program::CommonOptions& o, LoadRequest& req) const {
+        (void) o;
+        (void) req;
+    }
 };
 
 /// Registry of adapters by architecture name. Registration is explicit (`models::register_builtin_models()`

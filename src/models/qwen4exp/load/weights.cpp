@@ -144,7 +144,14 @@ int weights(Context& context) {
     std::string cvec_summary = "0";
     if (!o.cvec_files.empty()) {
         std::string ce;
-        if (!cli::load_control_vectors(o, g, cvec_summary, ce)) {
+        halo::kernels::ControlVectorSpec spec;
+        spec.files = o.cvec_files;
+        spec.first = o.cvec_first;
+        spec.last = o.cvec_last;
+        spec.mode = o.cvec_mode;
+        spec.single = o.cvec_single;
+        spec.arch = "qwen4exp";
+        if (!halo::kernels::load_control_vectors(spec, g.n_layers, g.n_embd, g.hc, cvec_summary, ce)) {
             halo::log::error("halo generate", "control vector: %s", ce.c_str());
             return 2;
         }

@@ -133,10 +133,7 @@ int resident_plan(Context& context) {
         // the lent slots' copies and the spares are kept as far as RAM allows: they do not decide whether the complement fits
         in.extra_full = lent_bytes + spares_full;
         in.floor_bytes = in.ram_available - halo::core::ram_tier_room(
-            in.ram_available,
-            std::max(o.resident_headroom, halo::core::plan_reserve(halo::platform::ram_reserve())) +
-                halo::core::pin_tracking_bytes(halo::core::host_plan_bytes()),
-            o.resident_pin);
+            in.ram_available, halo::core::resident_headroom_bytes(o.resident_headroom), o.resident_pin);
         bp::AutoGiven& gv = in.given;
         if (!o.resident_cpu_experts || o.resident_budget_given) {
             gv.resident = true;

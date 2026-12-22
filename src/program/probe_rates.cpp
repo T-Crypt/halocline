@@ -106,11 +106,12 @@ private:
 // ------------------------------------------------------------------------------------------------ steps
 
 struct Probe {
-    const ProbeEnv& env;
+    ProbeEnv env;
     std::FILE* out;
     std::vector<int> devs;   // CUDA0
     bool have_layout = false;
     C::NativeFmt fmt;
+    size_t blob_bytes = 0;
     std::vector<const uint8_t*> blobs;   // distinct RAM-resident blobs of the layers that share layer 0's format
     std::vector<int> host_k;             // worker counts in the host bandwidth order, best first
 
@@ -120,6 +121,13 @@ struct Probe {
         if constexpr (sizeof...(A) == 0) std::fputs(f, out);
         else std::fprintf(out, f, a...);
         std::fprintf(out, "\n");
+    }
+
+    int workers() const { return env.pool ? env.pool->workers() : env.host_workers; }
+    int active_workers() const { return env.pool ? env.pool->active_workers() : env.host_active_workers; }
+    void set_workers(int workers) {
+        if (env.pool) env.pool->set_active_workers(workers);
+        else if (env.set_host_workers) env.host_active_workers = env.set_host_workers(workers);
     }
 };
 
@@ -143,17 +151,23 @@ void step_facts(Probe& P) {
                d, pr.name, pr.multiProcessorCount, pr.major, pr.minor, tot >> 20, fr >> 20,
                2.0 * (double) mclk * 1e3 * (bus / 8.0) / 1e9, n.gen, n.width, n.max_gen, n.max_width, n.power_w, n.sm_mhz);
     }
-    const C::ExpertPool& pool = *P.env.pool;
     P.line("host", "ram_total_mib=%llu ram_avail_mib=%llu threads=%u pool_workers=%d active_workers=%d "
                    "p_cores=%d e_cores=%d hybrid=%d quota_cpus=%.1f",
            (unsigned long long) (platform::total_physical_memory() >> 20),
            (unsigned long long) (platform::available_memory() >> 20), std::thread::hardware_concurrency(),
-           pool.workers(), pool.active_workers(), pool.p_cores(), pool.e_cores(),
-           pool.is_hybrid() ? 1 : 0, C::cgroup_cpu_quota());
+           P.workers(), P.active_workers(),
+           P.env.pool ? P.env.pool->p_cores() : P.env.p_cores,
+           P.env.pool ? P.env.pool->e_cores() : P.env.e_cores,
+           (P.env.pool ? P.env.pool->is_hybrid() : P.env.host_hybrid) ? 1 : 0, C::cgroup_cpu_quota());
     if (P.have_layout)
         P.line("pack", "layers=%lld experts=%lld gu_type=%d down_type=%d blob_bytes=%zu top_k=%d ram_blobs=%zu",
                (long long) P.env.n_layers, (long long) P.env.n_expert, P.fmt.gu_type, P.fmt.d_type, P.fmt.bytes,
                P.env.top_k, P.blobs.size());
+    else if (P.blob_bytes > 0)
+        P.line("pack", "layers=%lld experts=%lld format=%s blob_bytes=%zu top_k=%d ram_blobs=%zu",
+               (long long) P.env.n_layers, (long long) P.env.n_expert,
+               P.env.blob_format.empty() ? "model" : P.env.blob_format.c_str(), P.blob_bytes, P.env.top_k,
+               P.blobs.size());
     else
         P.line("pack", "native=0");
 }
@@ -250,27 +264,39 @@ std::vector<int> worker_counts(int n) {
 
 // 4: host memory bandwidth by active worker count, reading RAM-resident expert blobs
 void step_host_mem(Probe& P) {
-    C::ExpertPool& pool = *P.env.pool;
-    const size_t want = (size_t) (1ull << 30) / std::max<size_t>(P.fmt.bytes, 1);
-    if (!P.have_layout || P.blobs.size() < std::min<size_t>(want, 64)) {
+    if (P.workers() <= 0 || P.blob_bytes == 0) {
+        P.line("host_mem", "gbps=n/a reason=no_expert_blobs");
+        return;
+    }
+    const size_t want = (size_t) (1ull << 30) / std::max<size_t>(P.blob_bytes, 1);
+    if (P.blobs.size() < std::min<size_t>(want, 64)) {
         P.line("host_mem", "gbps=n/a reason=no_ram_resident_experts");
         return;
     }
     Read rd;
     rd.blob = P.blobs.data();
     rd.n = std::min(want, P.blobs.size());
-    rd.bytes = P.fmt.bytes;
+    rd.bytes = P.blob_bytes;
     std::vector<std::pair<double, int>> rank;
-    for (int k : worker_counts(pool.workers())) {
-        pool.set_active_workers(k);
+    for (int k : worker_counts(P.workers())) {
+        P.set_workers(k);
         double best = -1.0;
         for (int rep = 0; rep < 3; ++rep) {
             rd.done.store(0);
             const auto t0 = ProbeClock::now();
-            pool.idle_start(read_fn, &rd);
-            while (rd.done.load() < pool.active_workers()) {}
+            if (P.env.pool != nullptr) {
+                P.env.pool->idle_start(read_fn, &rd);
+                while (rd.done.load() < P.env.pool->active_workers()) {}
+                P.env.pool->idle_stop();
+            } else {
+                std::atomic<bool> stop{false};
+                std::vector<std::thread> workers;
+                workers.reserve((size_t) k);
+                for (int w = 0; w < k; ++w) workers.emplace_back(read_fn, &rd, w, k, std::cref(stop));
+                for (auto& t : workers) t.join();
+                (void) stop;
+            }
             const double us = us_since(t0);
-            pool.idle_stop();
             best = std::max(best, (double) rd.n * (double) rd.bytes / (us * 1e3));
         }
         rank.push_back({best, k});
@@ -282,6 +308,32 @@ void step_host_mem(Probe& P) {
 
 // 5: CPU expert rate: cold experts through the pool, n per call, at every measured worker count and the current one
 void step_cpu_expert(Probe& P, int original_workers) {
+    if (P.env.cpu_expert_median_us) {
+        if (P.blobs.size() < 64) {
+            P.line("cpu_expert", "us=n/a reason=no_ram_resident_experts");
+            return;
+        }
+        std::vector<int> ks = worker_counts(P.workers());
+        if (original_workers > 0 && std::find(ks.begin(), ks.end(), original_workers) == ks.end())
+            ks.push_back(original_workers);
+        for (int k : ks) {
+            P.set_workers(k);
+            for (int n : {1, 2, 3, 8}) {
+                const double m = P.env.cpu_expert_median_us(n, P.blobs.data(), P.blobs.size());
+                if (!(m > 0.0)) {
+                    P.line("cpu_expert", "workers=%d entries=%d us=n/a reason=probe_failed", k, n);
+                    continue;
+                }
+                P.line("cpu_expert", "workers=%d entries=%d median_us=%.1f per_entry_us=%.1f gbps=%.1f", k, n, m,
+                       m / n, (double) n * (double) P.blob_bytes / (m * 1e3));
+            }
+        }
+        return;
+    }
+    if (P.env.pool == nullptr) {
+        P.line("cpu_expert", "us=n/a reason=no_native_pool");
+        return;
+    }
     C::ExpertPool& pool = *P.env.pool;
     if (!P.have_layout || P.blobs.size() < 64) {
         P.line("cpu_expert", "us=n/a reason=no_ram_resident_experts");
@@ -300,7 +352,7 @@ void step_cpu_expert(Probe& P, int original_workers) {
     if (std::find(ks.begin(), ks.end(), original_workers) == ks.end()) ks.push_back(original_workers);
     size_t pick = 0;
     for (int k : ks) {
-        pool.set_active_workers(k);
+        P.set_workers(k);
         for (int n : {1, 2, 3, 8}) {
             std::vector<double> us;
             for (int it = 0; it < kIters + 2; ++it) {
@@ -317,15 +369,15 @@ void step_cpu_expert(Probe& P, int original_workers) {
             }
             const double m = median(us);
             P.line("cpu_expert", "workers=%d entries=%d median_us=%.1f per_entry_us=%.1f gbps=%.1f", k, n, m, m / n,
-                   (double) n * (double) f.bytes / (m * 1e3));
+                   (double) n * (double) P.blob_bytes / (m * 1e3));
         }
     }
 }
 
 // 6: the copy cost into the card: one expert-sized pinned copy, timed by events
 void step_copies(Probe& P) {
-    if (!P.have_layout) { P.line("copy", "us=n/a reason=not_native"); return; }
-    const size_t bytes = P.fmt.bytes;
+    if (P.blob_bytes == 0 || P.blobs.empty()) { P.line("copy", "us=n/a reason=not_native"); return; }
+    const size_t bytes = P.blob_bytes;
     HostBuf src;
     if (!src.alloc(bytes, cudaHostAllocPortable)) { P.line("copy", "us=n/a reason=alloc_failed"); return; }
     if (!P.blobs.empty()) std::memcpy(src.p, P.blobs[0], bytes);
@@ -355,10 +407,13 @@ void step_copies(Probe& P) {
 }  // namespace
 
 bool probe_rates(const ProbeEnv& env, std::FILE* out, std::string& err) {
-    if (env.pool == nullptr || !env.ram_blob) { err = "PROBE: no CPU pool or expert source"; return false; }
+    if (env.ram_blob == nullptr && env.pool == nullptr && !env.set_host_workers) {
+        err = "PROBE: no CPU pool or expert source";
+        return false;
+    }
     const auto t_all = ProbeClock::now();
     cudaDeviceSynchronize();   // between requests: nothing of the engine's is in flight
-    Probe P{env, out, {}, false, {}, {}, {}};
+    Probe P{env, out, {}, false, {}, 0, {}, {}};
     int cur = 0;
     cudaGetDevice(&cur);
     P.devs.push_back(cur);
@@ -366,6 +421,7 @@ bool probe_rates(const ProbeEnv& env, std::FILE* out, std::string& err) {
     if (!env.fmt.empty() && env.n_layers > 0) {
         P.fmt = env.fmt[0];
         P.have_layout = true;
+        P.blob_bytes = P.fmt.bytes;
         std::mt19937 rng(777);
         std::vector<std::pair<int, int>> all;
         for (int l = 0; l < env.n_layers && l < (int) env.fmt.size(); ++l) {
@@ -381,9 +437,22 @@ bool probe_rates(const ProbeEnv& env, std::FILE* out, std::string& err) {
             if (b != nullptr) P.blobs.push_back(b);
             if (P.blobs.size() >= 1024) break;
         }
+    } else if (env.blob_bytes > 0 && env.n_layers > 0 && env.n_expert > 0 && env.ram_blob) {
+        P.blob_bytes = env.blob_bytes;
+        std::mt19937 rng(777);
+        std::vector<std::pair<int, int>> all;
+        all.reserve((size_t) (env.n_layers * env.n_expert));
+        for (int l = 0; l < env.n_layers; ++l)
+            for (int e = 0; e < env.n_expert; ++e) all.push_back({l, e});
+        std::shuffle(all.begin(), all.end(), rng);
+        for (const auto& le : all) {
+            const uint8_t* b = env.ram_blob(le.first, le.second);
+            if (b != nullptr) P.blobs.push_back(b);
+            if (P.blobs.size() >= 1024) break;
+        }
     }
 
-    const int original = env.pool->active_workers();
+    const int original = env.pool ? env.pool->active_workers() : env.host_active_workers;
     std::fprintf(out, "PROBE begin rates v1\n");
     auto timed = [&](const char* name, auto&& fn) {
         const auto t0 = ProbeClock::now();
@@ -395,12 +464,12 @@ bool probe_rates(const ProbeEnv& env, std::FILE* out, std::string& err) {
     timed("gpu_mem", [&] { step_gpu_mem(P); });
     timed("host_mem", [&] { step_host_mem(P); });
     timed("cpu_expert", [&] { step_cpu_expert(P, original); });
-    env.pool->set_active_workers(original);
+    P.set_workers(original);
     timed("copies", [&] { step_copies(P); });
-    env.pool->set_active_workers(original);
+    P.set_workers(original);
     cudaSetDevice(cur);
     (void) cudaGetLastError();
-    std::fprintf(out, "PROBE end ms=%.0f workers_restored=%d\n", us_since(t_all) / 1e3, env.pool->active_workers());
+    std::fprintf(out, "PROBE end ms=%.0f workers_restored=%d\n", us_since(t_all) / 1e3, P.active_workers());
     std::fflush(out);
     return true;
 }

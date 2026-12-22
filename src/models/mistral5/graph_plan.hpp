@@ -5,7 +5,7 @@
 // with logits capture or replay. Prefill's last chunk and prefill_embeddings also run one row, so single-row
 // alone is NOT the gate - the caller threads an explicit is_decode flag (review point 1). The graph key must
 // cover everything baked into a capture: the layer's weight/state addresses, the BF16-vs-tensor-core projection
-// path (HALO_MISTRAL_TC) and the KV format. A key that drops a dimension merges two captures into one graph -
+// path (bf16_tc_on()) and the KV format. A key that drops a dimension merges two captures into one graph -
 // wrong results.
 #pragma once
 

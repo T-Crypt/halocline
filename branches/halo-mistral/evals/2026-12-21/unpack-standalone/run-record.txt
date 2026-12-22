@@ -1,0 +1,51 @@
+Standalone MXFP4 comparison. RTX 4090, 450 W, driver 620.85.02.
+Base: 20d1888afd9c0c69c34e468a9e3f4bffd538ec54. Candidate engine: 48706cd81003ccf5c951c81631a6c9a7e76bcabe.
+The changes through b73226465de67dd8769d7c2cc5a274f65660c1b9 affect only tests and documentation.
+The comparison does not include later halo-mistral changes. See pins.json for the executable and pack hashes.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+The lease logs contain the loads and exit codes. Only the admission challenge line was removed from each log.
+
+Berth 2037, greedy139Solo.log.gz: REF0 then NEW1. See greedy/ for the protocol streams and engine logs.
+Mistral-5-Nano-MXFP4-mtp.halo, BF16 KV, 130 expert slots per layer, no drafts or prefix reuse.
+All 900 IDs matched. Each request stopped at the length limit of 300 tokens.
+The replies repeated tokens. The three streams contained 7, 25 and 86 distinct IDs respectively.
+This comparison tests identity, not language quality.
+The conv, struct and prose requests had 82,918, 80,575 and 76,123 hits respectively in 84,000 lookups each.
+The arms had different page fault counts. Do not compare their times.
+
+Berth 2038, timing139BurstCold.log.gz: one fresh process per arm, four seconds between processes.
+Each GPU event sample covers 64 calls after 24 warmup bursts. Each entry below is the median of five samples.
+The rates count logical weight bytes, not DRAM traffic. FFN covers both single-row launches.
+The grouped W1 and W2 entries measure separate launches. See burst/ for raw JSON and GPU telemetry.
+
+Arm           FFN us     GB/s     W1 us     GB/s     W2 us     GB/s
+control0     143.760  232.494    53.140  314.487    49.504  337.582
+candidate1   146.768  227.729    49.072  340.554    42.320  394.888
+candidate2   132.992  251.319    41.845  399.371    36.159  462.172
+control3     139.888  238.929    47.760  349.910    44.464  375.847
+
+Both candidate W2 medians were below both controls. W1 and FFN did not separate that way.
+The grouped and single-row paths produced identical hidden and combined rows in every arm.
+All four captures matched the frozen SHA-256 in pins.json. Maximum absolute and relative differences against the parent were zero.
+Only one copy of the 166,912 bytes is stored in burst/control0.bin.gz.
+
+double.txt: reference.cpp regenerated the ten blobs with seed 1419 and used mxfp4_host_model.hpp for double accumulation.
+W1 uses the host float activation and both BF16 rounding steps after the double dot product.
+The exact activation comparison failed for two of 40,960 values on both builds. Maximum absolute and relative errors were 0.5 and 0.0101010101.
+At both rows the host warp sum equaled the double dot product. The host clamp was at or one float step below a BF16 midpoint.
+The capture does not include the GPU clamp. These differences do not distinguish the builds.
+W2 uses the captured hidden values and combines the double dot products with the original float weights.
+Relative error divides by the absolute reference. Scaled error uses the same denominator for W1.
+For W2 it uses the sum of absolute weighted byte-pair terms. The W2 maximum was below 1e-5 on that scale.
+The single token does not test other positions or window widths.
+
+window-flag.json.gz: both adapters refused --draft-log with exit 2 during CPU argument checks with the GPU hidden.
+src/program/bench_main.cpp:1004-1010 adds that option for window statistics. The --no-windows option omits those statistics.
+There is no end-to-end profile here.
+
+Reproduction: use Release sm_89 Ninja builds of the base and candidate with tests enabled.
+Run bash steps.sh build BASE PR OUT with absolute checkout paths and a fresh absolute output path.
+Run the GPU payloads only inside separate exclusive GPU leases with production inactive.
+Use bash steps.sh greedy BASE PR OUT PACK and bash steps.sh burst BASE PR OUT.
+The original worker waited for READY and each DONE before sending the next command.
+Run bash steps.sh score BASE PR OUT for the CPU comparison. The recorded exact W1 check exits 1.

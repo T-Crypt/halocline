@@ -1,0 +1,52 @@
+Text history arithmetic. RTX 4090, sm_89, 450 W, driver 620.85.02.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA-256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+A: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Old draft: 189208833f6cd35b5fee72fbcda583c6e3648342.
+B: the old draft with this commit's model.cpp. SHA-256: 6effdde4c0a42c9610db103d2471b353bc8ff96b0ae4154b0c6a0c0c04bb4818.
+The CUDA objects did not change in this fix. Production stayed inactive. Lease logs include the start timestamp and zero restarts.
+
+2111: red138tc/before1NEW/engine.log. The old draft enabled tiles with HALO_MISTRAL_TC=1.
+The normalized input matched but 95,231 input projection elements differed. Stored K/V differed at 7,714 elements.
+The equality assertion failed at line 1306. The native exit was 3 as expected.
+The worker completed successfully. The separate check after release failed at 18% GPU use. A later idle check passed.
+2112: both138tc. For each mode, the probe compared the session dispatch with single rows on identical hidden states.
+CHECK records give prefix length, split, ten difference counts and actual call widths. See comparison.txt for field order.
+All seven FP32 tensors, stored K/V, index keys and the pending tail matched across 32 lengths and 31 splits.
+Reset cleared the written cells and left the guards intact after the last split.
+
+2113: output138tc. Closing stdin cancelled all three control requests. The checker rejected this run. It contributes no IDs.
+2116 and 2117: stream138tc. The driver kept stdin open until DONE. Each mode matched 900 greedy IDs against A.
+The tensor-core greedy run had 121 slots per layer on A and 122 on B. The sample runs had 122 on both.
+With the fixed policy, both builds produced 568 sampled IDs with tensor cores disabled and 548 with them enabled.
+Within each mode, all draft IDs, hexadecimal log probabilities, confidences, window widths and acceptance counts matched.
+These are functional comparisons, not timings. The frozen BF16 gate remains open. Its quality preset disables drafting.
+
+Run `sh steps.sh` to replay the archive without a GPU. For new runs, supply Release Ninja builds.
+Run `python3 make_history.py ROOT OUT NAME` for each relink. Use the old draft for before and A for draftA.
+Use B for probe, engine and draftB. The unmodified A engine is halocline. See build/ for compiler and link commands.
+Under exclusive GPU admission, use the recorded job.json commands with local paths and fresh output directories.
+Use history_run.py for before and probe. Use stream.py for replies. The 33-token input is conv.ids in the archive.
+
+```
+Lease, arm, load averages and executable:
+2111 before1NEW (1.083984375, 1.23828125, 1.8525390625) before
+2112 probe0NEW (4.4931640625, 1.439453125, 1.3779296875) probe
+2112 probe1NEW (4.029296875, 1.44140625, 1.37890625) probe
+2113 greedy0REF (7.12548828125, 2.650390625, 1.78271484375) halocline
+2116 greedy0REF (2.85400390625, 4.44287109375, 2.8076171875) halocline
+2116 greedy0NEW (1.853515625, 3.93701171875, 2.720703125) engine
+2116 draft0AREF (1.48828125, 3.54150390625, 2.64306640625) draftA
+2116 draft0BNEW (1.240234375, 3.31982421875, 2.59326171875) draftB
+2117 greedy1REF (1.134765625, 3.13134765625, 2.54931640625) halocline
+2117 greedy1NEW (0.90283203125, 2.767578125, 2.455078125) engine
+2117 draft1AREF (0.80126953125, 2.484375, 2.37353515625) draftA
+2117 draft1BNEW (0.84619140625, 2.33935546875, 2.32861328125) draftB
+
+SHA-256:
+2adf0a521345df4d658e854fb8d4af3252d2e75bf5cf976467add0bc116c1454  before
+639fec3ea371e6ec11447e744c628a6a642ba23803d33fde9fc258e86207a940  probe
+3d12464efaf216c865663d78311cd257bc4e85943e520cec1de0783dfd3b6a08  halocline
+f28b44c8e023578a19a14a941911572dbbcd27a64d4a16637c096fa3a54f499d  engine
+eb55e6f5ccabe584e1e99644a892f86a5ebd277ac15028f8ea61988307fb7cc9  draftA
+18e752c69a1fe4105267f84c3d8cd8020653981db7d176b752ec65f107b29b86  draftB
+a50a890e43daad56a922656bc71e0ddae5d48310a94d76d27d1769b841b1507e  raw.tar.gz
+```

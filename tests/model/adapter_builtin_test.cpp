@@ -3,6 +3,8 @@
 // that is installed; no GPU work.
 #include "halo/model/adapter.hpp"
 #include "halo/model/flags.hpp"
+#include "halo/core/expert_source.hpp"
+#include "halo/models/mistral5/options.hpp"
 #include "halo/models/builtin.hpp"
 #include "halo/program/options.hpp"
 
@@ -43,6 +45,11 @@ int main() {
 #else
     expect("qwen35", false);
 #endif
+#ifdef HALO_MODEL_MISTRAL5
+    expect("mistral5", true);
+#else
+    expect("mistral5", false);
+#endif
     check(model::adapter_names().size() == built, "registering twice keeps one adapter per name");
     // DeepSeek was removed from the tree, not left out of this build: it is an unknown architecture
     check(model::find_adapter("deepseek41") == nullptr &&
@@ -62,6 +69,187 @@ int main() {
         (void) a.finish_flags(*o);
         return o->lossy;
     };
+    if (const auto* m = model::find_adapter("mistral5")) {
+        check(lossy_of(*m, {}).empty(), "Mistral prefill is not reported lossy");
+        const auto retired = lossy_of(*m, {"--prefill-tc", "--spec", "0"});
+        check(retired.size() == 1 && retired[0].flag == "?" && retired[0].effect == "--prefill-tc",
+              "Mistral rejects the retired --prefill-tc flag");
+        const auto retired_fast = lossy_of(*m, {"--prefill-fast", "--spec", "0"});
+        check(retired_fast.size() == 1 && retired_fast[0].flag == "?" && retired_fast[0].effect == "--prefill-fast",
+              "Mistral rejects the retired --prefill-fast flag");
+        const auto retired_prefetch = lossy_of(*m, {"--prefetch-misses", "--spec", "0"});
+        check(retired_prefetch.size() == 1 && retired_prefetch[0].effect == "--prefetch-misses",
+              "Mistral rejects the retired --prefetch-misses flag");
+        {
+            auto ro = m->make_options();
+            char program_name[] = "halo", flag[] = "--resident-experts";
+            char* argv[] = {program_name, flag};
+            int i = 1, code = 0;
+            model::FlagArgs args(2, argv, i);
+            check(m->parse_flag(flag, args, *ro, code) && code == 0 && ro->mmap_experts &&
+                      ro->resident_cpu_experts && ro->resident_pin && ro->resident_soft &&
+                      ro->resident_headroom == 0,
+                  "Mistral --resident-experts enables the pinned soft resident mode");
+            auto budget = m->make_options();
+            budget->resident_budget_given = true;
+            budget->resident_budget = 8ull << 30;
+            const auto br = m->finish_flags(*budget);
+            check(!br && budget->mmap_experts && budget->resident_cpu_experts && budget->resident_pin &&
+                      budget->resident_headroom == 0,
+                  "Mistral --resident-budget-gib enables the pinned resident mode");
+            auto bad = m->make_options();
+            bad->resident_cpu_experts = true;
+            const auto rr = m->finish_flags(*bad);
+            check(rr && *rr == 2, "Mistral --resident-cpu-experts requires --mmap-experts");
+            auto flags = m->make_options();
+            char p_program_name[] = "halo", p_prefill[] = "--prefill", p_prefill_val[] = "4096",
+                 p_share[] = "--prefill-cpu-share", p_share_val[] = "0.5", p_no_pool[] = "--no-pool",
+                 p_no_capture[] = "--no-capture";
+            char* p_argv[] = {p_program_name, p_prefill, p_prefill_val, p_share, p_share_val, p_no_pool,
+                              p_no_capture};
+            int pcode = 0;
+            int pi = 1;
+            {
+                model::FlagArgs args(7, p_argv, pi);
+                check(m->parse_flag("--prefill", args, *flags, pcode) && pcode == 0,
+                      "Mistral accepts --prefill");
+            }
+            pi = 3;
+            {
+                model::FlagArgs args(7, p_argv, pi);
+                check(m->parse_flag("--prefill-cpu-share", args, *flags, pcode) && pcode == 0,
+                      "Mistral accepts --prefill-cpu-share");
+            }
+            pi = 5;
+            {
+                model::FlagArgs args(7, p_argv, pi);
+                check(m->parse_flag("--no-pool", args, *flags, pcode) && pcode == 0,
+                      "Mistral accepts --no-pool");
+            }
+            pi = 6;
+            {
+                model::FlagArgs args(7, p_argv, pi);
+                check(m->parse_flag("--no-capture", args, *flags, pcode) && pcode == 0,
+                      "Mistral accepts --no-capture");
+            }
+            check(!m->finish_flags(*flags) && flags->prefill_given && !flags->prefill_auto &&
+                      flags->prefill_chunk == 4096 && flags->prefill_cpu_share == 0.5 && flags->no_pool &&
+                      static_cast<const models::mistral5::Options&>(*flags).diag_no_gdp_graphs,
+                  "Mistral shared QFN flags retain their values");
+            {
+                auto vo = m->make_options();
+                char vp[] = "--vision-weights", on[] = "on-demand";
+                char* va[] = {p_program_name, vp, on};
+                int vi = 1, vcode = 0;
+                model::FlagArgs vargs(3, va, vi);
+                check(m->parse_flag("--vision-weights", vargs, *vo, vcode) && vcode == 0 &&
+                          vo->vision_weights == "on-demand" && !m->finish_flags(*vo),
+                      "Mistral accepts --vision-weights on-demand");
+                auto vr = m->make_options();
+                char resident[] = "resident";
+                char* ra[] = {p_program_name, vp, resident};
+                int ri = 1, rcode = 0;
+                model::FlagArgs rargs(3, ra, ri);
+                const bool parsed = m->parse_flag("--vision-weights", rargs, *vr, rcode) && rcode == 0;
+                check(parsed && !m->finish_flags(*vr) && vr->vision_weights == "resident",
+                      "Mistral accepts --vision-weights resident");
+                auto eo = m->make_options();
+                eo->serve = true;
+                char ev[] = "--vram-elastic";
+                char* ea[] = {p_program_name, ev};
+                int ei = 1, ecode = 0;
+                model::FlagArgs eargs(2, ea, ei);
+                check(m->parse_flag("--vram-elastic", eargs, *eo, ecode) && ecode == 0 &&
+                          !m->finish_flags(*eo) && eo->vram_elastic && eo->vram_segment_mib == 512,
+                      "Mistral accepts --vram-elastic in serve mode");
+                auto off = m->make_options();
+                off->vram_elastic = true;
+                off->serve = false;
+                check(!m->finish_flags(*off) && !off->vram_elastic,
+                      "Mistral clears --vram-elastic outside serve mode");
+                auto low_reserve = m->make_options();
+                low_reserve->vram_reserve_given = true;
+                low_reserve->vram_reserve_mib = 64;
+                const auto low_code = m->finish_flags(*low_reserve);
+                check(low_code && *low_code == 2, "Mistral refuses a --vram-reserve-mib below the floor");
+                auto bad_vision = m->make_options();
+                bad_vision->vision_weights = "invalid";
+                const auto bad_vision_code = m->finish_flags(*bad_vision);
+                check(bad_vision_code && *bad_vision_code == 2,
+                      "Mistral refuses an invalid --vision-weights value");
+                auto bad_workers = m->make_options();
+                bad_workers->pool_workers = -1;
+                const auto bad_workers_code = m->finish_flags(*bad_workers);
+                check(bad_workers_code && *bad_workers_code == 2,
+                      "Mistral refuses a negative --pool-workers");
+                auto bad_cache = m->make_options();
+                bad_cache->expert_cache = -2;
+                const auto bad_cache_code = m->finish_flags(*bad_cache);
+                check(bad_cache_code && *bad_cache_code == 2,
+                      "Mistral refuses an invalid --expert-cache");
+                auto no_spec = m->make_options();
+                no_spec->serve = true;
+                no_spec->spec = 0;
+                no_spec->suffix_draft = 3;
+                check(!m->finish_flags(*no_spec) && no_spec->spec == 1 && no_spec->suffix_draft == 0,
+                      "Mistral serve without speculation uses one-token windows and no lookup");
+                auto mistral_only = m->make_options();
+                char kh[] = "--kv-host", dg[] = "--diag-no-gdp-graphs", dt[] = "--diag-mistral-timing";
+                {
+                    char* a1[] = {program_name, kh};
+                    int ai = 1, ac = 0;
+                    model::FlagArgs fa(2, a1, ai);
+                    check(m->parse_flag(kh, fa, *mistral_only, ac) && ac == 0, "Mistral accepts --kv-host");
+                }
+                {
+                    char* a2[] = {program_name, dg};
+                    int ai = 1, ac = 0;
+                    model::FlagArgs fa(2, a2, ai);
+                    check(m->parse_flag(dg, fa, *mistral_only, ac) && ac == 0,
+                          "Mistral accepts --diag-no-gdp-graphs");
+                }
+                {
+                    char* a3[] = {program_name, dt};
+                    int ai = 1, ac = 0;
+                    model::FlagArgs fa(2, a3, ai);
+                    check(m->parse_flag(dt, fa, *mistral_only, ac) && ac == 0,
+                          "Mistral accepts --diag-mistral-timing");
+                }
+                model::LoadRequest lr;
+                m->fill_load_request(*mistral_only, lr);
+                check(lr.kv_host && lr.diag_no_gdp_graphs && lr.diag_mistral_timing,
+                      "Mistral copies its model-only options into the load request");
+                auto shared = m->make_options();
+                std::vector<std::string> words = {"--short-read", "16", "--prompt-cache-every", "32",
+                                                  "--mtp-max-t", "2", "--mtp-window", "1024",
+                                                  "--expert-profile-save", "/tmp/a.prof",
+                                                  "--expert-profile-save-every", "3",
+                                                  "--control-vector-scaled", "/tmp/cv.gguf:1.5",
+                                                  "--control-vector-layer-range", "2", "9",
+                                                  "--cvec-mode", "project", "--cvec-dir", "single:4"};
+                std::vector<char*> shared_argv;
+                for (auto& w : words) shared_argv.push_back(w.data());
+                int si = 0, sc = 0;
+                bool shared_ok = true;
+                while (si < (int) shared_argv.size()) {
+                    model::FlagArgs fa((int) shared_argv.size(), shared_argv.data(), si);
+                    if (!m->parse_flag(shared_argv[si], fa, *shared, sc) || sc != 0) {
+                        shared_ok = false;
+                        break;
+                    }
+                    ++si;
+                }
+                check(shared_ok && shared->short_read == 16 && shared->prompt_cache_every == 32 &&
+                          shared->mtp_max_t == 2 && shared->mtp_window == 1024 &&
+                          shared->expert_profile_save == "/tmp/a.prof" &&
+                          shared->expert_profile_save_min == 3.0 && shared->cvec_files.size() == 1 &&
+                          shared->cvec_files[0].first == "/tmp/cv.gguf" && shared->cvec_files[0].second == 1.5 &&
+                          shared->cvec_first == 2 && shared->cvec_last == 9 && shared->cvec_mode == 0 &&
+                          shared->cvec_single == 4,
+                      "Mistral accepts shared short-read, checkpoint, MTP, profile-save and control-vector options");
+            }
+        }
+    }
     if (const model::ModelAdapter* q = model::find_adapter("qwen4exp")) {
         check(lossy_of(*q, {}).empty(), "qwen4exp with no flag is not lossy");
         const auto one = lossy_of(*q, {"--route-tail-skip", "7"});
@@ -72,6 +260,19 @@ int main() {
         check(all.size() == 3 && all[0].flag == "--relaxed-drafting" && all[1].effect == "--route-prior 1.5 changes expert routing" &&
                   all[2].effect == "--route-tail-skip 9 drops low-ranked missed experts",
               "qwen4exp: every lossy flag, bare ones at their defaults, in the warning order");
+    }
+    {
+        using namespace halo::core;
+        constexpr uint64_t kGiB = 1ull << 30;
+        const FileCache cache{(uint64_t) (1.6 * kGiB), 3584ull << 20};
+        const uint64_t avail = 55 * kGiB, configured = 2 * kGiB, complement = 67 * kGiB;
+        const ResidentRamRoom pinned = resident_ram_room(avail, configured, true, complement, cache);
+        const ResidentRamRoom pageable = resident_ram_room(avail, configured, false, complement, cache);
+        check(pinned.headroom == resident_headroom_bytes(configured) + pinned.cache_keep &&
+                  pinned.room == ram_tier_room(avail, pinned.headroom, true) &&
+                  pinned.room + pin_tracking_bytes(pinned.room) <= avail - pinned.headroom &&
+                  pageable.room == avail - pageable.headroom,
+              "resident RAM room uses the shared headroom, file-cache floor and tracking rules");
     }
     // qwen35 --long-context: the 262K profile (rotated 4-bit K and V), a lossy flag; given flags win, a different --kv
     // is refused. No model file here, so no drafter: the drafter's ring defaults are not set.

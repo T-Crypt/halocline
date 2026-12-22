@@ -86,41 +86,11 @@ std::optional<int> prepare_input_options(Options& o) {
         halo::log::error("halo generate", "--kv must be fp16, int8, q4_0 or k8v4");
         return 2;
     }
-    if (o.vision_weights != "resident" && o.vision_weights != "on-demand") {
-        halo::log::error("halo generate", "--vision-weights must be resident or on-demand");
-        return 2;
-    }
     return std::nullopt;
 }
 
-std::optional<int> validate_generation_options(const Options& o, int min_vram_reserve_mib) {
-    // positions, cells and pooled-block indices are cast to int32 on the device path.
-    if (o.max_context > 2147483647LL - 8) {
-        halo::log::error("halo generate", "--max-context must be below 2^31");
-        return 2;
-    }
-    if (o.max_new <= 0 || o.max_context <= 0 || o.max_new > o.max_context ||
-        o.tokens.size() > (size_t) (o.max_context - o.max_new)) {
-        halo::log::error("halo generate", "positive --max-new and --max-context must fit the prompt and generation");
-        return 2;
-    }
-    if (const auto code = halo::model::check_rope_flags(o.rope, "halo generate")) return code;
-    if (!std::isfinite(o.temperature) || o.temperature < 0 || !std::isfinite(o.top_p) ||
-        o.top_p <= 0 || o.top_p > 1 || o.top_k < 0 || o.expert_cache < -1 ||
-        o.pool_workers < 0) {
-        halo::log::error("halo generate", "invalid sampling or resource parameter");
-        return 2;
-    }
-    if (!(o.prefill_cpu_share >= 0.0 && o.prefill_cpu_share <= 1.0)) {
-        halo::log::error("halo generate", "--prefill-cpu-share must be a number from 0 to 1");
-        return 2;
-    }
-    if (o.vram_reserve_given && o.vram_reserve_mib < min_vram_reserve_mib) {
-        halo::log::error("halo", "--vram-reserve-mib %d leaves less VRAM free than the engine needs once "
-                             "everything is loaded; the smallest safe value is %d", o.vram_reserve_mib, min_vram_reserve_mib);
-        return 2;
-    }
-    return std::nullopt;
+std::optional<int> validate_generation_options(Options& o, int min_vram_reserve_mib) {
+    return halo::program::validate_common_options(o, min_vram_reserve_mib);
 }
 
 std::optional<int> validate_kv_streaming(const Options& o) {

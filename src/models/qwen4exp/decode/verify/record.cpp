@@ -4,7 +4,7 @@
 #include "halo/models/qwen4exp/decode/verify.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/kernels/elementwise.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
 #include <string>
 

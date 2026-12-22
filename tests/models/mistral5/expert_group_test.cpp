@@ -1,12 +1,15 @@
 // tests/models/mistral5/expert_group_test.cpp - grouped MoE plan, fallback rule and combine order, host only.
 #include "models/mistral5/expert_group.hpp"
+#include "models/mistral5/expert_slot_cache.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -21,6 +24,22 @@ void check(bool ok, const char* what) {
 
 int main() {
     using namespace halo::models::mistral5;
+    for (const bool draft : {false, true}) {
+        const int layers = draft ? 29 : 28;
+        const auto offsets = expert_slot_offsets(layers * 129, 512, 10, draft);
+        const int last = offsets[28] - offsets[27];
+        check(offsets[1] > last && offsets[6] - offsets[5] > last, "front routers receive more slots");
+        if (draft) check(offsets[29] - offsets[28] > last, "repeated draft routing has extra capacity");
+        for (int budget = 0; budget <= layers * 512 + 1; ++budget) {
+            const auto offsets = expert_slot_offsets(budget, 512, 10, draft);
+            const int total = budget < layers * 10 ? 0 : std::min(budget, layers * 512);
+            check(offsets.front() == 0 && offsets.back() == total, "all usable cache slots are assigned");
+            for (int l = 0; l < layers; ++l) {
+                const int count = offsets[l + 1] - offsets[l];
+                check(total ? count >= 10 && count <= 512 : count == 0, "every layer can hold its top-k");
+            }
+        }
+    }
     // fixed ties/duplicates across rows
     {
         const int rows = 4, topk = 10, E = 512;
@@ -75,6 +94,58 @@ int main() {
     check(!use_grouped_moe(148, 1), "one row keeps the old path");
     check(use_grouped_moe(148, 2), "verify window uses grouping");
     check(use_grouped_moe(120, 256), "prefill block uses grouping");
+    {
+        const int32_t ids[] = {2, 2};
+        const auto plan = build_expert_group_plan(ids, 2, 1, 3);
+        uint64_t heat[] = {60, 10, 0};
+        unsigned windows = 0;
+        for (int i = 0; i < 15; ++i) update_expert_history(plan, heat, 3, windows);
+        check(heat[0] == 60 && heat[2] == 30, "heat persists through fifteen windows");
+        update_expert_history(plan, heat, 3, windows);
+        check(heat[0] == 30 && heat[2] == 17 && windows == 0, "age before adding the sixteenth window");
+        const uint8_t cached[] = {1, 1, 0};
+        heat[1] = heat[2];
+        const auto hot = select_resident_experts(plan, cached, heat, 3, 2);
+        check(hot[0] && !hot[1] && hot[2], "current use breaks a heat tie when the window fits");
+    }
+    {
+        const int32_t ids[] = {3, 2, 0, 1, 3, 2};
+        auto plan = build_expert_group_plan(ids, 2, 3, 4);
+        const uint8_t cached[] = {0, 0, 0, 1}, resident[] = {0, 0, 1, 1};
+        const uint64_t heat[] = {1, 1, 2, 2};
+        const auto s = schedule_experts(plan, cached, resident, heat, 4, false);
+        check(s.ready == 2 && s.chunks.size() == 2 && s.chunks[0].count == 2 && s.chunks[1].start == 2 &&
+                  s.chunks[1].count == 4 && plan.uses[0].expert == 3 && plan.uses[1].expert == 3,
+              "only retained hits run before uploads, not new admissions");
+    }
+    {
+        constexpr int experts = 100;
+        std::vector<int32_t> ids;
+        for (int e = 0; e < experts; ++e) ids.insert(ids.end(), e == 21 ? 2051 : 1, e);
+        auto plan = build_expert_group_plan(ids.data(), (int) ids.size(), 1, experts);
+        std::vector<uint8_t> cached(experts), resident(experts);
+        resident[0] = 1;
+        const auto s = schedule_experts(plan, cached.data(), resident.data(), nullptr, experts, true);
+        check(s.chunks.front().count == kGroupScratchBlobs / 2, "new admissions consume prompt upload capacity");
+        ExpertSlotCache ring(experts, kGroupScratchBlobs);
+        std::set<int> previous;
+        int copied = 0;
+        for (const auto& c : s.chunks) {
+            std::set<int> current;
+            for (int i = c.start; i < c.start + c.count; ++i) {
+                const int e = plan.uses[i].expert;
+                if (resident[e]) continue;
+                if (ring.find(e) < 0) {
+                    const auto bound = ring.bind(e);
+                    check(!previous.count(bound.evicted), "the previous chunk still owns its slots");
+                    ++copied;
+                }
+                current.insert(e);
+            }
+            previous = std::move(current);
+        }
+        check(copied == experts - 1, "a group split across chunks uploads once");
+    }
     // combine order: top-k order, fused multiply-add
     {
         const int rows = 3, topk = 10, latent = 5;

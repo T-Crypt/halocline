@@ -7,7 +7,6 @@
 
 namespace halo::models::mistral5 {
 
-inline int state_slot_after_row(int row) { return row + 1; }
 inline int state_restore_slot(int kept_rows, int window_rows) {
     return kept_rows >= window_rows ? -1 : kept_rows;
 }

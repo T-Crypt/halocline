@@ -6,10 +6,12 @@
 // w1 and w2 is the same per warp as mxfp4.cu's single-row kernels, so a row's result is bit-identical.
 #include "halo/models/mistral5/kernels.hpp"
 
-#include "halo/kernels/bf16_bits.hpp"
+#include "mxfp_scale.cuh"
+#include "halo/kernels/narrow_bf16.cuh"
 #include "halo/log.hpp"
 
 #include <cuda_runtime.h>
+#include <cublas_v2.h>
 
 #include <cmath>
 #include <cstdint>
@@ -18,20 +20,13 @@
 namespace halo::models::mistral5::kernels {
 namespace {
 using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
 constexpr int kW1Bytes = 4096 * 384;
 constexpr int kW2Off = kW1Bytes + 4096 * 24;
 constexpr int kW2Bytes = 768 * 2048;
 constexpr int kW2ScalesOff = kW2Off + kW2Bytes;
-
-__device__ __forceinline__ float e2m1(uint8_t v) {
-    const float mag[8] = {0.f, 0.5f, 1.f, 1.5f, 2.f, 3.f, 4.f, 6.f};
-    const float x = mag[v & 7u];
-    return (v & 8u) ? -x : x;
-}
-
-__device__ __forceinline__ float group_scale(uint8_t b) { return ldexpf(1.0f, (int) b - 127); }
 
 __device__ __forceinline__ float warp_sum(float v) {
     for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
@@ -46,57 +41,121 @@ inline void check(const char* what) {
     }
 }
 
-__global__ void w1_group_kernel(const uint64_t* __restrict__ blob_ptrs, const int32_t* __restrict__ rows, int start,
-                                int count, const float* __restrict__ x_rows, float* __restrict__ h_group, int latent,
-                                int hidden) {
-    const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
-    const int g = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
-    if (g >= count * hidden) return;
-    const int local = g / hidden, r = g % hidden;
-    const uint8_t* blob = reinterpret_cast<const uint8_t*>(blob_ptrs[start + local]);
-    const int32_t row = rows[start + local];
-    const float* x = x_rows + (size_t) row * (size_t) latent;
-    const uint8_t* codes = blob + (size_t) r * 384;
-    const uint8_t* scales = blob + kW1Bytes + (size_t) r * 24;
-    float acc = 0.f;
-    for (int b = lane; b < 384; b += 32) {
-        const uint8_t c = codes[b];
+template <bool Down, int Rows>
+__device__ __forceinline__ void expert_tile(const uint8_t* blob, const int32_t* ids, int local, int row,
+                                             const float* input, float* output) {
+    constexpr int width = Down ? 4096 : 768;
+    const int lane = (int) threadIdx.x & 31;
+    const uint8_t* codes = blob + (Down ? kW2Off : 0) + row * (width / 2);
+    const uint8_t* scales = blob + (Down ? kW2ScalesOff : kW1Bytes) + row * (width / 32);
+    const float2* x[Rows];
+    float acc[Rows]{};
+#pragma unroll
+    for (int i = 0; i < Rows; ++i)
+        x[i] = reinterpret_cast<const float2*>(input + (size_t) (Down ? local + i : ids[i]) * width);
+#pragma unroll 8
+    for (int b = lane; b < width / 2; b += 32) {
+        float lo, hi;
+        e2m1x2_f32(codes[b], lo, hi);
         const float sc = group_scale(scales[b >> 4]);
-        acc += sc * (e2m1(c & 15u) * x[2 * b] + e2m1(c >> 4) * x[2 * b + 1]);
+#pragma unroll
+        for (int i = 0; i < Rows; ++i) {
+            const float2 pair = x[i][b];
+            acc[i] += sc * (lo * pair.x + hi * pair.y);
+        }
     }
-    acc = warp_sum(acc);
-    if (lane == 0) {
-        const float cl = 16.f * tanhf(acc / 16.f);
-        const float cb = f32_from_bf16(bf16_from_f32(cl));
-        const float r0 = cb > 0.f ? cb : 0.f;
-        const float sq = r0 * r0;
-        h_group[(size_t) local * (size_t) hidden + (size_t) r] = f32_from_bf16(bf16_from_f32(sq));
+#pragma unroll
+    for (int i = 0; i < Rows; ++i) {
+        const float sum = warp_sum(acc[i]);
+        if (lane == 0) {
+            if constexpr (Down) {
+                output[(size_t) ids[i] * 768 + row] = sum;
+            } else {
+                const float cl = 16.f * tanhf(sum / 16.f);
+                const float cb = f32_from_bf16(bf16_from_f32(cl));
+                const float r = cb > 0.f ? cb : 0.f;
+                output[(size_t) (local + i) * 4096 + row] = f32_from_bf16(bf16_from_f32(r * r));
+            }
+        }
     }
 }
 
-__global__ void w2_group_kernel(const uint64_t* __restrict__ blob_ptrs, const int32_t* __restrict__ entries, int start,
-                                int count, const float* __restrict__ h_group, float* __restrict__ partials, int latent,
-                                int hidden) {
-    const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
-    const int g = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
-    if (g >= count * latent) return;
-    const int local = g / latent, row = g % latent;
-    const uint8_t* blob = reinterpret_cast<const uint8_t*>(blob_ptrs[start + local]);
-    const int32_t entry = entries[start + local];
-    const uint8_t* codes = blob + kW2Off + (size_t) row * 2048;
-    const uint8_t* scales = blob + kW2ScalesOff + (size_t) row * 128;
-    const float* xe = h_group + (size_t) local * (size_t) hidden;
-    float acc = 0.f;
-    for (int b = lane; b < 2048; b += 32) {
-        const uint8_t c = codes[b];
-        const float sc = group_scale(scales[b >> 4]);
-        acc += sc * (e2m1(c & 15u) * xe[2 * b] + e2m1(c >> 4) * xe[2 * b + 1]);
+template <bool Down, int Rows>
+__global__ void group_kernel(const uint64_t* __restrict__ blobs, const int32_t* __restrict__ ids, int count,
+                             const float* __restrict__ input, float* __restrict__ output) {
+    const int row = (int) blockIdx.x * 8 + ((int) threadIdx.x >> 5);
+    const int first = (int) blockIdx.y * Rows;
+    if constexpr (Rows > 1) {
+        bool same = first + Rows <= count;
+#pragma unroll
+        for (int i = 1; i < Rows; ++i) same = same && blobs[first] == blobs[first + i];
+        if (same) {
+            expert_tile<Down, Rows>(reinterpret_cast<const uint8_t*>(blobs[first]), ids + first, first, row, input, output);
+            return;
+        }
     }
-    acc = warp_sum(acc);
-    if (lane == 0) partials[(size_t) entry * (size_t) latent + (size_t) row] = acc;
+    for (int i = first; i < first + Rows && i < count; ++i)
+        expert_tile<Down, 1>(reinterpret_cast<const uint8_t*>(blobs[i]), ids + i, i, row, input, output);
 }
 
-__global__ void combine_kernel(const float* __restrict__ weights, const float* __restrict__ partials, int rows, int topk,
+template <bool Down>
+void launch_group(const uint64_t* blobs, const int32_t* ids, int count, const float* input, float* output, void* stream) {
+    constexpr int blocks = (Down ? 768 : 4096) / 8;
+    if (count >= 64)
+        group_kernel<Down, 4><<<dim3(blocks, (count + 3) / 4), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
+    else
+        group_kernel<Down, 1><<<dim3(blocks, count), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
+}
+
+constexpr int kLatent = 768;
+constexpr int kHidden = 4096;
+constexpr int kElements = kLatent * kHidden;
+
+__global__ void unpack_expert_precise(const uint8_t* __restrict__ blob, const float* __restrict__ x,
+                                      const int32_t* __restrict__ rows, uint16_t* __restrict__ w,
+                                      uint16_t* __restrict__ hi, uint16_t* __restrict__ mid,
+                                      uint16_t* __restrict__ lo) {
+    constexpr int groups_per_matrix = kElements / 32;
+    constexpr int weight_groups = 2 * groups_per_matrix;
+    const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
+    if (i < weight_groups) {
+        const bool down = i >= groups_per_matrix;
+        const int group = i % groups_per_matrix;
+        const uint4 codes = reinterpret_cast<const uint4*>(blob + (down ? kW2Off : 0))[group];
+        const unsigned exp = blob[(down ? kW2ScalesOff : kW1Bytes) + group];
+        const unsigned scale = exp ? exp << 7 : 0x40u;
+        const uint32_t s2 = scale | (scale << 16);
+        unsigned p0[4], p1[4], p2[4], p3[4];
+        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.x, s2, p0);
+        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.y, s2, p1);
+        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.z, s2, p2);
+        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.w, s2, p3);
+        uint4* dst = reinterpret_cast<uint4*>(w) + (down ? kElements / 8 : 0) + group * 4;
+        dst[0] = make_uint4(p0[0], p0[1], p0[2], p0[3]);
+        dst[1] = make_uint4(p1[0], p1[1], p1[2], p1[3]);
+        dst[2] = make_uint4(p2[0], p2[1], p2[2], p2[3]);
+        dst[3] = make_uint4(p3[0], p3[1], p3[2], p3[3]);
+    } else {
+        const int j = i - weight_groups;
+        const float v = x[(size_t) rows[j / kLatent] * kLatent + j % kLatent];
+        const uint16_t h = bf16_from_f32(v);
+        const float r1 = v - f32_from_bf16(h);
+        const uint16_t m = bf16_from_f32(r1);
+        const float r2 = r1 - f32_from_bf16(m);
+        hi[j] = h;
+        mid[j] = m;
+        lo[j] = bf16_from_f32(r2);
+    }
+}
+
+__global__ void activation_bf16(const float* __restrict__ h, uint16_t* __restrict__ act) {
+    const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
+    const float cl = f32_from_bf16(bf16_from_f32(16.f * tanhf(h[i] / 16.f)));
+    const float r = cl > 0.f ? cl : 0.f;
+    act[i] = bf16_from_f32(r * r);
+}
+
+__global__ void combine_kernel(const int32_t* __restrict__ order, const float* __restrict__ weights, const float* __restrict__ partials, int rows, int topk,
                                int latent, float* __restrict__ out) {
     const size_t total = (size_t) rows * (size_t) latent;
     for (size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x; i < total; i += (size_t) gridDim.x * blockDim.x) {
@@ -104,7 +163,8 @@ __global__ void combine_kernel(const float* __restrict__ weights, const float* _
         float total_acc = 0.f;
         for (int s = 0; s < topk; ++s) {
             const size_t e = (size_t) r * (size_t) topk + (size_t) s;
-            total_acc = __fmaf_rn(weights[e], partials[e * (size_t) latent + (size_t) c], total_acc);
+            const size_t p = order ? (size_t) order[e] : e;
+            total_acc = __fmaf_rn(weights[e], partials[p * (size_t) latent + (size_t) c], total_acc);
         }
         out[i] = total_acc;
     }
@@ -115,29 +175,48 @@ __global__ void combine_kernel(const float* __restrict__ weights, const float* _
 void mxfp4_expert_w1_group(const uint64_t* blob_ptrs, const int32_t* rows, int start, int count, const float* x_rows,
                            float* h_group, int latent, int hidden, void* stream) {
     if (count <= 0 || latent != 768 || hidden != 4096) return;
-    const int warps = 8;
-    const unsigned grid = (unsigned) ((count * hidden + warps - 1) / warps);
-    w1_group_kernel<<<grid, warps * 32, 0, (cudaStream_t) stream>>>(blob_ptrs, rows, start, count, x_rows, h_group, latent,
-                                                                   hidden);
+    launch_group<false>(blob_ptrs + start, rows + start, count, x_rows, h_group, stream);
     check("mxfp4 w1 group");
 }
 
 void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, int start, int count, const float* h_group,
                            float* partials, int latent, int hidden, void* stream) {
     if (count <= 0 || latent != 768 || hidden != 4096) return;
-    const int warps = 8;
-    const unsigned grid = (unsigned) ((count * latent + warps - 1) / warps);
-    w2_group_kernel<<<grid, warps * 32, 0, (cudaStream_t) stream>>>(blob_ptrs, entries, start, count, h_group, partials, latent,
-                                                                    hidden);
+    launch_group<true>(blob_ptrs + start, entries + start, count, h_group, partials, stream);
     check("mxfp4 w2 group");
 }
 
-void mxfp4_expert_combine(const float* weights, const float* partials, int rows, int topk, int latent, float* out,
+bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
+                           uint16_t* scratch, float* hidden, float* out, void* stream) {
+    // Three BF16 terms of the FP32 input recover its precision; w2's input is already the reference's
+    // BF16-rounded activation. Weights unpack to exact BF16 values.
+    uint16_t* act_hi = scratch + 2 * kElements;
+    uint16_t* act_mid = act_hi + (size_t) n * kLatent;
+    uint16_t* act_lo = act_mid + (size_t) n * kLatent;
+    const int threads = 2 * kElements / 32 + n * kLatent;
+    unpack_expert_precise<<<(threads + 255) / 256, 256, 0, (cudaStream_t) stream>>>(
+        blob, x, rows, scratch, act_hi, act_mid, act_lo);
+    check("unpack_expert_precise");
+    const float alpha = 1.f;
+    auto gemm = [&](const uint16_t* w, int k, int m, const uint16_t* act, float beta, float* y) {
+        return cublasGemmEx((cublasHandle_t) handle, CUBLAS_OP_T, CUBLAS_OP_N, m, n, k, &alpha, w, CUDA_R_16BF, k,
+                            act, CUDA_R_16BF, k, &beta, y, CUDA_R_32F, m, CUBLAS_COMPUTE_32F,
+                            CUBLAS_GEMM_DEFAULT) == CUBLAS_STATUS_SUCCESS;
+    };
+    if (!gemm(scratch, kLatent, kHidden, act_hi, 0.f, hidden)) return false;
+    if (!gemm(scratch, kLatent, kHidden, act_mid, 1.f, hidden)) return false;
+    if (!gemm(scratch, kLatent, kHidden, act_lo, 1.f, hidden)) return false;
+    activation_bf16<<<n * kHidden / 256, 256, 0, (cudaStream_t) stream>>>(hidden, act_hi);
+    check("activation_bf16");
+    return gemm(scratch + kElements, kHidden, kLatent, act_hi, 0.f, out);
+}
+
+void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream) {
     if (rows <= 0 || topk <= 0 || latent <= 0) return;
     const size_t total = (size_t) rows * (size_t) latent;
     const unsigned blocks = (unsigned) std::min<size_t>(65535, (total + 255) / 256);
-    combine_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(weights, partials, rows, topk, latent, out);
+    combine_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(order, weights, partials, rows, topk, latent, out);
     check("mxfp4 combine");
 }
 

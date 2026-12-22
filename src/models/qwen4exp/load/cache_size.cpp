@@ -190,18 +190,9 @@ int cache_size(Context& context) {
         }
         o.expert_cache = (int) sized_slots.size();
     }
-    // --vram-elastic: the cache in physical segments (the VRAM command resizes it between requests).  One GPU, serve
-    // mode: anything else keeps the one cudaMalloc, said once.
-    if (o.vram_elastic) {
-        const char* why = !o.serve ? "it works between requests of --serve"
-                        : o.vram_segment_mib < 64 ? "--vram-segment-mib is below 64" : nullptr;
-        if (why != nullptr) {
-            halo::log::warn("halo generate", "--vram-elastic is off: %s", why);
-            o.vram_elastic = false;
-        } else {
-            xcache.set_segment_bytes(o.vram_segment_mib << 20);
-        }
-    }
+    // --vram-elastic: the cache in physical segments (the VRAM command resizes it between requests).  Validation
+    // cleared the mode for anything but one serve card; set the segment geometry it validated.
+    if (o.vram_elastic) xcache.set_segment_bytes(o.vram_segment_mib << 20);
     // the elastic KV: what the sessions' unbacked cells would take is the cache's tail, lent back to them on demand
     uint64_t kv_tail_bytes = 0;
     if (kv_floor > 0) {

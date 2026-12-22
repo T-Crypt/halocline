@@ -17,6 +17,12 @@
 #include <string>
 #include <vector>
 
+namespace halo::models::mistral5::kernels {
+void reference_recurrence(const float* q, const float* k, const float* v, const float* decay_logits, const float* beta_logits,
+                    const uint16_t* a_log, const uint16_t* dt_bias, int heads, int kdim, int vdim, int house, float* state,
+                    float* out, void* stream);
+}  // namespace halo::models::mistral5::kernels
+
 namespace {
 
 using namespace halo::models::mistral5::kernels;
@@ -128,7 +134,7 @@ struct Inputs {
     std::vector<uint16_t> a_log, dt_bias, onorm;
 };
 
-Inputs make_inputs(std::mt19937& rng) {
+Inputs make_inputs(std::mt19937& rng, int rows = kMaxT) {
     std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
     std::uniform_real_distribution<float> dist_sym(-1.0f, 1.0f);
     std::uniform_real_distribution<float> dist_weight(0.5f, 1.5f);
@@ -140,21 +146,21 @@ Inputs make_inputs(std::mt19937& rng) {
     for (uint16_t& v : in.kw) v = conv_w();
     in.vw.resize((size_t) kVCh * 4);
     for (uint16_t& v : in.vw) v = conv_w();
-    in.qraw.resize((size_t) kMaxT * kQCh);
+    in.qraw.resize((size_t) rows * kQCh);
     for (float& v : in.qraw) v = dist(rng);
-    in.kraw.resize((size_t) kMaxT * kKCh);
+    in.kraw.resize((size_t) rows * kKCh);
     for (float& v : in.kraw) v = dist(rng);
-    in.vraw.resize((size_t) kMaxT * kVCh);
+    in.vraw.resize((size_t) rows * kVCh);
     for (float& v : in.vraw) v = dist(rng);
     in.hist.resize(kConvLayer);
     for (float& v : in.hist) v = dist(rng);
     in.state.resize(kGdpLayer);
     for (float& v : in.state) v = dist(rng);
-    in.decay.resize((size_t) kMaxT * kHeads);
+    in.decay.resize((size_t) rows * kHeads);
     for (float& v : in.decay) v = dist(rng);
-    in.beta.resize((size_t) kMaxT * kHeads * kHouse);
+    in.beta.resize((size_t) rows * kHeads * kHouse);
     for (float& v : in.beta) v = dist(rng);
-    in.gate.resize((size_t) kMaxT * kOutStride);
+    in.gate.resize((size_t) rows * kOutStride);
     for (float& v : in.gate) v = dist(rng);
     in.a_log.resize(kHeads);
     for (uint16_t& v : in.a_log) v = halo::kernels::bf16_from_f32(dist_sym(rng));
@@ -212,13 +218,14 @@ struct PathBufs {
     float *gdp_out = nullptr, *gated = nullptr;
 
     void alloc(const Inputs& in) {
+        const size_t rows = in.qraw.size() / kQCh;
         check(cudaMalloc((void**) &hist, (size_t) kConvLayer * sizeof(float)) == cudaSuccess, "malloc hist");
         check(cudaMalloc((void**) &state, (size_t) kGdpLayer * sizeof(float)) == cudaSuccess, "malloc state");
-        check(cudaMalloc((void**) &qconv, (size_t) kMaxT * kQCh * sizeof(float)) == cudaSuccess, "malloc qconv");
-        check(cudaMalloc((void**) &kconv, (size_t) kMaxT * kKCh * sizeof(float)) == cudaSuccess, "malloc kconv");
-        check(cudaMalloc((void**) &vconv, (size_t) kMaxT * kVCh * sizeof(float)) == cudaSuccess, "malloc vconv");
-        check(cudaMalloc((void**) &gdp_out, (size_t) kMaxT * kOutStride * sizeof(float)) == cudaSuccess, "malloc gdp_out");
-        check(cudaMalloc((void**) &gated, (size_t) kMaxT * kOutStride * sizeof(float)) == cudaSuccess, "malloc gated");
+        check(cudaMalloc((void**) &qconv, rows * kQCh * sizeof(float)) == cudaSuccess, "malloc qconv");
+        check(cudaMalloc((void**) &kconv, rows * kKCh * sizeof(float)) == cudaSuccess, "malloc kconv");
+        check(cudaMalloc((void**) &vconv, rows * kVCh * sizeof(float)) == cudaSuccess, "malloc vconv");
+        check(cudaMalloc((void**) &gdp_out, rows * kOutStride * sizeof(float)) == cudaSuccess, "malloc gdp_out");
+        check(cudaMalloc((void**) &gated, rows * kOutStride * sizeof(float)) == cudaSuccess, "malloc gated");
         h2d(hist, in.hist, "upload hist");
         h2d(state, in.state, "upload state");
     }
@@ -287,13 +294,13 @@ void run_old_chain(const DevInputs& din, PathBufs& pb, SlotBufs& slots, int laye
                    nullptr);
         conv4_silu(din.vraw + (size_t) t * kVCh, pb.hist + kQHist + kKHist, din.vw, kVCh,
                    pb.vconv + (size_t) t * kVCh, nullptr);
-        gdp_recurrence(pb.qconv + (size_t) t * kQCh, pb.kconv + (size_t) t * kKCh,
+        reference_recurrence(pb.qconv + (size_t) t * kQCh, pb.kconv + (size_t) t * kKCh,
                        pb.vconv + (size_t) t * kVCh, din.decay + (size_t) t * kHeads,
                        din.beta + (size_t) t * kHeads * kHouse, din.a_log, din.dt_bias, kHeads, kKdim, kVdim, kHouse,
                        pb.state, pb.gdp_out + (size_t) t * kOutStride, nullptr);
         rmsnorm_gated_groups(pb.gdp_out + (size_t) t * kOutStride, din.gate + (size_t) t * kOutStride, din.onorm,
                              kHeads, kVdim, kEps, pb.gated + (size_t) t * kOutStride, nullptr);
-        if (t < T - 1) {
+        if (slots.gdp && t < T - 1) {
             device_copy(slots.gdp + (size_t) (t + 1) * slots.gdp_stride + (size_t) layer * kGdpLayer, pb.state,
                         kGdpLayer, "copy GDP state into reference slot");
             device_copy(slots.conv + (size_t) (t + 1) * slots.conv_stride + (size_t) layer * kConvLayer, pb.hist,
@@ -462,7 +469,7 @@ void run_abort_checks(const char* exe) {
 
 bool run_abort_mode(const char* mode) {
     if (std::strcmp(mode, "--abort-rows") == 0) {
-        conv4_silu_window(nullptr, nullptr, nullptr, kQCh, nullptr, nullptr, 0, 0, 5, nullptr);
+        conv4_silu_window(nullptr, nullptr, nullptr, kQCh, nullptr, nullptr, 4096, 0, 5, nullptr);
         std::printf("no abort\n");
         return true;
     }
@@ -601,7 +608,7 @@ void run_microbench() {
     };
     auto gdp_tok = [&]() {
         for (int t = 0; t < kMaxT; ++t) {
-            gdp_recurrence(qconv.p + (size_t) t * kQCh, kconv.p + (size_t) t * kKCh, vconv.p + (size_t) t * kVCh,
+            reference_recurrence(qconv.p + (size_t) t * kQCh, kconv.p + (size_t) t * kKCh, vconv.p + (size_t) t * kVCh,
                            decay.p + (size_t) t * kHeads, beta.p + (size_t) t * kHeads * kHouse, a_log.p, dt_bias.p,
                            kHeads, kKdim, kVdim, kHouse, state.p, gdp_out.p + (size_t) t * kOutStride, nullptr);
         }
@@ -655,6 +662,49 @@ int main(int argc, char** argv) {
     }
 
     std::mt19937 rng(321);
+
+    {
+        constexpr int rows = 17;
+        auto prompt_rng = rng;
+        const Inputs in = make_inputs(prompt_rng, rows);
+        DevInputs din;
+        din.alloc(in);
+        SlotBufs none{};
+        PathBufs ref, got;
+        ref.alloc(in);
+        got.alloc(in);
+        run_old_chain(din, ref, none, 0, 1);
+        run_window_chain(din, got, none, 0, 1);
+        compare_run(ref, got, 1, "single-row decode without state slots");
+        run_old_chain(din, ref, none, 0, rows);
+        run_window_chain(din, got, none, 0, rows);
+        check(cudaDeviceSynchronize() == cudaSuccess, "prefill sync");
+        compare_run(ref, got, rows, "prefill without state slots");
+        run_old_chain(din, ref, none, 0, rows);
+        for (int t = 0; t < rows; ++t) {
+            conv4_silu(din.qraw + t * kQCh, got.hist, din.qw, kQCh, got.qconv + t * kQCh, nullptr);
+            conv4_silu(din.kraw + t * kKCh, got.hist + kQHist, din.kw, kKCh, got.kconv + t * kKCh, nullptr);
+            conv4_silu(din.vraw + t * kVCh, got.hist + kQHist + kKHist, din.vw, kVCh, got.vconv + t * kVCh, nullptr);
+        }
+        gdp_prefill(got.qconv, got.kconv, got.vconv, din.decay, din.beta, din.a_log, din.dt_bias, got.state, rows,
+                    got.gdp_out, nullptr);
+        auto close = [&](const float* a, const float* b, size_t count, const char* what) {
+            const auto lhs = download(a, count, what), rhs = download(b, count, what);
+            double diff = 0, norm = 0;
+            for (size_t i = 0; i < count; ++i) {
+                const double d = lhs[i] - rhs[i];
+                diff += d * d;
+                norm += (double) lhs[i] * lhs[i];
+            }
+            std::printf("%s relative L2: %.6g\n", what, std::sqrt(diff / norm));
+            check(norm > 0 && diff < 1e-8 * norm, what);
+        };
+        close(ref.gdp_out, got.gdp_out, rows * kOutStride, "parallel scan outputs");
+        close(ref.state, got.state, kGdpLayer, "parallel scan final state");
+        got.free();
+        ref.free();
+        din.free();
+    }
 
     // One GDP layer, T = 4: bitwise parity of the three window kernels and the slot schedule.
     {

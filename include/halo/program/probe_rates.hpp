@@ -23,9 +23,17 @@
 namespace halo::program {
 
 struct ProbeEnv {
-    kernels::cpu::ExpertPool* pool = nullptr;   ///< the engine's CPU pool (idle between requests)
+    kernels::cpu::ExpertPool* pool = nullptr;   ///< the engine's native CPU pool (idle between requests)
+    int host_workers = 0, host_active_workers = 0, p_cores = 0, e_cores = 0;
+    bool host_hybrid = false;
+    /// A model with its own CPU pool supplies this instead of `pool`. It returns the new active count.
+    std::function<int(int)> set_host_workers;
     std::function<const uint8_t*(int64_t layer, int64_t expert)> ram_blob;   ///< a RAM-resident blob, or null
     std::vector<kernels::cpu::NativeFmt> fmt;   ///< [layer] the expert format; empty: none the steps can run
+    /// A model with its own expert format sets its blob size and optional CPU expert probe hook.
+    size_t blob_bytes = 0;
+    std::string blob_format;
+    std::function<double(int entries, const uint8_t* const* blobs, size_t n_blobs)> cpu_expert_median_us;
     int64_t n_layers = 0, n_expert = 0;
     int top_k = 10;                             ///< routed experts per token
 };
