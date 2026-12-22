@@ -44,7 +44,7 @@ bool Verifier::WindowRecorder::head() {
                 a.inject_out = v_.head_inj_;
                 a.mixed = v_.head_mixed_ + t * N;
             }
-            if (!v_.prof_on_ && !v_.batch_rec_ && !ple_open && !lz_open && !l2a_open && hc_read_ada_supported(fa, T)) {
+            if (!v_.batch_rec_ && !ple_open && !lz_open && !l2a_open && hc_read_ada_supported(fa, T)) {
                 hc_read_ada(fa, T, cs);
             } else {
                 fused_gr_read_multi(fa, T, v_.xn_, cs);

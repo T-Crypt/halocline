@@ -20,31 +20,38 @@ std::string Verifier::profile_report() {
     if (!prof_on_ || prof_windows_ == 0) return std::string();
     static const char* names[kProfPer] = {"-", "hc-read0", "q8+qkv/q-idx gemv", "conv", "ab", "z", "rec", "q8+kv-idx",
                                           "k/v+norm-rope", "kv+idx append", "q+q-idx", "scores+topk", "kv-resolve",
-                                          "attention", "gate", "", "out-proj", "hc-read1+router", "shared+quant",
-                                          "waitA", "VRAM hits", "waitB", "PCIe grp", "waitCPU", "copy+combine",
-                                          "(gap)", "head", "  hc0 norm", "  hc0 down", "  hc0 up", "", "", ""};
+                                          "attention", "gate", "", "out-proj", "moe route/plan", "shared+quant",
+                                          "waitA", "VRAM hits", "waitB", "PCIe grp", "waitCPU (--wait-stats)",
+                                          "copy+combine (holds CPU wait)", "(gap)", "head", "  hc0 norm", "  hc0 down",
+                                          "  hc0 up", "hc-read1", "router", ""};
+    // display order: hc-read1 and router sit between out-proj and the route/plan row
+    static const int order[kProfPer] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                        30, 31, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 32};
     std::string out;
-    char b[80];
+    char b[256];
     double total = 0;
     for (int k = 0; k < 2; ++k) {
         out += k == 0 ? " GDN layers:" : " | QSA layers:";
-        for (int i = 0; i < kProfPer; ++i) {
+        for (int j = 0; j < kProfPer; ++j) {
+            const int i = order[j];
             if (prof_sum_[k][i] <= 0) continue;
             total += prof_sum_[k][i];
             std::snprintf(b, sizeof b, " %s %.2f", names[i], prof_sum_[k][i] / 1e6 / (double) prof_windows_);
             out += b;
         }
     }
-    std::snprintf(b, sizeof b, " | total %.2f ms/window over %lld windows", total / 1e6 / (double) prof_windows_, (long long) prof_windows_);
+    std::snprintf(b, sizeof b, " | total %.2f ms/window over %lld windows, PDL off, shared-expert side stream serial", total / 1e6 / (double) prof_windows_, (long long) prof_windows_);
     out += b;
     std::snprintf(b, sizeof b, " | graph launch %.3f ms/window", ms_launch / (double) prof_windows_);
     out += b;
     ms_launch = 0;
     DecodeGaps& dg = decode_gaps();
     if (dg.n_v2d > 0 && dg.n_d2v > 0) {
-        std::snprintf(b, sizeof b, " | GPU idle verify->draft %.3f, draft GPU %.3f, idle draft->verify %.3f ms",
-                      dg.v2d / 1e6 / (double) dg.n_v2d, dg.draft_gpu / 1e6 / (double) dg.n_v2d,
-                      dg.d2v / 1e6 / (double) dg.n_d2v);
+        const double d2v_ms = dg.d2v / 1e6 / (double) dg.n_d2v;
+        const double prof_read = prof_windows_ > 0 ? dg.hms[10] / (double) prof_windows_ : 0.0;
+        const double d2v_net = d2v_ms > prof_read ? d2v_ms - prof_read : 0.0;
+        std::snprintf(b, sizeof b, " | GPU idle verify->draft %.3f, draft GPU %.3f, idle draft->verify %.3f (profiler read %.3f, net %.3f) ms",
+                      dg.v2d / 1e6 / (double) dg.n_v2d, dg.draft_gpu / 1e6 / (double) dg.n_v2d, d2v_ms, prof_read, d2v_net);
         out += b;
     }
     if (dg.host_on) {
@@ -67,6 +74,7 @@ std::string Verifier::profile_report() {
     }
     dg.v2d = dg.d2v = dg.draft_gpu = 0;
     dg.n_v2d = dg.n_d2v = 0;
+    dg.hlast = Clock::time_point{};   // the next request's first mark starts a new interval
     for (auto& r : prof_sum_) for (double& d : r) d = 0;
     prof_windows_ = 0;
     return out;
@@ -262,8 +270,15 @@ void Verifier::collect_profile() {
         for (int i = 1; i <= 24; ++i) {
             const unsigned long long x = at(l, i);
             if (x == 0 || x < prev) continue;
-            prof_sum_[kind][i] += (double) (x - prev);
+            if (i != 17) prof_sum_[kind][i] += (double) (x - prev);   // 17 is split into the three rows below
             prev = x;
+        }
+        if (at(l, 30) != 0 && at(l, 31) != 0) {
+            prof_sum_[kind][30] += gap(at(l, 30), at(l, 16));   // hc-read1
+            prof_sum_[kind][31] += gap(at(l, 31), at(l, 30));   // router
+            prof_sum_[kind][17] += gap(at(l, 17), at(l, 31));   // moe route/plan
+        } else {
+            prof_sum_[kind][17] += gap(at(l, 17), at(l, 16));
         }
         if (l + 1 < L) prof_sum_[kind][25] += gap(at(l + 1, 0), at(l, 24));
         const double dn = gap(at(l, 27), at(l, 0)), dd = gap(at(l, 28), at(l, 27)), du = gap(at(l, 1), at(l, 28));

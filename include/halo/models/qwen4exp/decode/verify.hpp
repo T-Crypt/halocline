@@ -75,6 +75,10 @@ struct DecodeGaps {
     void mark(int i) {
         if (!host_on) return;
         const auto n = std::chrono::steady_clock::now();
+        if (hlast == std::chrono::steady_clock::time_point{}) {   // first mark: no interval before it
+            hlast = n;
+            return;
+        }
         if (i >= 0) hms[i] += std::chrono::duration<double, std::milli>(n - hlast).count();
         hlast = n;
     }

@@ -107,7 +107,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             a.inject_out = inj_out + t * HC; a.mixed = v_.mixed_ + t * N;
         }
         // compute capability 8.9: one persistent kernel with these bits; it needs every SM, so no side branch beside it
-        if (!v_.prof_on_ && !v_.batch_rec_ && !ple_open && !lz_open && hc_read_ada_supported(fa, n)) {
+        if (!v_.batch_rec_ && !ple_open && !lz_open && hc_read_ada_supported(fa, n)) {
             if (l2a_open) {
                 cudaStreamWaitEvent(cs, v_.l2a_join_, 0);
                 l2a_open = false;
@@ -115,8 +115,8 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             hc_read_ada(fa, n, cs);
             return;
         }
-        fused_gr_read_multi(fa, n, v_.xn_, cs, v_.prof_on_ ? v_.prof_ : nullptr,
-                            (int) (l * kProfPer + (half == 0 ? 27 : 30)));
+        fused_gr_read_multi(fa, n, v_.xn_, cs, (v_.prof_on_ && half == 0) ? v_.prof_ : nullptr,
+                            (int) (l * kProfPer + 27));
     };
     // the hc read writes no q8_1 rows on sm_89 (only the removed sm_120 read did)
     constexpr bool read_q8 = false;
@@ -158,6 +158,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         PdlScope ps(pdl);   // after the out projection's kernel
         gr_read_group(1, true, v_.inj_, v_.inj2_);
     }
+    stamp(l, 30);   // end of hc-read1, before the router
     if (sh_fork) {
         cudaEventRecord(v_.ev_fork_, cs);
         cudaStreamWaitEvent(sh_stream, v_.ev_fork_, 0);
@@ -179,6 +180,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         mb.logits = v_.logits_ + t * NE; mb.ids = v_.ids_ + t * K; mb.weights = v_.w_ + t * K;
         if (!moe_route(wt, g, l, K, mb, v_.mixed_ + t * N, cs, err, nullptr)) return false;
     }
+    stamp(l, 31);   // end of the router, before the plan and route kernels
     if (dm && (v_.route_prior_ > 0.0f || v_.route_tail_skip_ > 0) && n * (int) K <= kDmCap) {   // opt-in routing changes
         ResidentTabs held;
         held.add(v_.dm_->res0 + l * g.n_expert);
