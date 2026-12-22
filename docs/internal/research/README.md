@@ -39,6 +39,10 @@ Qwen3.8-Flash-Next as the stand-in for Qwen4-Flash, and Qwen3.8-27B as the stand
 public on the two unreleased models, the day-0 changes, the ranked work and the review of the last external round,
 which its `appendix/` keeps verbatim as an unverified draft.
 
+[`qwen4-27b-sparse-2026-12/`](qwen4-27b-sparse-2026-12/README.md) reviews the 2026-12-22 round on the Qwen4-27B shape, the
+release-day runbook and the A3B decode window: what the repo confirms, what it contradicts, and the state of each ranked
+item. Its `appendix/` keeps the round as an unverified draft.
+
 ## Sources
 
 Every arXiv id below was checked on arxiv.org on 2026-11-17, and the titles are quoted as arXiv prints them. Model
