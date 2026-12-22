@@ -1,0 +1,26 @@
+Candidate: d06e160b2f5431ab948f64f55deb7f3c8ba5895c (qwen4exp/split-dm-projection-front)
+Reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6
+Binaries: reference SHA-256 f698c93c5ce224527334dd2365ffc6daa252d657748e4a778bb18a16713de682;
+candidate SHA-256 25733e1fdc09d3c16929d04839191a1e3ede3ec1535479381e243ea0a4a0f76d.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89. Swap off, fixed placement:
+--expert-cache 5500 --resident-experts --resident-budget-gib 40 --adapt-swaps 0.
+Every arm used 6,411 GPU slots, the same 17,489 RAM-backed complement slots, PCIe fraction 0.55,
+INT8 KV, and 32,768 context cells. Each structured request stopped naturally after 7,230 windows.
+Command per arm: halocline-bench --engine ENGINE --model QFN-UD-IQ4_XS-draft64.halo --fixtures
+data/bench --gpu 0 --spec 0 -t struct -r 1 --seed 7 --logs ARM -o json -- --adapt-swaps 0
+--expert-profile data/profiles/qwen4exp-48x512.prof --kv int8 --expert-cache 5500
+--max-context 32768 --prefill 4096 --resident-experts --resident-budget-gib 40.
+All arms ran one engine per Berth calibrate-worker lease; a short `halocline-bench --hardware`
+warmup preceded B2/B3/B4 after a degraded PCIe probe on the first B2 attempt (0.19, excluded);
+each reported arm reads pcie_frac 0.55.
+arm  ms/window  passes/s
+A1   18.3270    54.5644
+B1   18.1681    55.0416
+B2   18.1448    55.1123
+A2   18.3077    54.6219
+B3   18.1855    54.9888  (same-binary pair)
+B4   18.2764    54.7154  (same-binary pair)
+ABBA: A mean 18.31735 (span 0.0193), B mean 18.15645 (span 0.0233); difference -0.16090
+ms/window, so the candidate is faster rather than slower. Same-binary B3/B4 span 0.0909;
+all four B runs span 0.1316 with mean 18.19370, which is 0.12365 below A and inside that B span.
+Commands, result JSON, gzipped engine logs and host records are in each arm directory.
