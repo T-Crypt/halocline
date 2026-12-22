@@ -284,6 +284,12 @@ def remote_reason(client_address, headers) -> str:
     return ""
 
 
+def from_network(client_address, headers) -> bool:
+    """Whether a request came, or may have come, from another machine. The server's own page on this machine sends an
+    Origin, which the Origin check judges, so that alone does not count here."""
+    return remote_reason(client_address, headers) not in ("", "origin")
+
+
 def origins_of(value, key: str, wildcard: bool) -> list[str]:
     """An origin or list of origins (scheme://host[:port], no path); "*" only when `wildcard`; a bad entry raises."""
     if value is None or value == "" or value == []:
