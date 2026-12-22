@@ -1,0 +1,7 @@
+proxy ['halo verify: head proxy=1 logits=separate ple=1'] []
+proxy [] ["expected one verifier record 'halo verify: head proxy=1 logits=separate ple=1', got []"]
+proxy ['halo verify: head proxy=1 logits=separate ple=1', 'halo verify: head proxy=1 logits=separate ple=1'] ["expected one verifier record 'halo verify: head proxy=1 logits=separate ple=1', got ['halo verify: head proxy=1 logits=separate ple=1', 'halo verify: head proxy=1 logits=separate ple=1']"]
+proxy ['halo verify: head proxy=0 logits=staging ple=1'] ["expected one verifier record 'halo verify: head proxy=1 logits=separate ple=1', got ['halo verify: head proxy=0 logits=staging ple=1']"]
+proxy ['halo verify: head proxy=1 logits=separate ple=0'] ["expected one verifier record 'halo verify: head proxy=1 logits=separate ple=1', got ['halo verify: head proxy=1 logits=separate ple=0']"]
+proxy ['halo verify: head proxy=1 logits=separate ple=1'] ['INFO spec=1, expected 8']
+proxy ['halo verify: head proxy=1 logits=separate ple=1'] ['solo request 0: no multi-row window']

@@ -1,0 +1,277 @@
+{
+  "pack": {
+    "path": "/home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo",
+    "name": "Qwen3.8-Flash-Next UD-IQ4_XS",
+    "output_type": "Q6_K",
+    "output_type_id": 14,
+    "output_shape": [
+      2560,
+      248320
+    ],
+    "layers": 48,
+    "experts": 512,
+    "ple_layers": [
+      1
+    ]
+  },
+  "expected_head": "proxy",
+  "command": [
+    "/home/sam/halo-review-796/evidence/alloc189/diagnostic/halocline",
+    "--serve",
+    "--model",
+    "/home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo",
+    "--batch",
+    "2",
+    "--prompt-cache",
+    "0",
+    "--max-context",
+    "8192",
+    "--spec",
+    "8",
+    "--suffix-draft",
+    "0",
+    "--prefill",
+    "512",
+    "--expert-cache",
+    "512",
+    "--adapt-swaps",
+    "0",
+    "--mmap-experts",
+    "--expert-profile",
+    "/home/sam/halo-review-796/sync796/189/data/profiles/qwen4exp-48x512.prof",
+    "--decode-timing"
+  ],
+  "tokens": 16,
+  "prompts": [
+    "prose",
+    "conv"
+  ],
+  "info": {
+    "logit_bias": "248320",
+    "context": "8192",
+    "kv": "fp16",
+    "kv_resident": "0",
+    "expert_slots": "589",
+    "expert_cache_mib": "1399",
+    "expert_slots_primary": "589",
+    "expert_cache_primary_mib": "1399",
+    "spec": "8",
+    "mtp_max": "0",
+    "lookup": "0",
+    "vram_free_mib": "15955",
+    "cvec": "0",
+    "arena_mib": "0",
+    "pool_workers": "15",
+    "pcie_frac": "0.55",
+    "conversation_cache_mib": "0",
+    "conversation_cache_slots": "4",
+    "conversation_cache_min_free_mib": "2560",
+    "conversation_cache_min_tokens": "0",
+    "tail_role_token": "-1",
+    "vram_elastic": "0",
+    "batch_slots": "2",
+    "slot_cache": "0",
+    "slot0_solo": "1",
+    "solo_any_slot": "1",
+    "quant": "IQ4_XS",
+    "gpus": "0000:01:00.0",
+    "engine": "0.5.2"
+  },
+  "solo": {
+    "prose": [
+      2,
+      561,
+      5546,
+      9254,
+      5211,
+      25,
+      3839,
+      5592,
+      11,
+      25692,
+      11,
+      321,
+      279,
+      10774,
+      14738,
+      303
+    ],
+    "conv": [
+      760,
+      5839,
+      28241,
+      1881,
+      264,
+      417,
+      39100,
+      321,
+      449,
+      87361,
+      318,
+      2132,
+      12,
+      94096,
+      38754,
+      8
+    ]
+  },
+  "solo_done": {
+    "prose": {
+      "generated": 16,
+      "finish": "length",
+      "draft_accepted": 10,
+      "draft_offered": 12,
+      "hits": 1199,
+      "lookups": 10080
+    },
+    "conv": {
+      "generated": 16,
+      "finish": "length",
+      "draft_accepted": 8,
+      "draft_offered": 14,
+      "hits": 1337,
+      "lookups": 13920
+    }
+  },
+  "batch": {
+    "0": [
+      2,
+      561,
+      5546,
+      9254,
+      5211,
+      25,
+      3839,
+      5592,
+      11,
+      25692,
+      11,
+      321,
+      279,
+      10774,
+      14738,
+      303
+    ],
+    "1": [
+      760,
+      5839,
+      28241,
+      1881,
+      264,
+      417,
+      39100,
+      321,
+      449,
+      87361,
+      318,
+      2132,
+      12,
+      94096,
+      38754,
+      8
+    ]
+  },
+  "batch_done": {
+    "0": "BDONE 0 16 length 1387.4 8 9",
+    "1": "BDONE 1 16 length 559.7 6 13"
+  },
+  "batch_wall_s": 1.7749262079996697,
+  "engine_rc": 0,
+  "evidence": {
+    "verifier_head": [
+      "halo verify: head proxy=1 logits=separate ple=1"
+    ],
+    "ple_rows": 320001536,
+    "native_head_log": "Q6_K",
+    "native_head_bytes": 521472000,
+    "batch_slot_sessions": 2,
+    "expert_cache_slots": 589,
+    "prefilled_slots": 589,
+    "decode_timing_lines": 3,
+    "solo_decode_timing": [
+      {
+        "windows": 7,
+        "avg_t": 3.0,
+        "cpu_experts": 18.54,
+        "entries": 26.43,
+        "vram_hits": 3.57,
+        "pcie": 0.0
+      },
+      {
+        "windows": 10,
+        "avg_t": 2.9,
+        "cpu_experts": 18.01,
+        "entries": 26.21,
+        "vram_hits": 2.79,
+        "pcie": 0.0
+      }
+    ],
+    "hit_rate_lines": 3,
+    "solo_hit_rate": [
+      {
+        "pct": 11.9,
+        "hits": 1199,
+        "lookups": 10080
+      },
+      {
+        "pct": 9.6,
+        "hits": 1337,
+        "lookups": 13920
+      }
+    ],
+    "batch_admitted_slots": [
+      0,
+      1
+    ],
+    "batch_summaries": [
+      {
+        "windows": 11,
+        "avg_rows": 3.55,
+        "cpu_experts": 23.63,
+        "vram_hits": 4.02,
+        "pcie": 0.0
+      }
+    ],
+    "batch_spec": [
+      {
+        "tokens_per_window_slot": 1.82,
+        "slots_per_window": 1.55,
+        "rows_per_window": 3.55,
+        "drafts_accepted": 14,
+        "drafts_offered": 22
+      }
+    ],
+    "info": {
+      "logit_bias": "248320",
+      "context": "8192",
+      "kv": "fp16",
+      "kv_resident": "0",
+      "expert_slots": "589",
+      "expert_cache_mib": "1399",
+      "expert_slots_primary": "589",
+      "expert_cache_primary_mib": "1399",
+      "spec": "8",
+      "mtp_max": "0",
+      "lookup": "0",
+      "vram_free_mib": "15955",
+      "cvec": "0",
+      "arena_mib": "0",
+      "pool_workers": "15",
+      "pcie_frac": "0.55",
+      "conversation_cache_mib": "0",
+      "conversation_cache_slots": "4",
+      "conversation_cache_min_free_mib": "2560",
+      "conversation_cache_min_tokens": "0",
+      "tail_role_token": "-1",
+      "vram_elastic": "0",
+      "batch_slots": "2",
+      "slot_cache": "0",
+      "slot0_solo": "1",
+      "solo_any_slot": "1",
+      "quant": "IQ4_XS",
+      "gpus": "0000:01:00.0",
+      "engine": "0.5.2"
+    }
+  },
+  "problems": []
+}

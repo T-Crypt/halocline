@@ -1,0 +1,22 @@
+Solo teacher-forced quality. RTX 4090 at 450 W, driver 620.85.02. Release sm_89.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3. B: e2ba39661b5f1b30654b6f74523bb9a2fb2cf1ac.
+QFN-UD-IQ4_XS-draft64.halo SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+flashnext-bf16-base.kld SHA256: c4e0221632607324d314556b8813d772867c300454ecdea37f1bf9d5555cf1a9.
+
+Chunks 0 to 19: evals/2026-12-20/verifier-staging. The same engines and reference supplied the remaining 80 chunks.
+Chunks 20 to 46: A20 and B20. Chunks 47 to 73: B47 and A47. Chunks 74 to 99: A74 and B74.
+Leases in that order: 2082, 2083, 2084, 2088, 2089, 2090. Each process started fresh to stay within the lease duration.
+Production stayed inactive. Lease logs include the timestamp, zero restarts and load. The checked JSON files record arguments and hashes.
+All eight launches reported 575 expert slots, 15 pool workers, PCIe fraction 0.55 and a 32,767 MiB arena.
+The proxy pack used INT8 KV, context 4096 and --spec 5. Each request supplied 257 prompt tokens and 255 forced targets.
+
+Extract raw.tar.gz into a fresh directory. From there, run `python3 EVAL/check189.py CHECKOUT BF16_REFERENCE FRESH_OUTPUT` with absolute paths.
+The checker verifies ordered chunk and position keys, target IDs and emitted tokens. It also checks placement, native exits and row counts.
+For new measurements, use the recorded native commands under exclusive GPU admission. Use a fresh output path per process.
+For each chunk K, send `GEN 255 ppl=K ppl_t=3 IDS` with its first 257 comma-separated IDs. Wait for DONE before each new request.
+Send QUIT after the last request. Require a zero exit.
+
+Both tables have 25,500 rows and identical bytes. Mean KLD 0.08172, p99 0.9264, PPL 3.2321 and top-1 agreement 90.51% against BF16.
+The paired intervals for mean and p99 changes are both [0, 0] at the recorded precision. See comparison.txt.
+This clears the solo comparison on these builds. Rounded scores do not prove raw logit equality.
+The 45e1026 versus 4275fc5 discrepancy remains unexplained. This run does not test the non-proxy allocation or concurrent slots.

@@ -30,6 +30,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #include "halo/models/qwen4exp/kernels/dims.hpp"
 
@@ -270,9 +271,10 @@ __device__ __forceinline__ void ple_win_rows_dev(const PleWinRows& a, int h, int
     }
 }
 __global__ void __launch_bounds__(1024) ple_win_rows_kernel(PleWinRows a) { ple_win_rows_dev(a, blockIdx.x, blockIdx.y); }
-// channel c: the T rows' conv and residual in order, each row's advanced history copied out, the last kept
+// Save every row's advanced history. Only a solo window also updates the input history.
+template<class History>
 __device__ __forceinline__ void ple_win_conv_dev(float* R, const float* gated, const float* normalized,
-                                                 const uint16_t* weights, float* history, float* snap, int T, int c) {
+                                                 const uint16_t* weights, History* history, float* snap, int T, int c) {
     if (c >= D) return;
     float hist[HISTORY], wk[4];
 #pragma unroll
@@ -299,23 +301,24 @@ __device__ __forceinline__ void ple_win_conv_dev(float* R, const float* gated, c
             snap[size_t(t) * HISTORY * D + size_t(c) * HISTORY + r] = last[r];
         }
     }
+    if constexpr (!std::is_const_v<History>) {
 #pragma unroll
-    for (int r = 0; r < HISTORY; ++r) history[size_t(c) * HISTORY + r] = last[r];
+        for (int r = 0; r < HISTORY; ++r) history[size_t(c) * HISTORY + r] = last[r];
+    }
 }
 __global__ void __launch_bounds__(128) ple_win_conv_kernel(float* R, const float* gated, const float* normalized,
                                                           const uint16_t* weights, float* history, float* snap, int T) {
     ple_win_conv_dev(R, gated, normalized, weights, history, snap, T, blockIdx.x * blockDim.x + threadIdx.x);
 }
 
-// the rows are segments of different sequences: a segment's first row runs its rows' conv in order over the history
-// held at that row, the others are idle
+// The first row runs the segment in order from its slot's committed history.
 __global__ void __launch_bounds__(128) ple_win_conv_seg_kernel(float* R, const float* gated, const float* normalized,
-                                                              const uint16_t* weights, float* history, float* snap,
-                                                              const SegRow* __restrict__ rows) {
+                                                              const uint16_t* weights, const float* const* slot_history,
+                                                              float* snap, const SegRow* __restrict__ rows) {
     const SegRow r = rows[blockIdx.y];
     if (r.j != 0) return;
     const size_t t = r.row0;
-    ple_win_conv_dev(R + t * D, gated + t * D, normalized + t * D, weights, history + t * HISTORY * D,
+    ple_win_conv_dev(R + t * D, gated + t * D, normalized + t * D, weights, slot_history[r.slot],
                      snap + t * HISTORY * D, r.n, blockIdx.x * blockDim.x + threadIdx.x);
 }
 
@@ -366,7 +369,9 @@ void native_ple_postops(const float* projected_key, const float* hidden,
 }
 
 void native_ple_window(const PleWindowArgs& a, const PleWeights& w, void* stream) {
-    if (!stream || a.T <= 0 || !a.R || !a.block_out || !a.inject || !a.key || !a.value || !a.history || !a.hist_snap ||
+    if (a.segs ? (!a.slot_history || a.history) : (!a.history || a.slot_history))
+        throw std::invalid_argument("native PLE window: invalid history inputs");
+    if (!stream || a.T <= 0 || !a.R || !a.block_out || !a.inject || !a.key || !a.value || !a.hist_snap ||
         !a.scratch || !w.norm_key || !w.norm_query || !w.norm_conv || !w.conv1d_f16)
         throw std::invalid_argument("native PLE window: null input or empty window");
     auto st = static_cast<cudaStream_t>(stream);
@@ -378,7 +383,7 @@ void native_ple_window(const PleWindowArgs& a, const PleWeights& w, void* stream
     ple_win_rows_kernel<<<dim3(H, unsigned(a.T)), 1024, 0, st>>>(r);
     if (a.segs)
         ple_win_conv_seg_kernel<<<dim3(D / 128, unsigned(a.T)), 128, 0, st>>>(a.R, r.gated, r.normalized, w.conv1d_f16,
-                                                                              a.history, a.hist_snap, a.segs);
+                                                                              a.slot_history, a.hist_snap, a.segs);
     else
         ple_win_conv_kernel<<<D / 128, 128, 0, st>>>(a.R, r.gated, r.normalized, w.conv1d_f16, a.history, a.hist_snap, a.T);
     launch_check();
