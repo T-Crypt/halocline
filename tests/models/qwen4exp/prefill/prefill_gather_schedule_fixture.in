@@ -43,7 +43,7 @@ struct State{
  int res[64]{},*host_res=res,ahead_layer[2]{},ahead_slot[2][64]{},cs=1,copy=2,ring=32,used[40]{},copied[40]{},used_of[40]{},cpu_gev[1]{};
  bool stage_live[40]{};uint8_t*stage_dev[40]{};
  int off[64]{},cnt[64]{},bounds_dev[160]{},grp_host[160]{},grp_dev[160]{},grp_tk=0,ids_identity=0,src_dev[64]{},Xq=0,Hq=0,Xs=0,mixed_h=0;
- std::vector<int>bounds_host;float GU[128]{},H[64]{},Dm[64]{},mixed[64]{};
+ std::vector<int>bounds_host;float GU[128]{},Hbuf[64]{},Dm[64]{},mixed[64]{};float* H=Hbuf;
  alignas(16) uint8_t grp_gu[528]{},grp_d[272]{};
  struct WeightScratch{uint8_t*dense,*gu,*down;} weights{nullptr,grp_gu,grp_d};
 };
