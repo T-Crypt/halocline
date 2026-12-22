@@ -16,6 +16,8 @@
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"
 #include "halo/models/qwen4exp/prefill/prefill.hpp"
+#include "halo/models/qwen4exp/kernels/qsa.hpp"
+#include "halo/models/qwen4exp/kernels/kv_q4.hpp"
 
 #include "halo/platform/file.hpp"
 #include "halo/platform/system.hpp"
@@ -212,89 +214,124 @@ int main(int argc, char** argv) {
     if (mode != "a3b" && !check_ple(g, false)) return 1;
     int fails = 0, cases = 0;
     uint64_t worst_headroom = ~0ull;
-    for (int kv_mode : {0, 1}) {
-        halo::core::SessionState ss;
-        halo::core::QsaState qs;
-        qs.max_cells = 300000;
-        qs.kv_mode = kv_mode;
-        qs.kv_int8 = true;
-        qs.n_pages = 1024;
-        ss.qsa_states = &qs;
-        // Both sizes use the same deep ring. MoE keeps the route arrays, projections, GU, Dm,
-        // shared, sg and Xq; the shared layout drops H and Hq.
-        qs.kv_mode = 0;
-        const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
-        if (mode == "a3b" && !kv_mode) {
-            const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
-                                      g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
-                                 10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
-            const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 1 * g.n_embd +
-                                            halo::kernels::kStepCount + g.n_expert_used);
-            ++cases;
-            if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
-                std::printf("  FAIL A3B grouped MMQ allocation\n");
-                ++fails;
+    for (int kv_fmt : {0, 1, 2}) {   // 0 FP16, 1 INT8, 2 Q4_0
+        for (int kv_mode : {0, 1}) {
+            halo::core::SessionState ss;
+            halo::core::QsaState qs;
+            qs.max_cells = 300000;
+            qs.kv_mode = kv_mode;
+            qs.kv_int8 = kv_fmt == 1;
+            qs.kv_q4 = kv_fmt == 2;
+            const int64_t page = halo::kernels::qsa_real_shapes().page_size;
+            qs.n_pages = (qs.max_cells + page - 1) / page;
+            ss.qsa_states = &qs;
+            // Both sizes use the same deep ring. MoE keeps the route arrays, projections, GU, Dm,
+            // shared, sg and Xq; the shared layout drops H and Hq.
+            qs.kv_mode = 0;
+            const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
+            if (mode == "a3b" && !kv_mode) {
+                const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
+                                          g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
+                                     10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
+                const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 1 * g.n_embd +
+                                                halo::kernels::kStepCount + g.n_expert_used);
+                ++cases;
+                if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
+                    std::printf("  FAIL A3B grouped MMQ allocation\n");
+                    ++fails;
+                }
             }
-        }
-        qs.kv_mode = kv_mode;
-        // Synthetic carve only: at top-1 the mix starts at Dm, inside the live gated row.
-        auto overlap = g;
-        overlap.n_expert_used = 1;
-        const bool accepted = Prefill::layout_fits(overlap, ss, 1, false, nullptr, nullptr);
-        const bool control = Prefill::layout_fits(g, ss, 1, false, nullptr, nullptr);
-        cases += 2;
-        if (accepted || !control) {
-            fails += static_cast<int>(accepted) + static_cast<int>(!control);
-            std::printf("  FAIL tail layout=%s kv_mode=%d overlap=%d control=%d\n",
-                        mode.c_str(), kv_mode, (int) accepted, (int) control);
-        }
-        for (int64_t stream_min : {int64_t{1024}, int64_t{6144}}) {
-            Prefill::set_stream_all_min(stream_min);
-            for (int ring : {9, 40, 256, 384}) {
-                Prefill::set_ring_depth(ring);
-                for (int64_t T : {1, 63, 256, 1023, 1024, 1025, 2048, 4096, 6143, 6144, 6145, 8192, 16383, 16384, 16385, 32768}) {
-                    for (bool src : {true, false}) {
-                        if (fused_iq && !src) continue;   // fused buffers require a streamed expert source
-                        uint64_t used = 0, cap = 0;
-                        const bool ok = Prefill::layout_fits(g, ss, T, src, &used, &cap);
-                        ++cases;
-                        if (cap >= used) worst_headroom = std::min<uint64_t>(worst_headroom, cap - used);
-                        const uint64_t planned = Prefill::bytes_needed(g, ss, T);
-                        if (ring == 384 && (mode == "kquant" || fused_iq) && T >= stream_min - 1 && T <= stream_min + 1) {
-                            const int expected = T >= stream_min ? 256 : (stream_min == 1024 ? 94 : 160);
-                            const int slots = Prefill::ring_slots_for(T);
-                            if (slots != expected) {
-                                ++fails;
-                                std::printf("  FAIL stream layout=%s min=%lld T=%lld slots=%d expected=%d\n",
-                                            mode.c_str(), (long long) stream_min, (long long) T, slots, expected);
+            qs.kv_mode = kv_mode;
+            // Synthetic carve only: at top-1 the mix starts at Dm, inside the live gated row.
+            auto overlap = g;
+            overlap.n_expert_used = 1;
+            const bool accepted = Prefill::layout_fits(overlap, ss, 1, false, nullptr, nullptr);
+            const bool control = Prefill::layout_fits(g, ss, 1, false, nullptr, nullptr);
+            cases += 2;
+            if (accepted || !control) {
+                fails += static_cast<int>(accepted) + static_cast<int>(!control);
+                std::printf("  FAIL tail layout=%s kv_mode=%d overlap=%d control=%d\n",
+                            mode.c_str(), kv_mode, (int) accepted, (int) control);
+            }
+            // At 256 rows QSA dominates. A resumed read can need a much longer prefix than its chunk.
+            const uint64_t full = Prefill::bytes_needed(g, ss, 256);
+            for (int64_t end : {1, 4093, 4096, 4097, 299999, 300000}) {
+                const uint64_t cells = (end + page - 1) / page * page;
+                auto aligned = [](uint64_t bytes) { return (bytes + 255) & ~255ull; };
+                auto pool = [&](uint64_t count) {
+                    const uint64_t rows = count * g.n_head_kv;
+                    const uint64_t codes = rows * g.head_dim;
+                    if (kv_fmt == 0) return 2 * aligned(codes * sizeof(uint16_t));
+                    if (kv_fmt == 1) return 2 * (aligned(codes) + aligned(codes / 64 * sizeof(uint16_t)));
+                    return 2 * aligned(rows * halo::kernels::kv_q4_bytes_per_head((int) g.head_dim));
+                };
+                const uint64_t saved = kv_mode ? pool(qs.max_cells) - pool(cells) : 0;
+                uint64_t used = 0, cap = 0;
+                ++cases;
+                if (Prefill::bytes_needed(g, ss, 256, end) + saved != full ||
+                    !Prefill::layout_fits(g, ss, 256, true, &used, &cap, end) || used != cap ||
+                    Prefill::bytes_needed(g, ss, 32768, end) + saved != large ||
+                    !Prefill::layout_fits(g, ss, 32768, true, &used, &cap, end) || used != cap) {
+                    ++fails;
+                    std::printf("  FAIL prefix layout=%s kv_fmt=%d kv_mode=%d end=%lld\n", mode.c_str(), kv_fmt, kv_mode,
+                                (long long) end);
+                }
+            }
+            if (kv_mode) {
+                ++cases;
+                if (Prefill::layout_fits(g, ss, 256, true, nullptr, nullptr, qs.max_cells + 1)) {
+                    ++fails;
+                    std::printf("  FAIL oversized prefix layout=%s kv_fmt=%d\n", mode.c_str(), kv_fmt);
+                }
+            }
+            for (int64_t stream_min : {int64_t{1024}, int64_t{6144}}) {
+                Prefill::set_stream_all_min(stream_min);
+                for (int ring : {9, 40, 256, 384}) {
+                    Prefill::set_ring_depth(ring);
+                    for (int64_t T : {1, 63, 256, 1023, 1024, 1025, 2048, 4096, 6143, 6144, 6145, 8192, 16383, 16384, 16385, 32768}) {
+                        for (bool src : {true, false}) {
+                            if (fused_iq && !src) continue;   // fused buffers require a streamed expert source
+                            uint64_t used = 0, cap = 0;
+                            const bool ok = Prefill::layout_fits(g, ss, T, src, &used, &cap);
+                            ++cases;
+                            if (cap >= used) worst_headroom = std::min<uint64_t>(worst_headroom, cap - used);
+                            const uint64_t planned = Prefill::bytes_needed(g, ss, T);
+                            if (ring == 384 && (mode == "kquant" || fused_iq) && T >= stream_min - 1 && T <= stream_min + 1) {
+                                const int expected = T >= stream_min ? 256 : (stream_min == 1024 ? 94 : 160);
+                                const int slots = Prefill::ring_slots_for(T);
+                                if (slots != expected) {
+                                    ++fails;
+                                    std::printf("  FAIL stream layout=%s min=%lld T=%lld slots=%d expected=%d\n",
+                                                mode.c_str(), (long long) stream_min, (long long) T, slots, expected);
+                                }
                             }
-                        }
-                        if (ring == 384 && (mode == "kquant" || fused_iq) && T >= 16383 && T <= 16385) {
-                            const int expected = !fused_iq && T >= 16384 ? 384 : 256;
-                            const int slots = Prefill::ring_slots_for(T);
-                            Prefill::set_ring_depth(256);
-                            const uint64_t shallow = Prefill::bytes_needed(g, ss, T);
-                            Prefill::set_ring_depth(ring);
-                            const uint64_t blob = cpu::expert_layout().max_blob;
-                            const uint64_t stride = ((blob + 255) / 256 + 1) * 256;
-                            if (!blob || slots != expected || planned != shallow + (expected - 256) * stride) {
-                                ++fails;
-                                std::printf("  FAIL ring layout=%s T=%lld slots=%d expected=%d plan=%llu shallow=%llu stride=%llu\n",
-                                            mode.c_str(), (long long) T, slots, expected, (unsigned long long) planned,
-                                            (unsigned long long) shallow, (unsigned long long) stride);
+                            if (ring == 384 && (mode == "kquant" || fused_iq) && T >= 16383 && T <= 16385) {
+                                const int expected = !fused_iq && T >= 16384 ? 384 : 256;
+                                const int slots = Prefill::ring_slots_for(T);
+                                Prefill::set_ring_depth(256);
+                                const uint64_t shallow = Prefill::bytes_needed(g, ss, T);
+                                Prefill::set_ring_depth(ring);
+                                const uint64_t blob = cpu::expert_layout().max_blob;
+                                const uint64_t stride = ((blob + 255) / 256 + 1) * 256;
+                                if (!blob || slots != expected || planned != shallow + (expected - 256) * stride) {
+                                    ++fails;
+                                    std::printf("  FAIL ring layout=%s T=%lld slots=%d expected=%d plan=%llu shallow=%llu stride=%llu\n",
+                                                mode.c_str(), (long long) T, slots, expected, (unsigned long long) planned,
+                                                (unsigned long long) shallow, (unsigned long long) stride);
+                                }
                             }
-                        }
-                        if (!ok || cap != planned || (src && used != planned) || (src && used != cap)) {
-                            ++fails;
-                            std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu, planned %llu\n",
-                                        mode.c_str(), kv_mode, (long long) stream_min, ring, (long long) T, (int) src,
-                                        (unsigned long long) used, (unsigned long long) cap, (unsigned long long) planned);
+                            if (!ok || cap != planned || (src && used != planned) || (src && used != cap)) {
+                                ++fails;
+                                std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu, planned %llu\n",
+                                            mode.c_str(), kv_mode, (long long) stream_min, ring, (long long) T, (int) src,
+                                            (unsigned long long) used, (unsigned long long) cap, (unsigned long long) planned);
+                            }
                         }
                     }
                 }
             }
+            ss.qsa_states = nullptr;
         }
-        ss.qsa_states = nullptr;
     }
     std::printf("layout %s: %d cases, %d failed, least headroom %llu B\n", mode.c_str(), cases, fails,
                 (unsigned long long) (worst_headroom == ~0ull ? 0 : worst_headroom));

@@ -1,0 +1,22 @@
+Reverse-order diagnostic for the two earlier cold comparisons. RTX 4090, 450 W limit, driver 620.85.02.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3. B: 2f58f5ffaf9a09ee90ec358283285b510899aac4. The control benchmark drove both engines.
+Use the pinned QFN-UD-IQ4_XS-draft64.halo pack and profile. Pack SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz into a fresh directory. Run proof.py there with the checkout root as its argument.
+See job.json for the original executable hashes, exact commands, working directory and input pins.
+Run observe.py with bench.py beside it and fresh output directories under an exclusive calibration lease.
+Order: B1 A1 A2 B2. Lease 2069. The earlier comparisons used A1 B1 B2 A2. Each arm starts a fresh engine.
+The observer samples host and engine counters when the benchmark reports readiness and each decode request completion.
+The deltas include prompt processing, not just decode. Host counters include other processes. Engine reads do not identify specific files.
+
+Each arm used INT8 KV, 65,536 context cells and 20,480 resident cells. All had 6,411 expert slots, PCIe fraction 0.55 and no expert spill.
+Every conversation stopped naturally after 957 windows. Each recorded 299,145 hits in 459,360 lookups. No prompt tokens were reused.
+The benchmark records counts, not output IDs. Its final prefill uses a random nonce and an unseeded continuation.
+Decode ms/window: 11.7788, 11.7288, 11.6881, 11.6987. Passes/s: 84.8984, 85.2599, 85.5572, 85.4792.
+Mean control and candidate: 11.70845 and 11.73875 ms/window. The 0.03030 increase was below the 0.04070 control span.
+Mean verifier time rose by 0.030611 ms/window. The first candidate exceeded both controls in all three comparisons.
+The second candidate stayed between them each time. The second launch position alone cannot explain this pattern.
+The slowest arm had 16 engine major faults during the conversation. The first control had 12,144. Both ended at 2,730 MHz.
+The two candidates also read more bytes than either control. This does not isolate where the time went.
+The 38-token prompt uses verifier windows. See src/models/qwen4exp/serve/prompt_windows.cpp and qfn_prompt.cpp.
+The long prefill follows decode. These results do not clear the earlier timing differences.

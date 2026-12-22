@@ -1,0 +1,21 @@
+No new timing run. These are the three archived RTX 4090 comparisons at 450 W.
+Use the Release sm_89 builds from ../../2026-12-20/card-212/resume. The first two lines of linked.txt.gz identify the measured binaries.
+The hashes match ../../2026-12-20/card-212/cold/pins.json and both later job records.
+Run `python3 -B EVAL/linked.py CONTROL CANDIDATE` with absolute paths to compare the current builds.
+Run `python3 -B EVAL/windows.py CANDIDATE` to reproduce windows.txt from the three archives.
+
+The linked executables contain 101 sm_89 images each. Eight have no executable sections.
+All 2,768 executable sections match byte for byte, including padding. The comparison covers 70,414,976 bytes.
+Within each image, the comparator permits only a one-to-one substitution of the compiler namespace hash.
+The record retains both section names. It does not compare constants, launches, addresses or runtime state.
+The host verifier archive, CPU kernel archive and qfn_decode.cpp.o match. Sixteen of 216 non-CUDA input objects differ.
+This is not whole-engine equivalence.
+
+The short conversation precedes long prefill. Its prompt uses verifier windows, not the staged prefix.
+All twelve launches reported the same expert hit and RAM counts. The startup loan limit was 821 slots.
+The analysis pairs field six of each W record by index against the mean of both controls at that index.
+It excludes the subsequent prefill request. These are correlated positions, not independent trials or an output identity check.
+
+The first candidate exceeded the control midpoint at 466, 861 and 910 of 957 positions respectively.
+Its median differences were -1.5, +81 and +63.5 microseconds. The second candidate had negative medians in all three comparisons.
+A few long stalls cannot explain the last two first-candidate medians. The cause remains open.

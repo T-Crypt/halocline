@@ -1,0 +1,11 @@
+7c73d355a80f7f00d221f179d822dfb0b69365fe
+Greedy identity passed: 900 tokens, 3 requests. Short greedy inputs do not establish identity after a long streamed prefix. The PCIe fraction varied. No speed claim.
+The base benchmark driver ran both engines. The command files identify each executable. See pins.json for hashes.
+The RTX 4090 used a 450 W limit. The service stayed inactive. NRestarts: 0. ActiveEnterTimestamp: Sun 2026-12-20 13:40:07 EST.
+Host records give Unix time and load averages. Each arm started a fresh engine.
+arm slots pcie_frac conv_ms/window conv_passes/s prefill_tokens/s
+A1 6411 0.55 11.8968 84.0565 2583.2
+B1 6411 0.55 11.8772 84.1948 2586.27
+B2 6411 0.19 11.6586 85.7734 2575.99
+A2 6411 0.25 12.4061 80.6058 2566.92
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7

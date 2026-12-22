@@ -1,0 +1,24 @@
+RTX 4090 at 450 W, driver 620.85.02, Release sm_89. Exclusive lease 2077.
+Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. See job.json for the commands and hashes.
+The lease log records admission and load. Run `python3 -B EVAL/capacity.py` there to reproduce analysis.txt.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3. B: ba69d5254d7fcac916d95923f5f77121c6bdf28a.
+Use Ninja Release builds with tests enabled. Build the prefill_layout_test target in each checkout.
+Run `python3 -B EVAL/build.py ROOT PROBE` for each tree. Use separate absolute output paths.
+Use tools/model_file.py to extract `ModelFile(PACK).read("experts.layout")` from QFN-UD-IQ4_XS-draft64.halo.
+Pack SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Layout SHA256: be1e67de89f78c1bd859369fdad5cb93b868325576e39479e43ec2d2c004672a.
+Run `PROBE LAYOUT` under an exclusive lease. See A/build.txt and B/build.txt for link commands and library hashes.
+
+The device selects the MMQ plan from the real expert layout. No inference runs.
+The fixture uses Flash-Next geometry, INT8 KV and an expert source. It does not load weights.
+Prefill::layout_fits carves virtual addresses without allocating the workspace. All carves exactly fit the calculated capacity.
+The budget adds 8 MiB of sizing slack. The examples use fixed byte ceilings, not measured cache loans.
+Each grid covers chunks from 256 to 32,768 in steps of 256. These are layout tests, not request schedules.
+
+The fixture leaves PLE unwired in both builds. It tests staging separately from the model run.
+The control always reserves the whole streamed context. Prefix zero requests that same allocation on the candidate.
+Of 1,920 pairs, 1,152 used less space. All other pairs matched, including resident KV and the last page.
+At context 262,144 and prefix 66,633, the saving was 206,456,320 bytes for every chunk.
+With a 2 GiB ceiling, the largest fitting grid point increased from 3,840 to 4,608 tokens.
+The earlier short conversation did not use the staging loan. Its timing remains unresolved.

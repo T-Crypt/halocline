@@ -1,0 +1,8 @@
+halocline-bench: starting /home/sam/halo-work/build/base_c5/bin/halocline (log: /home/sam/halo-work/wt/212/evals/2026-12-22/conversation-abba/A1/engine.log)
+halocline-bench: loading 60.2 GiB: cuda0 0.0 / 3.9 GiB
+halocline-bench: engine: warning: model 60.2 GiB, free VRAM + RAM 53.6 GiB: the rest is read from the SSD while generating (slow)
+halocline-bench: loading cuda0 18.4 / 18.4 GiB done (4 s)
+halocline-bench: loading ram 35.0 / 35.0 GiB done (6 s)
+halocline-bench: engine: warning: 2861 experts on SSD (6.6 GiB) · free 6.6 GiB RAM, or a smaller quant
+halocline-bench: engine ready in 12 s
+  run 1 conv    72.7 tok/s, 957 tokens

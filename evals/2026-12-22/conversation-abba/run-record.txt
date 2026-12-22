@@ -1,0 +1,19 @@
+Candidate: 4866335fde60379ba3e6076efd228618936c981f (qwen4exp/split-kv-stage-prefix)
+Reference: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+Binaries: reference SHA-256 8f5b937c922769c3c16b5327cc1c641946e00f0822e5f33a1a5ea1488faf9e8e;
+candidate SHA-256 6366d9a020937bf16a120d7ac66c0168b9c94da407c826526928ad49671b0140.
+RTX 4090, driver 620.85.02, 450 W, CUDA 13.5 Release sm_89. Swap off, fixed placement:
+--expert-cache 5500 --resident-experts --resident-budget-gib 35 --adapt-swaps 0.
+All runs used 6411 GPU slots, PCIe fraction 0.55, INT8 KV, and 65,536 context cells with 20,480
+resident cells. Each conversation stopped naturally after 957 fresh prompt tokens (957 windows).
+Command per arm: halocline-bench --engine ENGINE --model QFN-UD-IQ4_XS-draft64.halo --fixtures
+data/bench --gpu 0 --spec 0 -t conv -r 1 --seed 7 --logs ARM -o json -- --adapt-swaps 0
+--expert-profile data/profiles/qwen4exp-48x512.prof --kv int8 --expert-cache 5500 --prefill 4096
+--resident-experts --resident-budget-gib 35 --max-context 65536 --kv-resident 20480.
+Order and decode ms/window (passes/s): A1 13.7623 (72.6624), B1 13.6489 (73.2660), B2 13.7270
+(72.8493), A2 13.6725 (73.1394), same-binary pair B3 14.1649 (70.5971), B4 13.7270 (72.8493).
+ABBA mean A 13.7174, B 13.68795; difference -0.02945 ms/window, inside the A span 0.0898 and B span
+0.0781. All four B runs mean 13.81695, span 0.516; the mean difference +0.09955 is inside that span.
+A1's first run had a degraded PCIe probe (0.33) and was rerun after `halocline-bench --hardware`
+reported 26.8 GB/s and the engine reported pcie_frac 0.55; the degraded copy is not used.
+Commands, result JSON, engine/draft logs and host records are in each arm directory.
