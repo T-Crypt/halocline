@@ -225,16 +225,16 @@ int main(int argc, char** argv) {
             const int64_t page = halo::kernels::qsa_real_shapes().page_size;
             qs.n_pages = (qs.max_cells + page - 1) / page;
             ss.qsa_states = &qs;
-            // Both sizes use the same deep ring. MoE keeps the route arrays, projections, GU, Dm,
-            // shared, sg and Xq; the shared layout drops H and Hq.
+            // Both sizes use the same deep ring. MoE keeps the route arrays, GU, Dm, shared, sg and Xq; the shared
+            // layout drops H and Hq, and the projections use Dm's front rows. The stream-K ids hold one more row.
             qs.kv_mode = 0;
             const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
             if (mode == "a3b" && !kv_mode) {
-                const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
+                const uint64_t moe = 4 * (4 * g.n_expert_used +
                                           g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
-                                     10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
+                                     4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
                 const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 1 * g.n_embd +
-                                                halo::kernels::kStepCount + g.n_expert_used);
+                                                halo::kernels::kStepCount + g.n_expert_used + 1);
                 ++cases;
                 if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
                     std::printf("  FAIL A3B grouped MMQ allocation\n");
