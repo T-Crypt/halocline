@@ -63,6 +63,14 @@ def upper95(xs) -> float:
     return sum(xs) / len(xs) + t95(len(xs) - 1) * mean_se(xs)
 
 
+def lower95(xs) -> float:
+    """One-sided 95% lower bound over the values."""
+    xs = list(xs)
+    if not xs:
+        return 0.0
+    return sum(xs) / len(xs) - t95(len(xs) - 1) * mean_se(xs)
+
+
 def signflip_p(deltas) -> float:
     """One-sided exact sign-flip p for mean(deltas) > 0: the share of sign assignments whose mean is at least the
     observed one. Exact to 16 windows, beyond that 200k seeded flips."""
@@ -82,6 +90,29 @@ def signflip_p(deltas) -> float:
     n = 200_000
     for _ in range(n):
         s = sum(x if rng.random() < 0.5 else -x for x in d) / k
+        hits += s >= observed
+    return hits / n
+
+
+def signflip_p2(deltas) -> float:
+    """Two-sided exact sign-flip p for mean(deltas) != 0: the share of sign assignments whose absolute mean is at
+    least the observed absolute mean. Exact to 16 windows, beyond that 200k seeded flips."""
+    d = list(deltas)
+    k = len(d)
+    if k == 0:
+        return 1.0
+    observed = abs(sum(d) / k)
+    if k <= 16:
+        hits = 0
+        for signs in itertools.product((1, -1), repeat=k):
+            if abs(sum(x * s for x, s in zip(d, signs)) / k) >= observed:
+                hits += 1
+        return hits / (2 ** k)
+    rng = random.Random(20261211)
+    hits = 0
+    n = 200_000
+    for _ in range(n):
+        s = abs(sum(x if rng.random() < 0.5 else -x for x in d) / k)
         hits += s >= observed
     return hits / n
 
