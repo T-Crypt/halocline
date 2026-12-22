@@ -186,7 +186,7 @@ bool QfnRuntime::batch_step() {
     drive.d.layers = 0;
     drive.d.experts = 0;
     drive.d.failed = false;
-    if (batch_adapt && !ov_active) {
+    if (batch_adapt && !ov_active && (!all_experts_resident || xq_stage != 0 || ba_job)) {
         // the tier follows what all the slots' rows route: a round every --adapt-every windows.  Its steps
         // are taken once their copies are done; the copies out of the RAM tier (which may read the experts
         // file) are queued from a worker thread beside the windows, so no window waits for one.
