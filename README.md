@@ -15,6 +15,7 @@
 <p align="center">
   <a href="https://github.com/sponsors/T-Crypt"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
   <a href="https://ko-fi.com/tcrypt"><img src="assets/donate/kofi.svg" height="44" alt="Support on Ko-fi"></a>
+  <a href="https://discord.gg/MBUWqVfmA"><img src="assets/donate/discord.svg" height="44" alt="Join the Discord"></a>
 </p>
 
 ## What it is
