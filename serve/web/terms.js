@@ -90,7 +90,10 @@
     b.setAttribute("aria-describedby", "term-pop");
     p.innerHTML = `<b>${esc(t[0])}</b>${t[1] ? `<span class="tu">${esc(t[1])}</span>` : ""}<p>${esc(t[2])}</p>`;
     p.hidden = false;
-    const r = b.getBoundingClientRect(), q = p.getBoundingClientRect();
+    place();
+  }
+  function place() {
+    const r = shown.getBoundingClientRect(), p = pop, q = p.getBoundingClientRect();
     p.style.left = Math.max(8, Math.min(innerWidth - q.width - 8, r.left)) + "px";
     p.style.top = (r.bottom + 6 + q.height > innerHeight && r.top - q.height - 6 > 0 ? r.top - q.height - 6 : r.bottom + 6) + "px";
   }
@@ -101,7 +104,13 @@
     shown = null; pinned = false;
   }
   const at = (e) => e.target.closest ? e.target.closest(".term") : null;
-  document.addEventListener("pointerover", (e) => { const b = at(e); if (b && e.pointerType === "mouse" && !pinned) later(() => show(b), 120); });
+  // a redraw under a resting mouse fires pointerover too: it must not take the place of the label the keyboard is on
+  let mx = null, my = null;
+  document.addEventListener("pointerover", (e) => {
+    const b = at(e), still = e.clientX === mx && e.clientY === my;
+    mx = e.clientX; my = e.clientY;
+    if (b && e.pointerType === "mouse" && !pinned && !(still && shown && shown === document.activeElement)) later(() => show(b), 120);
+  });
   document.addEventListener("pointerout", (e) => { if (at(e) && e.pointerType === "mouse" && !pinned) later(hide, 150); });
   document.addEventListener("click", (e) => {
     const b = at(e);
@@ -111,10 +120,17 @@
     if (pinned && shown && shown.dataset.term === b.dataset.term) return hide();
     show(b); pinned = true;
   });
-  document.addEventListener("focusin", (e) => { const b = at(e); if (b && b.matches(":focus-visible")) show(b); });
+  // a redraw that hands the focus to a new button of the same term keeps its explanation attached
+  const same = (b) => shown && pop && !pop.hidden && shown.dataset.term === b.dataset.term;
+  document.addEventListener("focusin", (e) => { const b = at(e); if (b && (same(b) || b.matches(":focus-visible"))) show(b); });
   document.addEventListener("focusout", (e) => { if (at(e) && !pinned) later(hide, 150); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pop && !pop.hidden) hide(); });
-  addEventListener("scroll", (e) => { if (shown && e.target === document) hide(); }, { passive: true, capture: true });
+  // the browser scrolls a focused label into view, so its explanation follows it; a hovered one closes
+  addEventListener("scroll", (e) => {
+    if (!shown || e.target !== document) return;
+    const r = shown.getBoundingClientRect();
+    if (shown.isConnected && r.bottom > 0 && r.top < innerHeight && (pinned || shown === document.activeElement)) place(); else hide();
+  }, { passive: true, capture: true });
 
   window.TERMS = { term, all: TERMS, hide };
 })();

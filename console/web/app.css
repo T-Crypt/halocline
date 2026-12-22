@@ -35,7 +35,7 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 84px; }        /* a focused control never hides under the top bar */
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); font: 400 14px/1.5 var(--font-sans); }
 button, input, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
@@ -193,7 +193,7 @@ tbody tr:hover td { background: rgba(127, 247, 232, 0.03); }
 .tscroll { overflow-x: auto; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12.5px; margin: 0; }
 .kv dt { color: var(--fg-3); }
-.kv dd { margin: 0; font-family: var(--font-mono); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv dd { margin: 0; font-family: var(--font-mono); text-align: right; overflow-wrap: anywhere; }
 .kvg { margin-bottom: 12px; }
 .kvg h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); font-weight: 600; }
 .swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: 0; }
@@ -385,11 +385,15 @@ td.wrap { white-space: normal; min-width: 180px; }
   .views { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); padding-right: 36px; }
 }
 @media (max-width: 760px) {
+  html { scroll-padding-top: 124px; }
   .notice { margin: 12px 12px 0; }
   .onair-txt small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .filters select { width: 100%; max-width: 100%; }
   .ll { grid-template-columns: 62px 1fr; gap: 0 8px; } .ll .ls { display: none; }
-  .holders col.c-pid { width: 0; } .holders tr > :first-child { display: none; }
+  /* a holder is two lines: the program, then its VRAM and whose it is */
+  .holders, .holders tbody { display: block; } .holders thead, .holders colgroup, .holders td:first-child { display: none; }
+  .holders tr { display: grid; grid-template-columns: auto 1fr; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .holders td { border: 0; padding: 1px 12px 1px 0; } .holders td:nth-child(2) { grid-column: 1 / -1; } .holders td.n { text-align: left; }
   .gauges.big4 { grid-template-columns: repeat(2, 1fr); }
   .about-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #a-endpoints thead { display: none; } #a-endpoints td { display: block; padding: 0 0 6px; } #a-endpoints td:first-child { border: 0; padding: 8px 0 2px; } #a-endpoints td:first-child code { overflow-wrap: anywhere; white-space: normal; }
