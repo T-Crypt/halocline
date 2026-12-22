@@ -136,7 +136,8 @@ Notes:
 - All gates apply. Route flips use the profile's 40 MoE layers.
 - Baselines: 512-token gate against the same-weights base, Halocline Q8 int8 0.021165 and fp16 0.020092, int8 minus
   fp16 +0.001073 (z 2.51), arithmetic floor about 0.0175 (`evals/2026-12-07/a3b-q8kxl-same-weights`); Q8 against BF16
-  0.02164 (`evals/2026-12-06/a3b-q8kxl-kld`). No depth run exists.
+  0.02164 (`evals/2026-12-06/a3b-q8kxl-kld`). No depth run exists. Correction, 2026-12-22: the int8-minus-fp16 z is
+  2.11 with the per-window SE 0.000508 (95% [+0.00008, +0.00207]); the 2.51 above was row-iid.
 
 ### Qwen4-Flash (`--profile qwen4-flash`, on Qwen3.8-Flash-Next)
 

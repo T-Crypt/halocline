@@ -44,6 +44,9 @@ class WindowStatsTest(unittest.TestCase):
         self.assertAlmostEqual(W.signflip_p([1.0, 1.0, 1.0, 1.0]), 1 / 16)
         self.assertAlmostEqual(W.signflip_p([1.0, 1.0, 1.0, -1.0]), 5 / 16)
         self.assertAlmostEqual(W.signflip_p([1.0, 1.0, -1.0, -1.0]), 11 / 16)
+        self.assertAlmostEqual(W.signflip_p2([1.0, 1.0, 1.0, 1.0]), 2 / 16)
+        self.assertAlmostEqual(W.signflip_p2([1.0, 1.0, -1.0, -1.0]), 1.0)
+        self.assertEqual(W.signflip_p2([0.0, 0.0]), 1.0)
 
 
 class CompareTest(unittest.TestCase):
@@ -55,15 +58,63 @@ class CompareTest(unittest.TestCase):
         self.assertAlmostEqual(p["d_kld_window_mean"], 0.02)
         self.assertAlmostEqual(p["d_kld_window_se"], 0.01)
         self.assertAlmostEqual(p["d_kld_window_signflip_p"], 0.25)
-        self.assertLess(p["d_kld_se"], p["d_kld_window_se"] / 10)   # iid over rows is the too-narrow one
+        self.assertAlmostEqual(p["d_kld_se"], p["d_kld_window_se"])
+        self.assertAlmostEqual(p["z"], 2.0)
+        self.assertAlmostEqual(p["d_kld_upper95"], 0.02 + 6.3138 * 0.01, places=6)
         self.assertEqual(p["d_kld_window_rows"], [[0, 500, 0.01], [1, 500, 0.03]])
 
-    def test_bucket_stats_carry_window_fields(self):
-        s = M.bucket_stats(rows({0: [0.1] * 500, 1: [0.2] * 500}))
-        self.assertEqual(s["kld_windows"], 2)
-        self.assertAlmostEqual(s["kld_window_mean"], 0.15)
-        self.assertGreater(s["kld_window_se"], 0.0)
-        self.assertEqual(s["top1_windows"], 2)
+    def test_paired_no_change_is_zero(self):
+        a = rows({0: [0.1] * 50, 1: [0.2] * 50})
+        p = M.paired(a, a)
+        self.assertEqual((p["d_kld_se"], p["z"], p["d_kld_upper95"], p["d_kld_p99"]), (0.0, 0.0, 0.0, 0.0))
+        self.assertAlmostEqual(p["d_kld_window_signflip_p"], 1.0)
+
+    def test_paired_symmetric_change_cancels_and_keeps_a_wide_bound(self):
+        a = rows({c: [0.0] * 100 for c in range(4)})
+        b = rows({0: [0.01] * 100, 1: [-0.01] * 100, 2: [0.01] * 100, 3: [-0.01] * 100})
+        p = M.paired(a, b)
+        se = math.sqrt((4 * 0.01 ** 2) / 3 / 4)
+        self.assertAlmostEqual(p["d_kld_mean"], 0.0)
+        self.assertAlmostEqual(p["d_kld_se"], se)
+        self.assertAlmostEqual(p["z"], 0.0)
+        self.assertAlmostEqual(p["d_kld_upper95"], 2.3534 * se, places=5)
+        self.assertAlmostEqual(p["d_kld_window_signflip_p"], 11 / 16)
+
+    def test_paired_one_sided_change_by_hand(self):
+        deltas = [0.01, 0.02, 0.03, 0.04]
+        a = rows({c: [0.0] * 100 for c in range(4)})
+        b = rows({c: [d] * 100 for c, d in enumerate(deltas)})
+        p = M.paired(a, b)
+        se = math.sqrt(sum((x - 0.025) ** 2 for x in deltas) / 3 / 4)
+        self.assertAlmostEqual(p["d_kld_mean"], 0.025)
+        self.assertAlmostEqual(p["d_kld_se"], se, places=7)
+        self.assertAlmostEqual(p["z"], 0.025 / se, places=4)
+        self.assertAlmostEqual(p["d_kld_upper95"], 0.025 + 2.3534 * se, places=5)
+
+    def test_paired_one_window_holding_all_changes_is_wide(self):
+        a = rows({c: [0.0] * 500 for c in range(4)})
+        b = rows({0: [0.02] * 500, 1: [0.0] * 500, 2: [0.0] * 500, 3: [0.0] * 500})
+        p = M.paired(a, b)
+        d = [0.02] * 500 + [0.0] * 1500
+        m = sum(d) / len(d)
+        iid_se = math.sqrt(sum((x - m) ** 2 for x in d) / (len(d) - 1) / len(d))
+        lo, hi = W.interval95([0.02, 0.0, 0.0, 0.0])
+        self.assertAlmostEqual(p["d_kld_se"], 0.005)
+        self.assertAlmostEqual(p["z"], 1.0)
+        self.assertAlmostEqual(p["d_kld_upper95"], 0.005 + 2.3534 * 0.005, places=5)
+        self.assertLess(lo, 0.0)
+        self.assertGreater(hi, 0.0)
+        self.assertGreater(hi - lo, 30 * 2 * 1.96 * iid_se)
+        self.assertAlmostEqual(p["d_kld_upper95"] - p["d_kld_mean"], 2.3534 * 0.005, places=5)
+
+    def test_bucket_stats_use_the_window_se_by_hand(self):
+        s = M.bucket_stats(rows({0: [0.1, 0.1], 1: [0.2, 0.2], 2: [0.3, 0.3], 3: [0.4, 0.4]}))
+        se = math.sqrt(0.05 / 3 / 4)
+        self.assertEqual(s["kld_windows"], 4)
+        self.assertAlmostEqual(s["kld_mean"], 0.25)
+        self.assertAlmostEqual(s["kld_window_se"], se)
+        self.assertAlmostEqual(s["kld_se"], se)
+        self.assertEqual(s["top1_windows"], 4)
 
 
 class PplGateTextTest(unittest.TestCase):

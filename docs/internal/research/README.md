@@ -43,6 +43,8 @@ which its `appendix/` keeps verbatim as an unverified draft.
 release-day runbook and the A3B decode window: what the repo confirms, what it contradicts, and the state of each ranked
 item. Its `appendix/` keeps the round as an unverified draft.
 
+[`external-reviews-2026-12-22.md`](external-reviews-2026-12-22.md) gives a verdict on each main point of three outside reviews of 0.5.3.
+
 ## Sources
 
 Every arXiv id below was checked on arxiv.org on 2026-11-17, and the titles are quoted as arXiv prints them. Model

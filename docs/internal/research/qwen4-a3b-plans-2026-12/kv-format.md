@@ -12,7 +12,12 @@ already ships (`include/halo/kernels/kv_q4_layout.hpp`).
 
 The payoff ceiling is small at gate depth. On the 512-token gate int8 KV costs +0.001073 ± 0.000427 KLD over fp16
 (z 2.51, `evals/2026-12-07/a3b-q8kxl-same-weights`), inside a 0.0212 score of which about 0.0175 is the arithmetic
-floor. KV format matters at depth, and the one depth number on hand (0.097 mean KL at 250K) comes from 12 probes on one
+floor.
+
+Correction, 2026-12-22: the ± 0.000427 above is a row-iid standard error. Recomputed per 512-token window from the
+committed rows, the int8-over-fp16 difference is +0.001073, SE 0.000508, z 2.11, 95% [+0.00008, +0.00207].
+
+KV format matters at depth, and the one depth number on hand (0.097 mean KL at 250K) comes from 12 probes on one
 document (`evals/2026-12-04/qwen4-a3b-kv`).
 
 ## Wrong, and blocks the plan

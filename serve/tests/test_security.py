@@ -290,6 +290,30 @@ class OverHttp(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertNotIn("sent no API key", log)                       # once per client address
 
+    def test_grace_ends_at_the_machine(self):
+        # since 0.5.4: a proxy's header, or a peer that is not loopback, makes the request one from the network
+        self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
+        json_type = {"Content-Type": "application/json"}
+        proxied = {**json_type, "X-Forwarded-For": "100.64.0.9"}
+        code, _, log = self.req("POST", "/v1/chat/completions", self.chat_body(), proxied)
+        self.assertEqual(code, 401)
+        self.assertIn("refused a request with no API key", log)
+        self.assertIn("/cfg/halo/api.key", log)
+        self.assertNotIn("s3cret", log)
+        self.assertEqual(self.req("POST", "/v1/chat/completions", self.chat_body(),
+                                  {**proxied, "Authorization": "Bearer s3cret"})[0], 200)
+        self.assertEqual(self.req("GET", "/status", headers={"X-Forwarded-For": "100.64.0.9"})[0], 401)
+        self.assertTrue(self.req("GET", "/health", headers={"X-Forwarded-For": "100.64.0.9"})[1]["api_key"])
+        with mock.patch("serve.security.peer_of", return_value="192.168.1.20"):
+            self.assertEqual(self.req("GET", "/status")[0], 401)
+        self.assertEqual(self.req("GET", "/status")[0], 200)
+
+    def test_grace_keeps_the_own_page_of_this_machine(self):
+        # the page sends an Origin, and it asks for no key here
+        self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
+        self.assertEqual(self.req("POST", "/v1/chat/completions", self.chat_body(),
+                                  {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"})[0], 200)
+
     def test_grace_refuses_a_wrong_key_and_takes_the_right_one(self):
         self.start(api_key="s3cret", key_grace=True, key_source="/cfg/halo/api.key")
         self.assertEqual(self.req("GET", "/status", headers={"Authorization": "Bearer nope"})[0], 401)

@@ -13,10 +13,19 @@ that value.
                             [--gpu 0 ...]
   python3 tools/ppl_gate.py --report DIR/rows.tsv          # summary of a finished run
   python3 tools/ppl_gate.py --diff A/rows.tsv B/rows.tsv   # row by row: identical rows, largest NLL/KLD change
+
+`--diff` accepts `.xz` compressed rows files. Besides the identical-row count it reports changed top tokens: the
+count and share of rows whose top token differs, the 95% share interval from the same block bootstrap as the KLD
+delta, the split against the base (right to wrong, wrong to right, wrong to another wrong, total), and the median,
+p99 and max of |dNLL|. The direction test is a two-sided sign-flip over per-window net counts (right to wrong minus
+wrong to right), not McNemar over rows, because rows inside a window are correlated; it is exact up to 16 windows
+and 200k seeded flips beyond. A large symmetric split is a rounding difference; an unequal split is a quality
+change.
 """
 from __future__ import annotations
 
 import argparse
+import lzma
 import math
 import random
 import struct
@@ -30,6 +39,11 @@ import greedy_identity  # noqa: E402
 import window_stats as W  # noqa: E402
 
 ENGINE_BIN = Path(__file__).resolve().parents[1] / "build" / "bin" / "halocline"
+
+
+def open_rows(path: str):
+    """Open a rows.tsv, plain or .xz."""
+    return lzma.open(path, "rt") if str(path).endswith(".xz") else open(path)
 
 
 def read_base(path: str):
@@ -57,7 +71,9 @@ def summary(rows_path: str, extra: dict | None = None) -> str:
     nll, nllb, kld, same, dlp = [], [], [], 0, []
     chunk_of, same_of = [], []
     chunks = set()
-    for line in open(rows_path):
+    with open_rows(rows_path) as fh:
+        lines = fh.readlines()
+    for line in lines:
         f = line.split("\t")
         if len(f) < 10:
             continue
@@ -102,12 +118,13 @@ def _quantile_sorted(vals: list[float], q: float) -> float:
 
 
 def block_bootstrap(keys, a_values, b_values, blocks=None, iters: int = BOOTSTRAP_RESAMPLES,
-                    seed: int = BOOTSTRAP_SEED) -> dict:
+                    seed: int = BOOTSTRAP_SEED, events=None) -> dict:
     """Paired block bootstrap of mean KLD delta and p99 KLD delta (B minus A) over common rows.
 
     `blocks` gives each row's resampling block: chunk by default, or conversation when supplied. Each resample
     draws blocks with replacement and carries every row of a drawn block in both builds, so rows inside a block are
-    never treated as independent. The seed is fixed for a deterministic interval."""
+    never treated as independent. `events`, when given, is a 0/1 list per row whose resampled share interval is
+    computed in the same resamples. The seed is fixed for a deterministic interval."""
     if blocks is None:
         blocks = [k[0] if len(k) == 3 else int(k[0]) for k in keys]
     order = sorted(set(blocks))
@@ -120,17 +137,21 @@ def block_bootstrap(keys, a_values, b_values, blocks=None, iters: int = BOOTSTRA
     group_d = [[float(b_values[i]) - float(a_values[i]) for i in groups[x]] for x in order]
     sums_d = [sum(x) for x in group_d]
     counts = [len(x) for x in group_a]
+    group_e = [[int(events[i]) for i in groups[x]] for x in order] if events is not None else None
+    sum_e = [sum(x) for x in group_e] if group_e is not None else None
     all_a = sorted(float(x) for x in a_values)
     all_b = sorted(float(x) for x in b_values)
     n = len(all_a)
     mean_delta = sum(sums_d) / n
     p99_delta = _quantile_sorted(all_b, 0.99) - _quantile_sorted(all_a, 0.99)
     rng = random.Random(seed)
-    means, p99s = [], []
+    means, p99s, shares = [], [], []
     for _ in range(iters):
         picks = [rng.randrange(k_blocks) for _ in range(k_blocks)]
         total = sum(counts[i] for i in picks)
         means.append(sum(sums_d[i] for i in picks) / total)
+        if group_e is not None:
+            shares.append(sum(sum_e[i] for i in picks) / total)
         sa, sb = [], []
         for i in picks:
             sa.extend(group_a[i])
@@ -146,9 +167,14 @@ def block_bootstrap(keys, a_values, b_values, blocks=None, iters: int = BOOTSTRA
 
     mean_lo, mean_hi = bounds(means)
     p99_lo, p99_hi = bounds(p99s)
-    return {"blocks": k_blocks, "resamples": iters, "seed": seed,
-            "mean_delta": mean_delta, "mean_lo95": mean_lo, "mean_hi95": mean_hi,
-            "p99_delta": p99_delta, "p99_lo95": p99_lo, "p99_hi95": p99_hi}
+    out = {"blocks": k_blocks, "resamples": iters, "seed": seed,
+           "mean_delta": mean_delta, "mean_lo95": mean_lo, "mean_hi95": mean_hi,
+           "p99_delta": p99_delta, "p99_lo95": p99_lo, "p99_hi95": p99_hi}
+    if group_e is not None:
+        shares.sort()
+        share_lo, share_hi = bounds(shares)
+        out.update({"events_mean": sum(sum_e) / n, "events_lo95": share_lo, "events_hi95": share_hi})
+    return out
 
 
 def truncation_halves(keys, a_values, b_values) -> dict:
@@ -182,7 +208,7 @@ def truncation_halves(keys, a_values, b_values) -> dict:
 def diff(pa: str, pb: str) -> str:
     def load(p):
         out = {}
-        with open(p) as fh:
+        with open_rows(p) as fh:
             for line in fh:
                 f = line.rstrip("\n").split("\t")
                 if len(f) < 10:
@@ -221,12 +247,37 @@ def diff(pa: str, pb: str) -> str:
     dse = math.sqrt(sum((x - dm) ** 2 for x in d) / max(1, len(d) - 1) / len(d))
     has_conv = any(len(k) == 3 for k in keys)
     blocks = [k[0] if len(k) == 3 else int(k[0]) for k in keys]
-    bs = block_bootstrap(keys, ak, bk, blocks)
+    # top-token changes and their split against the base (same_top is field 6, top is field 7)
+    changed = [int(a[k][7] != b[k][7]) for k in keys]
+    r2w = sum(1 for k in keys if a[k][7] != b[k][7] and a[k][6] == "1" and b[k][6] == "0")
+    w2r = sum(1 for k in keys if a[k][7] != b[k][7] and a[k][6] == "0" and b[k][6] == "1")
+    w2w = sum(1 for k in keys if a[k][7] != b[k][7] and a[k][6] == "0" and b[k][6] == "0")
+    dnll = sorted(abs(float(a[k][3]) - float(b[k][3])) for k in keys)
+    # per-window net direction for the sign-flip test (right to wrong +1, wrong to right -1)
+    net = {blk: 0 for blk in blocks}
+    for k, c in zip(keys, changed):
+        if not c:
+            continue
+        blk = k[0] if len(k) == 3 else int(k[0])
+        if a[k][6] == "1" and b[k][6] == "0":
+            net[blk] += 1
+        elif a[k][6] == "0" and b[k][6] == "1":
+            net[blk] -= 1
+    direction_p = W.signflip_p2([net[b] for b in sorted(net, key=str)])
+    bs = block_bootstrap(keys, ak, bk, blocks, events=changed)
     half = truncation_halves(keys, ak, bk)
     unit = "conversations" if has_conv else "chunks"
+    n_rows = len(keys)
+    changed_n = sum(changed)
     return "\n".join([
-        f"rows {len(keys)}: identical {same} ({100.0 * same / len(keys):.2f}%), same top-1 {top}, "
+        f"rows {n_rows}: identical {same} ({100.0 * same / n_rows:.2f}%), same top-1 {top}, "
         f"max |dNLL| {dn:.6f}, max |dKLD| {dk:.6f}, first difference {first_text}",
+        f"changed top-1 {changed_n} of {n_rows} ({100.0 * changed_n / n_rows:.2f}%)  "
+        f"95% [{100.0 * bs['events_lo95']:.2f}%, {100.0 * bs['events_hi95']:.2f}%]  "
+        f"right to wrong {r2w}  wrong to right {w2r}  wrong to another wrong {w2w}  total {changed_n}  "
+        f"direction sign-flip p={direction_p:.3f}",
+        f"|dNLL| median {_quantile_sorted(dnll, 0.5):.6f}  "
+        f"p99 {_quantile_sorted(dnll, 0.99):.6f}  max {dnll[-1]:.6f}",
         f"per window ({len(xs)}): dKLD mean {sum(xs) / len(xs):+.5f}  SE {W.mean_se(xs):.5f}  "
         f"95% [{lo:+.5f}, {hi:+.5f}]   sign-flip p={W.signflip_p(xs):.3f}   "
         f"(row-iid: {dm:+.5f} +/- {dse:.5f}, z {dm / dse if dse else 0:.2f}, too narrow)",

@@ -178,7 +178,7 @@ are in `gates/`.
 
 ## Branches
 
-`main` is the default install and the branch this README describes. Four research branches add other weights. Install
+`main` is the default install and the branch this README describes. Seven research branches add other weights. Install
 none, one or more, alone or beside `main`. Only `main` is supported; the others are published for people to build and
 test on their own. Each branch keeps its own docs, configs and data under `branches/<name>/`, and its README lists its
 model, weights and the engine changes it needs.
@@ -190,6 +190,9 @@ model, weights and the engine changes it needs.
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's Cyber 27B, byte-identical, at 262,144 tokens. | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini, a 26B model from Thinking Machines, on its own forward. | experimental |
 | [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models, starting with HauhauCS's Qwen3.8-27B Uncensored Aggressive. | research |
+| [`halo-mistral`](https://github.com/T-Crypt/halocline/tree/halo-mistral) | Mistral 5 Nano Preview (95B, 6.7B active) on its own forward. | research |
+| [`halo-deep`](https://github.com/T-Crypt/halocline/tree/halo-deep) | The DeepSeek-V4.1-Flash adapter, opt-in with `HALO_MODELS`. Its guide is `docs/models/deepseek41.md` on that branch. | research |
+| [`halo-nvidia`](https://github.com/T-Crypt/halocline/tree/halo-nvidia) | NVIDIA Nemotron-Cascade 30B-A3B on its own forward. | research |
 
 Each branch builds from its own clone and serves on its own port. `main` uses 8092 and 8093; the research branches use
 8094 to 8099. Without `--port`, `halocline serve` listens on 8080.
