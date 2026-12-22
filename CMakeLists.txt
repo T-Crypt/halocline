@@ -1595,6 +1595,10 @@ if(BUILD_TESTING)
   target_link_libraries(prefill_route_count_test PRIVATE model_qwen4exp_prefill ${_gpu_runtime_target})
   halo_gpu_test(NAME prefill_route_count_test COMMAND prefill_route_count_test)
   set_tests_properties(prefill_route_count_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  # the wait choice and bounds table of the grouped gather, with host CUDA stubs
+  halo_cpu_test(NAME prefill_gather_schedule_test
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/qwen4exp/prefill/prefill_gather_schedule_test.py ${CMAKE_CXX_COMPILER})
+  set_tests_properties(prefill_gather_schedule_test PROPERTIES TIMEOUT 60)
   # the prompt path's buffer layout against its sizing (no device memory), once per expert layout
   add_executable(prefill_layout_test tests/models/qwen4exp/prefill/prefill_layout_test.cpp)
   target_include_directories(prefill_layout_test PRIVATE src/models/qwen4exp/prefill)

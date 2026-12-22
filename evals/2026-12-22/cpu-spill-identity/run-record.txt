@@ -1,0 +1,14 @@
+Candidate: 04ed6fa5f09b031fa9154f5c81019a50a4fa93c3; reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6.
+Binaries: reference SHA-256 f698c93c5ce224527334dd2365ffc6daa252d657748e4a778bb18a16713de682;
+candidate SHA-256 8f3b18cb081471a08f4198112d594f48af53038013e127de63ff0d2a8764ef78.
+RTX 4090, 450 W, swap off, under a Berth calibrate-worker lease.
+Flags: --gpu 0 --spec 7 --adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof
+--kv int8 --expert-cache 5500 --prefill 256 --resident-experts --resident-budget-gib 20
+--prefill-cpu-share 1.0 --max-context 32768, `GEN 128 temperature=0` on 3 fixtures (conv prompt 256 tokens).
+Both engines generated 384 tokens across 3 requests with identical SHA-256
+77bf48ec5a6b61a9a8b2b472f198bd92697b672f700e16ed9bddc4013e8f1d0a; GREEDY IDENTICAL.
+Positive file traffic in all requests (both builds): conv 17848 file blocks / 44232.7 MB,
+struct reference 16609 / 41032.6 MB and candidate 16516 / 40794.5 MB, prose 3053 / 7606.6 MB.
+Logs show the 20 GiB RAM budget and 21.6 GiB of experts on the file tier; the companion cpu-spill-probe
+one-shot run records `on the CPU 3490 (share 1.00)`. Full transcripts are run/ref.err.gz, run/new.err.gz,
+run/ref.out, run/new.out; token arrays are in run/tokens.json.

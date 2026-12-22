@@ -1,0 +1,20 @@
+{
+  "/home/sam/halo-review-796/qwen/base/build/bin/halocline": "8d5106cb9bee50336462c403c2332187d793e0b0b40d0fea9ff4979e83ed5606",
+  "/home/sam/halo-review-796/qwen/219/build-219gate/bin/halocline": "b6afd06722b74203adbc0014ef3b9dd0cda7faf559638fdd343a53a539d56c02",
+  "/home/sam/halo-review-796/qwen/base/build/bin/halocline-bench": "d1cfe8a20e982e8b2b8657d04c9dfb5e133f756d1ead84c78acc9df1faee96ad",
+  "/home/sam/halo-review-796/qwen/219/build-219gate/bin/halocline-bench": "4faff960bd430ea9f7a3b917ea05996ce47a9f1a916327b008b4e96326e127b0",
+  "/home/sam/halo-review-796/qwen/219/data/profiles/qwen4exp-48x512.prof": "c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50",
+  "/home/sam/halo-review-796/qwen/219/src/models/qwen4exp/prefill/expert_mmq.cpp": "16fce7330809ae8a5ab51dbac035d2d6f20fd547fc1d37d069eae304cf8b1138",
+  "/home/sam/halo-review-796/qwen/219/src/models/qwen4exp/prefill/experts.hpp": "7044ad29aecf5f1819f2da2e5c33133b4a0bed433ea38cd36aef6e740b8a3df2",
+  "/home/sam/halo-review-796/qwen/219/build/bin/halocline": "5df7b433315321a6b9283e30e6a7c1b9dfcfc7f72d8db368e1def0a64fe9531c",
+  "/home/sam/halo-review-796/qwen/219/build-219gate/prefill_layout_test": "5b798f08f1f2c1e93102005661b933c911fc3b3829645924c2a9ef588067e042",
+  "/home/sam/halo-review-796/qwen/base/data/bench/prefill.ids": "90c2ed956c20d970fc6086c668f510c1e4e51a301fcb9e2c29e1159bd7108252",
+  "/home/sam/halo-review-796/qwen/base/data/bench/conv.ids": "d11820f93433545689cb29d964b924bb8dccae38ce3513ae07c8e33352705ca0",
+  "/home/sam/halo-review-796/evidence/gather219/halocline": "d0c25c831a152a7a80191f504024a6b9ff4315cc058f53c5ab53d0420efecfb4",
+  "/home/sam/halo-review-796/qwen/base/data/bench/struct.ids": "e18d5aa0114ed9669ad552c7762a657b2e8dca2b2a87cd3715b60af1bd76350f",
+  "/home/sam/halo-review-796/qwen/base/data/bench/prose.ids": "0677b11b48ba92d4aedcfa19fb1b4cb33c20fb560b8e72f0fcd4a7e8a410521f",
+  "/home/sam/halo-review-796/qwen/219/data/bench/struct.ids": "e18d5aa0114ed9669ad552c7762a657b2e8dca2b2a87cd3715b60af1bd76350f",
+  "/home/sam/halo-review-796/qwen/219/data/bench/prose.ids": "0677b11b48ba92d4aedcfa19fb1b4cb33c20fb560b8e72f0fcd4a7e8a410521f",
+  "/home/sam/halo-review-796/qwen/219/data/bench/conv.ids": "d11820f93433545689cb29d964b924bb8dccae38ce3513ae07c8e33352705ca0",
+  "/home/sam/halo-review-796/qwen/219/data/bench/prefill.ids": "90c2ed956c20d970fc6086c668f510c1e4e51a301fcb9e2c29e1159bd7108252"
+}
