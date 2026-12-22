@@ -231,6 +231,18 @@ int main(int argc, char** argv) {
         std::printf("q8_1 quantize  640   avx2 %.2f us   avx512 %.2f us\n",
                     time_us([&] { cpu::act_quant_q8_1_avx2(hs[0].data(), NFF, aq); }),
                     time_512([&] { cpu::act_quant_q8_1(hs[0].data(), NFF, aq); }));
+        std::vector<uint8_t> q32(cpu::act32_row_size(GGML_TYPE_Q8_K, NH));
+        std::vector<uint8_t> q80g((size_t) (NH / 32) * 34);
+        cpu::ActQ aqg;
+        std::printf("q8_32 quantize 2560  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::quantize_q8_32(xs[0].data(), q32.data(), NH); }),
+                    time_us([&] { cpu::quantize_q8_32_avx2(xs[0].data(), q32.data(), NH); }));
+        std::printf("q8_0 GPU quant 2560  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::quantize_q8_0_gpu(xs[0].data(), q80g.data(), NH); }),
+                    time_us([&] { cpu::quantize_q8_0_gpu_avx2(xs[0].data(), q80g.data(), NH); }));
+        std::printf("ActQ GPU quant  640  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::act_quant_actq_gpu(hs[0].data(), NFF, aqg); }),
+                    time_us([&] { cpu::act_quant_actq_gpu_avx2(hs[0].data(), NFF, aqg); }));
     }
 
     std::vector<uint8_t> proto;
