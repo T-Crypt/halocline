@@ -11,6 +11,17 @@ namespace {
 // sits between the measured curves: steeper with every missed expert on the CPU, flatter with the default CPU/DMA split.
 constexpr double kShape[DraftPolicy::kMaxT + 1] = {0.0, 1.0, 1.35, 1.7, 2.05, 2.45, 2.85, 3.25, 3.6,
                                                     3.95, 4.3, 4.65, 5.0, 5.35, 5.7, 6.05, 6.4};
+// --draft-costs fixed: round costs (ms) by window width T, never read from the clock.
+// Dense path: the "window (incl. drafting)" row of
+// evals/2026-11-19/halocline-dense-profile-fixed/README.md (UD-Q4_K_XL, short context): T1..T6 are 22.02, 23.19,
+// 24.23, 26.59, 29.84, 31.95; T7..T16 continue the T5->T6 step of 2.11 ms per row.
+constexpr double kDenseFixedMs[DraftPolicy::kMaxT + 1] = {
+    0.0, 22.02, 23.19, 24.23, 26.59, 29.84, 31.95, 34.06, 36.17, 38.28, 40.39, 42.50, 44.61, 46.72, 48.83, 50.94, 53.05};
+// Sparse path: the mean verify_ms_by_t over the tg conv and tg prose rows of both repetitions in
+// evals/2026-11-17/halocline-kv-kld/spec8/bench.json (QFN-UD-IQ4_XS, --spec 8, --kv int8): T1..T8 are 9.26, 11.22,
+// 13.24, 15.12, 17.68, 21.58, 25.52, 29.63; T9..T16 continue the T7->T8 step of 4.11 ms per row.
+constexpr double kSparseFixedMs[DraftPolicy::kMaxT + 1] = {
+    0.0, 9.26, 11.22, 13.24, 15.12, 17.68, 21.58, 25.52, 29.63, 33.74, 37.85, 41.96, 46.07, 50.18, 54.29, 58.40, 62.51};
 // A round's cost is scale x base(size): the scale follows every round fast (the context grows, the tiers move, a
 // request's first windows run cold), each size's base follows its own rounds slowly, so the costs of sizes not taken
 // lately move with the ones taken
@@ -39,14 +50,37 @@ constexpr double kProbeChance = 0.85;   // the joint chance at which a drafter w
 }  // namespace
 
 DraftPolicy::DraftPolicy(int max_t, double margin)
-    : max_t_(std::clamp(max_t, 1, kMaxT)), margin_(margin) {}
+    : DraftPolicy(max_t, margin, DraftCosts::Measured) {}
+
+DraftPolicy::DraftPolicy(int max_t, double margin, DraftCosts costs)
+    : max_t_(std::clamp(max_t, 1, kMaxT)), margin_(margin),
+      fixed_ms_(costs == DraftCosts::DenseFixed ? kDenseFixedMs
+                : costs == DraftCosts::SparseFixed ? kSparseFixedMs
+                                                    : nullptr) {}
+
+void DraftPolicy::reset() {
+    scale_ = 0.0;
+    base_ = {};
+    base_n_ = {};
+    seen_ = {};
+    round_ = 0;
+    mtp_tok_ = {};
+    mtp_n_ = {};
+    ok_ = {};
+    bad_ = {};
+    c_ok_ = {};
+    c_n_ = {};
+}
 
 int DraftPolicy::bucket(int match) {
     return match < 6 ? 0 : match < 12 ? 1 : match < 24 ? 2 : 3;
 }
 
 // measured fewer than kProbes times since it was new, or not for a long while
-bool DraftPolicy::unmeasured(int t) const { return base_n_[t] < kBasePrior + kProbes || !recent(t); }
+bool DraftPolicy::unmeasured(int t) const {
+    if (fixed_ms_ != nullptr) return false;
+    return base_n_[t] < kBasePrior + kProbes || !recent(t);
+}
 
 int DraftPolicy::chance_bin(float chance) {
     int b = 0;
@@ -97,6 +131,7 @@ double DraftPolicy::base_from(int t, bool lately) const {
 
 double DraftPolicy::cost_ms(int t) const {
     t = std::clamp(t, 1, kMaxT);
+    if (fixed_ms_ != nullptr) return fixed_ms_[t];      // --draft-costs fixed: never the clock
     return (scale_ > 0 ? scale_ : 1.0) * base(t);       // before any round: the prior shape
 }
 
@@ -195,7 +230,7 @@ void DraftPolicy::observe_window(const float* chance, int t, int accepted, doubl
 void DraftPolicy::observe(bool lookup, int t, int accepted, int match, double round_ms) {
     t = std::clamp(t, 1, kMaxT);
     ++round_;
-    if (round_ms > 0) {
+    if (fixed_ms_ == nullptr && round_ms > 0) {
         if (scale_ <= 0) scale_ = round_ms / kShape[t];          // the first round sets the scale
         if (!recent(t)) {                                        // new, or measured too long ago: start over from
             base_[t] = base(t);                                  // what the other sizes imply

@@ -19,6 +19,8 @@ What runs today, what each gate proves, and what is still missing. The method pa
 | Dense state round trip | a saved session restores to the same bytes and tokens | `qwen35_checkpoint_round_trip` with `HALO_QWEN35_PACK` | passes on the UD-IQ4_XS pack, plain and with the drafter |
 | Greedy identity | a change that must not alter output does not | `tools/greedy_identity.py REF NEW --model PACK` | 900 of 900 tokens, pre-removal build to published build |
 | ABBA gate | a change costs neither speed nor KLD, and the host was fit to measure it | `tools/abba_gate.py REF_BENCH NEW_BENCH --model PACK --base BASE --out DIR` under a GPU lease (see below) | #228 on 2026-12-22: PASS, four 10-minute runs (`evals/2026-12-22/q8-pool-avx2/serving`) |
+| Drafting keeps greedy output | the draft window does not change a token | `tools/greedy_identity.py BIN BIN --model PACK --new-args "--spec 0"` with `--expert-cache` pinned | tool added in #231; no result recorded here yet |
+| A restored read keeps greedy output | a reply from a checkpoint equals the first one | `tools/greedy_identity.py BIN BIN --model PACK --repeat 2`; the `DONE` lines must show that a checkpoint was used | tool added in #231; no result recorded here yet |
 | Smoke | the served model answers, streams, calls a tool, and retrieves at 36K and 137K | `lsw.py smoke --long` through llama-swap | all checks pass |
 
 The 7 GPU skips are fixed by the hardware and the packs on disk: four are sm_120-only kernels, one needs two GPUs, one

@@ -1,0 +1,21 @@
+== a3b-q8-3000 -> a3b-q8-1500
+rows 25500: identical 14 (0.05%), same top-1 24283, max |dNLL| 3.066512, max |dKLD| 2.442952, first difference chunk 0 pos 256
+changed top-1 1217 of 25500 (4.77%)  95% [4.48%, 5.07%]  right to wrong 575  wrong to right 540  wrong to another wrong 102  total 1217  direction sign-flip p=0.333
+|dNLL| median 0.033676  p99 0.888898  max 3.066512
+per window (100): dKLD mean +0.00059  SE 0.00035  95% [-0.00009, +0.00127]   sign-flip p=0.047   (row-iid: +0.00059 +/- 0.00029, z 2.07, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00059 95% [-0.00010, +0.00130]  p99 +0.01145 95% [-0.00807, +0.03165]
+truncation bias (mean KLD over chunk halves): first half A +0.02304 B +0.02356 dKLD +0.00052 (12700 rows); second half A +0.01958 B +0.02024 dKLD +0.00066 (12800 rows)
+== a3b-q6-on-4000 -> a3b-q6-on-2000
+rows 25500: identical 12 (0.05%), same top-1 24294, max |dNLL| 5.499408, max |dKLD| 1.964450, first difference chunk 0 pos 256
+changed top-1 1206 of 25500 (4.73%)  95% [4.43%, 5.04%]  right to wrong 524  wrong to right 579  wrong to another wrong 103  total 1206  direction sign-flip p=0.096
+|dNLL| median 0.035271  p99 0.829812  max 5.499408
+per window (100): dKLD mean -0.00020  SE 0.00028  95% [-0.00075, +0.00035]   sign-flip p=0.761   (row-iid: -0.00020 +/- 0.00028, z -0.72, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean -0.00020 95% [-0.00074, +0.00036]  p99 -0.01089 95% [-0.03584, +0.00921]
+truncation bias (mean KLD over chunk halves): first half A +0.02909 B +0.02913 dKLD +0.00004 (12700 rows); second half A +0.02461 B +0.02416 dKLD -0.00044 (12800 rows)
+== qfn-1700 -> qfn-1700b
+rows 25500: identical 3 (0.01%), same top-1 24697, max |dNLL| 2.930273, max |dKLD| 1.447105, first difference chunk 0 pos 256
+changed top-1 803 of 25500 (3.15%)  95% [2.89%, 3.43%]  right to wrong 345  wrong to right 322  wrong to another wrong 136  total 803  direction sign-flip p=0.394
+|dNLL| median 0.012398  p99 0.685314  max 2.930273
+per window (100): dKLD mean +0.00118  SE 0.00043  95% [+0.00034, +0.00203]   sign-flip p=0.003   (row-iid: +0.00118 +/- 0.00037, z 3.19, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00118 95% [+0.00035, +0.00199]  p99 -0.01013 95% [-0.04711, +0.04103]
+truncation bias (mean KLD over chunk halves): first half A +0.08419 B +0.08517 dKLD +0.00098 (12700 rows); second half A +0.07777 B +0.07916 dKLD +0.00139 (12800 rows)

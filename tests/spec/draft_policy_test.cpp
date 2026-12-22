@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <random>
 
+using halo::spec::DraftCosts;
 using halo::spec::DraftPolicy;
 
 namespace {
@@ -32,6 +33,73 @@ void check(bool ok, const char* what) {
 }
 double cost(int t) { return 19.0 + 10.5 * (t - 1); }   // ms per round, measured shape
 double ds_cost(int t) { return 13.0 + 3.6 * (t - 1); }  // DeepSeek's round: verify + commit + draft
+struct TestRng {
+    unsigned long long s;
+    unsigned next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (unsigned) (s >> 16); }
+    float unit() { return (float) (next() & 0xffffffu) / (float) (1u << 24); }
+};
+struct ChoiceDiffs { int choose = 0, window = 0, choose_window = 0; };
+// Feed two policies the same tokens and observation events for `rounds`, with very different round times: one grows
+// with width, the other falls and is much larger.  Fixed costs must ignore them; measured costs learn from them.
+ChoiceDiffs compare_rounds(DraftPolicy& a, DraftPolicy& b, int rounds) {
+    ChoiceDiffs d;
+    TestRng rng{0x123456789abcdefull};
+    for (int i = 0; i < rounds; ++i) {
+        const int n = 1 + (int) (rng.next() % 8);
+        float ch[8];
+        for (int j = 0; j < 8; ++j) ch[j] = 0.2f + 0.78f * rng.unit();
+        const int t_mtp = 1 + (int) (rng.next() % 8);
+        const int lookup_k = (int) (rng.next() % 10);
+        const int match = (int) (rng.next() % 40);
+        const int t_obs = 1 + (int) (rng.next() % 8);
+        const int acc = (int) (rng.next() % (unsigned) t_obs);
+        const bool lookup = (rng.next() & 1u) != 0;
+        const int obs_match = (int) (rng.next() % 40);
+        const double ms_a = 10.0 + 2.0 * (double) t_obs;
+        const double ms_b = 400.0 + 20.0 * (double) (9 - t_obs);
+        const DraftPolicy::Pick ca = a.choose(t_mtp, lookup_k, match), cb = b.choose(t_mtp, lookup_k, match);
+        if (ca.t != cb.t || ca.lookup != cb.lookup) ++d.choose;
+        if (a.window(ch, n) != b.window(ch, n)) ++d.window;
+        const DraftPolicy::Pick wa = a.choose_window(ch, n, lookup_k, match);
+        const DraftPolicy::Pick wb = b.choose_window(ch, n, lookup_k, match);
+        if (wa.t != wb.t || wa.lookup != wb.lookup) ++d.choose_window;
+        if (lookup) {
+            a.observe(true, t_obs, acc, obs_match, ms_a);
+            b.observe(true, t_obs, acc, obs_match, ms_b);
+        } else {
+            a.observe_window(ch, t_obs, acc, ms_a);
+            b.observe_window(ch, t_obs, acc, ms_b);
+        }
+    }
+    return d;
+}
+// The measured mode's choices for a scripted run, hashed: the digest of the default before --draft-costs existed.
+unsigned long long measured_digest() {
+    DraftPolicy p(8);
+    TestRng rng{0x123456789abcdefull};
+    unsigned long long h = 1469598103934665603ull;
+    auto mix = [&](int v) { h ^= (unsigned) v; h *= 1099511628211ull; };
+    for (int i = 0; i < 10000; ++i) {
+        const int n = 1 + (int) (rng.next() % 8);
+        float ch[8];
+        for (int j = 0; j < 8; ++j) ch[j] = 0.2f + 0.78f * rng.unit();
+        const int t_mtp = 1 + (int) (rng.next() % 8);
+        const int lookup_k = (int) (rng.next() % 10);
+        const int match = (int) (rng.next() % 40);
+        const int t_obs = 1 + (int) (rng.next() % 8);
+        const int acc = (int) (rng.next() % (unsigned) t_obs);
+        const bool lookup = (rng.next() & 1u) != 0;
+        const int obs_match = (int) (rng.next() % 40);
+        const double ms = 12.0 + 1.5 * (double) t_obs;
+        const DraftPolicy::Pick a = p.choose(t_mtp, lookup_k, match);
+        const int w = p.window(ch, n);
+        const DraftPolicy::Pick b = p.choose_window(ch, n, lookup_k, match);
+        mix(a.t); mix(a.lookup ? 1 : 0); mix(w); mix(b.t); mix(b.lookup ? 1 : 0);
+        if (lookup) p.observe(true, t_obs, acc, obs_match, ms);
+        else p.observe_window(ch, t_obs, acc, ms);
+    }
+    return h;
+}
 // rounds of a drafter whose drafts are each accepted with chance `q` (a fixed-seed draw), stating `stated`; returns the
 // window the policy picks most often over the last half
 int run(DraftPolicy& p, float stated, float q, int rounds, double (*c)(int)) {
@@ -55,6 +123,24 @@ int run(DraftPolicy& p, float stated, float q, int rounds, double (*c)(int)) {
 
 int main() {
     std::printf("draft_policy_test\n");
+    {
+        for (const DraftCosts table : {DraftCosts::DenseFixed, DraftCosts::SparseFixed}) {
+            DraftPolicy a(8, 0.03, table), b(8, 0.03, table);
+            const ChoiceDiffs d = compare_rounds(a, b, 10000);
+            check(d.choose == 0 && d.window == 0 && d.choose_window == 0,
+                  table == DraftCosts::DenseFixed ? "fixed dense: same windows across 10000 rounds and round times"
+                                                  : "fixed sparse: same windows across 10000 rounds and round times");
+            std::printf("  fixed %s diffs: choose %d, window %d, choose_window %d\n",
+                        table == DraftCosts::DenseFixed ? "dense" : "sparse", d.choose, d.window, d.choose_window);
+        }
+        DraftPolicy a(8), b(8);
+        const ChoiceDiffs d = compare_rounds(a, b, 10000);
+        check(d.choose > 0 && d.window > 0 && d.choose_window > 0,
+              "measured costs: different round times change all three choices");
+        std::printf("  measured diffs: choose %d, window %d, choose_window %d\n", d.choose, d.window, d.choose_window);
+        check(measured_digest() == 0x4ad3e10e6dc700ddull,
+              "measured default: choices match the build before --draft-costs");
+    }
     {
         DraftPolicy p(6);
         for (int i = 0; i < 50; ++i) p.observe(false, 4, 2, 0, cost(4));   // MTP windows of 4: 3 tokens each

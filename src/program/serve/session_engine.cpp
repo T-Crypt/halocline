@@ -51,8 +51,10 @@ public:
             if (!r.ok()) { halo::log::error("halo serve", "%s", r.message.c_str()); return 1; }
         }
         // one policy for the solo windows and one for the batch windows, whose rounds cost differently
-        policy.emplace(session().max_window());
-        bpolicy.emplace(session().max_window());
+        const halo::spec::DraftCosts costs = o.draft_costs == "fixed" ? halo::spec::DraftCosts::DenseFixed
+                                                                      : halo::spec::DraftCosts::Measured;
+        policy.emplace(session().max_window(), 0.03, costs);
+        bpolicy.emplace(session().max_window(), 0.03, costs);
         if (lookup_on()) sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         if (o.batch > 0) {
             bs.resize((size_t) o.batch);
@@ -400,6 +402,7 @@ public:
     Flow decode_begin() { return Flow::proceed; }
     void seed_tiers() {}
     void decode_state_begin() {
+        if (runtime_.o.draft_costs == "fixed" && rt_.policy) rt_.policy->reset();
         draws_ = 0;
         n_draft_ = 0;
         drafts_.assign((size_t) max_window(), 0);
@@ -557,6 +560,7 @@ private:
     Flow slot_bind() override { rt_.set_active(slot_b); return Flow::proceed; }
     // a slot's prompt lookup history: the conversation, then the token its first window feeds
     void slot_init(BSlot& sl) override {
+        if (runtime_.o.draft_costs == "fixed" && rt_.bpolicy) rt_.bpolicy->reset();
         if (!rt_.lookup_on()) return;
         sl.sfx = std::make_unique<halo::spec::SuffixDrafter>(std::max(1, runtime_.o.suffix_draft), 64,
                                                                (size_t) runtime_.o.max_context + 4096);
