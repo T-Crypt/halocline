@@ -12,3 +12,6 @@ BF16 base, `--kv int8 --spec 5 --adapt-swaps 0`. The rows to match come from `ev
 | A3B UD-Q6_K_XL | 4,000 | 2,040 | 0.000001 | 2,040 of 2,040 |
 
 0.000001 is the last printed digit. The dense path was not scored.
+
+Normal requests with the same build give the same greedy tokens as 0.5.3 (`tools/greedy_identity.py`): Flash-Next and the A3B
+with `--spec 8` and each prompt sent twice, the 27B with `--spec 0`. All three runs printed `GREEDY IDENTICAL`.
