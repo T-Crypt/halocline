@@ -60,6 +60,25 @@ class MockEngine:
                 self.busy -= 1
                 self.cv.notify_all()
 
+    def score(self, ids, prompt_len, top_k, cancel=None):
+        """A scripted teacher-forced score: one position per continuation token, deterministic fake logprobs."""
+        for i in range(int(prompt_len), len(ids)):
+            if cancel is not None and cancel.is_set():
+                return
+            if self.delay:
+                time.sleep(self.delay)
+            tid = int(ids[i])
+            lp = -0.5 * (i - int(prompt_len) + 1)
+            top = []
+            if top_k > 0:
+                top.append((tid, lp))
+                other = 0
+                while len(top) < top_k and other < 4096:
+                    if other != tid:
+                        top.append((other, lp - 0.01 * len(top)))
+                    other += 1
+            yield {"pos": i - 1, "token_id": tid, "logprob": lp, "top": top}
+
     def _run(self, ids, max_new, sampling, cancel, embeddings=None):
         self.requests.append((list(ids), dict(sampling or {})))
         self.last_prompt = list(ids)

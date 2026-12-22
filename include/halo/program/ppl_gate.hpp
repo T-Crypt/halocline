@@ -8,7 +8,11 @@
 // A serve request with `ppl=K` reads chunk K's first `first` + 1 tokens as its prompt and then teacher-forces the rest through
 // the verify windows; every scored row is compared with the base row here and written as one line to
 // --ppl-out: chunk pos target nll nll_base kld same_top top top_base dlogp_top_base.
+// A serve request with `score=P` reads whose first P tokens as its prompt and teacher-forces the rest: each scored row
+// is written to stdout as `S <pos> <target> <logprob> [<id>:<logprob> ...]` with the top `score_top` alternatives.
 #include "halo/platform/file.hpp"
+
+#include <numeric>
 
 #include <algorithm>
 #include <cmath>
@@ -34,13 +38,15 @@ public:
         static PplGate g;
         return g;
     }
-    bool available() const { return fd_ >= 0 && out_ != nullptr; }
+    bool available() const { return score_mode_ || (fd_ >= 0 && out_ != nullptr); }
     int64_t first() const { return first_; }
     int64_t end() const { return n_ctx_ - 1; }   // one past the last scored position
     int32_t token(int64_t pos) const { return tok_[(size_t) pos]; }
 
     // chunk K's tokens; the request's prompt must be the chunk's first first() + 1 tokens
     bool begin(int chunk, const int64_t* ids, int64_t n, int64_t n_vocab, std::string& err) {
+        score_mode_ = false;
+        if (fd_ < 0 || out_ == nullptr) open_base();
         if (!available()) { err = "ppl: --ppl-base / --ppl-out not set or not readable"; return false; }
         if (n_vocab != n_vocab_) { err = "ppl: the base has another vocabulary size"; return false; }
         if (chunk < 0 || chunk >= n_chunk_) { err = "ppl: chunk out of range"; return false; }
@@ -56,6 +62,24 @@ public:
         return true;
     }
 
+    // Teacher-forced scoring without a base: the first prompt_n ids are the prompt, the rest are the continuation tokens
+    // scored at positions prompt_n - 1 .. prompt_n + cont_n - 2.
+    bool begin_score(const int64_t* prompt, int64_t prompt_n, const int64_t* cont, int64_t cont_n,
+                     int64_t n_vocab, int top_k, std::string& err) {
+        if (prompt_n < 1 || cont_n < 1) { err = "score: prompt and continuation must be non-empty"; return false; }
+        if (n_vocab < 1) { err = "score: vocabulary size"; return false; }
+        if (top_k < 0 || top_k > 256) { err = "score: top_k must be 0..256"; return false; }
+        score_mode_ = true;
+        n_ctx_ = prompt_n + cont_n;
+        first_ = prompt_n - 1;
+        n_vocab_ = n_vocab;
+        top_k_ = top_k;
+        chunk_ = 0;
+        tok_.assign(prompt, prompt + prompt_n);
+        tok_.insert(tok_.end(), cont, cont + cont_n);
+        return true;
+    }
+
     // score row `pos` from its head logits (copied); the work runs beside the next window
     bool score(int64_t pos, std::vector<float>&& logits, std::string& err) {
         if (!wait(err)) return false;
@@ -64,12 +88,13 @@ public:
     }
     bool wait(std::string& err) {
         if (!pending_.valid()) return true;
-        if (!pending_.get()) { err = "ppl: reading a base row failed"; return false; }
+        if (!pending_.get()) { err = score_mode_ ? "score: writing a row failed" : "ppl: reading a base row failed"; return false; }
         return true;
     }
     // the chunk is done: flush its lines and let the page cache drop the base rows it read
     bool finish(std::string& err) {
         const bool ok = wait(err);
+        if (score_mode_) { std::fflush(stdout); return ok; }
         std::fflush(out_);
         halo::platform::advise_dontneed(fd_, 0, 0);   // the rows this chunk read need not stay cached
         return ok;
@@ -81,6 +106,10 @@ private:
         return p;
     }
     PplGate() {
+        if (!paths().first.empty() && !paths().second.empty()) open_base();
+    }
+    void open_base() {
+        if (fd_ >= 0 || out_ != nullptr) return;
         const char* base = paths().first.c_str();
         const char* out = paths().second.c_str();
         if (paths().first.empty() || paths().second.empty()) return;
@@ -136,6 +165,45 @@ private:
 
     // the same arithmetic as llama-perplexity's KL-divergence pass
     bool row(int64_t pos, const std::vector<float>& lg) {
+        if (score_mode_) {
+            const int64_t V = n_vocab_;
+            int64_t top = 0;
+            for (int64_t i = 1; i < V; ++i)
+                if (lg[(size_t) i] > lg[(size_t) top]) top = i;
+            const float maxv = lg[(size_t) top];
+            double sum = 0.0;
+            for (int64_t i = 0; i < V; ++i) sum += std::exp(lg[(size_t) i] - maxv);
+            const float lse = maxv + (float) std::log(sum);
+            const int32_t tgt = tok_[(size_t) pos + 1];
+            // One line, one fwrite: a concurrent printf from the decode loop cannot split the row.
+            char buf[128];
+            std::string line;
+            const int n = std::snprintf(buf, sizeof buf, "S %lld %d %.9g", (long long) pos, tgt,
+                                         (double) lg[(size_t) tgt] - (double) lse);
+            line.append(buf, (size_t) n);
+            if (top_k_ > 0) {
+                const int K = (int) std::min<int64_t>(top_k_, V);
+                std::vector<int32_t> idx((size_t) V);
+                std::iota(idx.begin(), idx.end(), 0);
+                if (K < V)
+                    std::nth_element(idx.begin(), idx.begin() + K, idx.end(), [&](int32_t a, int32_t b) {
+                        if (lg[(size_t) a] != lg[(size_t) b]) return lg[(size_t) a] > lg[(size_t) b];
+                        return a < b;
+                    });
+                idx.resize((size_t) K);
+                std::sort(idx.begin(), idx.end(), [&](int32_t a, int32_t b) {
+                    if (lg[(size_t) a] != lg[(size_t) b]) return lg[(size_t) a] > lg[(size_t) b];
+                    return a < b;
+                });
+                for (int32_t i : idx) {
+                    const int m = std::snprintf(buf, sizeof buf, " %d:%.9g", i,
+                                                 (double) lg[(size_t) i] - (double) lse);
+                    line.append(buf, (size_t) m);
+                }
+            }
+            line.push_back('\n');
+            return std::fwrite(line.data(), 1, line.size(), stdout) == line.size();
+        }
         const int64_t r = pos - first(), rows = n_ctx_ - 1 - first();
         const uint64_t off = hdr_ + (uint64_t) n_chunk_ * n_ctx_ * 4 +
                              ((uint64_t) chunk_ * rows + (uint64_t) r) * (uint64_t) row_u16_ * 2;
@@ -175,6 +243,8 @@ private:
     int64_t n_ctx_ = 0, n_vocab_ = 0, n_chunk_ = 0, row_u16_ = 0, first_ = 0;
     uint64_t hdr_ = 20;   // bytes before the tokens: 24 in a depth base
     int chunk_ = -1;
+    bool score_mode_ = false;
+    int top_k_ = 0;
     std::vector<int32_t> tok_;
     std::vector<uint16_t> base_;
     std::future<bool> pending_;

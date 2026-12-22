@@ -25,6 +25,7 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_l
 from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
+from serve.api import score as score_api
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
 from serve.security import from_network, host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
@@ -39,7 +40,7 @@ CONTROL_BODY_MAX = 64 << 10                 # the unused body of /load and /unlo
 # A refusal's drain holds the connection this long for a body that stops arriving, as _control_body does.
 DRAIN_BODY_S = 2.0
 # What this server offers beyond the OpenAI, Anthropic and llama.cpp APIs, listed under /props "halo"
-CAPABILITIES = ["answer_now", "logprobs", "documents"]
+CAPABILITIES = ["answer_now", "logprobs", "documents", "score"]
 TURN_POLL_S = 0.5                           # how soon a request waiting for its turn notices its client left
 
 
@@ -542,7 +543,7 @@ def make_handler(target: Service | Router):
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer routes name no model: the shown one's tokenizer, as /props describes it
-                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize") else \
+                self.svc = router.shown() if requested is None and path in ("/tokenize", "/detokenize", "/v1/score") else \
                     router.service_for(requested)
                 if self.svc is None:
                     self._unknown_model(path, requested)
@@ -561,6 +562,8 @@ def make_handler(target: Service | Router):
                         self._anthropic(req)
                     elif path == "/v1/messages/count_tokens":
                         self._count_tokens(req)
+                    elif path == "/v1/score":
+                        self._score(req)
                     elif path == "/tokenize":
                         self._tokenize(req)
                     elif path == "/detokenize":
@@ -766,6 +769,19 @@ def make_handler(target: Service | Router):
             except ValueError as e:                          # engine ERR after the stream started: no 400 now
                 err = {"error": {"type": "server_error", "message": str(e)}}
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+
+        def _score(self, req):
+            """POST /v1/score: teacher-forced logprobs of a continuation, nothing generated."""
+            score_api.check(req)
+            self._take_turn(False)
+            self.svc.load()
+            ids, prompt_n, cont_n, thinking = score_api.prepare(self.svc, req)
+            cont_ids = ids[prompt_n:]
+            top_k = req.get("top_k", 0)
+            cancel = self._client_cancel()
+            positions = self.svc.score(ids, prompt_n, top_k, cancel)
+            self._json(200, score_api.response(self.svc, positions, prompt_n, cont_n, cont_ids, top_k,
+                                               req["apply_chat_template"], thinking))
 
         def _responses(self, req):
             """POST /v1/responses (serve/api/responses.py); after the stream starts, errors are response.failed."""

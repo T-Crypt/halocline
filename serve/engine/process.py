@@ -48,6 +48,7 @@ from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY, engine_key as grammar_
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, engine_key as bias_key
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, engine_key as logprobs_key, parse_line as logprob_line, \
     token as logprob_token
+from serve.api.score import parse_engine_line as score_line
 from serve.engine import lifeline, suspend
 from serve.engine.flags import flag_value
 from serve.engine.errors import SETTINGS_REFUSED_EXIT, EngineDied, EngineError, EngineSilent, EngineStartError, EngineStuck, split_err
@@ -136,7 +137,7 @@ def relay_auto_flags(line: str) -> bool:
 # First words of the stdout lines the server reads (or knowingly ignores); any other line is the engine talking to
 # its log, such as a device-side trap message.
 PROTOCOL_LINES = (AUTO_FLAGS, "INFO ", "CONV ", "READY", "T ", "P ", "PP ", "PL ", "PT ", "RESUME ", "REUSED ", "DONE", "ERR",
-                  "BADM ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
+                  "S ", "BADM ", "BT ", "BP ", "BDONE ", "YIELDED ", "VRAM ", "ENC ", "VIDEO ")
 
 
 def log_unparsed(line: str, log) -> None:
@@ -183,7 +184,7 @@ def _number(v) -> bool:
 FATAL_PREFIXES = ("ERR verify: timed out at layer ", "ERR verify batch: timed out at layer ",
                   "ERR verify: an earlier window never finished", "ERR verify batch: an earlier window never finished")
 # Engine ERR texts that are the request's fault (a 400); any other ERR of a request is an engine failure (a 500).
-REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar:", "ppl:",
+REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar:", "ppl:", "score:",
                 "a token id is outside the vocabulary", "this engine was started without --vision",
                 "the prompt cannot end in an image")
 
@@ -1723,6 +1724,118 @@ class ProcessEngine:
                         pass
                 # never wait untimed: this holds the request FIFO. With STOP the whole drain gets the current
                 # allowance; without it the engine runs to max_new, so each line only has to come in time.
+                heard = time.monotonic()
+                while True:
+                    left = allow - (time.monotonic() - heard) if allow > 0 else None
+                    try:
+                        if left is not None and left <= 0:
+                            raise queue.Empty
+                        line = self.lines.get(timeout=left)
+                    except queue.Empty:
+                        raise self._silent("the engine did not finish the request after it was stopped (STOP) "
+                                           f"within {allow:.0f} s") from None
+                    if line is None or line.startswith("ERR"):
+                        break
+                    if line.startswith("DONE"):
+                        self._parse_done(line)
+                        break
+                    if not self.can_stop:
+                        heard = time.monotonic()
+
+    def score(self, ids, prompt_len, top_k, cancel=None):
+        """Teacher-forced scoring: yield position dicts (`pos`, `token_id`, `logprob`, `top`) and None as a 10 s
+        heartbeat. `ids` is the prompt followed by the continuation; `prompt_len` is its prompt prefix length."""
+        if not self.alive():
+            raise EngineDied("the engine is unavailable; this request was not sent")
+        ids = [int(t) for t in ids]
+        cont = len(ids) - int(prompt_len)
+        if cont < 1:
+            raise ValueError("continuation: encoded to no tokens")
+        line_out = f"GEN {cont} score={int(prompt_len)} score_top={int(top_k)} " + ",".join(str(t) for t in ids)
+        self.progress = None
+        self.prefill_tok_s_mean = None
+        try:
+            with self.wlock:
+                self.proc.stdin.write(line_out + "\n")
+                self.proc.stdin.flush()
+        except (OSError, AttributeError):
+            raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})") from None
+        done = False
+        # silence allowance: silence_s plus the first chunk's read time; each PP line resets it to its chunk's time
+        silence = float(self.silence_s or 0)
+        allow = silence + min(int(prompt_len), PP_CHUNK_MAX) / PP_FLOOR_TOK_S if silence > 0 else 0.0
+        heard, read_to = time.monotonic(), 0
+        beat = heard
+        try:
+            while True:
+                wait = 10.0
+                if allow > 0:
+                    wait = min(wait, allow - (time.monotonic() - heard))
+                    if wait <= 0:
+                        done = True                       # nothing is listening: no STOP, no drain
+                        raise self._silent(f"the engine said nothing for {time.monotonic() - heard:.0f} s during "
+                                           "the request")
+                try:
+                    line = self.lines.get(timeout=min(wait, 0.5))     # polls the cancel event
+                except queue.Empty:
+                    if cancel is not None and cancel.is_set():
+                        return
+                    if allow > 0 and time.monotonic() - heard >= allow:
+                        continue                          # enforce the expired deadline before another heartbeat
+                    if time.monotonic() - beat >= 10.0:
+                        beat = time.monotonic()
+                        yield None
+                    continue
+                if line is None:
+                    done = True
+                    raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
+                heard = time.monotonic()                  # any line counts as output
+                beat = heard
+                if line.startswith("DONE"):
+                    self._parse_done(line)
+                    done = True
+                    return
+                if line.startswith("ERR"):
+                    done = True
+                    raise request_err(line[4:].strip())
+                if cancel is not None and cancel.is_set():
+                    return
+                if line.startswith("S "):
+                    allow = silence
+                    parsed = score_line(line.split()[1:])
+                    if parsed is not None:
+                        yield parsed
+                elif line.startswith("PP "):
+                    f = line.split()
+                    if len(f) >= 3 and f[1].isdigit() and f[2].isdigit():
+                        self.progress = (int(f[1]), int(f[2]))
+                        self.prefill_tok_s_mean = float(f[4]) if len(f) >= 5 else None
+                        rate, chunk = self.prefill_tok_s_mean or 0.0, int(f[1]) - read_to
+                        read_to = int(f[1])
+                        if silence > 0 and rate > 0 and chunk > 0:   # the next chunk, as long as this one
+                            allow = max(silence, PP_SLACK * chunk / rate)
+                        else:
+                            allow = silence
+                    yield None
+                elif line.startswith("PT "):
+                    physical, _, _ = self._settled(line, ids)
+                    allow = silence + min(physical, PP_CHUNK_MAX) / PP_FLOOR_TOK_S if silence > 0 else 0.0
+                    continue
+                elif line.startswith(("INFO ", "CONV ", "PL ", "RESUME ", "REUSED ", "P ", "T ")):
+                    allow = silence
+                    continue
+                elif line.startswith("YIELDED"):
+                    allow = silence
+                    continue
+        finally:
+            if not done:                                  # consumer left early or cancelled: STOP and drain to DONE
+                if self.can_stop:
+                    try:
+                        self._send("STOP")
+                    except EngineDied:
+                        pass
+                # never wait untimed: this holds the request FIFO. With STOP the whole drain gets the current
+                # allowance; without it the engine runs to the end, so each line only has to come in time.
                 heard = time.monotonic()
                 while True:
                     left = allow - (time.monotonic() - heard) if allow > 0 else None

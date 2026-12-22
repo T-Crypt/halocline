@@ -39,6 +39,10 @@ Flow Request::parse() {
     // the chunk teacher-forced through verify windows of T tokens, every token committed
     req_ppl = -1;
     req_ppl_t = 3;
+    req_score = false;
+    req_score_prompt = 0;
+    req_score_top = 0;
+    score_cont.clear();
     req_logprobs = -1;   // logprobs=K (0..20): each sent pick's log probability and the row's K likeliest tokens
     req_clip = 0;
     request_max = pass_limit();
@@ -77,6 +81,8 @@ Flow Request::parse() {
             }
             else if (key == "ppl") req_ppl = std::atoi(tok.c_str() + eq + 1);
             else if (key == "ppl_t") req_ppl_t = std::atoi(tok.c_str() + eq + 1);
+            else if (key == "score") { req_score = true; req_score_prompt = std::atoll(tok.c_str() + eq + 1); }
+            else if (key == "score_top") req_score_top = std::atoi(tok.c_str() + eq + 1);
             // unknown keys are skipped: the ids start at the first token without '='
         }
     }
@@ -150,6 +156,25 @@ Flow Request::parse() {
     if (max_new < 1 || endp == nullptr || (geni && emb_path.empty()) || !ids_ok) {
         std::printf("ERR bad request: %s\n", pe.empty() ? "max_new" : pe.c_str());
         return Flow::next;
+    }
+    if (req_score) {
+        if (geni) { std::printf("ERR score: text token ids only\n"); return Flow::next; }
+        if (req_ppl >= 0) { std::printf("ERR score: score and ppl cannot combine\n"); return Flow::next; }
+        if (!req_grammar_text.empty() || req_bias_present) {
+            std::printf("ERR score: score cannot use grammar or logit_bias\n"); return Flow::next;
+        }
+        if (req_score_top < 0 || req_score_top > 256) {
+            std::printf("ERR score: score_top must be 0..256\n"); return Flow::next;
+        }
+        if (req_score_prompt < 1 || req_score_prompt >= (int64_t) ids.size()) {
+            std::printf("ERR score: prompt must be a prefix of the token ids with a non-empty continuation\n");
+            return Flow::next;
+        }
+        if (max_new != (int64_t) ids.size() - req_score_prompt) {
+            std::printf("ERR score: max_new must equal the continuation token count\n"); return Flow::next;
+        }
+        score_cont.assign(ids.begin() + (std::ptrdiff_t) req_score_prompt, ids.end());
+        ids.resize((size_t) req_score_prompt);
     }
     n = (int64_t) ids.size();
 
