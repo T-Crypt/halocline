@@ -459,6 +459,56 @@ class ReferenceCase(unittest.TestCase):
         self.assertIsNone(rows["--nope"]["what"])
 
 
+class FailedStartCase(unittest.TestCase):
+    def test_the_card_names_the_engines_reason(self):
+        from console.history import History
+        from console.supervisor import Supervisor
+        with tempfile.TemporaryDirectory() as d:
+            script = 'echo "halo serve: error: needs 24310 MiB"; echo "[server] error: refused"; exit 78'
+            f = fleet_mod.parse({"console": {"data": d}, "model": [{"name": "A", "release": d, "exe": "/bin/sh",
+                                "port": free_port(), "args": ["-c", script]}]}, Path("/"))
+            history = History(Path(d) / "h.sqlite3")
+            self.addCleanup(history.db.close)
+            sup = Supervisor(f, history, poll_s=0.1)
+            self.addCleanup(sup.stopping.set)
+            sup.load("A")
+            end = time.time() + 20
+            while sup.state["A"] != "failed" and time.time() < end:
+                time.sleep(0.1)
+            self.assertEqual(sup.errors.get("A"), "exited with code 78: needs 24310 MiB")
+
+
+class PageCase(unittest.TestCase):
+    """The page's files against each other: no browser, so only what a wrong name would break."""
+
+    WEB = ROOT / "console" / "web"
+
+    def setUp(self):
+        import re
+        self.re = re
+        self.html = (self.WEB / "index.html").read_text()
+        self.js = (self.WEB / "app.js").read_text()
+        self.terms = set(re.findall(r"^    (\w+): \[", (ROOT / "serve" / "web" / "terms.js").read_text(), re.M))
+
+    def test_every_term_has_an_explanation(self):
+        used = set(self.re.findall(r'data-term="(\w+)"', self.html)) | set(self.re.findall(r'\bT\("(\w+)"', self.js)) \
+            | set(self.re.findall(r'\b(?:t|term): "(\w+)"', self.js))
+        self.assertGreater(len(used), 30)
+        self.assertEqual(used - self.terms, set())
+
+    def test_every_id_the_script_names_is_on_the_page(self):
+        ids = set(self.re.findall(r'\bid="([\w-]+)"', self.html))
+        self.assertEqual(set(self.re.findall(r'\$\("([\w-]+)"\)', self.js)) - ids, set())
+        self.assertEqual(len(self.re.findall(r'\bid="', self.html)), len(ids))
+
+    def test_no_chat_and_nothing_from_another_host(self):
+        self.assertNotIn("<iframe", self.html)
+        for name in ("index.html", "app.js", "charts.js", "app.css", "sw.js"):
+            text = (self.WEB / name).read_text()
+            self.assertIsNone(self.re.search(r'(?:src|import|url\()\s*=?\s*["\']?https?://', text), name)
+        self.assertNotIn("fetch(\"v1/", self.js)               # the page reads figures; it sends no prompt
+
+
 class VersionCase(unittest.TestCase):
     def test_the_console_states_the_projects_version(self):
         import re

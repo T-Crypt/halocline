@@ -215,6 +215,12 @@ class Collector:
             rows = [r for r in self.engine_logs.get(name, ()) if (r.get("id") or 0) > after]
         return rows[-limit:]
 
+    def last_log(self, name: str) -> int:
+        """The newest engine line's id. It goes back to small numbers when the engine starts again."""
+        with self.lock:
+            buf = self.engine_logs.get(name)
+            return (buf[-1].get("id") or 0) if buf else 0
+
 
 def read_facts(base: str, key: str | None = None) -> dict:
     """What an engine says it offers, from its own /props, /v1/status and /v1/models. A field an older release does not

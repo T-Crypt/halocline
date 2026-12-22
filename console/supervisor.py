@@ -16,6 +16,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -212,8 +213,12 @@ class Supervisor:
             if run is not None and state in LIVE and state != STOPPING:
                 # our run ended on its own: a failed start, a crash, or berth drained it for another engine
                 tail = [r["msg"] for r in list(self.output[m.name])[-12:]]
-                why = f"exited with code {run.exit_code}" if run.ready_at is None else "stopped"
                 if run.ready_at is None:
+                    # the engine's own last error line names the cause, else the server's; without one there is the code
+                    errs = [r["msg"] for r in self.output[m.name] if r["lvl"] == "err"]
+                    cause = next((e for e in reversed(errs) if e.startswith("halo")), errs[-1] if errs else "")
+                    cause = re.sub(r"^(?:\[server\]|halo[\w -]*:)\s*error:?\s+", "", cause)
+                    why = f"exited with code {run.exit_code}" + (f": {cause[:300]}" if cause else "")
                     self.state[m.name] = FAILED
                     self.errors[m.name] = why
                     self._event(m.name, "failed", {"exit": run.exit_code, "tail": tail})

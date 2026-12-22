@@ -1,8 +1,8 @@
 // Halocline console service worker: makes the page installable and opens the shell offline.
 // Only the page's own files are cached. Live data (/api, /v1) always goes to the network, never to a cache.
 "use strict";
-const SHELL = "halocline-shell-v1";
-const FILES = ["./", "web/app.css", "web/charts.js", "web/app.js", "web/mark.svg", "web/icons/icon-192.png",
+const SHELL = "halocline-shell-v2";
+const FILES = ["./", "web/app.css", "web/terms.js", "web/charts.js", "web/app.js", "web/mark.svg", "web/icons/icon-192.png",
                "fonts/geist-latin-wght.woff2", "fonts/geist-mono-latin-wght.woff2", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

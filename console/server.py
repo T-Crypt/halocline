@@ -231,7 +231,7 @@ def make_handler(con: Console):
                 name = q.get("model") or con.sup.active()
                 if not name or con.fleet.get(name) is None:
                     return self._json(200, {"model": name, "engine": [], "output": []})
-                return self._json(200, {"model": name,
+                return self._json(200, {"model": name, "engine_last": con.col.last_log(name),
                                         "engine": con.col.logs(name, int(q.get("after", 0))),
                                         "output": con.sup.output_since(name, int(q.get("out_after", 0)))})
             if path.startswith("/api/models/"):

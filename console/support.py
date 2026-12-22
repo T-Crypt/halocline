@@ -126,7 +126,7 @@ class Redactor:
         if self.user:
             text = self._sub("paths", rf"(?<=/){re.escape(self.user)}(?![\w.-])", "[user]", text)
         if self.host:
-            text = self._sub("host name", rf"(?<![\w-]){re.escape(self.host)}(?![\w-])", "[host]", text)
+            text = self._sub("host names", rf"(?<![\w-]){re.escape(self.host)}(?![\w-])", "[host]", text)
         text = _IPV4.sub(self._address, text)
         return _IPV6.sub(self._address, text)
 
@@ -285,26 +285,26 @@ def checks(con) -> list[dict]:
             "NVIDIA driver is not loaded.")
     missing = [m for m in con.fleet.models if _exists(m.binary()) is False]
     if missing:
-        add(False, f"{len(missing)} of {len(con.fleet.models)} models have no engine binary",
-            "; ".join(f"{m.name}: {m.binary()}" for m in missing) + ". Build that release, or correct `release` in the fleet file.",
+        add(False, f"No engine binary for {len(missing)} of {len(con.fleet.models)} models",
+            "; ".join(f"{m.name}: {m.binary()}" for m in missing) + ". Build that release, or correct its release entry in the fleet file.",
             LINKS["docs"])
     else:
         add(True, "Every model has its engine binary")
     lost = [(m, _pack_of(m)) for m in con.fleet.models if _pack_of(m) and os.path.isabs(_pack_of(m)) and _exists(_pack_of(m)) is False]
     if lost:
-        add(False, f"{len(lost)} of {len(con.fleet.models)} models have no pack file",
-            "; ".join(f"{m.name}: {p}" for m, p in lost) + ". Mount the disk, or correct the path in `args`.", LINKS["docs"])
+        add(False, f"No pack file for {len(lost)} of {len(con.fleet.models)} models",
+            "; ".join(f"{m.name}: {p}" for m, p in lost) + ". Mount the disk, or correct the path in the fleet file.", LINKS["docs"])
     snap = con.sup.snapshot()
     for m in snap["models"]:
-        if m["state"] == "failed":
-            add(False, f"{m['label']} did not start", (m.get("error") or "No reason was recorded") +
-                ". Open Logs for this model; the last lines before the exit name the cause.")
+        if m["state"] == "failed" and m["name"] not in {x.name for x in missing}:
+            add(False, f"{m['label']} did not start", (m.get("error") or "No reason was recorded").rstrip(".") +
+                ". Its log has the lines before the exit; a report takes them along.")
     active = snap.get("active")
     cur = con.col.snapshot(1)
     eng = (cur.get("metrics") or {}).get("engine") or {}
     if cur.get("metrics_refused"):
         add(False, "The engine refused the console's API key",
-            f"{active} answers 401, so it has no figures here. The console finds the key in the model's `args` or `env`, "
+            f"{active} answers 401, so it has no figures here. The console finds the key in the model's args or env, "
             "then in the default key file. Name the engine's key there.", LINKS["api_key"])
     held = [a for a in con.holders(cur["apps"]) if not a["ours"]]
     if held:
@@ -645,7 +645,7 @@ def report(con, form: dict) -> dict:
     if cores_text:
         files.append({"name": "coredumps.txt", "text": cores_text + "\n"})
     counts = dict(red.counts)
-    masked = ", ".join(f"{n} {k}" for k, n in counts.items()) or "none"
+    masked = ", ".join(f"{k} {n}" for k, n in counts.items()) or "none"
 
     sections = [
         f"<!-- Built by the Halocline console {cons['version']}. Read it before you post it. -->", "",
