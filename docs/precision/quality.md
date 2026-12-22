@@ -25,6 +25,17 @@ tokens. Both paths use this method. Their numbers: [Qwen3.8-Flash-Next](qwen38-f
   [`halocline-long-context`](../../evals/2026-11-18/halocline-long-context/), and [testing](../testing.md) lists which
   depths are still open.
 
+### Reading a `--diff` (2026-12-22)
+
+`tools/ppl_gate.py --diff A/rows.tsv B/rows.tsv` accepts `.xz` rows files and reports changed top tokens beside the
+KLD delta: the count and share of rows whose top token differs, its 95% interval from the same per-window block
+bootstrap as dKLD, the split against the base (right to wrong, wrong to right, wrong to another wrong, total) with a
+direction sign-flip p over per-window net counts, and the median, p99 and max of |dNLL|. A symmetric split (right to
+wrong about equal to wrong to right) over a large share is a rounding difference; an unequal split is a quality
+change. On `evals/2026-12-22/expert-split-kld` (qfn-6400 against qfn-3400, 25,500 rows), mean dKLD is -0.00006 (95%
+[-0.00091, +0.00079]) while the top token changes on 915 rows (3.59%, 95% [3.30%, 3.90%]): 372 right to wrong, 393
+wrong to right, 150 wrong to another wrong, direction p=0.417, and |dNLL| median 0.013282, p99 0.719196, max 3.565943.
+
 ## The BF16 reference
 
 Every score is against the original model in BF16:
@@ -83,6 +94,13 @@ their own. They do not subtract: KLD between two runs is not an additive distanc
 The intervals above are row-iid. The depth runs score four 512-token windows, so an interval over rows is narrower than
 the data supports; `tools/ppl_gate.py` and `tools/longctx` now print the per-window split beside it. The stage 31 and R1
 rows are not committed, so those two intervals are not yet re-reported.
+
+Correction, 2026-12-22: the stage 31 llama.cpp intervals in the table above (the BF16 and Q8 rows) are still row-iid
+and cannot be recomputed, because llama.cpp prints no per-position rows. The R1 placement rows are in tag
+`archive/evals-2026-12-09-campaign`: its `fit.py` resamples the 40 chunks, so the slope interval above already uses
+chunk windows, and the R1 4,600-slot arm's mean 0.02307 has per-window 95% [0.02031, 0.02582] (the repeat arm matched
+all 10,200 rows). The int8-over-fp16 pair in `evals/2026-12-07/a3b-q8kxl-same-weights` recomputed per window gives
++0.001073, SE 0.000508, z 2.11, 95% [+0.00008, +0.00207] (the row-iid SE was 0.000427, z 2.51).
 
 ## Greedy identity
 
@@ -147,3 +165,16 @@ Item 2 closes on this trace and the R1 placement record (`evals/2026-12-09/a3b-p
 `archive/evals-2026-12-09-campaign`). This work does not build the scratch patch because no FP16 activation gap
 exists. An FP32-activation arm would need a new scratch change in the Q8_0 GPU kernel. That probe measures activation
 quantization error; it does not repair a live path.
+
+## `--report` and KLD(new || old) (2026-12-22)
+
+The rows files do not hold enough for `--report` to print KLD(new build || old build). Each row stores the target
+NLL, the NLL and KLD against the frozen base, the two top tokens, same-top, and the base top-1 dlogp
+(`include/halo/program/ppl_gate.hpp`); KLD(new || old) needs the old build's probability over every vocabulary entry
+at each scored row, which no field carries. The engine must store, per scored row, the full next-token
+log-probability vector of that build. For the 248,320-token vocabulary, exact fp32 normalized log-probs cost
+4 * 248,320 = 993,280 bytes per row (25,328,640,000 bytes, 23.6 GiB, for 25,500 rows each arm). The base file's uint16
+encoding (two floats scale and min log-prob plus padded uint16 log-probs) costs 4 * ceil(V/2) + 8 = 496,648 bytes per
+row at that vocabulary (12,664,524,000 bytes, 11.8 GiB, for 25,500 rows) with quantization error. Comparing two
+existing rows files needs both to carry the distribution; computing the cross-KLD during the new run still stores the
+old distribution. Not implemented here.
