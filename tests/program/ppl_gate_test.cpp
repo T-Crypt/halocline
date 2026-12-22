@@ -4,12 +4,15 @@
 #include "halo/platform/system.hpp"
 #include "halo/program/ppl_gate.hpp"
 
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using halo::program::PplGate;
@@ -54,7 +57,84 @@ static void write_base(const std::string& path, bool depth) {
         }
 }
 
+// Score rows with a large top_k while another thread prints T lines to stdout: every line must stay whole.
+constexpr int kSplitVocab = 512, kSplitTopK = 200, kSplitRows = 120;
+
+static int run_split_child() {
+    PplGate& g = PplGate::get();
+    std::string err;
+    const std::vector<int64_t> sp = {1}, sc((size_t) kSplitRows, 2);
+    if (!g.begin_score(sp.data(), 1, sc.data(), kSplitRows, kSplitVocab, kSplitTopK, err)) return 1;
+    std::atomic<bool> stop{false};
+    std::thread noise([&] {
+        int i = 0;
+        while (!stop.load()) {
+            std::printf("T %d\n", i++ % 1000);
+            if ((i & 63) == 0) std::fflush(stdout);
+        }
+    });
+    std::vector<float> lg((size_t) kSplitVocab);
+    bool ok = true;
+    for (int pos = 0; pos < kSplitRows && ok; ++pos) {
+        for (int i = 0; i < kSplitVocab; ++i)
+            lg[(size_t) i] = 0.001f * (float) ((i * 7 + pos * 13) % kSplitVocab);
+        ok = g.score(pos, std::vector<float>(lg), err);
+    }
+    ok = g.finish(err) && ok;
+    stop.store(true);
+    noise.join();
+    std::fflush(stdout);
+    return ok ? 0 : 1;
+}
+
+static void check_split(const std::string& out_path) {
+    const int kTopK = kSplitTopK, kRows = kSplitRows;
+    std::ifstream in(out_path);
+    std::string line;
+    std::vector<int> seen((size_t) kRows, 0);
+    int bad = 0, rows = 0, tlines = 0;
+    while (std::getline(in, line)) {
+        if (line.rfind("T ", 0) == 0) {
+            const std::string n = line.substr(2);
+            if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos) ++bad;
+            ++tlines;
+            continue;
+        }
+        std::istringstream ss(line);
+        std::vector<std::string> tok;
+        for (std::string x; ss >> x;) tok.push_back(x);
+        bool ok = !tok.empty() && tok[0] == "S";
+        if (ok && tok.size() != (size_t) (4 + kTopK)) ok = false;
+        if (ok) {
+            char* end = nullptr;
+            const long pos = std::strtol(tok[1].c_str(), &end, 10);
+            ok = end != tok[1].c_str() && *end == '\0' && pos >= 0 && pos < kRows;
+            if (ok) {
+                ++seen[(size_t) pos];
+                if (tok[2].find_first_not_of("0123456789") != std::string::npos) ok = false;
+                std::strtod(tok[3].c_str(), &end);
+                if (end == tok[3].c_str() || *end != '\0' || !std::isfinite(std::strtod(tok[3].c_str(), nullptr))) ok = false;
+                for (int k = 4; ok && k < (int) tok.size(); ++k) {
+                    const std::string& fld = tok[(size_t) k];
+                    const size_t colon = fld.find(':');
+                    if (colon == std::string::npos || colon == 0 || colon + 1 == fld.size() ||
+                        fld.substr(0, colon).find_first_not_of("0123456789") != std::string::npos ||
+                        fld.find_first_not_of("0123456789.-", colon + 1) != std::string::npos)
+                        ok = false;
+                }
+            }
+        }
+        if (!ok) ++bad;
+        else ++rows;
+    }
+    for (int p = 0; p < kRows; ++p) if (seen[(size_t) p] != 1) ++bad;
+    CHECK(bad == 0);
+    CHECK(rows == kRows);
+    CHECK(tlines > 0);
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "split") return run_split_child();
     const bool depth = argc > 1 && std::string(argv[1]) == "depth";
     if (depth) g_first = kDepthFirst;
     const auto dir = std::filesystem::temp_directory_path() /
@@ -107,11 +187,25 @@ int main(int argc, char** argv) {
         CHECK(moved > same + 0.01);
         CHECK(got[0][6] == "1");
     }
+    // Score mode needs no base file: prompt ids come first, the continuation ids are scored after them.
+    const std::vector<int64_t> sp = {1, 0}, sc = {2, 3};
+    CHECK(g.begin_score(sp.data(), (int64_t) sp.size(), sc.data(), (int64_t) sc.size(), kVocab, 2, err));
+    CHECK(g.first() == 1 && g.end() == 3);
+    CHECK(g.token(0) == 1 && g.token(3) == 3);
+    std::vector<float> slg(kVocab, 0.0f);
+    CHECK(g.score(g.first(), std::vector<float>(slg), err));
+    CHECK(g.finish(err));
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     if (!depth) {   // the same checks over a depth base, in a process of its own
         const int rc = std::system(("\"" + std::string(argv[0]) + "\" depth").c_str());
         CHECK(rc == 0);
+        const auto split = std::filesystem::temp_directory_path() /
+                           ("halo-ppl-split-" + std::to_string((long long) halo::platform::process_id()) + ".txt");
+        const int src = std::system(("\"" + std::string(argv[0]) + "\" split > \"" + split.string() + "\"").c_str());
+        CHECK(src == 0);
+        check_split(split.string());
+        std::filesystem::remove_all(split, ec);
     }
     if (g_fail == 0) std::printf("ppl_gate_test%s OK\n", depth ? " (depth base)" : "");
     return g_fail == 0 ? 0 : 1;

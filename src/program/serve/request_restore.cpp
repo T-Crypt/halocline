@@ -119,14 +119,15 @@ Flow Request::restore() {
     // the slot this request reads into: its own conversation is `live` already
     own_slot = in_slot ? slot_b : runtime_.slot0_solo() ? 0 : -1;
     const int64_t canonical = n;
-    if (runtime_.o.prompt_cache > 0) respell_prompt();
+    const bool cache_ok = runtime_.o.prompt_cache > 0 && !req_score;
+    if (cache_ok) respell_prompt();
     request_max = answer_capacity(n, request_max, context, req_clip);
     pass_limit() = std::min<int64_t>(pass_limit(), request_max);
     if (report_prompt || canonical != n) {
         std::printf("PT %lld %lld %lld %lld\n", (long long) canonical, pass_limit(), (long long) n, (long long) request_max);
         std::fflush(stdout);
     }
-    if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
+    if (cache_ok && want_cvec == runtime_.cvec_cached) {
         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
         for (const ConvCheckpoint& c : runtime_.checks)
             if ((int64_t) c.ids.size() > resume && starts_with(c.ids, c.imgs)) {
@@ -143,7 +144,7 @@ Flow Request::restore() {
     slot_ck = nullptr;   // the slot's checkpoint the prompt continues from (else its end)
     // A decoding slot's checkpoints are sources too: the K/V before a checkpoint never changes, so requests that
     // share a start (a system prompt) read it once, whichever slot holds it.
-    if (runtime_.o.prompt_cache > 0 && runtime_.slots_share_cells())
+    if (cache_ok && runtime_.slots_share_cells())
         for (int b = 0; b < (int) runtime_.bs.size(); ++b) {
             const BSlot& sl = runtime_.bs[(size_t) b];
             if (b == own_slot || (!sl.active && !sl.cached) || sl.cvec != want_cvec) continue;
@@ -161,21 +162,23 @@ Flow Request::restore() {
                 }
         }
     // a request in another slot: the solo session's chain is slot 0's conversation, a source like the rest
-    if (runtime_.o.prompt_cache > 0 && runtime_.slots_share_cells() && in_slot && runtime_.slot0_solo() && solo_book.cvec == want_cvec)
+    if (cache_ok && runtime_.slots_share_cells() && in_slot && runtime_.slot0_solo() && solo_book.cvec == want_cvec)
         for (const ConvCheckpoint& c : solo_book.checks)
             if ((int64_t) c.ids.size() > std::max(resume, slot_tokens) && starts_with(c.ids, c.imgs)) {
                 slot_source = 0;
                 slot_tokens = (int64_t) c.ids.size();
                 slot_ck = &c;
             }
-    parked = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
+    parked = cache_ok ? runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec)
+                      : halo::core::ConversationCache::Match{};
 
     in_tokens = parked.tokens;   // where the incoming image continues: the RAM tier's match or the disk's
     in_live = parked.live;
     // the disk tier, when it holds a longer start than every other source: read back cut at its match, after the
     // RAM guard's wait below (the read takes RAM)
-    on_disk = runtime_.disk.enabled() ? runtime_.disk.best(ids32.data(), ids32.size(), runtime_.req_imgs, want_cvec)
-                       : halo::core::ConversationStore::Match{};
+    on_disk = cache_ok && runtime_.disk.enabled()
+                  ? runtime_.disk.best(ids32.data(), ids32.size(), runtime_.req_imgs, want_cvec)
+                  : halo::core::ConversationStore::Match{};
     from_disk = on_disk.tokens > std::max({resume, slot_tokens, parked.tokens});
     if (!from_disk && parked.tokens > std::max(resume, slot_tokens)) incoming.emplace(runtime_.conversations->take(parked.index));
     // RAM below the guard's floor (another program's peak): shed (after the conversation this request
@@ -248,7 +251,7 @@ Flow Request::restore() {
             in_tokens = on_disk.tokens;
             in_live = true;
         }
-        if (!incoming) {   // not read: the RAM tier's match, when the shed left one
+        if (!incoming && cache_ok) {   // not read: the RAM tier's match, when the shed left one
             const auto again = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
             if (again.tokens > std::max(resume, slot_tokens)) {
                 incoming.emplace(runtime_.conversations->take(again.index));

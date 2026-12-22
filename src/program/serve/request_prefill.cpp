@@ -32,11 +32,12 @@ Flow Request::read_prompt() {
     // (the conversation so far), a checkpoint there, then the new turn's header.  The next request of the same
     // chat renders the same history - but not always the same header or the thinking of this reply - so that
     // checkpoint is the one it reuses.
+    const bool cache_ok = runtime_.o.prompt_cache > 0 && !req_score;
     turn_at = -1;
-    if (runtime_.o.prompt_cache > 0 && runtime_.o.turn_token >= 0)
+    if (cache_ok && runtime_.o.turn_token >= 0)
         for (int64_t i = n - 1; i > resume; --i)
             if (ids[(size_t) i] == runtime_.o.turn_token) { turn_at = i; break; }
-    if (runtime_.o.prompt_cache > 0 && turn_checkpoint_at_last_token() && n - 1 > resume) turn_at = n - 1;
+    if (cache_ok && turn_checkpoint_at_last_token() && n - 1 > resume) turn_at = n - 1;
     // (opt-in) a short turn of --tail-role-token's role right before the new assistant turn (the server's
     // trailing reasoning-effort turn) stays out of the checkpoint, so the next request - another effort, or the
     // next turn of the chat - finds the conversation without it
@@ -51,14 +52,14 @@ Flow Request::read_prompt() {
     // the retention policy pins (conv_cache.hpp), so the next new chat reads only what comes after it.  Only
     // for a system prompt of --prompt-cache-root tokens or more: a small one is cheaper to read again than the
     // extra part costs.
-    root_at = runtime_.o.prompt_cache > 0 && (read_from == 0 || resumed_from0)
+    root_at = cache_ok && (read_from == 0 || resumed_from0)
                   ? root_boundary(ids, turn_at, runtime_.o.turn_token, runtime_.o.reply_role_token, runtime_.o.prompt_cache_root)
                   : -1;
     // A prompt with pictures also stops right after the last picture's rows before the new turn: another question
     // about the same pictures (a new chat, or the turn asked again) then finds them read, in a checkpoint that
     // ends where the question begins.
     media_at = -1;
-    if (runtime_.o.prompt_cache > 0 && !runtime_.req_imgs.empty()) {
+    if (cache_ok && !runtime_.req_imgs.empty()) {
         auto is_pad = [&](int64_t id) { return id == runtime_.o.image_pad_id || (runtime_.o.video_pad_id >= 0 && id == runtime_.o.video_pad_id); };
         int64_t end = runtime_.req_imgs.back().start;
         while (end < n && is_pad(ids[(size_t) end])) ++end;
