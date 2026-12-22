@@ -30,12 +30,21 @@
 
 namespace halo::spec {
 
+/// Where DraftPolicy reads a window's cost: the measured round times (default) or a fixed table for the model's path.
+enum class DraftCosts { Measured, DenseFixed, SparseFixed };
+
 class DraftPolicy {
 public:
     static constexpr int kMaxT = 16;
     static constexpr int kBuckets = 4;
 
     explicit DraftPolicy(int max_t, double margin = 0.03);
+    /// `costs`: Measured keeps the round-time model; DenseFixed or SparseFixed uses that path's constant cost table
+    /// and ignores every round's time.
+    DraftPolicy(int max_t, double margin, DraftCosts costs);
+    /// Clears every learned count and cost, keeping the configuration.  A fixed-cost run calls it at request start
+    /// so no state crosses requests.
+    void reset();
 
     struct Pick {
         bool lookup = false;
@@ -72,6 +81,7 @@ private:
 
     int max_t_;
     double margin_;
+    const double* fixed_ms_ = nullptr;                    // non-null: --draft-costs fixed table (ms by t)
     double scale_ = 0.0;                                   // round ms = scale x base(size)
     std::array<double, kMaxT + 1> base_{}, base_n_{};      // by window size; rounds behind it
     std::array<long, kMaxT + 1> seen_{};                   // the round each size was last measured

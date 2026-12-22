@@ -263,6 +263,7 @@ public:
         int n_dr = 0;
         halo::core::DraftCumAdapt cum;
         std::unique_ptr<halo::spec::SuffixDrafter> sfx;
+        std::optional<halo::spec::DraftPolicy> policy;   // --draft-costs fixed: this slot's policy, fresh per request
         int32_t sbuf[halo::spec::DraftPolicy::kMaxT] = {};
         int sk = 0, smatch = 0;
         int pen_n = 0;                 ///< the request's penalty window (penalty_last_n; 0: no penalties)

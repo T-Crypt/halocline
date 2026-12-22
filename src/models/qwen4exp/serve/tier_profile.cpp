@@ -211,8 +211,10 @@ bool QfnRuntime::probe_adapt(const std::string& cmd, std::string& e) {
     ba_win = 0;
     xq_saturated = false;
     prof_rank = rank_new;
-    (*policy) = halo::spec::DraftPolicy(S);
-    (*bpolicy) = halo::spec::DraftPolicy(S);
+    const halo::spec::DraftCosts costs = o.draft_costs == "fixed" ? halo::spec::DraftCosts::SparseFixed
+                                                                  : halo::spec::DraftCosts::Measured;
+    (*policy) = halo::spec::DraftPolicy(S, 0.03, costs);
+    (*bpolicy) = halo::spec::DraftPolicy(S, 0.03, costs);
     // a request after this reads its whole prompt
     ckd_finish();
     live.clear();
