@@ -107,15 +107,9 @@ The server takes the first of these that is set:
 Clients send the key as `Authorization: Bearer <key>` or `x-api-key: <key>`. `/health` and the page's own files need
 no key, and the page asks for the key when the server requires one.
 
-**This release lets old clients through.** A key from the default file is in grace: a request without a key still gets
-its answer, and the log warns once for each client address. A wrong key gets a 401. The next release refuses a request
-without the key. While the key is in grace, the Host and Origin checks for an open server stay on.
-
-**Update 2026-12-20:** the grace stays for all of 0.5.x, including 0.5.3. A request without the key still passes with
-a warning through 0.5.x (`serve/server.py:346`).
-
-**Update 2026-12-22 (0.5.4):** a request from the network needs the key, also when it comes from the default file.
-Only a program on the same machine still passes without it, with a warning, through 0.5.x.
+**A request from the network needs the key** (since 0.5.4), also when it comes from the default file. A program on the
+same machine still passes without that key through 0.5.x, and the log warns once for each client address. A wrong key
+gets a 401. While local programs pass without the key, the Host and Origin checks for an open server stay on.
 
 - A request counts as from the network when its peer is not a loopback address, when it carries a proxy's forwarding
   headers, or when its `Host` is not a loopback name. So a client behind `tailscale serve`, nginx or a container's
