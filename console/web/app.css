@@ -90,8 +90,11 @@ h2 { font-size: 15px; } h3 { font-size: 13px; color: var(--fg); }
 .swapbar i { display: block; height: 100%; width: 0; background: var(--warn); transition: width 0.4s; }
 .clock { color: var(--fg-3); font-size: 12px; }
 
-.auth { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 14px; }
-.auth input { background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 10px; width: 280px; }
+.auth { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 14px; }
+.auth input { background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 10px; flex: 0 1 280px; min-width: 0; }
+.auth label { white-space: nowrap; }
+.auth .hint { flex: 0 0 100%; text-align: center; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .auth input { flex: 1 1 0; } .auth .hint { text-align: left; } }
 .auth button, .btn { min-height: 32px; padding: 6px 14px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line-2); font-weight: 500; font-size: 13px; }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: rgba(63, 214, 198, 0.16); border-color: rgba(63, 214, 198, 0.5); color: var(--foam); }

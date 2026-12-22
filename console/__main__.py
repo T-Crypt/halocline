@@ -44,7 +44,7 @@ def main(argv=None) -> int:
             print(f"{m.name} [{ok}] :{m.port}\n  {' '.join(Supervisor.argv(probe, m))}")
         return 0
 
-    from serve.security import KEY_ENV, resolve_api_key
+    from serve.security import KEY_ENV, api_key_origin, resolve_api_key
     if a.api_key_env and a.no_api_key:
         print("halocline-console: --no-api-key and --api-key-env were both given", file=sys.stderr)
         return 2
@@ -52,10 +52,9 @@ def main(argv=None) -> int:
     if a.api_key_env and not key:
         print(f"halocline-console: ${a.api_key_env} is empty", file=sys.stderr)
         return 2
-    source = f"${a.api_key_env}"
     if not a.api_key_env:
         try:
-            key, source, _ = resolve_api_key(no_api_key=a.no_api_key)
+            key, _, _ = resolve_api_key(no_api_key=a.no_api_key)
         except (OSError, ValueError) as e:
             print(f"halocline-console: API key: {e} (or start with --no-api-key)", file=sys.stderr)
             return 2
@@ -65,11 +64,12 @@ def main(argv=None) -> int:
         print("halocline-console: API key: off (--no-api-key): whoever reaches the address can load models and send requests",
               file=sys.stderr)
     else:
+        source = f"${a.api_key_env}" if a.api_key_env else api_key_origin()      # its name, never the key
         print(f"halocline-console: API key: {source}; " + ("requests from the network need it" if local else
               "every request needs it"), flush=True)
 
     from console.server import Console, serve
-    con = Console(fleet, api_key=key or None, key_source=source, local_without_key=local)
+    con = Console(fleet, api_key=key or None, local_without_key=local)
     httpd = serve(con, fleet.host, fleet.port)
     print(f"halocline-console: {len(fleet.models)} models, http://{fleet.host}:{fleet.port}/", flush=True)
 

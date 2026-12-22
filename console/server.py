@@ -64,10 +64,9 @@ LOAD_WAIT_S = 900                      # how long a passed-through request waits
 
 class Console:
     def __init__(self, fleet, api_key: str | None = None, history: History | None = None, telemetry=None,
-                 key_source: str = "", local_without_key: bool = False):
+                 local_without_key: bool = False):
         self.fleet = fleet
         self.api_key = api_key
-        self.key_source = key_source                    # where the key came from, never the key
         self.local_without_key = local_without_key      # requests from this machine pass without the key
         self.history = history if history is not None else History(fleet.data_dir / "history.sqlite3",
                                                                      fleet.retention_days)
