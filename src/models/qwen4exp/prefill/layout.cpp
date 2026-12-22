@@ -103,7 +103,9 @@ uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_ba
                        const halo::kernels::QsaShapes& s) {
     Alloc a; a.count_only = true; bool ok = true;
     a.take<float>(T * 512, ok); a.take<float>(T * 512, ok); a.take<float>(T * 2 * QD, ok); a.take<float>(T * QD, ok);
-    a.take<float>(T * 128, ok); a.take<float>(T * 512, ok); a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
+    a.take<float>(T * (size_t) s.idx_dim, ok);
+    a.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
+    a.take<float>(T * QD, ok); a.take<uint16_t>(T * QD, ok);
     a.take<int32_t>(T * (size_t) cap, ok);
     a.take<float>((size_t) sel_batch * (size_t) max_blocks, ok);
     a.take<float>((size_t) attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(cap, s), ok);
@@ -230,7 +232,8 @@ bool Prefill::carve(size_t T, void* alloc) {
         Alloc b;
         b.base = base; b.cap = region; b.owned = &m.owned;
         m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
-        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * 128, ok); m.q_idx = b.take<float>(T * 512, ok);
+        m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
+        m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
         m.attn = b.take<float>(T * QD, ok); m.attn_h = b.take<uint16_t>(T * QD, ok);
         m.sel_ids = b.take<int32_t>(T * (size_t) m.cap, ok);
         m.sel_scores = b.take<float>((size_t) m.sel_batch * (size_t) m.max_blocks, ok);
@@ -270,8 +273,10 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.stage_live[i] = false;                        // a new buffer: nothing of an earlier layout to wait for
         m.used_of[i] = i;
     }
-    m.ple_emb = o.take<float>(T * N, ok);
-    m.ple_norm = o.take<float>((size_t) halo::kernels::ple_hc_dim(), ok);
+    if (ss.ple.ready()) {
+        m.ple_emb = o.take<float>(T * N, ok);
+        m.ple_norm = o.take<float>((size_t) halo::kernels::ple_hc_dim(), ok);
+    }
     take_stage(o, ss, s, m.stage, ok);
     m.T = (int64_t) T;
     return ok;
@@ -345,8 +350,10 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
         o.take<uint8_t>(MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES, ok);
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
-    f(T * N);
-    f((size_t) halo::kernels::ple_hc_dim());
+    if (ss.ple.ready()) {
+        f(T * N);
+        f((size_t) halo::kernels::ple_hc_dim());
+    }
     halo::kernels::KvHostPools stage;
     take_stage(o, ss, s, stage, ok);
     return o.used + kSizingSlack;

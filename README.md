@@ -12,6 +12,12 @@
   <code>status: pre-alpha</code> &nbsp; <code>target: sm_89 only</code> &nbsp; <code>models: Qwen4 family</code> &nbsp; <code>licence: MIT</code>
 </p>
 
+<p align="center">
+  <a href="https://github.com/sponsors/T-Crypt"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
+  <a href="https://ko-fi.com/tcrypt"><img src="assets/donate/kofi.svg" height="44" alt="Support on Ko-fi"></a>
+  <a href="https://discord.gg/CkAG4sW58G"><img src="assets/donate/discord.svg" height="44" alt="Join the Discord"></a>
+</p>
+
 ## What it is
 
 Halocline is an inference engine for one GPU and one model family: NVIDIA's Ada generation (compute capability 8.9)
@@ -234,4 +240,4 @@ records the snapshot. Halocline is MIT.
 
 <img src="assets/halocline-divider.svg" width="100%" alt="">
 
-<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-17. The repository holds the runs.</sub></p>
+<p align="center"><sub>Measurements from the reference machine, 2026-11-16 to 2026-12-20. The repository holds the runs.</sub></p>

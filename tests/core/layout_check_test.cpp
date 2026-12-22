@@ -1,6 +1,8 @@
 // check_all over a synthetic weight table (host only): the canonical shapes pass; a wrong dimension, a wrong
 // engine form, a missing tensor and a tensor of the wrong layer family each fail with a message naming it.
 #include "halo/models/qwen4exp/decode/layout.hpp"
+#include "halo/models/qwen4exp/decode/session.hpp"
+#include "halo/models/qwen4exp/kernels/ngram.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -79,6 +81,12 @@ int main() {
     WeightTable t;
     build(t, g);
     check(check_all(t, g, err), "the canonical table was refused");
+
+    // a PLE-off pack: the session layout omits the PLE history rows, and a PLE pack keeps them
+    const uint64_t with_ple = session_bytes(g, 128, 10, 0, -1);
+    const uint64_t no_ple = session_bytes(g, 128, 10, 0, -1, true);
+    check(with_ple - no_ple == (uint64_t) halo::kernels::NG_HIST * halo::kernels::ple_hc_dim() * sizeof(float),
+          "optional PLE does not reserve the PLE history bytes");
 
     // one wrong dimension in a QSA layer's projection
     WeightRef* r = WeightTableFixture::row(t, "blk.7.attn_k.weight");

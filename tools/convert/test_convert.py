@@ -518,6 +518,64 @@ class ConvertTest(unittest.TestCase):
                                           compat_bf16=True, no_vision=True))
                 self.assertEqual(V.verify(str(d / "pack.halo")), [])
 
+    def test_synth_a3b_no_ple_drops_table_tensors_and_keys(self):
+        gguf_py = Path(os.environ.get("GGUF_PY", "/home/tcrypt/wt/llama.cpp-b13001-cpu/gguf-py"))
+        if not (gguf_py / "gguf").is_dir():
+            self.skipTest("llama.cpp gguf-py not found; set GGUF_PY")
+        names = {}
+        def put(name, shape):
+            names[name] = {"shape": list(shape)}
+        for name, shape in {
+            "token_embd.weight": [8, 6], "output.weight": [8, 6],
+            "output_hc_down.weight": [64, 32], "output_hc_up.weight": [32, 64], "output_hc_norm.weight": [64],
+            "per_layer_token_embd.weight": [32, 4],
+            "blk.0.attn_qkv.weight": [8, 4], "blk.0.attn_gate.weight": [8, 4], "blk.0.ssm_out.weight": [4, 8],
+            "blk.0.ssm_conv1d.weight": [4, 8], "blk.0.ssm_alpha.weight": [8, 2], "blk.0.ssm_beta.weight": [8, 2],
+            "blk.0.ssm_a": [2], "blk.0.ssm_dt.bias": [2], "blk.0.ssm_norm.weight": [2],
+            "blk.0.hc_attn_down.weight": [64, 32], "blk.0.hc_attn_up.weight": [32, 64],
+            "blk.0.hc_attn_inject.weight": [64, 4], "blk.0.hc_attn_norm.weight": [64],
+            "blk.0.hc_ffn_down.weight": [64, 32], "blk.0.hc_ffn_up.weight": [32, 64],
+            "blk.0.hc_ffn_inject.weight": [64, 4], "blk.0.hc_ffn_norm.weight": [64],
+            "blk.0.ffn_gate_inp.weight": [8, 4], "blk.0.ffn_gate_inp_shexp.weight": [8],
+            "blk.0.ffn_gate_shexp.weight": [8, 5], "blk.0.ffn_up_shexp.weight": [8, 5],
+            "blk.0.ffn_down_shexp.weight": [5, 8],
+            "blk.0.ple_key.weight": [8, 4], "blk.0.ple_value.weight": [8, 8],
+            "blk.0.ple_conv1d.weight": [4, 8], "blk.0.ple_norm_conv.weight": [8],
+            "blk.0.ple_norm_key.weight": [8], "blk.0.ple_norm_query.weight": [8],
+        }.items():
+            put(name, shape)
+        kv = {"general.architecture": "qwen4exp", "qwen4exp.block_count": 40,
+              "qwen4exp.embedding_length": 2048, "qwen4exp.expert_count": 256,
+              "qwen4exp.expert_used_count": 8, "qwen4exp.expert_feed_forward_length": 512,
+              "qwen4exp.attention.head_count": 16, "qwen4exp.attention.head_count_kv": 2,
+              "qwen4exp.attention.key_length": 256, "qwen4exp.attention.indexer.head_count": 4,
+              "qwen4exp.attention.indexer.key_length": 128, "qwen4exp.full_attention_interval": 4,
+              "qwen4exp.ssm.state_size": 128, "qwen4exp.ssm.group_count": 16,
+              "qwen4exp.ssm.time_step_rank": 32, "qwen4exp.ssm.conv_kernel": 4,
+              "qwen4exp.ssm.inner_size": 4096, "qwen4exp.hyper_connection.count": 4,
+              "qwen4exp.hyper_connection.low_rank": 256, "qwen4exp.embedding_length_per_layer_input": 128,
+              "qwen4exp.ple.layers": [0], "qwen4exp.ple.ngram_size": 3,
+              "qwen4exp.ple.heads_per_ngram": 8, "qwen4exp.ple.conv_kernel": 4,
+              "qwen4exp.ple.head_vocab_sizes": [2] * 16, "qwen4exp.ple.head_offsets": [2 * i for i in range(16)],
+              "qwen4exp.ple.layer_multipliers": [3, 5, 7], "tokenizer.ggml.tokens": TOKENS}
+        template = self.t / "a3b-template.halo"
+        w = ModelWriter(str(template))
+        w.add_bytes("meta", json.dumps({"gguf_kv": kv, "tensors": names}).encode())
+        w.close()
+        out = self.t / "a3b-nople.gguf"
+        r = subprocess.run([sys.executable, str(Path(synth.__file__)), "--pack", str(template),
+                            "--gguf-py", str(gguf_py), "--out", str(out), "--shape", "a3b",
+                            "--layers", "1", "--experts", "8", "--ple-vocab", "4", "--no-ple"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        src = S.SourceModel([out])
+        g = src.files[0]
+        self.assertNotIn("per_layer_token_embd.weight", src.where)
+        self.assertFalse(any(".ple_" in n for n in src.where))
+        self.assertFalse(any(k.startswith("qwen4exp.ple.") or k == "qwen4exp.embedding_length_per_layer_input"
+                             for k in g.metadata))
+        self.assertEqual(g.metadata["qwen4exp.expert_count"], 8)
+
     def test_dense_27b_shape_is_checked_before_the_writer(self):
         self._verify_tokenizer()
         path = self._dense_model({"qwen4exp.block_count": 63})

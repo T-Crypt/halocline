@@ -26,6 +26,7 @@
 #include <cstring>
 
 #if defined(__CUDACC__)
+#include <cuda_fp16.h>
 #define F16_HD __host__ __device__
 #else
 #define F16_HD
@@ -107,6 +108,15 @@ F16_HD inline uint16_t f16_finite_bits(uint16_t h) {
 }
 
 /// A stored fp16 scale read as f32, with a non-finite encoding read as zero.
-F16_HD inline float f16_finite_scale(uint16_t h) { return f32_from_f16(f16_finite_bits(h)); }
+/// On the device the widening is the hardware conversion: fp16 -> f32 is exact (every fp16 value, subnormals
+/// included, is an f32), so it gives the same value as `f32_from_f16` without its branches and loop, which cost
+/// about 2% of sparse prefill in the attention inner loops (2026-12-20, ABBA against main eaec178).
+F16_HD inline float f16_finite_scale(uint16_t h) {
+#if defined(__CUDA_ARCH__)
+    return __half2float(__ushort_as_half(f16_finite_bits(h)));
+#else
+    return f32_from_f16(f16_finite_bits(h));
+#endif
+}
 
 }  // namespace halo::kernels

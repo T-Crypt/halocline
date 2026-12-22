@@ -35,7 +35,8 @@ int main() {
 
     // the shipped Flash-Next pack's geometry keys (QFN-UD-IQ4_XS-v3.1)
     auto qwen4exp_keys = [](uint64_t layers, uint64_t embd, uint64_t experts, uint64_t used, uint64_t ff,
-                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr) {
+                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr,
+                            uint64_t idx_heads = 4, uint64_t idx_dim = 128) {
         return std::vector<Kv>{str("general.architecture", "qwen4exp"),
                                u32("qwen4exp.block_count", layers),
                                u32("qwen4exp.embedding_length", embd),
@@ -45,8 +46,8 @@ int main() {
                                u32("qwen4exp.attention.head_count", heads),
                                u32("qwen4exp.attention.head_count_kv", 2),
                                u32("qwen4exp.attention.key_length", 256),
-                               u32("qwen4exp.attention.indexer.head_count", 4),
-                               u32("qwen4exp.attention.indexer.key_length", 128),
+                               u32("qwen4exp.attention.indexer.head_count", idx_heads),
+                               u32("qwen4exp.attention.indexer.key_length", idx_dim),
                                u32("qwen4exp.full_attention_interval", 4),
                                u32("qwen4exp.ssm.state_size", 128),
                                u32("qwen4exp.ssm.group_count", 16),
@@ -103,6 +104,34 @@ int main() {
                   "an unknown output_gate_type is refused by value");
         }
     }
+    // optional PLE: no table and no blk.*.ple_* tensors is a valid pack; a lone half is refused by name
+    {
+        auto ple_pack = [&](std::vector<Tensor> extra) {
+            write(dir / "ple.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320), extra);
+            const GgufModel m({(dir / "ple.gguf").string()});
+            bool optional = false;
+            const std::string e = models::qwen4exp::check_ple_pack(m, optional);
+            return std::make_pair(e, optional);
+        };
+        auto [e0, optional0] = ple_pack({});
+        check(e0.empty() && optional0, "a pack without PLE is accepted as optional");
+        auto [e1, optional1] = ple_pack({{"blk.1.ple_key.weight", {1}, 0, 1}});
+        check(!optional1 && e1.find("blk.*.ple_*") != std::string::npos &&
+                  e1.find("per_layer_token_embd.weight") != std::string::npos,
+              "PLE tensors without the table are refused by name");
+        auto [e2, optional2] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1}});
+        check(!optional2 && e2.find("per_layer_token_embd.weight") != std::string::npos,
+              "the PLE table without its tensors is refused by name");
+        auto [e3, optional3] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1},
+                                        {"blk.1.ple_key.weight", {1}, 0, 1},
+                                        {"blk.1.ple_value.weight", {1}, 0, 1}});
+        check(e3.empty() && !optional3, "a pack with the table and PLE tensors enables the PLE");
+        check(models::qwen4exp::is_ple_tensor_name("blk.27.ple_conv1d.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.1.pleasure.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.ple_key.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("per_layer_token_embd.weight"),
+              "only blk.<layer>.ple_* names count as PLE tensors");
+    }
     write(dir / "pruned.gguf", qwen4exp_keys(48, 2560, 384, 10, 640, 24, 48, 6144, 320), {});
     check(model::check_architecture(GgufFile((dir / "pruned.gguf").string())).empty(),
           "a pruned pack with fewer experts is accepted");
@@ -155,6 +184,24 @@ int main() {
         const std::string e = model::check_architecture(GgufFile((dir / "odd.gguf").string()));
         check(e.find("no kernels for") != std::string::npos && e.find("attention.head_count 32") != std::string::npos,
               "another shape is refused with its dimensions");
+    }
+    // the 16 x 256 indexer shape: a normal build refuses it by name; the test-only option lifts that shape only
+    write(dir / "indexer16x256.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 256), {});
+    {
+        const std::string e = model::check_architecture(GgufFile((dir / "indexer16x256.gguf").string()));
+#ifdef HALO_TEST_16X256_CHAIN
+        check(e.empty(), "the 16 x 256 indexer shape is accepted under HALO_TEST_16X256_CHAIN");
+        write(dir / "indexer16x128.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 128), {});
+        const std::string e2 = model::check_architecture(GgufFile((dir / "indexer16x128.gguf").string()));
+        check(e2.find("no kernels for") != std::string::npos &&
+                  e2.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos,
+              "the test-only lift accepts 16 x 256 only, not 16 x 128");
+#else
+        check(e.find("no kernels for") != std::string::npos &&
+                  e.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos &&
+                  e.find("attention.indexer.key_length 256 (kernels: 128)") != std::string::npos,
+              "a normal build refuses the 16 x 256 indexer shape by name");
+#endif
     }
 
     // The optional Qwen4 keys llama.cpp writes: absent takes the compiled value, the compiled value passes, and

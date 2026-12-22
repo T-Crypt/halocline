@@ -1,0 +1,4 @@
+QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.txt:GREEDY DIFFERS: conv, token 108: ref [1379, 68766, 30762, 318, 4650] new [8343, 68766, 30762, 1040, 25498] (logs: /tmp/greedy-identity-xv89qyoo)
+Qwen3.8-27B-UD-Q4_K_XL-vision.txt:GREEDY IDENTICAL
+Qwen4-35B-A3B-Cyber-Blackweave-Q6_K-vision.txt:GREEDY IDENTICAL
+Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.txt:GREEDY IDENTICAL

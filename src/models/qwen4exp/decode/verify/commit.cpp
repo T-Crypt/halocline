@@ -190,7 +190,7 @@ bool Verifier::commit(int n_keep, std::string& err, int parts) {
         }
         decode_gaps().mark(4);
     }
-    if (parts & 2)
+    if ((parts & 2) && ss_->ple.ready())
         for (int t = 0; t < n_keep; ++t) {
             ss_->ple_prev[0] = ss_->ple_prev[1];
             ss_->ple_prev[1] = last_tokens_[t];
