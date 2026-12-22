@@ -34,6 +34,29 @@ as an unknown argument.
 | `--decode-timing` | serve | Flash-Next. One line per request on where decode time went. |
 | `--draft-log FILE` | serve | Both paths. One line per verify window (width, accepted, time). |
 
+### The `--profile` table (sparse path, 2026-12-22)
+
+`--profile` alone prints `halo decode GPU stages (ms/window):` at the end of each request. Each row is the mean GPU
+time per decode window between two timestamp kernels, averaged over the windows. The window runs with PDL off and the
+shared-expert side stream serial on the main stream; the `l2_ahead` read-ahead keeps its own stream. Compare shares
+and step changes, not absolute ms. `--decode-timing` adds the request timing line.
+
+| Row | What runs in it | Differs from a normal run |
+|---|---|---|
+| `hc-read0` | `hc_read_ada` (one persistent kernel); layer 1 also runs the PLE window | Part on layer 1: the PLE side branch is serial; PDL off |
+| `  hc0 norm` / `down` / `up` | the three kernels of `fused_gr_read_multi` | Yes: shown only when `hc_read_ada` does not run (e.g. batch); absent on the shipped solo path |
+| `q8+qkv/q-idx gemv`, `conv`, `ab`, `z`, `rec`, `out-proj` (GDN) | `native_quantize_q8_1` + qkv `dense_proj`, `gdn_conv_l2_multi`, `gdn_ab_multi`, gate `dense_proj`, `gdn_step_norm_multi`, `native_quantize_q8_1` + out `dense_proj` | Yes when `mid_chain` runs: the normal run fuses the six into one persistent kernel on all-Q8_0/all-Q6_K packs |
+| `q8+kv-idx`, `k/v+norm-rope`, `kv+idx append`, `q+q-idx`, `scores+topk`, `kv-resolve`, `attention`, `gate` (QSA) | quantize + indexer K GEMV; K/V projections + K norm/RoPE (or fused `qsa_dec_kv_post`); tail copy + K/V and indexer appends; Q projection + q/gate split + norms/RoPE + indexer Q; scores + top-k; KV resolve; attention (fused merge with gate); gate | No kernel change (PDL off; QSA branch streams unchanged; the wide path stamps rows 7 to 9 at one point) |
+| `hc-read1` | `hc_read_ada` (upper half); `fused_gr_read_multi` fallback | No kernel change |
+| `router` | `bf16_gemv_fp32_mmvf_multi` on `ffn_gate_inp` + `native_router_top10_multi` | No kernel change (PDL off) |
+| `moe route/plan` | opt-in `route_prior`/`route_tail_skip` + `dec_moe_route` (and `dec_moe_stage` launch), or `resident_plan`/doorbell | No kernel change (PDL off) |
+| `shared+quant` | `shared_expert_multi`; plus `quantize_q8_1_rows`/`quantize_q8_0_scaled` when not on the device-planned tail | Yes: serial on the main stream instead of the `sh_fork` side stream |
+| `waitA`, `waitB`, `PCIe grp` | non-device-plan waits and PCIe staging kernels; empty rows on the device-planned tail | No |
+| `VRAM hits` | `dec_moe_vram` (or `dec_moe_glue`/`native_expert_grouped`) for CUDA0's entries | No |
+| `waitCPU (--wait-stats)` | `dec_moe_wait` kernel, only with `--wait-stats` | No |
+| `copy+combine (holds CPU wait)` | `dec_moe_combine`; without `--wait-stats` the kernel itself waits for the CPU pool's word (`m_flag_ >= ring`) before reading the CPU rows | No kernel change; the CPU wait sits inside this row |
+| `(gap)` / `head` | post's write and control vector to the next layer's first stamp; head hyper-connection read, LM head and sample | No kernel change |
+
 ## Dumps and speculation tests
 
 | Flag | Binary | What it does |
