@@ -4,3 +4,5 @@ tests/data/native_experts/** -text
 docs/community/benchmarks.json text eol=lf
 # git apply on Linux refuses a patch whose lines end in CRLF; a Windows checkout with core.autocrlf would add them (#77)
 *.patch text eol=lf
+# git archive writes the commit here, so a build from an archive can name it (cmake/git_stamp.cmake)
+cmake/archive_commit.txt export-subst

@@ -57,6 +57,47 @@ class GreedyIdentity(unittest.TestCase):
         self.assertEqual(gi.set_args(["--a", "1", "--b"], ["--a", "2", "--c"]), ["--a", "2", "--b", "--c"])
         self.assertEqual(gi.set_args(["--greedy", "--x", "1"], ["--greedy"]), ["--greedy", "--x", "1"])
 
+    def compare(self, *extra, answers):
+        """main() on a sparse pack with `run` faked: (exit code, stdout, the calls run() got)."""
+        for i, name in enumerate(gi.PROMPTS):
+            (self.dir / f"{name}.ids").write_text(f"{i}\n", encoding="utf-8")
+        calls = []
+
+        def fake(label, engine_bin, args, prompts, tokens, logs, show_done=False):
+            calls.append((label, args, prompts, show_done))
+            return answers(label, prompts)
+        argv = ["greedy_identity.py", "bin", "bin", "--model", str(self.pack("qwen4exp")), "--fixtures", str(self.dir), *extra]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(gi, "run", fake), contextlib.redirect_stdout(out):
+            code = gi.main()
+        return code, out.getvalue(), calls
+
+    def test_new_args_change_the_new_side_only(self):
+        code, out, calls = self.compare("--new-args", "--spec 0", "--", "--expert-cache", "6400",
+                                        answers=lambda label, prompts: [[1]] * len(prompts))
+        self.assertEqual((code, len(calls)), (0, 2), out)
+        ref, new = calls[0][1], calls[1][1]
+        self.assertEqual((ref[ref.index("--spec") + 1], new[new.index("--spec") + 1]), ("7", "0"))
+        for args in (ref, new):
+            self.assertEqual(args[args.index("--expert-cache") + 1], "6400")
+
+    def test_repeat_sends_each_prompt_in_a_row_and_names_the_read_that_differs(self):
+        def answers(label, prompts):
+            return [[1, 2 if label == "ref" and i in (2, 3) else 1] for i in range(len(prompts))]
+        code, out, calls = self.compare("--repeat", "2", answers=answers)
+        self.assertEqual(calls[0][2], ["0", "0", "1", "1", "2", "2"])
+        self.assertTrue(calls[0][3])
+        self.assertEqual(code, 1)
+        self.assertIn("REPEATS IDENTICAL", out)
+        self.assertIn("GREEDY DIFFERS: struct #1, token 1", out)
+
+    def test_a_repeat_that_differs_from_its_first_read_fails(self):
+        # both sides agree with each other, so only the check inside a side can see it
+        code, out, _ = self.compare("--repeat", "2", answers=lambda label, prompts:
+                                    [[1, 2 if i == 3 else 1] for i in range(len(prompts))])
+        self.assertEqual(code, 1)
+        self.assertIn("GREEDY DIFFERS: ref struct #2 from its first read, token 1", out)
+
     def test_a_file_that_is_not_a_pack_is_refused_before_the_engine(self):
         for name in gi.PROMPTS:
             (self.dir / f"{name}.ids").write_text("1,2\n", encoding="utf-8")

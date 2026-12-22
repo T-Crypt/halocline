@@ -153,9 +153,8 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
 }
 
 bool use_q8_multi(const NativeFmt& f, int nt) {
-    // The rows use AVX2. Limit the change to the CPU class measured with the pool.
     return nt > 1 && f.gu_type == GGML_TYPE_Q8_0 && f.up_type == f.gu_type && f.d_type == f.gu_type &&
-           f.swiglu_limit <= 0.f && cpu_avx512_ok() && cpu_avx2_ok();
+           f.swiglu_limit <= 0.f && cpu_avx2_ok();
 }
 
 void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,

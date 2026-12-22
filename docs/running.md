@@ -126,6 +126,10 @@ Halocline refuses settings that would leave the machine without memory, and neve
   memory pressure). `--ram-reserve-mib 0` turns the guard off.
 - Experts left in the file show in the start log's `INFO spill_experts=... spill_bytes=...` line and in the stats page's
   Experts block (`N experts on SSD (X GiB)`), which turns amber.
+- With experts in the file, greedy output can change between two starts. The free RAM at start decides which experts stay in
+  the file, and placement changes rounding. Three Flash-Next starts with the same `--expert-cache 1700` left 2,268, 2,227
+  and 2,213 experts there (`evals/2026-12-22/expert-split-kld`). To repeat a run, keep every expert in VRAM or RAM and pin
+  `--expert-cache` with `--adapt-swaps 0`.
 - The disk tier's RAM floor is the reserve plus a GiB.
 - `--resident-budget-gib` that would leave less than the floor is refused with the largest safe value.
 
