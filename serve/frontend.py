@@ -323,18 +323,20 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
 
 def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: dict[str, str] = LITERAL_TAGS):
     """(messages, tools, changed) with literal tags in their text swapped for `tags`' marks; unchanged objects come
-    back when there are none. An assistant message opening with a whole <think>...</think> block keeps it."""
+    back when there are none. An assistant message opening with a whole <think>...</think> block keeps it, and its
+    answer keeps the tool tags of a call a client replays as text. Its thinking and its calls' arguments keep no tag:
+    a real </tool_call> there would end the call early in the replayed prompt."""
     if not _has_tag(messages, tags) and not _has_tag(tools, tags):
         return messages, tools, False
     out = []
-    own = {t: v for t, v in tags.items() if t not in TOOL_LITERAL_TAGS}     # what an assistant message keeps as written
+    own = {t: v for t, v in tags.items() if t not in TOOL_LITERAL_TAGS}     # an assistant's answer keeps its tool tags
     for m in messages:
         m = dict(m)
         content = m.get("content")
         mine = own if m.get("role") == "assistant" else tags
         for k, v in m.items():
             if k != "role":
-                m[k] = _mark_deep(v, mine)
+                m[k] = _mark_deep(v, mine if k == "content" else tags)
         if m.get("role") == "user":
             kept = _keep_tool_result_wrap(content, tags)
             if kept is not None:
@@ -342,7 +344,7 @@ def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: di
         if m.get("role") == "assistant" and isinstance(content, str) and content.lstrip().startswith("<think>") \
                 and "</think>" in content:
             i, j = content.index("<think>") + len("<think>"), content.index("</think>")
-            m["content"] = (content[:i] + _mark(content[i:j], own) + "</think>" +
+            m["content"] = (content[:i] + _mark(content[i:j], tags) + "</think>" +
                             _mark(content[j + len("</think>"):], own))
         out.append(m)
     return out, _mark_deep(tools, tags), True

@@ -3,7 +3,7 @@
 
 Reads a Hugging Face config.json (the text config, or the top-level model when there is no text_config) and prints
 each shape key next to the known shapes: released Qwen3.8-Flash-Next and Qwen4-35B-A3B, the predicted Qwen4-27B in
-docs/qwen4-27b.md, and candidate Qwen4-Flash shapes that combine Flash-Next geometry with the variants named in
+docs/qwen4-27b.md with the other values the public code names for it, and candidate Qwen4-Flash shapes that combine Flash-Next geometry with the variants named in
 docs/internal/research/qwen4-family-2026-12/README.md (not released). It names the shape that matches, or the keys
 that differ from each known shape, and also prints the architectures field, vocab size, rope settings and
 max_position_embeddings.
@@ -119,6 +119,20 @@ SHAPES.update({
         "expert_used_count": 8,
     },
 })
+# The 27B has no public config: a tuple holds every value the public code names for that key (docs/qwen4-27b.md).
+SHAPES["27B candidate"] = {
+    **SHAPES["27B (predicted)"],
+    "feed_forward_length": (14336, 17408),
+    "hyper_connection.low_rank": (320, 640),
+    "attention.indexer.head_count": (4, 16),
+    "attention.indexer.key_length": (128, 256),
+    "embedding_length_per_layer_input": (None, 320),
+}
+INDEXERS = ((4, 128), (16, 256))   # (heads, key width): the pairs the indexer kernels are built for
+INDEXER_KEYS = ("attention.indexer.head_count", "attention.indexer.key_length")
+ROPE_DIMS = 64                     # the kernels rotate 64 values of a head on every shape
+for _shape in SHAPES.values():
+    _shape["rope.dimension_count"] = ROPE_DIMS
 ORDER = list(SHAPES["Flash-Next"])
 
 
@@ -140,6 +154,22 @@ def _ple_width(tc: dict):
         return None
     divisor = (ngram - 1) * heads
     return total // divisor if total % divisor == 0 else None
+
+
+def _rope_dims(tc: dict):
+    rope = tc.get("rope_parameters") if isinstance(tc.get("rope_parameters"), dict) else {}
+    head, factor = _int(tc.get("head_dim")), rope.get("partial_rotary_factor", tc.get("partial_rotary_factor"))
+    if head is None or isinstance(factor, bool) or not isinstance(factor, (int, float)):
+        return None
+    return int(head * factor)
+
+
+def _differs(values: dict, shape: dict) -> dict:
+    bad = {k: (values.get(k), want) for k, want in shape.items()
+           if values.get(k) not in (want if isinstance(want, tuple) else (want,))}
+    if isinstance(shape[INDEXER_KEYS[0]], tuple) and tuple(values.get(k) for k in INDEXER_KEYS) not in INDEXERS:
+        bad.update({k: (values.get(k), shape[k]) for k in INDEXER_KEYS})
+    return bad
 
 
 def from_config(cfg: dict) -> dict:
@@ -173,6 +203,7 @@ def from_config(cfg: dict) -> dict:
         "hyper_connection.low_rank": _int(tc.get("hc_lowrank")),
         "embedding_length_per_layer_input": _ple_width(tc),
         "context_length": _int(tc.get("max_position_embeddings")),
+        "rope.dimension_count": _rope_dims(tc),
     }
     rope = tc.get("rope_parameters") if isinstance(tc.get("rope_parameters"), dict) else {}
     extra = {
@@ -225,7 +256,7 @@ def check(config_path: str, gguf_paths: tuple[str, ...] | list[str] = ()) -> dic
                 conflicts.append(f"{key}: config {have}, GGUF {pack}")
     differs = {}
     for name, shape in SHAPES.items():
-        bad = {k: (values.get(k), want) for k, want in shape.items() if values.get(k) != want}
+        bad = _differs(values, shape)
         if bad:
             differs[name] = bad
     matched = next((name for name in SHAPES if name not in differs), None)
@@ -234,6 +265,8 @@ def check(config_path: str, gguf_paths: tuple[str, ...] | list[str] = ()) -> dic
 
 
 def _fmt(value) -> str:
+    if isinstance(value, tuple):
+        return " or ".join(_fmt(v) for v in value)
     return "-" if value is None else str(value)
 
 
@@ -261,7 +294,7 @@ def report(result: dict) -> list[str]:
         lines.append(row.rstrip())
     lines.append("")
     if result["matched"] is not None:
-        if result["matched"].startswith("Flash candidate"):
+        if "candidate" in result["matched"]:
             suffix = " (all keys match; candidate shape, not released)"
         else:
             suffix = " (all keys match)"
