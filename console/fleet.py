@@ -30,6 +30,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PORT = 9797
+HIDDEN = "[hidden]"
+_SECRET_FLAG = re.compile(r"--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|key|token|secret|password)", re.I)
+_SECRET_VALUE = re.compile(r"(?:sk-|hf_|gh[pousr]_|github_pat_)\w[\w-]{11,}")
+
+
+def mask_args(args: list[str]) -> list[str]:
+    """`args` with the value of each flag that carries a key replaced, for the page, the history and the logs. A flag
+    with a number (--turn-token 151644) names a token id, and stays."""
+    out, hide = [], False
+    for a in args:
+        flag, eq, value = a.partition("=")
+        secret = bool(_SECRET_FLAG.fullmatch(flag))
+        if hide and not a.startswith("--") and not a.lstrip("-").isdigit():
+            a = HIDDEN
+        elif secret and eq and not value.lstrip("-").isdigit():
+            a = f"{flag}={HIDDEN}"
+        hide = secret and not eq
+        out.append(_SECRET_VALUE.sub(HIDDEN, a))
+    return out
 
 
 @dataclass
@@ -100,7 +119,8 @@ class Model:
     def specs(self) -> dict:
         """The setup every card shows in one order, read from the fleet entry so an unloaded model shows it too: quant
         and parameters from the pack's file name (meta.quant / meta.params win where the name does not say), context,
-        KV format, vision, speculative decoding.  None where nothing says."""
+        KV format, vision, speculative decoding. None where nothing says: `tools` and `gated` (through the KLD and
+        greedy-identity gates) are facts only the fleet file's meta table can state for an unloaded model."""
         pack = next((Path(a).name for a in self.args if a.endswith((".halo", ".basalt", ".gguf"))), "")
         meta = self.meta or {}
         quant = meta.get("quant")
@@ -122,17 +142,17 @@ class Model:
         dv = self.flag("--draft-vocab")
         dvn = re.search(r"-n(\d+)\.bin$", dv or "")
         return {"quant": quant, "params": params, "arch": moe, "context": int(ctx) if ctx else None, "kv": kv,
-                "mtp_kv": mtp_kv, "vision": vis, "vision_mode": vision, "tools": bool(meta.get("tools")),
+                "mtp_kv": mtp_kv, "vision": vis, "vision_mode": vision, "tools": meta.get("tools"),
                 "spec": int(spec) if spec and spec.isdigit() else None,
                 "draft_vocab": int(dvn.group(1)) if dvn else (True if dv else None),
-                "pack": pack, "gated": meta.get("gated", True)}
+                "pack": pack, "gated": meta.get("gated")}
 
     def public(self) -> dict:
         """What the page shows about the model's setup (no environment, which may hold paths a user keeps private)."""
         return {"name": self.name, "label": self.label or self.name, "release": Path(self.release).name,
                 "aliases": list(self.aliases),
                 "branch": self.branch, "port": self.port, "lease": self.lease, "notes": self.notes,
-                "args": shlex.join(self.args), "specs": self.specs()}
+                "args": shlex.join(mask_args(self.args)), "specs": self.specs()}
 
 
 @dataclass

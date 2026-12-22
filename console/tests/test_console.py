@@ -158,6 +158,10 @@ class ConsoleCase(unittest.TestCase):
         self.assertTrue(logs["engine"] or logs["output"])
         one = self.get("/api/models/ModelB")
         self.assertEqual(one["state"], "ready")
+        self.assertIn("/v1/messages", one["facts"]["apis"])                 # read from the engine, not from a list here
+        self.assertEqual(one["facts"]["structured"]["method"], "grammar")
+        self.assertIn("temperature", one["facts"]["sampling"] | {"temperature": None})
+        self.assertIsNone(self.get("/api/models/ModelA")["specs"]["gated"])   # nobody said it passed the gates
         self.assertEqual(one["stats"]["requests"], 1)
 
     def test_5b_stream_sends_deltas(self):
@@ -232,8 +236,27 @@ class ConsoleCase(unittest.TestCase):
             self.assertIn("about.json", names)
             self.assertIn("events.json", names)
             self.assertIn("It failed", z.read("report.md").decode())
+        # the bundle of a built report is that report, whatever happened since
+        self.con.sup._line("ModelA", "error: a line after the preview")
+        req = urllib.request.Request(self.base + "/api/report.zip", data=json.dumps({"id": rep["id"]}).encode(),
+                                     method="POST", headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r, zipfile.ZipFile(io.BytesIO(r.read())) as z:
+            self.assertEqual({n: z.read(n).decode() for n in z.namelist()}, {f["name"]: f["text"] for f in rep["files"]})
+        code, old = self.post("/api/report.zip", {"id": "gone"})
+        self.assertEqual(code, 410, old)
         code, bad = self.post("/api/report", {"model": "Nope", "what": "x"})
         self.assertEqual(code, 400, bad)
+
+    def test_9_checks_and_endpoints(self):
+        about = self.get("/api/about")
+        titles = [c["title"] for c in about["checks"]]
+        self.assertIn("The console reads no card", titles)                    # the test host has none
+        self.assertIn("Every model has its engine binary", titles)
+        self.assertIn("This console asks for no API key", titles)
+        for method, path, _ in about["endpoints"]:
+            if method == "GET":
+                with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                    self.assertEqual(r.status, 200, path)
 
 
 class FleetFileCase(unittest.TestCase):
@@ -322,6 +345,118 @@ class KeyedEngineCase(unittest.TestCase):
             self.wait(lambda: json.loads(self.get("/api/state"))["metrics_refused"], "the refusal")
         finally:
             self.con.fleet.models[0].args[-1] = self.KEY
+
+
+class RedactorCase(unittest.TestCase):
+    """What a report must never carry, in the forms the logs, the events and the arguments hold it."""
+
+    def test_private_values_go(self):
+        from console.support import Redactor
+        red = Redactor(["fleet-key-1"], "deepbox", "/home/alice")
+        for text, gone in (
+                ("HALOCLINE_API_KEY=abc123xyz", "abc123xyz"), ('"api_key": "mysecret1"', "mysecret1"),
+                ('["--api-key", "hunter2x"]', "hunter2x"), ("--api-key=hunter2x", "hunter2x"), ("--api-key hunter2x", "hunter2x"),
+                ("https://bob:hunter2@host/x", "hunter2"), ("ghp_" + "a1" * 15, "a1a1"), ("halo-" + "Zx9_" * 11, "Zx9_"),
+                ("discord.com/api/webhooks/12/abC-d", "abC-d"), ("sent fleet-key-1 to it", "fleet-key-1"),
+                ("/home/alice/packs", "alice"), ("/mnt/home/bob/x", "bob"), ("C:\\Users\\bob\\x", "bob"), ("/data/alice/p", "alice"),
+                ("on deepbox now", "deepbox"), ("peer 10.0.0.12)", "10.0.0.12"), ("fd7a:115c:a1e0::e32a:6152", "a1e0"),
+                ("[server] raw: 'the model said this'", "said"),
+                ("[server] req openai: msgs=2 prompt_tokens=9 last='user':'my private words'", "private")):
+            self.assertNotIn(gone, red(text), text)
+        self.assertGreater(red.counts["keys"], 5)
+        self.assertGreater(red.counts["paths"], 3)
+
+    def test_the_facts_stay(self):
+        from console.support import Redactor
+        red = Redactor([], "deepbox", "/home/alice")
+        for text in ("driver 615.78.08, kernel 7.3.6-17", "http://127.0.0.1:8092/v1", "12:19:38 0000:01:00.0",
+                     "--turn-token 151644 eos_token=151645", "start with --no-api-key to keep it open",
+                     "Authorization: Bearer <key>", "--api-key-file /etc/k", "acc=65%  tokens: 5"):
+            self.assertEqual(red(text), text)
+        self.assertEqual(red.tree({"argv": ["--api-key", "x"], "n": 3, "none": None})["n"], 3)
+        self.assertFalse(red.counts)
+
+
+class MaskedArgsCase(unittest.TestCase):
+    def test_a_key_in_args_reaches_no_page_history_or_bundle(self):
+        import collections
+        import threading
+
+        from console import support
+        from console.collector import Collector
+        from console.history import History
+        from console.supervisor import Supervisor
+        with tempfile.TemporaryDirectory() as d:
+            f = fleet_mod.parse({"console": {"data": d}, "model": [{"name": "A", "release": "/opt/r", "port": 8001, "args":
+                                [str(Path(d) / "no.halo"), "--api-key", "very-secret-key", "--turn-token", "151644"]}]}, Path("/"))
+            con = Console.__new__(Console)
+            con.fleet, con.api_key, con.started, con.reports_lock = f, None, 0.0, threading.Lock()
+            con.reports = collections.OrderedDict()
+            con.history = History(Path(d) / "h.sqlite3")
+            self.addCleanup(con.history.db.close)
+            con.sup = Supervisor(f, con.history)
+            con.sup.stopping.set()
+            con.col = Collector.__new__(Collector)
+            con.col.tel, con.col.lock, con.col.metrics = FakeTelemetry(), threading.Lock(), {}
+            con.col.engine_logs, con.col.host = collections.defaultdict(list), {}
+            # an event stored by a console that did not mask, and a log line that repeats the command
+            con.history.event("A", "start", {"argv": ["halocline", "--api-key", "very-secret-key"]})
+            con.sup._line("A", "[server] error: bad flags: --api-key very-secret-key --spec")
+            self.assertNotIn("very-secret-key", json.dumps(con.sup.snapshot()))
+            self.assertIn("151644", f.models[0].public()["args"])
+            self.assertNotIn("very-secret-key", json.dumps(con.history_view("15m", None)))
+            rep = support.report(con, {"what": "```\nfence", "model": "A"})
+            self.assertNotIn("very-secret-key", json.dumps(rep))
+            for f_ in rep["files"]:
+                if f_["name"].endswith(".json"):
+                    json.loads(f_["text"])
+            self.assertIn("bad flags", rep["fields"]["logs"])
+            # nothing held for the model (Berth started it, or no page was open): the engine's own log stands in
+            con.sup.output["A"].clear()
+            self.assertIn("No log", support.report(con, {"what": "x", "model": "A"})["log_note"])
+            own = Path(d) / "engine.log"
+            own.write_text("halo load: cuda0 1 2\nhalo serve: error: no room for the KV cache\nhalo: bye\n")
+            with mock.patch.object(support, "_engine_log", lambda spec: own):
+                rep = support.report(con, {"what": "x", "model": "A"})
+            self.assertEqual(rep["fields"]["logs"], "halo serve: error: no room for the KV cache")
+            self.assertIn("engine's own log", rep["log_note"])
+            self.assertIn("logs/A.engine.log", [f_["name"] for f_ in rep["files"]])
+
+    def test_the_log_keeps_its_end_and_its_fence(self):
+        from console.support import _block, _clip_head, _issue_url
+        log = "\n".join(f"line {i}" for i in range(5000))
+        self.assertTrue(_clip_head(log, 1000).endswith("line 4999"))
+        url, short = _issue_url("t", {"what": "w", "logs": log})
+        self.assertTrue(short)
+        self.assertIn("line+4999", url)
+        self.assertLess(len(url), 7300)
+        self.assertEqual(_block("a ``` b")[0], "````text")
+
+
+class LinksCase(unittest.TestCase):
+    def test_every_link_is_one_the_repository_names(self):
+        from console.support import DOCS, GITHUB, LINKS
+        text = "".join((ROOT / f).read_text() for f in ("README.md", "SUPPORT.md", "SECURITY.md", ".github/ISSUE_TEMPLATE/config.yml"))
+        for name, url in LINKS.items():
+            if url.startswith(DOCS):
+                self.assertTrue((ROOT / "docs" / url[len(DOCS) + 1:].split("#")[0]).is_file(), name)
+            elif url.startswith(GITHUB + "/issues/new?template="):
+                self.assertTrue((ROOT / ".github" / "ISSUE_TEMPLATE" / url.rsplit("=", 1)[1]).is_file(), name)
+            elif url.startswith((GITHUB + "/issues", GITHUB + "#", GITHUB + "/blob/main/SUPPORT.md")):
+                continue
+            else:
+                self.assertIn(url, text, name)
+
+
+class ReferenceCase(unittest.TestCase):
+    def test_a_flag_is_explained_in_the_documentations_words(self):
+        from console.support import settings
+        rows = {r["flag"]: r for r in settings(["serve", "a.halo", "--spec", "8", "--long-context", "--api-key", "x", "--nope", "1"])}
+        self.assertEqual(rows["--spec"]["value"], "8")
+        self.assertIn("Verify windows", rows["--spec"]["what"])
+        self.assertIsNone(rows["--long-context"]["value"])
+        self.assertEqual(rows["--api-key"]["value"], "[hidden]")
+        self.assertIsNone(rows["--nope"]["what"])
 
 
 class VersionCase(unittest.TestCase):

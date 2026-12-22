@@ -24,7 +24,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from console.fleet import Fleet, Model
+from console.fleet import Fleet, Model, mask_args
+from serve.util.loglevel import LevelReader
 
 UNLOADED, STARTING, LOADING, READY, STOPPING, FAILED, EXTERNAL = (
     "unloaded", "starting", "loading", "ready", "stopping", "failed", "external")
@@ -68,7 +69,7 @@ class EngineRun:
         if log_path.exists() and log_path.stat().st_size > LOG_FILE_MAX:
             log_path.replace(log_path.with_suffix(".log.1"))
         self.log_file = open(log_path, "a", buffering=1, encoding="utf-8", errors="replace")
-        self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(argv)}\n")
+        self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(mask_args(argv))}\n")
         self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=env, start_new_session=True,
                                      cwd=model.release if os.path.isdir(model.release) else None)
@@ -106,6 +107,7 @@ class Supervisor:
         self.health: dict[str, dict | None] = {m.name: None for m in fleet.models}
         self.errors: dict[str, str] = {}
         self.output: dict[str, collections.deque] = {m.name: collections.deque(maxlen=LOG_KEEP) for m in fleet.models}
+        self.levels = {m.name: LevelReader() for m in fleet.models}     # per model: a traceback spans lines
         self.out_id = 0
         self.swap: dict | None = None                        # {"from", "to", "phase", "since"}
         self.swaps = 0
@@ -119,8 +121,9 @@ class Supervisor:
     # ------------------------------------------------------------------ the engine's output, for the page's log
     def _line(self, name: str, line: str) -> None:
         with self.lock:
+            lvl = "warn" if line.startswith("console: ") else self.levels[name].read(line)   # the console's own notes
             self.out_id += 1
-            self.output[name].append({"id": self.out_id, "t": time.time(), "src": "out", "lvl": _level(line),
+            self.output[name].append({"id": self.out_id, "t": time.time(), "src": "out", "lvl": lvl,
                                       "msg": line})
 
     def output_since(self, name: str, after: int, limit: int = 500) -> list[dict]:
@@ -386,7 +389,7 @@ class Supervisor:
                     self.errors.pop(name, None)
                     if current is not None:
                         self.swaps += 1
-                self._event(name, "start", {"from": current.name if current else None, "argv": run.argv})
+                self._event(name, "start", {"from": current.name if current else None, "argv": mask_args(run.argv)})
                 return {"status": STARTING}
             finally:
                 with self.lock:
@@ -447,12 +450,3 @@ class Supervisor:
 
 def _loopback(host: str) -> str:
     return "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
-
-
-def _level(line: str) -> str:
-    low = line[:80].lower()
-    if "error" in low or "traceback" in low or "fatal" in low:
-        return "error"
-    if "warn" in low:
-        return "warn"
-    return "info"
