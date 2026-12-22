@@ -1,0 +1,38 @@
+NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 473, 43.68
+(driver, W, MiB used, C)
+ActiveState=inactive
+ActiveEnterTimestamp=Fri 2026-12-18 20:59:43 EST
+NRestarts=0
+load averages: [1.1953125, 3.77099609375, 10.20947265625]
+Pack: none. One fresh process per layout. No timing comparison.
+base 93fa64f4fbb897049e1126c33fff22696a6f6ce6 ee6dd2c7f63402028d5cef769be553006c7c9395
+637fb6a7fe56bed29489017f5ae17fefccfc6698e8e29db9c56bdd5b13a1ecbb CMakeLists.txt
+db9baf89ae88b9788c9e95b3ec869af685c74bf3661401c864421c1a99a36679 tests/models/qwen4exp/prefill/prefill_layout_test.cpp
+61806753ae8f2663a394d69979c3e5ae7f9425b9cce50802c74bd1db02b92ed8 prefill_layout_test
+4c5e4850498c3f90f86f15d7a39fa8bd4da0b06a119c5eb3555fc8ad8862ea19 platform_system_test
+d06342f659bab3d358f0f1e9d8c40f3b389a90b0c5544011ba00477e1d33594a halocline
+2e3650043b89c419309cf2af1b361919850fcfc00c50811f1cf4c990bf243acc halocline-bench
+[11/11] Linking CXX executable platform_system_test
+[764/764] Linking CXX executable tools/vision/vision_cuda_parity
+100% tests passed out of 109
+head 86777922972f779a983e655acc136e835c5ae828 b766be1a3ad86989e75f30f856ac8e2635b8248b
+637fb6a7fe56bed29489017f5ae17fefccfc6698e8e29db9c56bdd5b13a1ecbb CMakeLists.txt
+db9baf89ae88b9788c9e95b3ec869af685c74bf3661401c864421c1a99a36679 tests/models/qwen4exp/prefill/prefill_layout_test.cpp
+bdb0b95d3b8c606fb654b13f0e42c1d58df3bc04e2d31830b7df852e4e2313a5 prefill_layout_test
+20f4a4219729b11db211feb4a1042e484c4feae53ae217ba1fa0743c50155d2b platform_system_test
+0c3f9b4cf6778cda5aa9e0ff40b80f2d472d921a2ed971cebb003b963d785cc1 halocline
+c2b0b12636b9299c3cf870d61ff0ea9fea92ce42c22e33e7041dd54442788d39 halocline-bench
+[11/11] Linking CXX executable platform_system_test
+[764/764] Linking CXX executable tools/vision/vision_cuda_parity
+100% tests passed out of 109
+GPU batch 0 selected 65 passed 61
+qwen35_checkpoint_round_trip skip: no 27B pack (argument or HALO_QWEN35_PACK) or no GPU
+qwen35_mtp_cache_test skip: no 27B pack (argument or HALO_QWEN35_PACK) or no GPU
+window_gemm_two_gpu two GPUs needed; skipped
+generate_prompt_test SKIP: model pack unavailable
+GPU batch 2 selected 41 passed 41
+GPU batch 3 selected 25 passed 25
+Tool suite with GPU visible:
+test_identical_real_vocabulary (tools.test_tokenizer.PieceMemo.test_identical_real_vocabulary) ... skipped 'set HALO_TOKENIZER_DIR to also check the real vocabulary'
+Ran 73 tests in 2.662s
+OK (skipped=1)

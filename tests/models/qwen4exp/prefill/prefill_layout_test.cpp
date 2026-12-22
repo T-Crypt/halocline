@@ -5,7 +5,10 @@
 // chunk sizes around every threshold (the FP4 minimum, the streamed walk, the largest chunk), with and without an
 // expert source, a resident and a streamed KV, and the ring depths.  The expert layout is process-wide, so the layout
 // is the argument: nvfp4 (every layer NVFP4 with a tail: the FP4 path), mixed (NVFP4 and K-quant layers),
-// kquant (Q4_K / Q5_1) and q2 (no native layout, as in the IQ and Q2_0 packs).  Needs a CUDA device for the MMQ plan (exit 77 without).
+// kquant (Q4_K / Q5_1), q2 (no native layout) and fused_iq (IQ4_XS / IQ4_NL with an expert source).
+// Needs a CUDA device for the MMQ plan (exit 77 without).
+#include "halo/ggml/ggml.h"
+#include "halo/prefill/moe_mmq.hpp"
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/decode/session.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
@@ -34,6 +37,7 @@ bool load_layout(const std::string& mode, int64_t layers, std::string& err) {
     uint64_t off = 0;
     for (int64_t l = 0; l < layers; ++l) {
         int gt = kNvfp4, dt = kNvfp4;
+        if (mode == "fused_iq") { gt = GGML_TYPE_IQ4_XS; dt = GGML_TYPE_IQ4_NL; }
         if (mode == "kquant") { gt = kQ4K; dt = kQ51; }
         if (mode == "mixed" && l % 2 == 1) { gt = kQ4K; dt = kQ51; }
         cpu::NativeFmt f;
@@ -58,6 +62,13 @@ int main(int argc, char** argv) {
         std::printf("layout %s: %s\n", mode.c_str(), err.c_str());
         return 1;
     }
+    const bool fused_iq = mode == "fused_iq";
+    if (fused_iq && (!halo::prefill::mmq::built() || !halo::prefill::mmq::fits(GGML_TYPE_IQ4_XS, 1280) ||
+                     !halo::prefill::mmq::fits(GGML_TYPE_IQ4_XS, 640) ||
+                     !halo::prefill::mmq::fits(GGML_TYPE_IQ4_NL, 2560))) {
+        std::printf("fused_iq requires MMQ for both projections\n");
+        return 1;
+    }
     int fails = 0, cases = 0;
     uint64_t worst_headroom = ~0ull;
     for (int kv_mode : {0, 1}) {
@@ -72,17 +83,43 @@ int main(int argc, char** argv) {
             Prefill::set_stream_all_min(stream_min);
             for (int ring : {9, 40, 256, 384}) {
                 Prefill::set_ring_depth(ring);
-                for (int64_t T : {1, 63, 256, 1023, 1024, 1025, 2048, 4096, 6143, 6144, 8192, 16384, 16385, 32768}) {
+                for (int64_t T : {1, 63, 256, 1023, 1024, 1025, 2048, 4096, 6143, 6144, 6145, 8192, 16383, 16384, 16385, 32768}) {
                     for (bool src : {true, false}) {
+                        if (fused_iq && !src) continue;   // fused buffers require a streamed expert source
                         uint64_t used = 0, cap = 0;
                         const bool ok = Prefill::layout_fits(g, ss, T, src, &used, &cap);
                         ++cases;
                         if (cap >= used) worst_headroom = std::min<uint64_t>(worst_headroom, cap - used);
-                        if (!ok) {
+                        const uint64_t planned = Prefill::bytes_needed(g, ss, T);
+                        if (ring == 384 && (mode == "kquant" || fused_iq) && T >= stream_min - 1 && T <= stream_min + 1) {
+                            const int expected = T >= stream_min ? 256 : (stream_min == 1024 ? 94 : 160);
+                            const int slots = Prefill::ring_slots_for(T);
+                            if (slots != expected) {
+                                ++fails;
+                                std::printf("  FAIL stream layout=%s min=%lld T=%lld slots=%d expected=%d\n",
+                                            mode.c_str(), (long long) stream_min, (long long) T, slots, expected);
+                            }
+                        }
+                        if (ring == 384 && (mode == "kquant" || fused_iq) && T >= 16383 && T <= 16385) {
+                            const int expected = !fused_iq && T >= 16384 ? 384 : 256;
+                            const int slots = Prefill::ring_slots_for(T);
+                            Prefill::set_ring_depth(256);
+                            const uint64_t shallow = Prefill::bytes_needed(g, ss, T);
+                            Prefill::set_ring_depth(ring);
+                            const uint64_t blob = cpu::expert_layout().max_blob;
+                            const uint64_t stride = ((blob + 255) / 256 + 1) * 256;
+                            if (!blob || slots != expected || planned != shallow + (expected - 256) * stride) {
+                                ++fails;
+                                std::printf("  FAIL ring layout=%s T=%lld slots=%d expected=%d plan=%llu shallow=%llu stride=%llu\n",
+                                            mode.c_str(), (long long) T, slots, expected, (unsigned long long) planned,
+                                            (unsigned long long) shallow, (unsigned long long) stride);
+                            }
+                        }
+                        if (!ok || cap != planned || (src && used != planned)) {
                             ++fails;
-                            std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu\n",
+                            std::printf("  FAIL layout=%s kv_mode=%d stream_min=%lld ring=%d T=%lld src=%d: used %llu of %llu, planned %llu\n",
                                         mode.c_str(), kv_mode, (long long) stream_min, ring, (long long) T, (int) src,
-                                        (unsigned long long) used, (unsigned long long) cap);
+                                        (unsigned long long) used, (unsigned long long) cap, (unsigned long long) planned);
                         }
                     }
                 }

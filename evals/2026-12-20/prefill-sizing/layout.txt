@@ -1,0 +1,17 @@
+base 61806753ae8f2663a394d69979c3e5ae7f9425b9cce50802c74bd1db02b92ed8
+  FAIL layout=nvfp4 kv_mode=1 stream_min=6144 ring=384 T=16384 src=1: used 6479710720 of 6479710720, planned 6488099328
+layout nvfp4: 512 cases, 512 failed, least headroom 0 B
+  FAIL layout=mixed kv_mode=1 stream_min=6144 ring=384 T=16384 src=1: used 6602492416 of 6602492416, planned 6610881024
+layout mixed: 512 cases, 512 failed, least headroom 0 B
+  FAIL layout=kquant kv_mode=1 stream_min=6144 ring=384 T=16384 src=1: used 6602492416 of 6602492416, planned 6610881024
+layout kquant: 512 cases, 512 failed, least headroom 0 B
+  FAIL layout=q2 kv_mode=1 stream_min=6144 ring=384 T=16384 src=1: used 5341495808 of 5341495808, planned 5349884416
+layout q2: 512 cases, 512 failed, least headroom 0 B
+  FAIL layout=fused_iq kv_mode=1 stream_min=6144 ring=384 T=16384 src=1: used 4898406656 of 4898406656, planned 4906795264
+layout fused_iq: 256 cases, 256 failed, least headroom 0 B
+candidate bdb0b95d3b8c606fb654b13f0e42c1d58df3bc04e2d31830b7df852e4e2313a5
+layout nvfp4: 512 cases, 0 failed, least headroom 0 B
+layout mixed: 512 cases, 0 failed, least headroom 0 B
+layout kquant: 512 cases, 0 failed, least headroom 0 B
+layout q2: 512 cases, 0 failed, least headroom 0 B
+layout fused_iq: 256 cases, 0 failed, least headroom 0 B
