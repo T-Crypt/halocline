@@ -114,6 +114,16 @@ without the key. While the key is in grace, the Host and Origin checks for an op
 **Update 2026-12-20:** the grace stays for all of 0.5.x, including 0.5.3. A request without the key still passes with
 a warning through 0.5.x (`serve/server.py:346`).
 
+**Update 2026-12-22 (0.5.4):** a request from the network needs the key, also when it comes from the default file.
+Only a program on the same machine still passes without it, with a warning, through 0.5.x.
+
+- A request counts as from the network when its peer is not a loopback address, when it carries a proxy's forwarding
+  headers, or when its `Host` is not a loopback name. So a client behind `tailscale serve`, nginx or a container's
+  bridge needs the key.
+- A plain TCP tunnel on the same machine, such as `ssh -L`, adds no header, and the server cannot tell it from a local
+  program. Pass `--api-key-file` there.
+- A client that got a 401 after the update sends the key from `~/.config/halo/api.key`.
+
 - To keep a server open as before, start it with `--no-api-key`.
 - To require the key now, pass `--api-key-file ~/.config/halo/api.key`.
 - A key given with `--api-key`, `--api-key-file` or `$HALOCLINE_API_KEY` is required from the first request.

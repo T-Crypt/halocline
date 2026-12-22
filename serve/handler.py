@@ -27,7 +27,7 @@ from serve.frontend import anthropic_to_messages, forced_call, openai_to_message
 from serve.api.openai import openai_chunks, openai_collect
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
-from serve.security import host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
+from serve.security import from_network, host_allowed, host_names_for, key_matches, origin_allowed, peer_of, remote_reason
 from serve.live import AnswerNowRefused
 from serve.router import Router
 from serve.service import LOG_FIRST_LINES, LOG_MAX_LINES, QUEUE_BEAT_S, REQUESTS_SHOWN, Service, _debug_req
@@ -316,16 +316,27 @@ def make_handler(target: Service | Router):
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
             if key_matches(given, svc.api_key):
                 return True
-            if svc.key_grace and not given:
+            if not given and not self._needs_key():
                 peer = self.client_address[0]
                 if peer not in svc.keyless_warned:          # once per client address, not once per request
                     svc.keyless_warned.add(peer)
-                    print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
-                          f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
+                    print(f"[server] warning: {peer} sent no API key; programs on this machine pass without it "
+                          f"through 0.5.x. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
                 return True
             self._drain_body()
+            if svc.key_grace and not given:
+                peer = "network " + self.client_address[0]
+                if peer not in svc.keyless_warned:
+                    svc.keyless_warned.add(peer)
+                    print(f"[server] error: refused a request with no API key from the network or a proxy (peer "
+                          f"{self.client_address[0]}). Send the key in {svc.key_source}, or start with --no-api-key",
+                          flush=True)
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
+
+        def _needs_key(self) -> bool:
+            """Whether this request must carry the key: in grace, only one from this machine passes without it."""
+            return bool(svc.api_key) and (not svc.key_grace or from_network(self.client_address, self.headers))
 
         def do_GET(self):
             path = self.path.split("?")[0].rstrip("/")
@@ -400,7 +411,7 @@ def make_handler(target: Service | Router):
                 shown = router.shown()
                 load = shown.load_progress()
                 self._json(200, {"status": "ok", "max_context": shown.engine.max_context, "model": shown.model,
-                                 "images": shown.vision is not None, "api_key": bool(svc.api_key) and not svc.key_grace,
+                                 "images": shown.vision is not None, "api_key": self._needs_key(),
                                  "loaded": shown.loaded(), "loading": shown.loading, "service": "halo",
                                  "percent": load.get("percent") if load else None, "swap": router.swap_status()})
             elif path == "/status":

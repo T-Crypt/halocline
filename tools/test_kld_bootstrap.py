@@ -1,6 +1,7 @@
 """Block-bootstrap confidence intervals and chunk-half checks for tools/ppl_gate.py --diff."""
 from __future__ import annotations
 
+import lzma
 import math
 import re
 import sys
@@ -17,11 +18,36 @@ BOOT_LINE = re.compile(
     r"p99 ([+-]\d+\.\d+) 95% \[([+-]\d+\.\d+), ([+-]\d+\.\d+)\]")
 
 
-def row(chunk, pos, kld, conv=None):
-    fields = [chunk, pos, 1, float(kld), float(kld), float(kld), 1, 1, 1, 0.0]
+CHANGED_LINE = re.compile(
+    r"changed top-1 (\d+) of (\d+) \(([-\d.]+)%\)  95% \[([-\d.]+)%, ([-\d.]+)%\]  "
+    r"right to wrong (\d+)  wrong to right (\d+)  wrong to another wrong (\d+)  total (\d+)  "
+    r"direction sign-flip p=([\d.]+)")
+DNLL_LINE = re.compile(r"\|dNLL\| median ([\d.]+)  p99 ([\d.]+)  max ([\d.]+)")
+
+
+def row(chunk, pos, kld, conv=None, same_top=1, top=1, top_base=1, nll=None, nll_base=None):
+    nll = float(kld) if nll is None else float(nll)
+    nll_base = float(kld) if nll_base is None else float(nll_base)
+    fields = [chunk, pos, 1, nll, nll_base, float(kld), int(same_top), int(top), int(top_base), 0.0]
     if conv is not None:
         fields.append(conv)
     return "\t".join(str(x) for x in fields)
+
+
+def changed_row(chunk, pos, kld, kind="r2w", nll=1.0, conv=None):
+    """kind against the base with base top 5: r2w (old right, new wrong), w2r, w2w or same."""
+    base_top = 5
+    if kind == "r2w":
+        a, b = (1, 5), (0, 6)
+    elif kind == "w2r":
+        a, b = (0, 6), (1, 5)
+    elif kind == "w2w":
+        a, b = (0, 6), (0, 7)
+    else:
+        a, b = (1, 5), (1, 5)
+    ra = row(chunk, pos, kld, conv=conv, same_top=a[0], top=a[1], top_base=base_top, nll=nll)
+    rb = row(chunk, pos, kld, conv=conv, same_top=b[0], top=b[1], top_base=base_top, nll=nll)
+    return ra, rb
 
 
 class KldBootstrapTest(unittest.TestCase):
@@ -96,6 +122,100 @@ class KldBootstrapTest(unittest.TestCase):
                            per_token["mean_hi95"] - per_token["mean_lo95"])
         self.assertGreater(block["p99_hi95"] - block["p99_lo95"],
                            per_token["p99_hi95"] - per_token["p99_lo95"])
+
+    def parse_changed(self, out):
+        m = CHANGED_LINE.search(out)
+        self.assertIsNotNone(m, out)
+        return m
+
+    def write_pair(self, pairs):
+        pa = self.write("a.tsv", [p[0] for p in pairs])
+        pb = self.write("b.tsv", [p[1] for p in pairs])
+        return pa, pb
+
+    def test_diff_no_changed_tokens(self):
+        rows = [row(c, p, 0.1) for c in range(4) for p in range(8)]
+        pa, pb = self.write("a.tsv", rows), self.write("b.tsv", rows)
+        out = P.diff(pa, pb)
+        m = self.parse_changed(out)
+        self.assertEqual([int(x) for x in m.groups()[:1] + m.groups()[1:2] + m.groups()[5:9]],
+                         [0, 32, 0, 0, 0, 0])
+        self.assertEqual((float(m.group(3)), float(m.group(4)), float(m.group(5))), (0.0, 0.0, 0.0))
+        self.assertEqual(m.group(10), "1.000")
+        self.assertIn("|dNLL| median 0.000000  p99 0.000000  max 0.000000", out)
+
+    def test_diff_symmetric_changed_tokens(self):
+        pairs = []
+        for c in range(4):
+            for i in range(8):
+                kind = "r2w" if i < 2 else "w2r" if i < 4 else "same"
+                pairs.append(changed_row(c, 100 + i, 0.1, kind=kind))
+        pa, pb = self.write_pair(pairs)
+        out = P.diff(pa, pb)
+        m = self.parse_changed(out)
+        self.assertEqual(int(m.group(1)), 16)
+        self.assertEqual(int(m.group(2)), 32)
+        self.assertAlmostEqual(float(m.group(3)), 50.0)
+        self.assertAlmostEqual(float(m.group(4)), 50.0)
+        self.assertAlmostEqual(float(m.group(5)), 50.0)
+        self.assertEqual([int(m.group(i)) for i in (6, 7, 8, 9)], [8, 8, 0, 16])
+        self.assertEqual(m.group(10), "1.000")   # every window has net 0
+
+    def test_diff_one_sided_changed_tokens(self):
+        pairs = [changed_row(c, 100 + i, 0.1, kind="r2w") for c in range(8) for i in range(4)]
+        pa, pb = self.write_pair(pairs)
+        out = P.diff(pa, pb)
+        m = self.parse_changed(out)
+        self.assertEqual(int(m.group(1)), 32)
+        self.assertAlmostEqual(float(m.group(3)), 100.0)
+        self.assertEqual([int(m.group(i)) for i in (6, 7, 8, 9)], [32, 0, 0, 32])
+        self.assertEqual(m.group(10), "0.008")   # 8 windows all positive: 2 / 2^8 = 0.0078125
+
+    def test_diff_wrong_to_another_wrong_is_split(self):
+        pairs = [changed_row(0, 100 + i, 0.1, kind=k) for i, k in enumerate(("r2w", "w2r", "w2w", "same"))]
+        pa, pb = self.write_pair(pairs)
+        m = self.parse_changed(P.diff(pa, pb))
+        self.assertEqual([int(m.group(i)) for i in (1, 2, 6, 7, 8, 9)], [3, 4, 1, 1, 1, 3])
+        self.assertAlmostEqual(float(m.group(3)), 75.0)
+
+    def test_diff_one_window_holding_all_changes_is_wide(self):
+        pairs = []
+        for c in range(4):
+            for i in range(16):
+                kind = "r2w" if c == 0 else "same"
+                pairs.append(changed_row(c, 100 + i, 0.1, kind=kind))
+        pa, pb = self.write_pair(pairs)
+        m = self.parse_changed(P.diff(pa, pb))
+        self.assertEqual(int(m.group(1)), 16)
+        self.assertAlmostEqual(float(m.group(3)), 25.0)
+        lo, hi = float(m.group(4)), float(m.group(5))
+        self.assertEqual(lo, 0.0)                 # resamples that miss chunk 0
+        self.assertGreaterEqual(hi, 50.0)
+        self.assertGreater(hi - lo, 50.0)         # wide next to the 25% point share
+        self.assertEqual(m.group(10), "1.000")    # one nonzero window of four carries no direction evidence
+
+    def test_diff_dnll_median_p99_max(self):
+        pairs = []
+        for i in range(10):
+            d = (i + 1) / 10.0
+            pairs.append((row(0, 100 + i, 0.1, nll=1.0), row(0, 100 + i, 0.1, nll=1.0 + d)))
+        pa, pb = self.write_pair(pairs)
+        out = P.diff(pa, pb)
+        m = DNLL_LINE.search(out)
+        self.assertIsNotNone(m, out)
+        self.assertEqual([round(float(x), 6) for x in m.groups()], [0.5, 1.0, 1.0])
+
+    def test_diff_reads_xz_rows(self):
+        pairs = [changed_row(c, 100 + i, 0.1, kind="r2w" if i < 2 else "w2r")
+                 for c in range(2) for i in range(4)]
+        pa, pb = self.write_pair(pairs)
+        xa, xb = str(Path(pa).with_suffix(".tsv.xz")), str(Path(pb).with_suffix(".tsv.xz"))
+        for dst, src in ((xa, pa), (xb, pb)):
+            with open(src, "rb") as fi, lzma.open(dst, "wb") as fo:
+                fo.write(fi.read())
+        plain, packed = P.diff(pa, pb), P.diff(xa, xb)
+        self.assertEqual(plain, packed)
+        self.assertIn("changed top-1 8 of 8 (100.00%)", packed)
 
     def test_truncation_halves_report_first_and_second_half_means(self):
         rows_a, rows_b = [], []
