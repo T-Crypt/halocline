@@ -226,6 +226,10 @@ MoeBytes moe_set_bytes(size_t T, int64_t n_expert, const MoeBufs& mb) {
     return {physical, a.used};
 }
 
+// Stream-K fixup reads a full tile of ids even for a shorter expert on the group's launch grid.
+// The widest expert gets at most T rows. A tile covers at most 128 rows.
+size_t identity_entries(size_t T) { return T * K + T + 128; }
+
 }
 
 bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
@@ -311,7 +315,7 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
-        m.ids_identity = o.take<int32_t>(T * K, ok);
+        m.ids_identity = o.take<int32_t>(identity_entries(T), ok);
         m.bounds_dev = o.take<int32_t>((size_t) (2 * (m.g->n_expert + m.g->n_expert / MMQ_GROUP + 2)), ok);
         // (written at every run's start, not here: when serving, these are live expert-cache slots until a request
         // lends them - a write now would corrupt a resident expert)
@@ -401,7 +405,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     take_region(o, qsa, other, ss, s, stage, ok, prefix_cells);
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
-        o.take<int32_t>(T * K, ok);
+        o.take<int32_t>(identity_entries(T), ok);
         o.take<int32_t>((size_t) (2 * (g.n_expert + g.n_expert / MMQ_GROUP + 2)), ok);
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
