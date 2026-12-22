@@ -241,6 +241,7 @@ def about(con) -> dict:
         engine_version = _model_version(con, active)
     return {
         "console": {"version": __version__, "asks_for_key": bool(con.api_key),
+                    "local_without_key": con.local_without_key,
                     "listens": f"{con.fleet.host}:{con.fleet.port}", "title": con.fleet.title, "host": socket.gethostname(),
                     "mode": snap.get("mode"), "started": con.started,
                     "uptime_s": max(0, round(time.time() - con.started)),
@@ -322,10 +323,11 @@ def checks(con) -> list[dict]:
     if guard:
         add(None, "The RAM guard acted", f"{_stamp(guard.get('t'))}  {guard['msg']}", LINKS["running"])
     if con.api_key:
-        add(True, "This console asks for its API key")
+        add(True, "This console asks for its API key", "Programs and browsers on this machine pass without it."
+            if con.local_without_key else "Every request needs it.")
     else:
         add(None, "This console asks for no API key", "Whoever can open this address can load models and send requests: the console adds each "
-            "engine's key itself. If you publish the address, start the console with --api-key-env.", LINKS["docs"])
+            "engine's key itself. Start it without --no-api-key to ask for one.", LINKS["docs"])
     return out
 
 

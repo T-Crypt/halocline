@@ -95,7 +95,8 @@
   function askKey() {
     const tried = document.cookie.includes("hc_key=");
     $("auth").hidden = false;
-    $("auth-why").textContent = tried ? "The console refused that key. It is the value of the variable named by --api-key-env." : "";
+    $("auth-why").textContent = (tried ? "The console refused that key. " : "")
+      + "On the machine that runs the console it is in ~/.config/halo/api.key, unless the console was started with another key.";
     setOnAir("offline", "Locked", "needs its key");
     put($("notice"), ""); $("notice").hidden = true;
     $("key").focus();
@@ -123,7 +124,7 @@
   });
   $("auth").addEventListener("submit", (e) => {
     e.preventDefault();
-    document.cookie = `hc_key=${encodeURIComponent($("key").value)}; path=/; SameSite=Strict`;
+    document.cookie = `hc_key=${encodeURIComponent($("key").value)}; path=/; SameSite=Strict; Max-Age=${30 * 86400}${location.protocol === "https:" ? "; Secure" : ""}`;
     $("auth").hidden = true;
     connect();
     loadAbout(true);
@@ -383,7 +384,7 @@
     const connect = `<section><h4>Connect a client</h4><dl class="kv left">
       ${row("Model id", `<code>${esc(d.name)}</code>${copyBtn(d.name, "the model id")}`)}
       ${row("Aliases", (d.aliases || []).length ? d.aliases.map((a) => `<code>${esc(a)}</code>`).join(" ") : "none")}
-      ${row(T("api_key", "API key"), d.asks_for_key ? "this console asks for its own key" : "none asked here; a client that insists on one can send any text")}</dl>
+      ${row(T("api_key", "API key"), d.asks_for_key ? (d.local_without_key ? "the console's own key. Programs on its machine pass without it" : "the console's own key") : "none asked here; a client that insists on one can send any text")}</dl>
       ${snip("OpenAI clients", `OPENAI_BASE_URL=${b}/v1\nOPENAI_API_KEY=${key}\n# model: ${d.name}`)}
       ${snip("Anthropic clients", `ANTHROPIC_BASE_URL=${b}\nANTHROPIC_AUTH_TOKEN=${key}\nANTHROPIC_MODEL=${d.name}`)}
       ${snip("curl", `curl ${b}/v1/chat/completions \\\n${d.asks_for_key ? `  -H "Authorization: Bearer ${key}" \\\n` : ""}  -H "Content-Type: application/json" \\\n  -d '{"model": "${d.name}", "messages": [{"role": "user", "content": "Hello"}]}'`)}
@@ -696,7 +697,7 @@
       ["System", m.os || "-"], ["Kernel", m.kernel || "-"],
       ["CPU", [m.cpu, m.cores ? `${m.cores} cores / ${m.threads} threads` : null].filter(Boolean).join(" · ") || "-"],
       ["GPU", m.gpu || "not read"], ["Driver", m.driver || "not read"], ["CUDA", m.cuda || "not read"],
-      ["Python", c.python], ["Console address", c.listens], ["API key", c.asks_for_key ? "asked for" : "not asked for"],
+      ["Python", c.python], ["Console address", c.listens], ["API key", c.asks_for_key ? (c.local_without_key ? "asked from the network" : "asked for") : "not asked for"],
       ["History and logs", c.data_dir],
     ];
     put($("a-machine"), `<dl class="kv about-kv">${machine.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`);

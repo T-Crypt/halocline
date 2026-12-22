@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from console import support
 from console.collector import Collector
 from console.fleet import mask_args
+from serve.security import key_matches, remote_reason
 from console.history import History
 from console.supervisor import EXTERNAL, READY, Supervisor
 
@@ -62,9 +63,12 @@ LOAD_WAIT_S = 900                      # how long a passed-through request waits
 
 
 class Console:
-    def __init__(self, fleet, api_key: str | None = None, history: History | None = None, telemetry=None):
+    def __init__(self, fleet, api_key: str | None = None, history: History | None = None, telemetry=None,
+                 key_source: str = "", local_without_key: bool = False):
         self.fleet = fleet
         self.api_key = api_key
+        self.key_source = key_source                    # where the key came from, never the key
+        self.local_without_key = local_without_key      # requests from this machine pass without the key
         self.history = history if history is not None else History(fleet.data_dir / "history.sqlite3",
                                                                      fleet.retention_days)
         self.sup = Supervisor(fleet, self.history)
@@ -110,7 +114,8 @@ class Console:
         m = self.fleet.get(name)
         snap = next(x for x in self.sup.snapshot()["models"] if x["name"] == name)
         return {**snap, "settings": support.settings(m.args), "facts": self.col.facts.get(name),
-                "asks_for_key": bool(self.api_key), "settings_doc": support.LINKS["settings"],
+                "asks_for_key": bool(self.api_key), "local_without_key": self.local_without_key,
+                "settings_doc": support.LINKS["settings"],
                 "last": self.col.model_metrics(name), "stats": self.history.model_stats(0).get(name)}
 
     def report(self, form: dict) -> dict:
@@ -158,15 +163,31 @@ def make_handler(con: Console):
             if not con.api_key:
                 return True
             got = self.headers.get("Authorization", "")
-            token = got[7:] if got.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            if not token:
+            given = got[7:].strip() if got.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
+            if given:
+                ok = key_matches(given, con.api_key)
+            else:
                 cookie = self.headers.get("Cookie", "")
                 # the page writes the cookie with encodeURIComponent
                 token = unquote(next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), ""))
-            if hmac.compare_digest(token.encode(), con.api_key.encode()):
+                ok = hmac.compare_digest(token.encode("utf-8", "replace"), con.api_key.encode()) or self._local()
+            if ok:
                 return True
-            self._json(401, {"error": {"message": "this console needs its API key"}})
+            self.close_connection = True                # a refused POST's body is not read
+            self._json(401, {"error": {"type": "authentication_error", "message": "this console needs its API key"}})
             return False
+
+        def _local(self) -> bool:
+            """Whether this request may pass without the key: it comes from this machine (serve/security.py), from a program
+            or from this console's own page. Another site's page in a browser here is refused."""
+            if not con.local_without_key:
+                return False
+            why = remote_reason(self.client_address, self.headers)
+            if why != "origin":
+                return not why
+            origin, site = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+            return site in (None, "same-origin", "none") and \
+                (origin is None or urlsplit(origin).netloc == self.headers.get("Host"))
 
         def _control_ok(self) -> bool:
             """A control POST comes from this page (same origin) or a non-browser client (berth, curl): a form on another

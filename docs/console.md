@@ -125,7 +125,7 @@ receives about 2 KB a second.
 The page has a manifest, maskable icons and a service worker that caches only the page itself (never `/api` or `/v1`).
 Served over HTTPS (a reverse proxy or a tailnet's HTTPS), it installs from the browser menu on Android, iOS and desktop.
 
-Loopback by default. `--api-key-env VAR` makes the page and the API ask for a key. The console sends each engine the
+Loopback by default. The console sends each engine the
 key that engine requires, found the way `halocline serve` finds it ([API key](configuration/index.md#api-key)): its
 `--api-key`, `--api-key-file` or `HALOCLINE_API_KEY` in the model's `args` or `env`, else the default key file. A
 model with `--no-api-key` gets no key.
@@ -133,6 +133,15 @@ model with `--no-api-key` gets no key.
 2026-12-22: the console sends that key on its own reads too (`/metrics`, `/slots`, `/api/logs`), so a model started with
 `--api-key` has figures and drains before a swap. If an engine refuses the key, the page says so.
 
-The console and #237: since 0.5.4 an engine asks a request from the network for its key. The console does not, unless
-you start it with `--api-key-env`. It adds each engine's key itself, so whoever reaches the console's address can load
-models and send requests. Pass `--api-key-env` before you publish the address to people you do not trust with that.
+2026-12-22: the console asks for a key too, by the engine's rule. It takes the first of these that is set:
+
+| Source | Who must send the key |
+|---|---|
+| `--no-api-key` | Nobody. Whoever reaches the address can load models and send requests |
+| `--api-key-env VAR` | Everyone |
+| `HALOCLINE_API_KEY` | Everyone |
+| `~/.config/halo/api.key`, the engines' key file, made on the first start | Requests from the network or through a proxy |
+
+A request through `tailscale serve` or another proxy counts as one from the network. The page asks for the key once per
+device and keeps it for 30 days. An API client sends it as `Authorization: Bearer KEY` or `x-api-key: KEY`.
+**Clients on other machines that sent no key stop working** until they send it.

@@ -335,6 +335,36 @@ class KeyedEngineCase(unittest.TestCase):
             time.sleep(0.25)
         self.fail(f"timed out waiting for {what}")
 
+    def test_who_passes_without_the_key(self):
+        def status(headers, path="/api/about", data=None):
+            req = urllib.request.Request(self.base + path, data=data, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                e.close()
+                return e.code
+        host = f"127.0.0.1:{self.port}"
+        key = {"x-api-key": "page key;%"}
+        proxied = {"X-Forwarded-For": "100.64.0.9", "Host": "box.tailnet.ts.net"}
+        page = {"Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}
+        other = {"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}
+        self.assertEqual(status({}), 401)                   # a key given on purpose: this machine needs it too
+        self.con.local_without_key = True
+        try:
+            for name, headers, want in (("program here", {}, 200), ("the page here", page, 200),
+                                        ("stale cookie here", {"Cookie": "hc_key=old"}, 200),
+                                        ("wrong key here", {"x-api-key": "no"}, 401),
+                                        ("proxied", proxied, 401), ("proxied with key", {**proxied, **key}, 200),
+                                        ("proxied with cookie", {**proxied, "Cookie": "hc_key=page%20key%3B%25"}, 200),
+                                        ("rebinding name", {"Host": "evil.example"}, 401), ("another site", other, 401)):
+                with self.subTest(name):
+                    self.assertEqual(status(headers), want)
+            self.assertEqual(status({**other, "Content-Type": "text/plain"}, "/v1/chat/completions", b"{}"), 401)
+            self.assertEqual(status(proxied, "/health"), 200)
+        finally:
+            self.con.local_without_key = False
+
     def test_metrics_arrive_and_the_page_cookie_is_decoded(self):
         self.wait(lambda: json.loads(self.get("/api/state"))["metrics"] is not None, "metrics of a keyed engine")
         self.assertFalse(json.loads(self.get("/api/state"))["metrics_refused"])
@@ -391,6 +421,7 @@ class MaskedArgsCase(unittest.TestCase):
                                 [str(Path(d) / "no.halo"), "--api-key", "very-secret-key", "--turn-token", "151644"]}]}, Path("/"))
             con = Console.__new__(Console)
             con.fleet, con.api_key, con.started, con.reports_lock = f, None, 0.0, threading.Lock()
+            con.local_without_key = False
             con.reports = collections.OrderedDict()
             con.history = History(Path(d) / "h.sqlite3")
             self.addCleanup(con.history.db.close)
