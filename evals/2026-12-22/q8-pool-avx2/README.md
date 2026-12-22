@@ -3,7 +3,7 @@
 `use_q8_multi` limited these rows to AVX-512 hosts, although they use AVX2 only. This run checks that the output is the
 same without AVX-512, and that the rows are faster on the reference machine's i9-14900K. They are: the pool takes 15% to
 21% less time on the main workloads with 4 or 8 P-cores, and 4% to 6% less with 8 P-cores and 16 E-cores. This is a pool
-microbenchmark. Serving speed is not measured.
+microbenchmark. Serving speed does not change (below).
 
 ## Parity
 
@@ -15,6 +15,22 @@ Host: i9-12900HK in a KVM guest, 12 CPUs, AVX2, no AVX-512. Release, GCC, 2026-1
 - `screen.cpp` here: every pool result equal to single-token ggml.
 
 The guest hides which CPUs are P-cores and a build ran beside it, so no time from this host is recorded.
+
+## Serving
+
+`tools/abba_gate.py` (PR #231), 2026-12-22, RTX 4090 at 350 W, against the 0.5.3 release: A3B UD-Q8_K_XL with
+`--expert-cache 3000`, so the CPU runs 8% to 17% of the decode experts. Files are in [`serving/`](serving/).
+
+| | 0.5.3 | This change | Change |
+|---|---:|---:|---:|
+| 32K prompt, tok/s | 9,791.1, 9,759.0 | 9,807.5, 9,781.6 | +0.2% |
+| Decode conv, tok/s | 125.6, 125.6 | 125.8, 125.4 | +0.0% |
+| Decode struct, tok/s | 174.9, 175.0 | 174.5, 174.7 | -0.2% |
+| Decode prose, tok/s | 136.3, 133.0 | 136.3, 132.9 | -0.0% |
+| Mean KLD, 25,500 rows | 0.02130 | 0.02130 | `rows.tsv` byte-identical in all 4 runs |
+
+900 greedy tokens match. The pool gain does not reach decode here. A window holds 2 to 3 tokens and most experts are in
+VRAM, so few CPU experts likely get more than one token at a time; that count was not measured.
 
 ## Speed on the i9-14900K
 
