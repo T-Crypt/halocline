@@ -16,10 +16,10 @@
   --line-soft: #222A32;
   --fg: #E9ECEE;
   --fg-2: var(--halo-300);
-  --fg-3: #77828C;
+  --fg-3:#89939C;
   --accent: #FF7A3D;
   --warn: #E9C341;
-  --err: #D93A5B;
+  --err: #F0637F;
   color-scheme: dark;
 }
 
@@ -28,7 +28,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 400 14px/1.5 var(--font-sans); }
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
-:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 [hidden] { display: none !important; }
 td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .u { color: var(--fg-3); font-weight: 400; }
@@ -80,7 +80,7 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .auth { display: flex; align-items: center; gap: 12px; margin: 0 28px 16px; padding: 12px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; flex: none; }
 .auth label { color: var(--fg-2); }
 .auth input { flex: 1; max-width: 360px; background: var(--bg); border: 1px solid transparent; border-radius: 6px; padding: 9px 12px; color: var(--fg); font-family: var(--font-mono); }
-.auth input:focus { border-color: var(--fg-3); outline: 0; }
+.auth input:focus { border-color: var(--accent); outline: 0; }
 .auth button { padding: 9px 16px; border-radius: 6px; background: var(--raised); }
 
 /* Page: the hardware sidebar at full height, Speed across the top, the slots and the logs below */
@@ -300,9 +300,10 @@ tr.live td { color: var(--accent); }
 
 /* a chip in the prefill footer, one muted line under the main card */
 #foot-dec { display: flex; justify-content: space-between; gap: 12px; }
-#foot-dec > span { flex: none; }
+#foot-dec > * { flex: none; }
 #foot-dec .cc + .cc { margin-left: 16px; }
-.cc { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); cursor: default; }
+.cc { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); }
+.cc:hover { color: var(--fg); }
 .tot { flex: none; padding: 9px 20px; border-top: 1px solid var(--line); font: 400 11.5px/1 var(--font-mono); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 @media (max-width: 560px) { .tot { white-space: normal; line-height: 1.4; padding: 9px 16px; } }
 @media (max-width: 560px) { #foot-dec { flex-wrap: wrap; row-gap: 10px; } }
@@ -318,3 +319,27 @@ tr.live td { color: var(--accent); }
 .fx .empty { padding: 0; }
 .plink { font: 500 13px/1 var(--font-mono); color: var(--fg-3); text-decoration: none; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; flex: none; }
 .plink:hover { color: var(--fg); border-color: var(--raised); }
+
+/* a term opens its explanation (web/terms.js) */
+.term { position: relative; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; text-decoration: underline dotted var(--halo-500); text-underline-offset: 3px; cursor: help; }
+.term::after { content: ""; position: absolute; inset: -6px -4px; }
+.term:hover { color: var(--fg); text-decoration-color: var(--accent); }
+.term-pop { position: fixed; z-index: 30; width: max-content; max-width: min(330px, calc(100vw - 16px)); padding: 10px 12px; background: var(--surface); border: 1px solid var(--raised); border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45); font: 400 12.5px/1.5 var(--font-sans); color: var(--fg-2); white-space: normal; }
+.term-pop b { color: var(--fg); font-weight: 600; } .term-pop .tu { margin-left: 8px; color: var(--fg-3); font-size: 11.5px; } .term-pop p { margin: 4px 0 0; }
+.hd b .term, .sb-h b .term { font-weight: inherit; }
+.sb-h b { font-weight: 600; }
+
+/* a server that stopped answering: say it, and dim the figures that are no longer live */
+.notice { flex: none; margin: 0 28px 16px; padding: 10px 16px; border: 1px solid rgba(233, 195, 65, .45); border-radius: 8px; background: rgba(233, 195, 65, .07); color: var(--fg-2); font-size: 13px; }
+.stale main { opacity: .55; }
+.auth { flex-wrap: wrap; } .auth .why { color: var(--err); font-size: 13px; }
+
+/* Connect: the address, what the server offers, help */
+.fx.use { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.snip { margin: 12px 0 0; padding: 9px 11px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 6px; font: 11.5px/1.6 var(--font-mono); color: var(--fg-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.links { list-style: none; margin: 0; padding: 0; } .links a { display: inline-block; padding: 3px 0; color: var(--accent); font-size: 13px; }
+
+@media (max-width: 900px) { .notice { margin: 0 16px 16px; } .tabs { overflow-x: auto; } .tabs button { white-space: nowrap; } }
+@media (pointer: coarse) { .tabs button, .plink, .auth button, .btn { min-height: 40px; } .plink { display: inline-flex; align-items: center; } .ck { min-height: 28px; } .links a { padding: 8px 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }

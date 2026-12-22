@@ -1,4 +1,5 @@
 """The page contract: what the console's app.js reads of /metrics is what the server sends."""
+import json
 import re
 import unittest
 from pathlib import Path
@@ -48,5 +49,29 @@ class PageContract(unittest.TestCase):
                 "conversation_cache_mib", "conversation_cache_slots", "conversation_cache_min_free_mib",
                 "conversation_cache_min_tokens", "gpu_weight_bytes", "host_weight_bytes", "host_embedding_bytes",
                 "host_vision_bytes", "batch_slots", "vram_elastic", "engine", "version", "quant", "gpus", "context",
-                "vision", "video"}
+                "vision", "video", "lossy"}
         self.assertEqual(self.reads("eng") - info, set())
+
+    def test_every_term_has_an_explanation(self):
+        web = ROOT / "serve" / "web"
+        terms = set(re.findall(r"^    (\w+): \[", (web / "terms.js").read_text(encoding="utf-8"), re.M))
+        for name in ("app.js", "monitor.js", "index.html", "monitor.html"):
+            used = set(re.findall(r"""(?:\bT\(|data-term=)"(\w+)\"""", (web / name).read_text(encoding="utf-8")))
+            self.assertEqual(used - terms, set(), name)
+
+    def test_the_connect_tab_reads_what_props_and_status_send(self):
+        import threading
+        import urllib.request
+
+        from serve.handler import serve
+        httpd = serve(self.svc, "127.0.0.1", 0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        got = {}
+        for path in ("props", "v1/status"):
+            with urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}/{path}", timeout=10) as r:
+                got[path] = json.loads(r.read())
+        self.assertEqual({"default_generation_settings", "modalities", "total_slots", "halo", "chat_template_caps"} - set(got["props"]), set())
+        self.assertIn("capabilities", got["props"]["halo"])
+        self.assertEqual({"dialects", "structured_output"} - set(got["v1/status"]), set())

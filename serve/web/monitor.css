@@ -27,7 +27,7 @@ html, body { min-height: 100%; }
 .list { border-right: 1px solid var(--line); max-height: 68vh; overflow: auto; }
 .req { display: block; width: 100%; text-align: left; padding: 11px 20px; border-bottom: 1px solid var(--line-soft); color: var(--fg); }
 .req:hover { background: var(--surface); }
-.req[aria-selected="true"] { background: var(--surface); box-shadow: inset 2px 0 var(--accent); }
+.req[aria-pressed="true"] { background: var(--surface); box-shadow: inset 2px 0 var(--accent); }
 .req .r1 { display: flex; justify-content: space-between; gap: 12px; font: 500 12.5px/1.4 var(--font-mono); }
 .req .r1 .bad { flex: none; font-weight: 400; font-size: 11px; color: var(--fg-3); }
 .req .r1 .bad.warn { color: var(--warn); }
@@ -60,6 +60,7 @@ html, body { min-height: 100%; }
   .list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 320px; }
   .detail { max-height: none; }
   .lv .v { font-size: 21px; }
+  .detail dl { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; }
 }
 @media (max-width: 560px) {
   .filters input[type="search"] { width: 100%; }

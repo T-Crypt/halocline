@@ -24,7 +24,7 @@ TOML. `[console]` holds where it listens and keeps its history; each `[[model]]`
 | `label`, `branch`, `notes` | shown on the model's card |
 | `lease`, `min_turn`, `priority` | the Berth lease, when the console runs engines under `berth run` |
 | `env` | extra environment for the engine |
-| `meta` | free-form; the console does not read it (for tools that render client configs) |
+| `meta` | free-form, for tools that render client configs. The cards read `quant`, `params`, `arch`, `context`, `vision`, `tools` and `gated` from it |
 
 [`examples/console/fleet.toml`](../examples/console/fleet.toml) is a two-model example.
 
@@ -43,12 +43,13 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 
 | Path | What |
 |---|---|
-| `GET /` | the page: Overview, Fleet, Engine, History, Hardware, Logs |
+| `GET /` | the page: Overview, Fleet, Engine, History, Hardware, Logs, Support |
 | `GET /api/state`, `/api/stream` | the fleet, the model on the card, its metrics and the host; the stream sends only what changed |
 | `GET /api/history?range=6h&model=` | samples in buckets, per-model stats, load and swap events (15m to 30d) |
-| `GET /api/requests`, `/api/logs`, `/api/models/NAME` | stored request rows, engine logs, one model |
-| `GET /api/about` | this console, the engine, this machine and the report links |
-| `POST /api/report`, `/api/report.zip` | a problem report: Markdown and form fields, or the same as a zip |
+| `GET /api/requests`, `/api/logs` | stored request rows, engine logs |
+| `GET /api/models/NAME` | one model: its setup, its flags with their meaning, what its engine says it offers, its figures |
+| `GET /api/about` | this console, the engine, this machine, first checks, endpoints and links |
+| `POST /api/report`, `/api/report.zip` | a problem report: Markdown, form fields and files; `{"id": ...}` gives a built one as a zip |
 | `POST /api/models/NAME/load`, `/unload` | from the page or a non-browser client; a form on another site is refused |
 | `GET /v1/models`, `POST /v1/...` | every model and alias; a request loads its model first |
 | `GET /health` | the console's own health; never loads a model |
@@ -80,6 +81,39 @@ shortened log and the bundle carries the full one.
 Nothing is sent by the console. The page builds the GitHub link, and the person decides to post it. A draft of the
 form stays in the browser's local storage, so a reload does not lose it.
 
+2026-12-22: the view starts with **First checks**, each read from the machine when you open it: the card, each model's
+binary and pack file, failed starts, a refused API key, other programs with VRAM, low VRAM at start, experts on the
+SSD, the RAM guard and whether the console asks for a key. A check that fails says what to do.
+
+What changed in the report:
+
+- The preview shows every file of the bundle, and the bundle is that preview. The console keeps the last 8 built
+  reports for it.
+- "Only its warnings and errors" shortens the log in the report. The bundle always holds the longer log.
+- A model that Berth or someone else started has no output in the console. Its report takes the engine's own
+  `~/.cache/halo/<id>/engine.log`. Models that share a pack share that file, so the report names when it was written.
+- The console masks these values and counts them by kind: every key it can read itself, other key-shaped values, home
+  folders and your user name in a path, this machine's name, network addresses, and the message text that
+  `serve --debug` writes to the log. It cannot know what else is private, so read the preview.
+- "Open the bug form" puts the report's text in a link to github.com. The issue is public once you submit it there.
+
+The view also lists the console's endpoints and every figure with its unit.
+
+## What the page explains
+
+2026-12-22. A label with a dotted line opens what the figure is and its unit: hover it, tap it or focus it with the
+keyboard, and press Escape to close it. The text is in [`serve/web/terms.js`](../serve/web/terms.js), which the
+engine's own pages use too.
+
+**Setup and client settings** on a Fleet card, and the same panel on the Engine view, hold the model's id and aliases,
+settings to copy for OpenAI and Anthropic clients and for curl, the APIs, inputs, features and sampling defaults, and
+each flag with its meaning. The engine reports the features and the sampling defaults (`/props`, `/v1/status`,
+`/v1/models`), so they appear once a model has run under this console. The flags' meaning comes from the tables in
+[the configuration reference](configuration/index.md), when the console runs beside its docs.
+
+A card's **gate** and **tools** come from the fleet file: `meta = { gated = true, tools = true }`. Without them the card
+says `not stated` and `?`. Before 2026-12-22 it said `passed` for every model.
+
 ## Cost
 
 One-second readings only while a page is open, an engine generates or a model loads. Otherwise every 5 s, card holders
@@ -95,3 +129,10 @@ Loopback by default. `--api-key-env VAR` makes the page and the API ask for a ke
 key that engine requires, found the way `halocline serve` finds it ([API key](configuration/index.md#api-key)): its
 `--api-key`, `--api-key-file` or `HALOCLINE_API_KEY` in the model's `args` or `env`, else the default key file. A
 model with `--no-api-key` gets no key.
+
+2026-12-22: the console sends that key on its own reads too (`/metrics`, `/slots`, `/api/logs`), so a model started with
+`--api-key` has figures and drains before a swap. If an engine refuses the key, the page says so.
+
+The console and #237: since 0.5.4 an engine asks a request from the network for its key. The console does not, unless
+you start it with `--api-key-env`. It adds each engine's key itself, so whoever reaches the console's address can load
+models and send requests. Pass `--api-key-env` before you publish the address to people you do not trust with that.

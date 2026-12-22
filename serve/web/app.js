@@ -9,7 +9,16 @@ const gib = n => num(n) ? (n / 1024 ** 3).toFixed(1) : "-";
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ESC[c]);
 const drawn = new WeakMap();
-const html = (el, h) => { if (drawn.get(el) !== h) { el.innerHTML = h; drawn.set(el, h); } };   // skip unchanged redraws
+const T = (key, label) => TERMS.term(key, label);
+const html = (el, h) => {                              // skip unchanged redraws
+  if (drawn.get(el) !== h) {
+    // a label that has the focus gets it back: the redraw replaces its button
+    const f = el.contains(document.activeElement) ? document.activeElement.dataset : null;
+    el.innerHTML = h; drawn.set(el, h);
+    const again = f && (f.term ? `[data-term="${f.term}"]` : f.t ? `[data-t="${f.t}"]` : f.id ? `[data-id="${CSS.escape(f.id)}"]` : null);
+    if (again) el.querySelector(again)?.focus({ preventScroll: true });
+  }
+};
 const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 const HIST = 60;
 const kt = n => n >= 100000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);   // 41.2k, 262k
@@ -96,7 +105,7 @@ function cacheChip(conv, live) {
   if (["unloaded", "asleep", "loading"].includes(live.state) || !conv || !num(conv.parked) || conv.parked < 1) return "";
   const tip = [`${conv.parked} conversations cached, ${gib(conv.bytes)} GiB`, num(conv.evictions) ? `${conv.evictions} evicted to make room` : "",
     num(conv.restored) ? `last restore: ${fmt(conv.restored)} tokens${num(conv.restored_ms) ? ` in ${Math.round(conv.restored_ms)} ms` : ""}` : ""].filter(Boolean).join("\n");
-  return `<span class="cc" title="${esc(tip)}">${conv.parked} chat${conv.parked === 1 ? "" : "s"} cached · ${gib(conv.bytes)} GiB</span>`;
+  return `<button type="button" class="cc" data-go="eng" title="${esc(tip)}">${conv.parked} chat${conv.parked === 1 ? "" : "s"} cached · ${gib(conv.bytes)} GiB</button>`;
 }
 function drawTotals(t) {
   const n = t && num(t.requests) && t.requests > 0 ? t : null;
@@ -111,18 +120,18 @@ const bar = f => `<div class="bar4"><i style="width:${(clamp(f || 0, 0, 1) * 100
 const r0 = v => num(v) ? String(Math.round(v)) : "-";
 function sbLoad(h, now, label = "Load") {
   const s = stats(h);
-  return `<div class="sb-met grow">${sbRow(label, num(now) ? `${Math.round(now)}%` : "-", "", s ? `Min ${Math.round(s.min)} · Avg ${Math.round(s.avg)}%` : "")}${sbChart(h, 0, 100, true)}</div>`;
+  return `<div class="sb-met grow">${sbRow(T("gpu_util", label), num(now) ? `${Math.round(now)}%` : "-", "", s ? `Min ${Math.round(s.min)} · Avg ${Math.round(s.avg)}%` : "")}${sbChart(h, 0, 100, true)}</div>`;
 }
 function sbPower(h, now, lim) {
   const s = stats(h), top = num(lim) && lim > 0 ? lim : Math.max(1, s ? s.max : 1);
-  return `<div class="sb-met grow">${sbRow("Power", `${r0(now)}${num(lim) ? ` / ${Math.round(lim)}` : ""}`, "W", s ? `Avg ${Math.round(s.avg)} W` : "")}${sbChart(h, 0, top, false, num(lim))}</div>`;
+  return `<div class="sb-met grow">${sbRow(T("power", "Power"), `${r0(now)}${num(lim) ? ` / ${Math.round(lim)}` : ""}`, "W", s ? `Avg ${Math.round(s.avg)} W` : "")}${sbChart(h, 0, top, false, num(lim))}</div>`;
 }
 function sbTemp(h, now) {
   const s = stats(h), lo = Math.min(40, s ? Math.floor(s.min) - 5 : 40), hi = Math.max(85, s ? Math.ceil(s.max) + 5 : 85);
-  return `<div class="sb-met grow">${sbRow("Temp", r0(now), "°C", s ? `Min ${Math.round(s.min)} · Max ${Math.round(s.max)} °C` : "")}${sbChart(h, lo, hi, false)}</div>`;
+  return `<div class="sb-met grow">${sbRow(T("temp", "Temp"), r0(now), "°C", s ? `Min ${Math.round(s.min)} · Max ${Math.round(s.max)} °C` : "")}${sbChart(h, lo, hi, false)}</div>`;
 }
 const link = g => num(g.pcie_gen_max ?? g.pcie_gen) ? `Gen${g.pcie_gen_max ?? g.pcie_gen}${num(g.pcie_width) ? ` x${g.pcie_width}` : ""}` : "";
-const vramRow = g => `<div class="sb-met">${sbRow("VRAM", num(g.mem_used) ? `${gib(g.mem_used)} / ${gib(g.mem_total)}` : "-", "GiB")}${bar(num(g.mem_total) ? g.mem_used / g.mem_total : 0)}</div>`;
+const vramRow = g => `<div class="sb-met">${sbRow(T("vram", "VRAM"), num(g.mem_used) ? `${gib(g.mem_used)} / ${gib(g.mem_total)}` : "-", "GiB")}${bar(num(g.mem_total) ? g.mem_used / g.mem_total : 0)}</div>`;
 function sbGpu(g, h, name, alone) {
   const right = alone ? `<span class="num">${esc(link(g))}</span>`
     : `<span class="num">${num(g.temp) ? `<b>${Math.round(g.temp)}</b><span class="u">°C</span>` : ""}${num(g.temp) && link(g) ? " · " : ""}${esc(link(g))}</span>`;
@@ -153,38 +162,39 @@ function drawSide(hw, st, hist, eng, r) {
   const G = hw.gpus || [], H = Object.fromEntries((hist.gpus || []).map(x => [x.index, x]));
   const named = Object.fromEntries((st.gpus || []).map(g => [g.index, shortGpu(g.name)]));
   const title = g => `GPU ${g.index} · ${named[g.index] || "GPU"}`;
-  html($("#gpus"), !G.length ? `<div class="sb-none">No GPU readings.</div>`
+  html($("#gpus"), !G.length ? `<div class="sb-none">No GPU readings. The NVIDIA driver gave none: run nvidia-smi in a terminal.</div>`
     : G.length >= 3 ? sbTable(G, G.map(g => H[g.index] || {}), title)
     : G.map(g => sbGpu(g, H[g.index] || {}, G.length === 1 ? named[g.index] || title(g) : title(g), G.length === 1)).join(""));
 
   const cpu = shortCpu(st.cpu_name);
   text($("#cpu-name"), cpu); $("#cpu-name").title = st.cpu_name || "";
-  html($("#sys"), sbRow("CPU", num(hw.cpu) ? `${Math.round(hw.cpu)}%` : "-")
-    + `<div class="sb-met">${sbRow("RAM", num(hw.ram_total) ? `${gib(hw.ram_used)} / ${gib(hw.ram_total)}` : "-", "GiB")}${bar(num(hw.ram_total) ? hw.ram_used / hw.ram_total : 0)}</div>`
-    + sbRow("Disk read", num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-", "MB/s")
+  html($("#sys"), sbRow(T("cpu", "CPU"), num(hw.cpu) ? `${Math.round(hw.cpu)}%` : "-")
+    + `<div class="sb-met">${sbRow(T("ram", "RAM"), num(hw.ram_total) ? `${gib(hw.ram_used)} / ${gib(hw.ram_total)}` : "-", "GiB")}${bar(num(hw.ram_total) ? hw.ram_used / hw.ram_total : 0)}</div>`
+    + sbRow(T("disk", "Disk read"), num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-", "MB/s")
     + (st.driver ? `<div class="sb-foot">Driver ${esc(st.driver)}${st.cuda ? ` · CUDA ${esc(st.cuda)}` : ""}</div>` : ""));
 
   // a dense model has no experts: the card says where its weights live, and flags any that are off the GPU
   const dense = num(eng.host_weight_bytes);
-  text($("#exp-h"), dense ? "Weights" : "Experts");
+  html($("#exp-h"), dense ? "Weights" : T("experts", "Experts"));
   if (dense) return drawWeights(eng);
 
-  // the tier split of the last request's routed lookups; the peer tier shows only when the engine reports it, the SSD
+  // the tier split of the last request's routed experts: found in VRAM, read over PCIe, computed on the CPU. PCIe shows
+  // only when the engine reports it, the SSD
   // tier and the warning only while experts are read from the SSD
   // every expert in VRAM: no lookup ledger exists to read, and the split is all VRAM
   const resident = !eng.spill && num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 && eng.expert_slots >= eng.expert_total;
-  const peer = r && num(r.pcie_share) ? r.pcie_share : null, hit = resident ? 1 : r && num(r.hit_rate) ? r.hit_rate : null;
+  const bus = r && num(r.pcie_share) ? r.pcie_share : null, hit = resident ? 1 : r && num(r.hit_rate) ? r.hit_rate : null;
   const spill = eng.spill, ssd = spill ? (r && num(r.ssd_share) ? r.ssd_share : hit == null ? null : 0) : 0;
-  const tiers = [["VRAM", "var(--fg)", hit == null ? null : hit * (1 - (peer || 0))]];
-  if (peer != null) tiers.push(["Peer", "var(--fg-3)", peer]);
-  tiers.push(["CPU", "var(--halo-500)", hit == null ? null : Math.max(0, (1 - hit) * (1 - (peer || 0)) - (ssd || 0))]);
+  const tiers = [["VRAM", "var(--fg)", hit == null ? null : hit * (1 - (bus || 0))]];
+  if (bus != null) tiers.push(["PCIe", "var(--fg-3)", bus]);
+  tiers.push(["CPU", "var(--halo-500)", hit == null ? null : Math.max(0, (1 - hit) * (1 - (bus || 0)) - (ssd || 0))]);
   if (spill) tiers.push(["SSD", "var(--warn)", ssd]);
   $(".sb-exp").classList.toggle("spill", !!spill);
   text($("#exp-note"), spill ? "SSD in use" : resident ? "All in VRAM" : "Last request");
   const gb = spill ? `${(spill.bytes / 1024 ** 3).toFixed(1)} GiB` : "";
   html($("#experts"), `<div class="sb-stack" aria-hidden="true">${tiers.map(t => `<i style="width:${((t[2] || 0) * 100).toFixed(1)}%;background:${t[1]}"></i>`).join("")}</div>`
     + `<div class="sb-leg${spill ? " q" : ""}">${tiers.map(t => `<div style="--c:${t[1]}"><span>${t[0]}</span><b>${t[2] == null ? "-" : `${(t[2] * 100).toFixed(1)}%`}</b></div>`).join("")}</div>`
-    + (spill ? `<div class="sb-note"><span><b>${spill.experts} experts on SSD (${gb})</b> ·</span> <span>free ${gb} RAM</span></div>` : ""));
+    + (spill ? `<div class="sb-note"><span><b>${spill.experts} experts on SSD (${gb})</b> ·</span> <span>free ${gb} of RAM, then load the model again</span></div>` : ""));
 }
 
 // the Weights card of a dense model, drawn like the experts card: a bar of where the weights sit (VRAM, RAM, SSD). The token
@@ -247,20 +257,20 @@ function enginePane(eng, live, hw, hst, conv, reqs) {
     row("Cores", num(hst.cores) || num(hst.threads) ? `${num(hst.cores) ? hst.cores : "-"} / ${num(hst.threads) ? hst.threads : "-"}` : null),
     row("RAM", num(hw.ram_total) ? `${gib(hw.ram_used)} / ${gib(hw.ram_total)}<small>GiB</small>` : null),
     row("GPU", gs.name ? esc(shortGpu(gs.name)) : null),
-    row("Clocks", num(g.clock_sm_mhz) ? `${fmt(g.clock_sm_mhz)} / ${num(g.clock_mem_mhz) ? fmt(g.clock_mem_mhz) : "-"}<small>MHz</small>` : null),
-    row("PCIe", link(g) || null),
-    row("PCIe traffic", num(g.pcie_rx_mb) || num(g.pcie_tx_mb) ? `in ${num(g.pcie_rx_mb) ? g.pcie_rx_mb.toFixed(1) : "-"} · out ${num(g.pcie_tx_mb) ? g.pcie_tx_mb.toFixed(1) : "-"}<small>MB/s</small>` : null),
-    row("Disk", num(hw.disk_read_mb) ? `read ${hw.disk_read_mb.toFixed(1)} · write ${num(hw.disk_write_mb) ? hw.disk_write_mb.toFixed(1) : "-"}<small>MB/s</small>` : null),
-    row("Power", num(g.power) ? `${r0(g.power)}${num(g.power_limit) ? ` / ${r0(g.power_limit)}` : ""}<small>W</small>` : null),
+    row(T("clocks", "Clocks"), num(g.clock_sm_mhz) ? `${fmt(g.clock_sm_mhz)} / ${num(g.clock_mem_mhz) ? fmt(g.clock_mem_mhz) : "-"}<small>MHz</small>` : null),
+    row(T("pcie_link", "PCIe link"), link(g) || null),
+    row(T("pcie", "PCIe traffic"), num(g.pcie_rx_mb) || num(g.pcie_tx_mb) ? `in ${num(g.pcie_rx_mb) ? g.pcie_rx_mb.toFixed(1) : "-"} · out ${num(g.pcie_tx_mb) ? g.pcie_tx_mb.toFixed(1) : "-"}<small>MB/s</small>` : null),
+    row(T("disk", "Disk"), num(hw.disk_read_mb) ? `read ${hw.disk_read_mb.toFixed(1)} · write ${num(hw.disk_write_mb) ? hw.disk_write_mb.toFixed(1) : "-"}<small>MB/s</small>` : null),
+    row(T("power", "Power"), num(g.power) ? `${r0(g.power)}${num(g.power_limit) ? ` / ${r0(g.power_limit)}` : ""}<small>W</small>` : null),
     row("Temperature", num(g.temp) ? `${r0(g.temp)}<small>°C</small>` : null),
     row("Driver", hst.driver ? `${esc(hst.driver)}${hst.cuda ? ` · CUDA ${esc(hst.cuda)}` : ""}` : null)];
   return `<div class="fx">`
     + sec("Model", [
         row("Name", esc(eng.model || "-")),
         row("Pack", eng.path ? `<span class="p">${esc(eng.path)}</span>` : null),
-        row("Quant", eng.quant ? esc(eng.quant) : null),
-        row("Context", num(eng.max_context) ? `${lim(eng.max_context)}<small>tokens</small>` : null),
-        row("Slots", num((live.slots || {}).total) ? fmt(live.slots.total) : null),
+        row(T("quant", "Quant"), eng.quant ? esc(eng.quant) : null),
+        row(T("context", "Context"), num(eng.max_context) ? `${lim(eng.max_context)}<small>tokens</small>` : null),
+        row(T("slots", "Slots"), num((live.slots || {}).total) ? fmt(live.slots.total) : null),
         row("Built", eng.engine || eng.version ? esc(eng.engine || eng.version) : null),
         row("GPU bus", eng.gpus ? `<span class="p">${esc(eng.gpus)}</span>` : null),
         row("Images", eng.vision ? "On" : "Off"),
@@ -271,28 +281,28 @@ function enginePane(eng, live, hw, hst, conv, reqs) {
         dense ? row("Embedding in RAM", num(eng.host_embedding_bytes) ? `${gib(eng.host_embedding_bytes)}<small>GiB</small>` : null) : "",
         dense && num(eng.host_vision_bytes) && eng.host_vision_bytes > 0 ? row("Vision in RAM", `${gib(eng.host_vision_bytes)}<small>GiB</small>`) : ""])
     + (kvKnown ? sec("KV cache", [
-        row("Format", eng.kv ? esc(String(eng.kv).toUpperCase()) : null),
-        row("Resident", num(eng.kv_resident) ? cells(eng.kv_resident) : null),
-        row("Elastic ceiling", num(eng.elastic_kv_ceiling) ? cells(eng.elastic_kv_ceiling) : null),
+        row(T("kv", "Format"), eng.kv ? esc(String(eng.kv).toUpperCase()) : null),
+        row(T("kv_resident", "On the card"), num(eng.kv_resident) ? (eng.kv_resident > 0 ? cells(eng.kv_resident) : "all") : null),
+        row(T("elastic", "Elastic ceiling"), num(eng.elastic_kv_ceiling) ? cells(eng.elastic_kv_ceiling) : null),
         row("Parked", num(conv.parked) ? `${fmt(conv.parked)}<small>chats</small>` : null),
         row("Parked bytes", num(conv.bytes) ? `${gib(conv.bytes)}<small>GiB</small>` : null)]) : "")
     + (drafterKnown ? sec("Drafter", [
         row("Kind", kind === "none" ? "None" : esc(kind.toUpperCase())),
-        row("Verify window", num(eng.spec) && eng.spec > 0 ? `${fmt(eng.spec)}<small>tokens</small>` : null),
-        row("MTP cache", eng.mtp_kv ? esc(String(eng.mtp_kv).toUpperCase()) : null),
+        row(T("spec", "Draft depth"), num(eng.spec) && eng.spec > 0 ? `${fmt(eng.spec)}<small>tokens</small>` : null),
+        row(T("mtp_kv", "Draft KV"), eng.mtp_kv ? esc(String(eng.mtp_kv).toUpperCase()) : null),
         row("MTP window", num(eng.mtp_window) ? cells(eng.mtp_window) : null),
         row("MTP ring", num(eng.mtp_ring) ? cells(eng.mtp_ring) : null),
-        row("MTP max", num(eng.mtp_max) && eng.mtp_max > 0 ? `${fmt(eng.mtp_max)}<small>tokens</small>` : null),
-        row("Suffix lookup", num(eng.spec) && eng.spec > 0 && num(eng.lookup) && eng.lookup > 0 ? `${fmt(eng.lookup)}<small>tokens</small>` : null)]) : "")
+        row(T("mtp_max", "Drafter's own limit"), num(eng.mtp_max) && eng.mtp_max > 0 ? `${fmt(eng.mtp_max)}<small>tokens</small>` : null),
+        row(T("lookup", "Suffix lookup"), num(eng.spec) && eng.spec > 0 && num(eng.lookup) && eng.lookup > 0 ? `${fmt(eng.lookup)}<small>tokens</small>` : null)]) : "")
     + (sparse ? sec("Experts", [
-        row("Routed", num(eng.expert_total) ? fmt(eng.expert_total) : null),
-        row("On the card", onCard),
+        row(T("experts", "Experts"), num(eng.expert_total) ? fmt(eng.expert_total) : null),
+        row(T("expert_cache", "In VRAM"), onCard),
         row("Main card", primary),
-        row("RAM arena", num(eng.arena_mib) ? mib(eng.arena_mib) : null),
-        row("On the SSD", spill || (eng.expert_total != null ? "None" : null)),
-        row("PCIe share", num(eng.pcie_frac) && eng.pcie_frac >= 0 ? pctf(eng.pcie_frac) : null),
-        row("Last request", hit)]) : "")
-    + (convKnown ? sec("Conversation cache", convRows) : "")
+        row(T("arena", "RAM arena"), num(eng.arena_mib) ? mib(eng.arena_mib) : null),
+        row(T("spill", "On the SSD"), spill || (eng.expert_total != null ? "None" : null)),
+        row(T("pcie_frac", "PCIe split"), num(eng.pcie_frac) && eng.pcie_frac >= 0 ? pctf(eng.pcie_frac) : null),
+        row(T("hit", "Last request's hits"), hit)]) : "")
+    + (convKnown ? sec(T("conv_cache", "Conversation cache"), convRows) : "")
     + sec("Machine", machine)
     + `</div>`;
 }
@@ -308,7 +318,7 @@ function engineChip(eng) {
     kind === "none" ? "no drafter" : `${kind === "mtp" ? "MTP drafter" : "Block drafter"}${num(eng.spec) && eng.spec > 0 ? `, window ${eng.spec}` : ""}${num(eng.mtp_ring) ? `, ring ${fmt(eng.mtp_ring)}` : ""}`,
     num(eng.expert_slots) ? `${fmt(eng.expert_slots)} experts in VRAM${num(eng.expert_total) ? ` of ${fmt(eng.expert_total)} routed` : ""}` : "",
     num(eng.arena_mib) ? `${fmt(eng.arena_mib)} MiB expert arena in RAM` : ""].filter(Boolean).join("\n");
-  return `<span class="cc" title="${esc(tip)}">${esc(bits.join(" · "))}</span>`;
+  return `<button type="button" class="cc" data-go="eng" title="${esc(tip)}">${esc(bits.join(" · "))}</button>`;
 }
 
 /* ---- Speed ---- */
@@ -321,7 +331,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   // the live rate while generating, else the newest finished request's that has one
   const r = reqs[0], rd = reqs.find(x => num(x.decode_tok_s)), last = rd ? rd.decode_tok_s : null;
   const liveDec = generating && num(live.tok_s), dec = liveDec ? live.tok_s : last;
-  text($("#dec-k"), liveDec ? (multi ? "Decode · All slots" : "Decode") : last != null ? "Decode · Last request" : "Decode");
+  text($("#dec-k"), liveDec ? (multi ? " · All slots" : "") : last != null ? " · Last request" : "");
   html($("#dec-v"), num(dec) ? `${dec.toFixed(1)}<small>tok/s</small>` : "-");
   $("#dec-v").classList.toggle("idle", !liveDec);
 
@@ -357,7 +367,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   const rp = reqs.find(x => x.prompt_ms > 0 && readOf(x) > 0), lastPre = rp ? readOf(rp) / (rp.prompt_ms / 1000) : null;
   const livePre = reading && num(live.prefill_tok_s_mean) && live.prefill_tok_s_mean > 0;
   const pre = livePre ? live.prefill_tok_s_mean : lastPre;
-  text($("#pre-k"), livePre ? "Prefill" : lastPre != null ? "Prefill · Last request" : "Prefill");
+  text($("#pre-k"), livePre ? "" : lastPre != null ? " · Last request" : "");
   html($("#pre-v"), num(pre) ? `${fmt(pre)}<small>tok/s</small>` : "-");
   const pa = tail(hist.prefill_tok_s_mean).map(v => v > 0 ? v : v === 0 ? 0 : null);
   const pmax = nice(Math.max(1000, ...pa.filter(num)));
@@ -367,8 +377,8 @@ function drawHero(live, hist, reqs, best, slots, total) {
   text($("#pre-hit"), r && r.prompt_tokens > 0 && num(r.reused) ? `${Math.round(r.reused / r.prompt_tokens * 100)}%` : "-");
 
   const bd = best.decode, bp = best.prefill;
-  html($("#foot-dec"), `<span>Best <b>${bd ? fmt(bd.tok_s, 1) : "-"}</b> tok/s</span>${chip}`);
-  html($("#foot-pre"), `Best <b>${bp ? fmt(bp.tok_s) : "-"}</b> tok/s`);
+  html($("#foot-dec"), `<span>${T("decode_best", "Best")} <b>${bd ? fmt(bd.tok_s, 1) : "-"}</b> tok/s</span>${chip}`);
+  html($("#foot-pre"), `${T("prefill_best", "Best")} <b>${bp ? fmt(bp.tok_s) : "-"}</b> tok/s`);
   $("#foot-dec").title = bd ? `Fastest whole request since the server started: ${bd.id}, ${fmt(bd.output_tokens)} tokens, ${clock(bd.time * 1000)}` : "";
   $("#foot-pre").title = bp ? `Fastest prompt read since the server started: ${bp.id}, ${fmt(bp.read_tokens)} tokens read, ${clock(bp.time * 1000)}` : "";
 }
@@ -382,16 +392,60 @@ $("#chips").addEventListener("click", e => {
 let tab = sessionStorage.getItem("halo.tab") || "slots";
 $("#tabs").addEventListener("click", e => {
   const b = e.target.closest("button[data-t]"); if (!b) return;
-  tab = b.dataset.t; try { sessionStorage.setItem("halo.tab", tab); } catch (err) { /* private mode */ }
-  draw();
+  openTab(b.dataset.t);
 });
+function openTab(t) { tab = t; try { sessionStorage.setItem("halo.tab", tab); } catch (err) { /* private mode */ } draw(); }
+$("#tabs").addEventListener("keydown", e => {
+  const all = [...$("#tabs").children], k = all.indexOf(document.activeElement);
+  const to = { ArrowRight: k + 1, ArrowLeft: k - 1 + all.length, Home: 0, End: all.length - 1 }[e.key];
+  if (k < 0 || to === undefined) return;
+  e.preventDefault(); openTab(all[to % all.length].dataset.t);
+  $("#tabs").querySelector('[aria-selected="true"]').focus();
+});
+document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) openTab(b.dataset.go); });
+
+/* ---- Connect: the address, the names and what the server says it offers, from /props, /v1/status and /health ---- */
+const LINKS = [["Running guide", "https://github.com/T-Crypt/halocline/blob/main/docs/running.md"],
+  ["Settings", "https://github.com/T-Crypt/halocline/blob/main/docs/configuration/index.md"],
+  ["API key", "https://github.com/T-Crypt/halocline/blob/main/docs/configuration/index.md#api-key"],
+  ["Known problems", "https://github.com/T-Crypt/halocline/issues?q=is%3Aissue+is%3Aopen+label%3Abug"],
+  ["Report a problem", "https://github.com/T-Crypt/halocline/issues/new?template=bug.yml"],
+  ["Discord", "https://discord.gg/CkAG4sW58G"]];
+const CAPS = { answer_now: "answer now", logprobs: "token log probabilities", documents: "documents in messages", video: "video" };
+let offer = null, offerAt = 0, needsKey = null;
+async function loadOffer() {
+  offerAt = Date.now();
+  const [props, status] = await Promise.all([get("props").catch(() => null), get("v1/status").catch(() => null)]);
+  offer = { props, status };
+  if (tab === "use") draw();
+}
+function connectPane(eng) {
+  if (Date.now() - offerAt > 30000) loadOffer();
+  const base = location.href.split("#")[0].split("?")[0].replace(/\/$/, ""), p = (offer || {}).props, s = (offer || {}).status;
+  const none = offer ? '<span class="dim">not reported</span>' : '<span class="dim">reading</span>', r = (k, v) => row(k, v == null || v === "" ? none : v);
+  const params = p && p.default_generation_settings ? Object.entries(p.default_generation_settings.params || {}).filter(([k]) => k !== "n_predict") : null;
+  const caps = p && p.halo && Array.isArray(p.halo.capabilities) ? p.halo.capabilities.map(c => esc(CAPS[c] || c)).join(", ") : null;
+  const tpl = p && p.chat_template_caps, so = s && s.structured_output, pre = t => `<pre class="snip" tabindex="0">${esc(t)}</pre>`;
+  const key = needsKey ? "YOUR_KEY" : "none";
+  return `<div class="fx use"><section><h3>Address</h3><dl>`
+    + r("OpenAI", `<span class="p">${esc(base)}/v1</span>`) + r("Anthropic", `<span class="p">${esc(base)}</span>`) + r("Model name", eng.model ? esc(eng.model) : null)
+    + r(T("api_key", "API key"), needsKey == null ? null : needsKey ? "needed from this device" : "not asked from this device") + `</dl>`
+    + pre(`OPENAI_BASE_URL=${base}/v1\nOPENAI_API_KEY=${key}`) + pre(`ANTHROPIC_BASE_URL=${base}\nANTHROPIC_AUTH_TOKEN=${key}\nANTHROPIC_MODEL=${eng.model || "MODEL"}`) + `</section>`
+    + `<section><h3>What it offers</h3><dl>` + r("APIs", s && Array.isArray(s.dialects) ? s.dialects.map(esc).join("<br>") : null)
+    + r("Images", p && p.modalities ? (p.modalities.vision ? "yes" : "no") : null) + r("Video", p && p.modalities ? (p.modalities.video ? "yes" : "no") : null)
+    + r(T("tools", "Tool calls"), tpl ? ((tpl.supports_tools ?? tpl.supports_tool_calls) ? "yes" : "no") : null)
+    + r("JSON formats", so && Array.isArray(so.formats) ? so.formats.map(esc).join(", ") : null) + r("Also", caps)
+    + r(T("slots", "At once"), p && num(p.total_slots) ? fmt(p.total_slots) : null) + r("Version", eng.version || eng.engine ? esc(eng.version || eng.engine) : null)
+    + (eng.lossy ? r(T("lossy", "Changes output"), esc(String(eng.lossy).split(",").join(", "))) : "") + `</dl></section>`
+    + `<section><h3>${T("sampling", "Sampling defaults")}</h3>${params ? params.length ? `<dl>${params.map(([k, v]) => row(esc(k), esc(v))).join("")}</dl>` : '<div class="empty">The model file names none; the engine\'s own apply.</div>' : `<div class="empty">${none}</div>`}</section>`
+    + `<section><h3>Help</h3><ul class="links">${LINKS.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noreferrer">${t}</a></li>`).join("")}</ul></section></div>`;
+}
 const accept = s => s.drafts_offered > 20 ? Math.round(s.drafts_accepted / s.drafts_offered * 100) : null;
 const prefixHit = s => num(s.reused) && s.prompt_tokens > 0 ? Math.round(s.reused / s.prompt_tokens * 100) : null;
-const ACC_NOTE = "Accept: drafts accepted over offered, from the slot's last finished request";
 // every slot keeps its row: an idle one shows its last figures dimmed, so the grid never changes shape
 function slotRows(rows, series) {
   const dense = rows.length > 4, max = nice(Math.max(20, ...rows.flatMap(s => series[s.id].filter(num))));
-  let h = `<div class="sl${dense ? " dense" : ""}"><div class="rw h"><span style="grid-column:1">Slot</span><span class="e" style="grid-column:2">tok/s</span><span class="sk" style="grid-column:3">Last 60 s</span><span class="e" style="grid-column:4">Output tok</span><span class="e cx" style="grid-column:5">Context</span><span class="e" style="grid-column:6" title="${ACC_NOTE}">Accept</span></div>`;
+  let h = `<div class="sl${dense ? " dense" : ""}"><div class="rw h"><span style="grid-column:1">Slot</span><span class="e" style="grid-column:2">${T("decode", "tok/s")}</span><span class="sk" style="grid-column:3">Last 60 s</span><span class="e" style="grid-column:4">Output tok</span><span class="e cx" style="grid-column:5">${T("context", "Context")}</span><span class="e" style="grid-column:6">${T("drafts", "Kept")}</span></div>`;
   rows.forEach(s => {
     const a = series[s.id], st = busyStats(a), api = API[s.api] || s.api || "", acc = accept(s), hit = prefixHit(s);
     const pre = s.state === "prefill", run = s.is_processing;
@@ -414,8 +468,8 @@ function requestsPane(live, reqs, multi) {
   if (!multi && (live.state === "reading" || live.state === "generating"))
     rows.push({ t: Date.now() / 1000 - (live.elapsed_s || 0), id: "Running", out: live.generated, tps: live.tok_s, dur: live.elapsed_s, live: true });
   reqs.forEach(r => rows.push({ t: r.time, id: r.id, slot: r.slot, out: r.output_tokens, tps: r.decode_tok_s, dur: r.duration_s, finish: r.finish, ttft: r.ttft_s, wait: r.queue_s }));
-  if (!rows.length) return `<div class="empty">No requests yet.</div>`;
-  return `<table><thead><tr><th>Time</th><th>ID</th>${multi ? "<th>Slot</th>" : ""}<th class="r">Output</th><th class="r">Rate</th><th class="r" title="Time to the first token">TTFT</th><th class="r" title="Time from arrival to its turn in the server; a batch slot's wait for an engine slot is part of TTFT">Wait</th><th class="r">Duration</th></tr></thead><tbody>`
+  if (!rows.length) return `<div class="empty">No requests since this server started. The Connect tab has its address and model name.</div>`;
+  return `<table><thead><tr><th>Time</th><th>ID</th>${multi ? "<th>Slot</th>" : ""}<th class="r">Output</th><th class="r">${T("decode", "tok/s")}</th><th class="r">${T("ttft", "TTFT")}</th><th class="r">${T("queue", "Wait")}</th><th class="r">Duration</th></tr></thead><tbody>`
     + rows.map(r => {
       // a request that did not simply stop is marked on its id, with the reason
       const odd = r.finish && r.finish !== "stop" ? (r.finish === "error" ? "err" : "warn") : "";
@@ -469,9 +523,9 @@ function contextPane(s, reqs, eng) {
 function drawMain(live, hist, reqs, slots, total, M) {
   const multi = total > 1, n = live.queued || 0;
   const T = (multi ? [["slots", "Slots"]] : reqs.length || (slots[0] && slots[0].ctx_used > 0) ? [["ctx", "Context"]] : [])
-    .concat([["req", "Requests"], ["queue", `Queue (${n})`], ["eng", "Engine"]]);
+    .concat([["req", "Requests"], ["queue", `Queue (${n})`], ["eng", "Engine"], ["use", "Connect"]]);
   const cur = T.some(t => t[0] === tab) ? tab : T[0][0];
-  html($("#tabs"), T.map(t => `<button type="button" role="tab" data-t="${t[0]}" aria-selected="${t[0] === cur}">${t[1]}</button>`).join(""));
+  html($("#tabs"), T.map(t => `<button type="button" role="tab" data-t="${t[0]}" aria-selected="${t[0] === cur}" tabindex="${t[0] === cur ? 0 : -1}">${t[1]}</button>`).join(""));
   let h;
   if (cur === "slots") {
     const series = slots.map((_, k) => tail((hist.slot_tok_s || [])[k]));
@@ -479,6 +533,7 @@ function drawMain(live, hist, reqs, slots, total, M) {
   } else if (cur === "ctx") h = contextPane(slots[0] || {}, reqs, M.engine || {});
   else if (cur === "eng") h = enginePane(M.engine || {}, live, M.hardware || {}, M.hardware_static || {},
                                          M.conversation || {}, reqs);
+  else if (cur === "use") h = connectPane(M.engine || {});
   else h = cur === "req" ? requestsPane(live, reqs, multi) : queuePane(live);
   html($("#pane"), h);
 }
@@ -587,8 +642,8 @@ function lineEl(e) {
   if (e.lvl !== "info") d.className = e.lvl;
   const t = document.createElement("i"); t.textContent = clock(e.t * 1000);
   const shown = shortLog(e.msg);
-  d.append(t, `  ${e.src === "srv" ? "[server] " : ""}${shortLog(e.msg)}`);
-  if (e.src !== "srv" || true) d.title = e.msg;
+  d.append(t, `  ${e.src === "srv" ? "[server] " : ""}${shown}`);
+  if (shown !== e.msg) d.title = e.msg;
   return d;
 }
 function append(lines) {
@@ -605,15 +660,19 @@ function clearLog(note) {
 }
 
 /* ---- polling ---- */
-let lastLog = 0;
+let lastLog = 0, seenAt = 0;
+function notice(t) { text($("#notice"), t); $("#notice").hidden = !t; document.body.classList.toggle("stale", !!t && !!seenAt); }
 async function pollMetrics() {
   try {
     const m = await get("metrics");
     m.slots = await get("slots").catch(() => []);
-    M = m; $("#auth").hidden = true; draw();
+    M = m; $("#auth").hidden = true; seenAt = Date.now(); notice(""); draw();
   } catch (e) {
     $("#auth").hidden = !e.locked; M = null;
+    text($("#auth-why"), e.locked && apiKey ? "The server refused that key. Its start log names the key's file." : "");
     setState("offline", e.locked ? "Locked" : "Offline");
+    notice(e.locked ? "" : seenAt ? `The server stopped answering. The figures below are from ${clock(seenAt)}. This page retries by itself; if it stays, look at the terminal or the console that started the server.`
+      : "The server does not answer yet. This page retries by itself.");
   }
   setTimeout(pollMetrics, 1000);
 }
@@ -627,9 +686,9 @@ async function pollLog() {
   setTimeout(pollLog, 1000);
 }
 $("#auth").onsubmit = e => {
-  e.preventDefault(); apiKey = $("#key").value.trim(); sessionStorage.setItem("halo.key", apiKey);
+  e.preventDefault(); apiKey = $("#key").value.trim(); sessionStorage.setItem("halo.key", apiKey); offerAt = 0; text($("#auth-why"), "Checking the key");
 };
 
 $("#host").textContent = location.host;
-fetch("health").then(r => r.json()).then(h => { $("#keyed").hidden = !h.api_key; }).catch(() => {});
+fetch("health").then(r => r.json()).then(h => { $("#keyed").hidden = !h.api_key; needsKey = !!h.api_key; }).catch(() => {});
 pollMetrics(); pollLog();

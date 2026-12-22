@@ -80,6 +80,12 @@ answer text, so the detail's Content section says exactly that. `/metrics` also 
 `requests_kept`, each GPU's `clock_sm_mhz` and `clock_mem_mhz`, `hardware.disk_write_mb`, and per request `queue_s`,
 `load_s` and `timings`.
 
+2026-12-22: a **Connect** tab holds the server's address, the model name, settings to copy for OpenAI and Anthropic
+clients, the APIs and features the server reports, the sampling defaults and links for help. A label with a dotted line
+opens what the figure is and its unit, by hover, tap or keyboard focus. The Experts block names the share read over PCIe
+`PCIe`; it said `Peer` before, from the time of two cards. When the server stops answering, both pages say so, dim the
+last figures and give their time.
+
 ## Conversations on disk: `--conversation-cache-disk-mib`
 
 Off at 0. With a budget, conversations of at least 8,192 tokens (4,096 on the dense path) are written to `conversations` in the model's cache folder when they leave

@@ -9,6 +9,7 @@
 <link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="web/app.css">
 <link rel="stylesheet" href="web/monitor.css">
+<script defer src="web/terms.js"></script>
 <script defer src="web/monitor.js"></script>
 </head>
 <body>
@@ -29,7 +30,9 @@
   <label for="key">API key</label>
   <input id="key" type="password" autocomplete="off" placeholder="Required by this server">
   <button>Connect</button>
+  <span class="why" id="auth-why" role="alert"></span>
 </form>
+<div class="notice" id="notice" role="status" hidden></div>
 
 <main class="mon">
   <section class="card" aria-label="What the engine is doing now">
@@ -49,13 +52,13 @@
         <option value="disconnect">Disconnected</option>
         <option value="error">Error</option>
       </select>
-      <label class="chk"><input type="checkbox" id="all"> every request kept</label>
+      <label class="chk"><input type="checkbox" id="all"> list every kept request</label>
       <span class="grow"></span>
       <span class="note" id="kept"></span>
     </div>
     <div class="ws">
-      <div class="list" id="list" role="listbox" aria-label="Requests"></div>
-      <div class="detail" id="detail"></div>
+      <div class="list" id="list" role="group" aria-label="Requests"></div>
+      <div class="detail" id="detail" role="region" aria-label="The chosen request" tabindex="0"></div>
     </div>
     <div class="tot" id="totals"></div>
   </section>
