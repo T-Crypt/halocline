@@ -368,7 +368,9 @@ bool QfnRuntime::batch_step() {
             const BSlot& s2 = bs[(size_t) rows[x2]];
             return s1.acc + 0.05 * (double) s1.since_draft > s2.acc + 0.05 * (double) s2.since_draft;
         });
-        const float* Rw = mtp.keep_rows(ver.final_R_all(), R, err);
+        // Only draft_seq overwrites the verifier rows.
+        const float* Rw = ver.final_R_all();
+        if (nfull > 0) Rw = mtp.keep_rows(Rw, R, err);
         if (Rw == nullptr) { std::printf("ERR %s\n", err.c_str()); return false; }
         const int64_t HCN = (int64_t) g.hc * g.n_embd;
         for (int ci = 0; ci < nc; ++ci) {
