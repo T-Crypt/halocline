@@ -1,0 +1,14 @@
+[
+  "ctest",
+  "--test-dir",
+  "/home/sam/halo-review-796/qwen/218/build-218gate",
+  "-L",
+  "gpu",
+  "-j1",
+  "--no-tests=error",
+  "--tests-from-file",
+  "/home/sam/halo-review-796/evidence/repair218/0/names",
+  "-V",
+  "--output-junit",
+  "/home/sam/halo-review-796/evidence/repair218/0/cases.xml"
+]

@@ -53,40 +53,43 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
     // the cells the drafter's window can still reach
     const int64_t r0 = std::max<int64_t>(0, mtp.first_needed() - cell0);
     if (r0 >= n) return true;
-    // per row: emb/e2 (N), en16 (N half), hn/h2/Rm/gated (HCN), hn16/xn16 (HCN half), lo (LR) + lo16, grs, mixed (N) +
-    // mixed_h, K and V (KV each), the token id
+    // Keep the unshared row cost for batch selection. The compact A3B region must fit the same projection batches.
     // the drafter's Q8_0 matrices through Q8_1 x Q8_0 MMQ - its own pass's integer dot products (mmvq), so its K/V
     // stay close to what the drafter computes itself
     const bool q8 = mmq::built() && mmq::fits(kQ8_0, Nn) && mmq::fits(kQ8_0, KV);
     const uint64_t per_row = 4 * (2 * Nn + 4 * HCN + LR + HC + Nn + 2 * KV + 1) + 2 * (Nn + 2 * HCN + LR + Nn) + 64 +
                              (q8 ? (uint64_t) mmq::q8_bytes(g.hc, Nn) + 4 * g.hc : 0);
-    int64_t B = std::min<int64_t>(n - r0, (int64_t) (m.region_bytes / per_row) & ~(int64_t) 63);
+    int64_t B = std::min<int64_t>(n - r0, (int64_t) (m.draft_budget / per_row) & ~(int64_t) 63);
     if (st.kv_mode == 2)   // a ring: one batch's cells must not share a slot (a batch can straddle one page more)
         B = std::min<int64_t>(B, ((st.n_slots - 1) * halo::kernels::qsa_real_shapes().page_size) & ~(int64_t) 63);
     if (B < 64) return false;
-    uint8_t* q = m.region;
-    auto carve = [&](size_t bytes) { void* p = q; q += (bytes + 255) & ~(size_t) 255; return p; };
-    float* emb = (float*) carve((size_t) B * Nn * 4);
+    size_t used = 0;
+    auto carve = [&](size_t bytes) {
+        const size_t offset = used;
+        used += al256(bytes);
+        return used <= m.region_bytes ? m.region + offset : nullptr;
+    };
+    // The embedding and mix use the same FP32 rows. Each projection consumes its 16-bit input on m.cs
+    // before the next writes it. The hidden and normalized rows are the widest (HCN).
+    float* input = (float*) carve((size_t) B * Nn * 4);
+    uint16_t* input16 = (uint16_t*) carve((size_t) B * HCN * 2);
     float* e2 = (float*) carve((size_t) B * Nn * 4);
-    uint16_t* en16 = (uint16_t*) carve((size_t) B * Nn * 2);
     float* hn = (float*) carve((size_t) B * HCN * 4);
     float* h2 = (float*) carve((size_t) B * HCN * 4);
-    float* Rm = (float*) carve((size_t) B * HCN * 4);
-    float* gated = (float*) carve((size_t) B * HCN * 4);
-    uint16_t* hn16 = (uint16_t*) carve((size_t) B * HCN * 2);
-    uint16_t* xn16 = (uint16_t*) carve((size_t) B * HCN * 2);
+    // On m.cs the hidden projection consumes hn before broadcast, which consumes h2 before up_mix.
+    // Keep the unshared per_row above for batch selection.
+    float* Rm = hn;
+    float* gated = h2;
     float* lo = (float*) carve((size_t) B * LR * 4);
     uint16_t* lo16 = (uint16_t*) carve((size_t) B * LR * 2);
     float* grs = (float*) carve((size_t) B * HC * 4);
-    float* mixed = (float*) carve((size_t) B * Nn * 4);
-    uint16_t* mixed_h = (uint16_t*) carve((size_t) B * Nn * 2);
     float* Kc = (float*) carve((size_t) B * KV * 4);
     float* Vc = (float*) carve((size_t) B * KV * 4);
     int32_t* tok = (int32_t*) carve((size_t) B * 4);
     void* xq = q8 ? carve(mmq::q8_bytes(B * g.hc, Nn)) : nullptr;
     int32_t* ident = q8 ? (int32_t*) carve((size_t) B * g.hc * 4) : nullptr;
     int32_t* bnd = q8 ? (int32_t*) carve(16) : nullptr;
-    if ((uint64_t) (q - m.region) > m.region_bytes) return false;
+    if (used > m.region_bytes) return false;
     if (!mtp.idle(err)) return false;   // the drafter's own stream (its graph uploads) before this writes its K/V
     halo::kernels::QsaShapes s = halo::kernels::qsa_real_shapes();
     s.n_head = g.n_head; s.n_head_kv = g.n_head_kv; s.head_dim = g.head_dim; s.idx_n_head = g.idx_q_heads;
@@ -97,9 +100,9 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
         mmq::iota(ident, B * g.hc, m.cs);
     }
     // y[rows, n_out] = x[rows, k] . w^T for a Q8_0 matrix: MMQ from the FP32 rows (bounds slot 0: rows, 1: rows*hc)
-    auto proj = [&](const float* x, const uint16_t* x16, const void* w, float* y, int64_t rows, int64_t n_out,
+    auto proj = [&](const float* x, const void* w, float* y, int64_t rows, int64_t n_out,
                     int64_t k, int slot) {
-        if (!q8) { m.gemm.native(x16, kQ8_0, w, y, rows, n_out, k); return; }
+        if (!q8) { m.gemm.native(input16, kQ8_0, w, y, rows, n_out, k); return; }
         mmq::quantize(x, nullptr, xq, kQ8_0, k, k, rows, m.cs);
         mmq::Product p;
         p.w = w; p.type = kQ8_0; p.w_rows = n_out; p.w_cols = k; p.expert_bytes = mmq::matrix_bytes(kQ8_0, n_out, k);
@@ -121,7 +124,7 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
         }
         // the input branches: the next token's embedding, and this cell's final residual rows
         if (nemb) {
-            nemb->gather_dev(tok, nb, emb, m.cs);
+            nemb->gather_dev(tok, nb, input, m.cs);
         } else {
             const auto* codes = (const uint8_t*) wemb->data;
             const auto* scales = (const float*) (codes + wemb->codes_bytes);
@@ -130,24 +133,24 @@ bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t
             halo::kernels::embedding_gather_dev(codes, scales, offsets, tok, (int) nb, wemb->ne0, wemb->code_bits,
                                                   wemb->code_bias, wemb->group_elems,
                                                   (uint64_t) (wemb->ne0 / (8 / wemb->code_bits)),
-                                                  (uint64_t) (wemb->ne0 / wemb->group_elems), emb, m.cs);
+                                                  (uint64_t) (wemb->ne0 / wemb->group_elems), input, m.cs);
         }
-        rms_rows(emb, w_ne, nb, Nn, Nn, EPS, m.cs);
-        if (!q8) to_f16(emb, en16, nb * Nn, m.cs);
-        proj(emb, en16, w_fe, e2, nb, Nn, Nn, 0);
+        rms_rows(input, w_ne, nb, Nn, Nn, EPS, m.cs);
+        if (!q8) to_f16(input, input16, nb * Nn, m.cs);
+        proj(input, w_fe, e2, nb, Nn, Nn, 0);
         cudaMemcpyAsync(hn, R_rows + (size_t) b0 * HCN, (size_t) nb * HCN * 4, cudaMemcpyDefault, m.cs);   // (or pinned host rows)
         rms_rows(hn, w_nh, nb, HCN, HCN, EPS, m.cs);
-        if (!q8) to_f16(hn, hn16, nb * HCN, m.cs);
-        proj(hn, hn16, w_fh, h2, nb * g.hc, Nn, Nn, 1);   // every stream through fc_hidden
+        if (!q8) to_f16(hn, input16, nb * HCN, m.cs);
+        proj(hn, w_fh, h2, nb * g.hc, Nn, Nn, 1);   // every stream through fc_hidden
         halo::kernels::add_streams_broadcast(h2, e2, Rm, Nn, (int) g.hc, (int) nb, m.cs);
         // the attention hyper-connection's read (its mixed input only: this pass writes nothing back)
-        gr_norm_rs(Rm, w_hn, EPS, grs, xn16, nb, m.cs);
-        m.gemm.bf16_w(xn16, w_dn, lo, nb, LR, HCN);
+        gr_norm_rs(Rm, w_hn, EPS, grs, input16, nb, m.cs);
+        m.gemm.bf16_w(input16, w_dn, lo, nb, LR, HCN);
         gr_silu(lo, lo16, nb, m.cs);
-        up_mix(m.gemm, w_up, lo16, gated, Rm, grs, w_hn, mixed, nullptr, mixed_h, nb, m.cs);
+        up_mix(m.gemm, w_up, lo16, gated, Rm, grs, w_hn, input, nullptr, input16, nb, m.cs);
         // K and V into the drafter's cache, as the prompt path's QSA layers append theirs
-        proj(mixed, mixed_h, w_k, Kc, nb, KV, Nn, 0);
-        proj(mixed, mixed_h, w_v, Vc, nb, KV, Nn, 0);
+        proj(input, w_k, Kc, nb, KV, Nn, 0);
+        proj(input, w_v, Vc, nb, KV, Nn, 0);
         rms_rows(Kc, w_kn, nb * g.n_head_kv, g.head_dim, g.head_dim, EPS, m.cs);
         rope(Kc, nb, g.n_head_kv, g.head_dim, KV, c0, halo::kernels::rope_scaling(), m.cs);
         if (st.kv_rot) {   // rotated as the drafter's own decode stores them (src/models/qwen4exp/decode/mtp/forward.cpp)

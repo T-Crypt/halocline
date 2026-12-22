@@ -5,10 +5,11 @@
 // chunk sizes around every threshold (the FP4 minimum, the streamed walk, the largest chunk), with and without an
 // expert source, a resident and a streamed KV, and the ring depths.  The expert layout is process-wide, so the layout
 // is the argument: nvfp4 (every layer NVFP4 with a tail: the FP4 path), mixed (NVFP4 and K-quant layers),
-// kquant (Q4_K / Q5_1), q2 (no native layout) and fused_iq (IQ4_XS / IQ4_NL with an expert source).
+// kquant (Q4_K / Q5_1), q2 (no native layout), fused_iq (IQ4_XS / IQ4_NL with an expert source) and a3b (native IQ4_XS).
 // Needs a CUDA device for the MMQ plan (exit 77 without).
 #include "halo/ggml/ggml.h"
 #include "halo/prefill/moe_mmq.hpp"
+#include "models/qwen4exp/meta.hpp"
 #include "halo/models/qwen4exp/decode/layout.hpp"
 #include "halo/models/qwen4exp/decode/session.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
@@ -33,24 +34,25 @@ namespace {
 namespace cpu = halo::kernels::cpu;
 using halo::prefill::Prefill;
 
-constexpr int kNvfp4 = 40, kQ4K = 12, kQ51 = 7;
+constexpr int kNvfp4 = 40, kQ4K = 12, kQ51 = 7, kIq4Xs = 23;
 
-bool load_layout(const std::string& mode, int64_t layers, std::string& err) {
+bool load_layout(const std::string& mode, const halo::core::ModelGeometry& g, std::string& err) {
     if (mode == "q2") return true;   // no layout: the IQ and Q2_0 packs'
     std::ostringstream t;
     t << "# experts v6: test\n";
     uint64_t off = 0;
-    for (int64_t l = 0; l < layers; ++l) {
+    for (int64_t l = 0; l < g.n_layers; ++l) {
         int gt = kNvfp4, dt = kNvfp4;
         if (mode == "fused_iq") { gt = GGML_TYPE_IQ4_XS; dt = GGML_TYPE_IQ4_NL; }
+        if (mode == "a3b") gt = dt = kIq4Xs;
         if (mode == "kquant") { gt = kQ4K; dt = kQ51; }
         if (mode == "mixed" && l % 2 == 1) { gt = kQ4K; dt = kQ51; }
         cpu::NativeFmt f;
-        if (!cpu::native_fmt(gt, dt, 2560, 640, f, err)) return false;
+        if (!cpu::native_fmt(gt, dt, g.n_embd, g.n_ff, f, err)) return false;
         t << l << ' ' << gt << ' ' << dt << ' ' << off << ' ' << f.bytes << '\n';
-        off += f.bytes * 512;
+        off += f.bytes * g.n_expert;
     }
-    return cpu::expert_layout_load_text(t.str(), layers, 512, err, 2560, 640);
+    return cpu::expert_layout_load_text(t.str(), g.n_layers, g.n_expert, err, g.n_embd, g.n_ff);
 }
 
 bool weight_case(bool any, size_t elems, size_t expected) {
@@ -191,8 +193,12 @@ int main(int argc, char** argv) {
     }
     const std::string mode = argc > 1 ? argv[1] : "nvfp4";
     halo::core::ModelGeometry g;
+    if (mode == "a3b") {
+        g = halo::models::qwen4exp::a3b_geometry();
+        halo::kernels::set_active_shape(halo::kernels::Qwen4Shape::A3B);
+    }
     std::string err;
-    if (!load_layout(mode, g.n_layers, err)) {
+    if (!load_layout(mode, g, err)) {
         std::printf("layout %s: %s\n", mode.c_str(), err.c_str());
         return 1;
     }
@@ -203,7 +209,7 @@ int main(int argc, char** argv) {
         std::printf("fused_iq requires MMQ for both projections\n");
         return 1;
     }
-    if (!check_ple(g, false)) return 1;
+    if (mode != "a3b" && !check_ple(g, false)) return 1;
     int fails = 0, cases = 0;
     uint64_t worst_headroom = ~0ull;
     for (int kv_mode : {0, 1}) {
@@ -214,6 +220,23 @@ int main(int argc, char** argv) {
         qs.kv_int8 = true;
         qs.n_pages = 1024;
         ss.qsa_states = &qs;
+        // Both sizes use the same deep ring. MoE keeps the route arrays, projections, GU, Dm,
+        // shared, sg and Xq; the shared layout drops H and Hq.
+        qs.kv_mode = 0;
+        const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
+        if (mode == "a3b" && !kv_mode) {
+            const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
+                                      g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
+                                 10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
+            const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 2 * g.n_embd +
+                                            halo::kernels::kStepCount + g.n_expert_used);
+            ++cases;
+            if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
+                std::printf("  FAIL A3B grouped MMQ allocation\n");
+                ++fails;
+            }
+        }
+        qs.kv_mode = kv_mode;
         for (int64_t stream_min : {int64_t{1024}, int64_t{6144}}) {
             Prefill::set_stream_all_min(stream_min);
             for (int ring : {9, 40, 256, 384}) {
