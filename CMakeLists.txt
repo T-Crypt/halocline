@@ -460,6 +460,13 @@ if(BUILD_TESTING)
     target_link_libraries(conversation_transfer_test PRIVATE model_qwen4exp_engine)
     halo_cpu_test(NAME conversation_transfer_test COMMAND conversation_transfer_test)
     set_tests_properties(conversation_transfer_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
+  add_executable(full_replay_test tests/models/qwen4exp/full_replay_test.cpp)
+  target_link_options(full_replay_test PRIVATE
+    -Wl,--wrap=cudaStreamCreate -Wl,--wrap=cudaStreamBeginCapture -Wl,--wrap=cudaStreamEndCapture
+    -Wl,--wrap=cudaStreamDestroy -Wl,--wrap=cudaGraphDestroy)
+  target_link_libraries(full_replay_test PRIVATE model_qwen4exp)
+  halo_cpu_test(NAME full_replay_test COMMAND full_replay_test)
+  set_tests_properties(full_replay_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 30)
   add_executable(conversation_snapshot_test tests/core/conversation_snapshot_test.cpp)
   target_link_libraries(conversation_snapshot_test PRIVATE model_qwen4exp_engine)
   halo_gpu_test(NAME conversation_snapshot_test COMMAND conversation_snapshot_test)

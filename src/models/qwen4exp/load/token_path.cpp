@@ -16,9 +16,15 @@ int token_path(Context& context) {
     auto& db = *context.db;
     auto& d_parts = *context.d_parts;
     auto& native_head = *context.native_head;
-    auto& d_logits = *context.d_logits;
+    auto* d_logits = context.d_logits;
     auto& srcp = *context.srcp;
     auto& xcache = *context.xcache;
+
+    if (o.gpu_only_full && (o.no_capture || o.graph_only || o.gpu_stages)) {
+        halo::log::error("halo generate", "%s", halo::core::refuse_settings(
+            "--gpu-only-full cannot run with --no-capture, --graph-only or --gpu-stages.").c_str());
+        return 2;
+    }
 
     Drive drive;
     drive.d.src = srcp;
@@ -130,20 +136,6 @@ int token_path(Context& context) {
         return halo::core::lm_head_mix(wt, g, ss.block, stream, err) &&
                native_head.run(ss.block.mixed, d_logits, stream, err);
     };
-    float* d_emb = nullptr;
-    if (cudaMalloc(&d_emb, (size_t) g.n_embd * 4) != cudaSuccess) {
-        halo::log::error("halo generate", "the embedding buffer failed");
-        return 1;
-    }
-    // **`sample_tokens` TAKES DEVICE POINTERS.**  It is a kernel launch; `logits` and `out` are both read and
-    // written on the device.  Passing `logits.data()` - the host vector - faults inside the kernel and the
-    // error surfaces at the NEXT synchronising call, which here was the next token's `embed_row`, reporting an
-    // illegal access on a weight plane.  Nothing in the parameter names said device.
-    int* d_next = nullptr;
-    if (cudaMalloc(&d_next, sizeof(int)) != cudaSuccess) {
-        halo::log::error("halo generate", "the sampler output buffer failed");
-        return 1;
-    }
 
     const auto sp = cli::sampling_options(o);
 
@@ -177,9 +169,32 @@ int token_path(Context& context) {
         mc.gr = &gr;
         mc.stream = main_cs;
         mc.db = &db;
-        mc.d_next = d_next;
         mc.run_head = run_head;
         mc.err = &err;
+        if (o.gpu_only_full) {
+            // This diagnostic exits before decode owns the graphs and doorbell.
+            struct ReplayCleanup {
+                halo::core::SessionGraphs& graphs;
+                halo::core::Doorbell& doorbell;
+                ~ReplayCleanup() {
+                    halo::core::session_graphs_free(graphs);
+                    halo::core::doorbell_free(doorbell);
+                }
+            } cleanup{gr, db};
+            if (tok < 0 || tok >= *context.n_vocab) {
+                halo::log::error("halo generate", "--gpu-only-full needs a first token in the vocabulary");
+                return 2;
+            }
+            if (!halo::core::session_capture(wt, g, ss, d_parts, gr, err)) return fatal_start_error(err);
+            // Keep the zero residual and zero expert parts. Layer 1 also reads the PLE rows.
+            // Queue their upload once, on the replay stream, before the untimed warm pass.
+            ss.ple_token = (int32_t) tok;
+            if (!halo::core::ple_stage_token(ss.ple, main_cs, err)) return fatal_start_error(err);
+            const int rc = halo::models::qwen4exp::measure::run_gpu_modes(mc);
+            // A failed launch can leave earlier graphs writing the mapped doorbell.
+            if (rc != 0) cudaStreamSynchronize((cudaStream_t) main_cs);
+            return rc;
+        }
         const int rc = halo::models::qwen4exp::measure::run_gpu_modes(mc);
         if (rc != halo::models::qwen4exp::measure::kNotRequested) return rc;
     }
@@ -274,9 +289,8 @@ int token_path(Context& context) {
 
     // ================================ WHERE THE HOST TERM GOES, PER TOKEN ================================
     //
-    // `--gpu-only-full` MEASURES THE 48 LAYER GRAPHS AND THE LM HEAD AND NOTHING ELSE.  It never enters this loop, so
-    // it does not run `ple_stage_token`, `embed_row`, the whole-vocabulary logits readback, the NaN scan or the
-    // sampler - and part of the difference between `--no-pool --stats` and that floor is per TOKEN, not per layer.
+    // `--gpu-only-full` times only the layer graphs and LM head. It stages PLE once before replay and
+    // excludes embedding, logits readback, the NaN scan and sampling.
     //
     // Six accumulators, because the six have different fixes.  Reported in `--stats` as ms/token.  The boundary after
     // the layer loop is the one that matters: without it the head's interval would swallow all 48 layers.
@@ -287,8 +301,6 @@ int token_path(Context& context) {
     context.drive = &drive;
     context.routing = &routing;
     context.gr = &gr;
-    context.d_emb = &d_emb;
-    context.d_next = &d_next;
     context.sp = &sp;
     context.produced = &produced;
     context.total_ms = &total_ms;
