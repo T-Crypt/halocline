@@ -8,12 +8,19 @@ On a sparse pack adaptive expert swaps are off so placement cannot drift, and th
 `-- --expert-cache N` when the builds' VRAM use differs, since auto-sized tiers change rounding. A dense pack has no
 experts and no tier flags, so it pins nothing there.
 
+`--new-args "FLAGS"` changes flags for the NEW side only, so one binary can be held against itself: `--new-args "--spec 0"`
+asks whether drafting changes greedy output. `--repeat 2` sends each prompt twice, so the second read can start from a
+checkpoint, and each side's repeats must match its first read. The engine's DONE lines are printed for it, since only
+they show that a checkpoint was used. `--prompt-cache 0` on one side is another question: with checkpoints on, a cold
+read splits the prompt at the checkpoint, and the last tokens take another path with other rounding.
+
 Prints "GREEDY IDENTICAL" (exit 0) or "GREEDY DIFFERS" with the first difference (exit 1); exit 2 when an engine fails.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -63,7 +70,8 @@ def set_args(args: list[str], extra: list[str]) -> list[str]:
     return out
 
 
-def run(label: str, engine_bin: str, args: list[str], prompts: list[str], tokens: int, logs: Path) -> list[list[int]] | None:
+def run(label: str, engine_bin: str, args: list[str], prompts: list[str], tokens: int, logs: Path,
+        show_done: bool = False) -> list[list[int]] | None:
     """One engine session over the prompts: the generated ids of each, or None when the engine failed."""
     err = open(logs / f"{label}.err", "w")
     proc = subprocess.Popen([engine_bin, "--serve", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
@@ -83,6 +91,8 @@ def run(label: str, engine_bin: str, args: list[str], prompts: list[str], tokens
                 if line.startswith("T "):
                     got.append(int(line.split()[1]))
                 elif line.startswith("DONE"):
+                    if show_done:
+                        print(f"{label}: {line.strip()}")
                     break
                 elif line.startswith("ERR"):
                     print(f"{label}: {line.strip()}", file=sys.stderr)
@@ -115,7 +125,11 @@ def main() -> int:
     ap.add_argument("--model", required=True)
     ap.add_argument("--fixtures", default=str(HERE.parent / "data" / "bench"))
     ap.add_argument("--tokens", type=int, default=300)
+    ap.add_argument("--new-args", default="", help="engine flags for the NEW side only, in one quoted string")
+    ap.add_argument("--repeat", type=int, default=1, help="send each prompt this many times in a row")
     a = ap.parse_args(argv)
+    if a.repeat < 1:
+        ap.error("--repeat must be 1 or more")
 
     prompts = []
     for name in PROMPTS:
@@ -126,14 +140,17 @@ def main() -> int:
         prompts.append(path.read_text().strip())
     try:
         args = engine_args(a.model, extra)
+        new_args = set_args(args, shlex.split(a.new_args))
     except (KeyError, OSError, ValueError) as e:
         print(f"greedy_identity: cannot read {a.model}: {e}", file=sys.stderr)
         return 2
 
+    names = [f"{n} #{k + 1}" if a.repeat > 1 else n for n in PROMPTS for k in range(a.repeat)]
+    prompts = [p for p in prompts for _ in range(a.repeat)]
     logs = Path(tempfile.mkdtemp(prefix="greedy-identity-"))
     results = {}
-    for label, engine_bin in (("ref", a.ref), ("new", a.new)):
-        r = run(label, engine_bin, args, prompts, a.tokens, logs)
+    for label, engine_bin, side in (("ref", a.ref, args), ("new", a.new, new_args)):
+        r = run(label, engine_bin, side, prompts, a.tokens, logs, show_done=a.repeat > 1)
         if r is None:
             tail = (logs / f"{label}.err").read_text().strip().splitlines()[-5:]
             print(f"greedy_identity: the {label} engine failed (logs: {logs})", *tail, sep="\n  ", file=sys.stderr)
@@ -141,7 +158,18 @@ def main() -> int:
         print(f"{label}: {sum(map(len, r))} tokens, {len(r)} requests")
         results[label] = r
 
-    for name, ref, new in zip(PROMPTS, results["ref"], results["new"]):
+    for label, r in results.items():
+        for i, name in enumerate(names):
+            first = r[i - i % a.repeat]
+            if r[i] != first:
+                k = next((k for k, (x, y) in enumerate(zip(first, r[i])) if x != y), min(len(first), len(r[i])))
+                print(f"GREEDY DIFFERS: {label} {name} from its first read, token {k}: first {first[k:k + 5]} "
+                      f"repeat {r[i][k:k + 5]} (logs: {logs})")
+                return 1
+    if a.repeat > 1:
+        print("REPEATS IDENTICAL")
+
+    for name, ref, new in zip(names, results["ref"], results["new"]):
         if ref != new:
             i = next((k for k, (x, y) in enumerate(zip(ref, new)) if x != y), min(len(ref), len(new)))
             print(f"GREEDY DIFFERS: {name}, token {i}: ref {ref[i:i + 5]} new {new[i:i + 5]} (logs: {logs})")

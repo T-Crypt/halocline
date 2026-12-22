@@ -51,8 +51,10 @@ def quantile(sorted_vals, q: float) -> float:
 
 
 def bucket_stats(rows: dict, qsa_min: int = 0) -> dict:
-    """mean, standard error, median, p99, max KLD and same-top-1 rate of one depth bucket. Raises ValueError when a
-    scored position sits below `qsa_min`: such a row measures dense attention, not the sparse selection."""
+    """mean, per-window standard error, median, p99, max KLD and same-top-1 rate of one depth bucket. Raises
+    ValueError when a scored position sits below `qsa_min`: such a row measures dense attention, not the sparse
+    selection. Rows inside a window are correlated, so the standard error and interval come from the window means
+    (window_stats.window_block), not from rows as if they were independent."""
     if not rows:
         raise ValueError("no rows")
     min_pos = min(pos for _, pos in rows)
@@ -61,42 +63,46 @@ def bucket_stats(rows: dict, qsa_min: int = 0) -> dict:
     k = sorted(v[2] for v in rows.values())
     n = len(k)
     mean = sum(k) / n
-    var = sum((x - mean) ** 2 for x in k) / max(1, n - 1)
     keys = list(rows)
     out = {"rows": n, "chunks": len({c for c, _ in rows}), "min_pos": min_pos, "max_pos": max(p for _, p in rows),
-           "kld_mean": mean, "kld_se": math.sqrt(var / n), "kld_median": quantile(k, 0.5), "kld_p99": quantile(k, 0.99),
+           "kld_mean": mean, "kld_median": quantile(k, 0.5), "kld_p99": quantile(k, 0.99),
            "kld_max": k[-1], "top1": sum(v[3] for v in rows.values()) / n,
            "nll_minus_base": sum(v[0] - v[1] for v in rows.values()) / n}
     out.update(W.window_block(keys, [rows[x][2] for x in keys], "kld"))
+    out["kld_se"] = out["kld_window_se"]
     out.update(W.window_block(keys, [rows[x][3] for x in keys], "top1"))
     return out
 
 
 def paired(ref: dict, cand: dict) -> dict:
     """The candidate against the reference on their common positions: identical rows, mean KLD delta with its paired
-    standard error, z and the one-sided 95% upper bound, p99 delta and same-top-1 delta (percentage points), and
-    how many positions changed their argmax between the two runs."""
+    per-window standard error, z and the one-sided 95% upper bound (from window_stats, shared with ppl_gate.py; rows
+    inside a window are correlated), p99 delta and same-top-1 delta (percentage points) with its per-window lower
+    bound, and how many positions changed their argmax between the two runs."""
     keys = sorted(set(ref) & set(cand))
     if not keys:
         raise ValueError("no common positions")
     d = [cand[k][2] - ref[k][2] for k in keys]
     n = len(d)
     mean = sum(d) / n
-    se = math.sqrt(sum((x - mean) ** 2 for x in d) / max(1, n - 1) / n)
     rk, ck = sorted(ref[k][2] for k in keys), sorted(cand[k][2] for k in keys)
     t = [cand[k][3] - ref[k][3] for k in keys]   # -1, 0, +1 per position: the paired same-top-1 change
     tm = sum(t) / n
-    t_se = math.sqrt(sum((x - tm) ** 2 for x in t) / max(1, n - 1) / n)
     wm = W.window_means(keys, d)
+    tw = [m for _, _, m in W.window_means(keys, t)]
     out = {"rows": n, "identical": sum(ref[k][6] == cand[k][6] for k in keys),
            "argmax_changed": sum(ref[k][4] != cand[k][4] for k in keys),
-           "d_kld_mean": mean, "d_kld_se": se, "z": mean / se if se > 0 else (0.0 if mean == 0 else math.inf),
-           "d_kld_upper95": mean + 1.645 * se, "d_kld_p99": quantile(ck, 0.99) - quantile(rk, 0.99),
-           "ref_kld_p99": quantile(rk, 0.99), "d_top1_pp": 100.0 * tm, "d_top1_lo95_pp": 100.0 * (tm - 1.645 * t_se),
+           "d_kld_mean": mean, "d_kld_p99": quantile(ck, 0.99) - quantile(rk, 0.99),
+           "ref_kld_p99": quantile(rk, 0.99), "d_top1_pp": 100.0 * tm,
+           "d_top1_lo95_pp": 100.0 * W.lower95(tw),
            "max_abs_d_kld": max(abs(x) for x in d),
            "d_kld_window_signflip_p": W.signflip_p([m for _, _, m in wm]),
            "d_kld_window_rows": [[c, k, m] for c, k, m in wm]}
     out.update(W.window_block(keys, d, "d_kld"))
+    out["d_kld_se"] = out["d_kld_window_se"]
+    out["d_kld_upper95"] = out["d_kld_window_upper95"]
+    out["z"] = (mean / out["d_kld_se"] if out["d_kld_se"] > 0
+                else (0.0 if mean == 0 else math.inf))
     return out
 
 
