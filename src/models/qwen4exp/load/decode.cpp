@@ -1,3 +1,4 @@
+#include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
@@ -60,8 +61,8 @@ int decode(Context& context) {
         std::vector<int64_t> oracle;
         if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
         if (thits.d_res == nullptr) {
-            halo::log::error("halo generate", "--spec needs the device residency table (an expert profile, "
-                                 "--expert-cache and the token graph)");
+            halo::log::error("halo generate", "%s", halo::core::refuse_settings("--spec needs the device residency table (an expert profile, "
+                                 "--expert-cache and the token graph)").c_str());
             return 2;
         }
         halo::core::Verifier ver;

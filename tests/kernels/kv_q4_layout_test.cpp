@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -94,6 +95,47 @@ int main() {
         expect(f16(b.d) == 0.0f, "an all-zero block stores a zero scale");
         for (int j = 0; j < 32; ++j) expect(element_code(b, j) == 8, "an all-zero block stores code 8");
         expect(k::kv_q4_dequant(8, f16(b.d)) == 0.0f, "code 8 at a zero scale is zero");
+    }
+
+    // ---- finite scale clamp: extreme finite values, 1e30, inf and NaN store a finite scale and codes whose dequantized
+    // values stay inside fp16's range; a non-finite stored scale reads as zero
+    {
+        float big[32];
+        for (float& v : big) v = 0.5f;
+        big[0] = 1e30f;
+        big[1] = -INFINITY;
+        const k::KvQ4Block b = k::kv_q4_quantize_host(big);
+        expect(std::isfinite(f16(b.d)), "a block with 1e30 and inf stores a finite scale");
+        expect(f16(b.d) == -8188.0f, "the clamped delta is 65504 / -8");
+        expect(k::kv_q4_dequant(element_code(b, 0), f16(b.d)) == 65504.0f, "1e30 clamps to the largest finite half");
+        for (int j = 0; j < 32; ++j) {
+            const float v = k::kv_q4_dequant(element_code(b, j), f16(b.d));
+            expect(std::isfinite(v) && std::fabs(v) <= 65504.0f,
+                   "every dequantized value of an extreme block is finite in fp16's range");
+        }
+        expect(k::kv_q4_code(1e30f, -8188.0f) == 0, "a clamped value maps to the block's large end");
+
+        float nanb[32];
+        for (float& v : nanb) v = 0.5f;
+        nanb[3] = std::numeric_limits<float>::quiet_NaN();
+        const k::KvQ4Block nb = k::kv_q4_quantize_host(nanb);
+        expect(std::isfinite(f16(nb.d)), "a lone NaN stores a finite scale from its finite peers");
+        expect(k::kv_q4_dequant(element_code(nb, 3), f16(nb.d)) == 0.0f,
+               "a lone NaN stores the neutral code and dequantizes to zero");
+
+        float allnan[32];
+        for (float& v : allnan) v = std::numeric_limits<float>::quiet_NaN();
+        const k::KvQ4Block an = k::kv_q4_quantize_host(allnan);
+        expect(std::isfinite(f16(an.d)) && f16(an.d) == 0.0f, "an all-NaN block stores a zero scale");
+        for (int j = 0; j < 32; ++j)
+            expect(k::kv_q4_dequant(element_code(an, j), f16(an.d)) == 0.0f,
+                   "an all-NaN block dequantizes to finite zeros");
+
+        expect(k::kv_q4_dequant(0, INFINITY) == 0.0f, "an inf stored scale reads as zero");
+        expect(k::kv_q4_dequant(15, -INFINITY) == 0.0f, "a negative inf stored scale reads as zero");
+        expect(k::kv_q4_dequant(15, std::numeric_limits<float>::quiet_NaN()) == 0.0f,
+               "a NaN stored scale reads as zero");
+        expect(k::kv_q4_dequant(8, INFINITY) == 0.0f, "a zero code with an inf stored scale is zero, not NaN");
     }
 
     // ---- the eight-code reader: every dim of a 256-wide head row, read the way the decode and prompt kernels read it

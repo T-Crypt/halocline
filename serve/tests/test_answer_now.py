@@ -50,10 +50,11 @@ class SlowThinker(MockEngine):
         text = self.tok.decode(ids)
         soft = getattr(self.soft, "ev", None)
         done = text.endswith("</think>\n\n")
-        mark = self.tok.encode("<think>\n")
+        mark = self.tok.encode("<think>\n", parse_special=True)
         start = max(i + len(mark) for i in range(len(ids) - len(mark) + 1) if ids[i:i + len(mark)] == mark)
         at = len(ids) - start                           # thinking tokens the prompt already carries
-        thought = b"" if done else (self.THOUGHT + "</think>\n\n").encode()[at:]
+        full = list(self.THOUGHT.encode()) + self.tok.encode("</think>\n\n", parse_special=True)
+        thought = [] if done else full[at:]
         for k, t in enumerate(list(thought)[:max_new]):
             if cancel.is_set():
                 return

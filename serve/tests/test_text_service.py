@@ -86,7 +86,7 @@ class TextService(unittest.TestCase):
 
     def test_responses_usage_carries_the_engines_count(self):
         for stream in (False, True):
-            status, body = self.post("/v1/responses", {"model": "halo", "input": "hi " * 50, "max_output_tokens": 8,
+            status, body = self.post("/v1/responses", {"model": "halo", "input": "hi " * 50, "max_output_tokens": 16,
                                                        "stream": stream})
             self.assertEqual(status, 200, body)
             if stream:

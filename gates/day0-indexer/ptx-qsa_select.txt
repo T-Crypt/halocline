@@ -1,0 +1,20 @@
+# Day-0 indexer 16 x 256: src/models/qwen4exp/kernels/qsa_select.cu against origin/main f8e8a77, per PTX function, 2026-12-19.
+# This host has no cuobjdump or nvdisasm, so the record is PTX, not SASS: each file compiled with the
+# build's own nvcc command (cu13 from /var/tmp/halo-cuda/p135, -arch=sm_89 -ptx, Release,
+# no --use_fast_math), once from origin/main and once from this branch.  Comment lines dropped, the path-derived
+# anonymous-namespace hashes (_GLOBAL__N__<hash>_<len>_<file>_cu_<hash> and the _INTERNAL_ forms)
+# and $L__BB<function index> labels normalized, each .entry body hashed and matched by name.
+# The 4 x 128 functions are identical; the new functions are the 16 x 256 instantiations.
+# Re-check SASS on a host with cuobjdump: tools/halocline/sass_gate.py.
+# sha256[:16]  status  function
+6f4cb50d74841313  identical  _ZN4halo7kernels46_GLOBAL__N__H17block_topk_kernelEPKfPKillPi
+a1e4e84326f924e4  identical  _ZN4halo7kernels46_GLOBAL__N__H19block_scores_kernelEPKfS3_S3_PKilPf
+3845eed4a23e6eb9  identical  _ZN4halo7kernels46_GLOBAL__N__H21block_topk_reg_kernelILi33EEEvPKfPKillPi
+16bb7cc2dd6eeafd  identical  _ZN4halo7kernels46_GLOBAL__N__H22block_scores_rg_kernelILi2EEEvPKfS4_S4_PKiilPfi
+f7a3234fb6c9c611  identical  _ZN4halo7kernels46_GLOBAL__N__H22block_scores_rg_kernelILi4EEEvPKfS4_S4_PKiilPfi
+59f5d971919df3ae  identical  _ZN4halo7kernels46_GLOBAL__N__H22block_scores_tc_kernelEPKfS3_PKilllPf
+40222a9b59cbda55  identical  _ZN4halo7kernels46_GLOBAL__N__H22block_topk_wide_kernelEPKfPKillPi
+b9d1818ea6591d82  identical  _ZN4halo7kernels46_GLOBAL__N__H23block_scores_seg_kernelENS0_11QsaSegTableEPKfPKiilPfi
+294b213b785bbd17  identical  _ZN4halo7kernels46_GLOBAL__N__H24block_scores_tail_kernelEPKfS3_PKilPf
+b83fc2165f78cbcf  new  _ZN4halo7kernels46_GLOBAL__N__H26block_scores_16x256_kernelEPKfS3_S3_PKilPf
+31791bf38cdcdbb7  new  _ZN4halo7kernels46_GLOBAL__N__H30block_scores_seg_16x256_kernelENS0_11QsaSegTableEPKfPKiilPfi

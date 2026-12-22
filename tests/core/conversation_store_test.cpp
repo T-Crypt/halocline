@@ -229,7 +229,194 @@ void compressed_rows(const std::string& dir) {
     check_at(got2, 5000, src.checkpoints[1]);
 }
 
+void hash_parity_tests() {
+    namespace fmt = conversation_store_format;
+    auto ref_xxh64 = [](const void* data, size_t n, uint64_t seed) {
+        constexpr uint64_t P1 = 11400714785074694791ull, P2 = 14029467366897019727ull, P3 = 1609587929392839161ull,
+                           P4 = 9650029242287828579ull, P5 = 2870177450012600261ull;
+        auto rl = [](uint64_t x, int r) { return (x << r) | (x >> (64 - r)); };
+        auto ld64 = [](const uint8_t* p) { uint64_t v; std::memcpy(&v, p, 8); return v; };
+        auto ld32 = [](const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; };
+        auto rd = [&](uint64_t acc, uint64_t in) { return rl(acc + in * P2, 31) * P1; };
+        auto mg = [&](uint64_t acc, uint64_t v) { return (acc ^ rd(0, v)) * P1 + P4; };
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        size_t rem = n;
+        uint64_t h;
+        if (rem >= 32) {
+            uint64_t a = seed + P1 + P2, b = seed + P2, c = seed, d = seed - P1;
+            while (rem >= 32) {
+                a = rd(a, ld64(p));
+                b = rd(b, ld64(p + 8));
+                c = rd(c, ld64(p + 16));
+                d = rd(d, ld64(p + 24));
+                p += 32;
+                rem -= 32;
+            }
+            h = rl(a, 1) + rl(b, 7) + rl(c, 12) + rl(d, 18);
+            h = mg(h, a);
+            h = mg(h, b);
+            h = mg(h, c);
+            h = mg(h, d);
+        } else {
+            h = seed + P5;
+        }
+        h += static_cast<uint64_t>(n);
+        while (rem >= 8) { h = rl(h ^ rd(0, ld64(p)), 27) * P1 + P4; p += 8; rem -= 8; }
+        if (rem >= 4) { h = rl(h ^ static_cast<uint64_t>(ld32(p)) * P1, 23) * P2 + P3; p += 4; rem -= 4; }
+        while (rem > 0) { h = rl(h ^ static_cast<uint64_t>(*p) * P5, 11) * P1; ++p; --rem; }
+        h ^= h >> 33;
+        h *= P2;
+        h ^= h >> 29;
+        h *= P3;
+        h ^= h >> 32;
+        return h;
+    };
+
+    const uint64_t seeds[] = {0ull, 1ull, 2ull, 7ull, 131ull, 0x9e3779b185ebca87ull, UINT64_MAX};
+    CHECK(conversation_store_hash(nullptr, 0, 0) == 0xef46db3751d8e999ull);
+    for (uint64_t seed : seeds) {
+        CHECK(conversation_store_hash(nullptr, 0, seed) == ref_xxh64(nullptr, 0, seed));
+        fmt::Xxh64Stream s(seed);
+        CHECK(s.digest() == ref_xxh64(nullptr, 0, seed));
+        s.update(nullptr, 0);
+        CHECK(s.digest() == ref_xxh64(nullptr, 0, seed));
+    }
+
+    std::vector<uint8_t> buf(600);
+    for (size_t i = 0; i < buf.size(); ++i) buf[i] = static_cast<uint8_t>((i * 223 + 37) ^ (i >> 3));
+    for (uint64_t seed : seeds) {
+        for (size_t len = 0; len <= 512; ++len)
+            CHECK(conversation_store_hash(buf.data(), len, seed) == ref_xxh64(buf.data(), len, seed));
+        for (size_t off = 1; off < 16; ++off)
+            for (size_t len : {size_t(0), size_t(1), size_t(4), size_t(7), size_t(8), size_t(15), size_t(31),
+                               size_t(32), size_t(33), size_t(63), size_t(64), size_t(65), size_t(95), size_t(96),
+                               size_t(127), size_t(128), size_t(129), size_t(257)})
+                CHECK(conversation_store_hash(buf.data() + off, len, seed) == ref_xxh64(buf.data() + off, len, seed));
+    }
+
+    for (uint64_t seed : {uint64_t(0), uint64_t(1), uint64_t(0x123456789abcdef0ull)}) {
+        fmt::Xxh64Stream byte_stream(seed);
+        CHECK(byte_stream.digest() == ref_xxh64(buf.data(), 0, seed));
+        for (size_t i = 0; i < 256; ++i) {
+            byte_stream.update(buf.data() + i, 1);
+            CHECK(byte_stream.digest() == ref_xxh64(buf.data(), i + 1, seed));
+        }
+        for (size_t step : {size_t(3), size_t(7), size_t(13), size_t(31), size_t(32), size_t(33),
+                            size_t(63), size_t(64), size_t(65), size_t(97)}) {
+            byte_stream.reset(seed);
+            size_t pos = 0;
+            while (pos < 512) {
+                const size_t n = std::min(step, size_t(512) - pos);
+                byte_stream.update(buf.data() + pos, n);
+                pos += n;
+                CHECK(byte_stream.digest() == ref_xxh64(buf.data(), pos, seed));
+            }
+        }
+    }
+
+    {
+        const size_t big_n = (3u << 20) + 137;
+        std::vector<uint8_t> big(big_n);
+        for (size_t i = 0; i < big_n; ++i) big[i] = static_cast<uint8_t>((i * 131 + 19) ^ (i >> 11));
+        const uint64_t want = ref_xxh64(big.data(), big_n, 42);
+        CHECK(conversation_store_hash(big.data(), big_n, 42) == want);
+        fmt::Xxh64Stream s(42);
+        size_t pos = 0;
+        for (size_t chunk : {size_t(17), size_t(32), size_t(65537), size_t(1u << 20), size_t(500000), big_n}) {
+            const size_t n = std::min(chunk, big_n - pos);
+            s.update(big.data() + pos, n);
+            pos += n;
+            CHECK(s.digest() == ref_xxh64(big.data(), pos, 42));
+            if (pos == big_n) break;
+        }
+        CHECK(s.digest() == want);
+    }
+
+    // Prefix keys over 64..512 blocks: streaming digest matches one-shot XXH64 and key_of.
+    {
+        constexpr size_t kPrefixBlock = 4096, kPrefixBlocks = 512;
+        std::vector<int32_t> ids(kPrefixBlock * kPrefixBlocks);
+        for (size_t i = 0; i < ids.size(); ++i) ids[i] = static_cast<int32_t>(i * 37 - 11);
+        const std::vector<std::vector<ConversationImageKey>> img_sets = {
+            {},
+            {{100, 0xaaa1ull}, {4096, 0xbbb2ull}, {12287, 0xccc3ull}, {20000, 0xddd4ull}},
+            {{20000, 0xddd4ull}, {100, 0xaaa1ull}, {12288, 0xeee5ull}, {4095, 0xfff6ull}},
+        };
+        for (bool cvec : {true, false}) {
+            for (const auto& imgs : img_sets) {
+                fmt::Xxh64Stream stream(cvec ? 1 : 2);
+                for (size_t b = 1; b <= kPrefixBlocks; ++b) {
+                    const size_t c0 = (b - 1) * kPrefixBlock;
+                    stream.update(ids.data() + c0, kPrefixBlock * sizeof(int32_t));
+                    const size_t len = b * kPrefixBlock;
+                    if (b >= 64 && cvec && imgs.empty())
+                        CHECK(stream.digest() == ref_xxh64(ids.data(), len * sizeof(int32_t), 1));
+                    CHECK(fmt::key_from_ids_hash(stream.digest(), len, imgs) == fmt::key_of(ids.data(), len, imgs, cvec));
+                }
+            }
+        }
+    }
+
+    // hash_srcs equals the sequential scalar reference on viewable, copy-only and mixed sources.
+    {
+        constexpr uint64_t kBlockSize = 1ull << 20;
+        const size_t sizes[6] = {(2u << 20) + 17, (3u << 20), 65539, (4u << 20) + 511, 13, (1u << 20) + 1};
+        std::vector<std::vector<uint8_t>> bufs(6);
+        for (size_t i = 0; i < 6; ++i) {
+            bufs[i].resize(sizes[i]);
+            for (size_t j = 0; j < sizes[i]; ++j) bufs[i][j] = static_cast<uint8_t>((i * 53 + j * 19) ^ (j >> 7));
+        }
+        auto add_src = [](fmt::Srcs& v, uint32_t kind, uint32_t index, const uint8_t* p, size_t n, bool every_other = false) {
+            fmt::Src s;
+            s.s.kind = kind;
+            s.s.index = index;
+            s.s.bytes = n;
+            s.copy = [p](uint64_t o, uint8_t* d, uint64_t c) { std::memcpy(d, p + o, static_cast<size_t>(c)); };
+            s.view = [p, every_other](uint64_t o, uint64_t) -> const uint8_t* {
+                return (!every_other || ((o / (1ull << 20)) % 2) == 0) ? p + o : nullptr;
+            };
+            v.push_back(std::move(s));
+        };
+        auto check_srcs = [&](fmt::Srcs& srcs) {
+            const uint64_t total = fmt::number_blocks(srcs);
+            std::vector<uint64_t> got;
+            std::vector<uint8_t> stage(1ull << 20);
+            fmt::hash_srcs(srcs, stage.data(), got);
+            CHECK(got.size() == total);
+            for (const auto& s : srcs) {
+                const uint64_t seed = s.s.kind * 131u + s.s.index;
+                for (uint64_t from = 0; from < s.s.bytes; from += kBlockSize) {
+                    const uint64_t n = std::min(kBlockSize, s.s.bytes - from);
+                    const uint8_t* p = s.view ? s.view(from, n) : nullptr;
+                    std::vector<uint8_t> tmp;
+                    if (p == nullptr) {
+                        tmp.resize(static_cast<size_t>(n));
+                        s.copy(from, tmp.data(), n);
+                        p = tmp.data();
+                    }
+                    CHECK(got[s.s.first_hash + from / kBlockSize] == ref_xxh64(p, static_cast<size_t>(n), seed));
+                }
+            }
+        };
+        fmt::Srcs srcs;
+        for (size_t i = 0; i < 6; ++i)
+            add_src(srcs, 21, static_cast<uint32_t>(i == 4 ? 0 : i), bufs[i].data(), sizes[i]);
+        add_src(srcs, 20, 0, bufs[2].data(), sizes[2]);   // a live-indexed state source
+        check_srcs(srcs);
+
+        fmt::Srcs single;
+        add_src(single, 10, 0, bufs[3].data(), sizes[3]);
+        check_srcs(single);
+
+        fmt::Srcs mixed;
+        add_src(mixed, 21, 0, bufs[3].data(), sizes[3]);
+        add_src(mixed, 22, 0, bufs[1].data(), sizes[1], true);
+        check_srcs(mixed);
+    }
+}
+
 int main() {
+    hash_parity_tests();
     const std::string dir = halo::platform::temp_dir() + "/halo-store-test-" +
                             std::to_string((long long) halo::platform::process_id());
     std::vector<int32_t> ids(10000);

@@ -43,7 +43,7 @@ class CallingEngine(MockEngine):
             full = self.THOUGHT + "</think>\n\n" + self.ANSWER
             said = prompt.split("<think>\n")[-1] if "<think>\n" in prompt else ""
             text = full[len(said):] if said and full.startswith(said) else full
-        for t in (self.tok.encode(text) + self.tok.encode("<|im_end|>", parse_special=True))[:max_new]:
+        for t in (self.tok.encode(text, parse_special=True) + self.tok.encode("<|im_end|>", parse_special=True))[:max_new]:
             if cancel.is_set():
                 return
             yield t
@@ -161,7 +161,7 @@ class OpenAI(Base):
                     first, second = self.engine.prompts
                     # written where the thinking ended, after the blank line the template puts before a call
                     self.assertEqual(second, first + self.tok.encode(CallingEngine.THOUGHT + "</think>\n\n"
-                                                                     + self.opening(name)))
+                                                                     + self.opening(name), parse_special=True))
 
     def test_forced_without_thinking_ends_the_prompt(self):
         for choice, name in (("required", None), (self.NAMED, "search")):
@@ -180,7 +180,7 @@ class OpenAI(Base):
         self.assertEqual((finish, calls), ("tool_calls", [("search", {"q": "2+2"})]))
         first, second = self.engine.prompts
         extra = self.tok.encode(REASONING_CLOSE + "<tool_call>\n<function=", parse_special=True)
-        self.assertEqual(second, first + self.tok.encode(CallingEngine.THOUGHT[:20]) + extra)
+        self.assertEqual(second, first + self.tok.encode(CallingEngine.THOUGHT[:20], parse_special=True) + extra)
 
     def test_auto_absent_and_none_leave_it_to_the_model(self):
         for extra in ({}, {"tool_choice": "auto"}, {"tool_choice": "none"}):
@@ -256,7 +256,7 @@ class Anthropic(Base):
                         if mode is self.THINKING:
                             first, second = self.engine.prompts
                             self.assertEqual(second, first + self.tok.encode(
-                                CallingEngine.THOUGHT + "</think>\n\n" + self.opening(name)))
+                                CallingEngine.THOUGHT + "</think>\n\n" + self.opening(name), parse_special=True))
                         else:
                             self.assertTrue(self.tok.decode(self.engine.prompts[0]).endswith(self.opening(name)))
 
@@ -296,7 +296,7 @@ class Responses(Base):
                 self.assertEqual(self.calls(*self.resp(tool_choice=choice)), [("search", {"q": "2+2"})])
                 first, second = self.engine.prompts
                 self.assertEqual(second, first + self.tok.encode(CallingEngine.THOUGHT + "</think>\n\n"
-                                                                 + self.opening(name)))
+                                                                 + self.opening(name), parse_special=True))
 
     def test_without_thinking_and_streamed(self):
         code, b = self.resp(tool_choice="required", reasoning={"effort": "none"}, stream=True)

@@ -10,6 +10,7 @@
 #include "halo/kernels/pdl.hpp"
 #include "halo/models/qwen4exp/kernels/ngram.hpp"
 #include "halo/models/qwen4exp/kernels/qsa.hpp"
+#include "halo/models/qwen4exp/kernels/qsa_dec_fused.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/core/progress.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -65,7 +66,8 @@ bool Verifier::stage_batch(const int* slots, const int* lens, int S, int hbase, 
     for (int sg = 0, r0 = 0; sg < S; ++sg) {
         const int n = lens != nullptr ? lens[sg] : 1;
         const SessionState& sx = *slots_[(size_t) slots[sg]];
-        int32_t prev[2] = {sx.ple_prev[0], sx.ple_prev[1]};
+        int32_t prev[2] = {-1, -1};
+        if (do_ple) { prev[0] = sx.ple_prev[0]; prev[1] = sx.ple_prev[1]; }
         h_qseg_[kQsaSegMaxRows + sg] = QsaSeg{slots[sg], r0, n, 0};
         int32_t* c = h_commitb_ + (size_t) slots[sg] * CB;   // the commit's rows, all kept until commit_slots says less
         c[0] = n;
@@ -96,6 +98,7 @@ bool Verifier::stage_batch(const int* slots, const int* lens, int S, int hbase, 
         last_seg_len_[sg] = n;
         r0 += n;
     }
+    h_step_[R * kStepCount] = qsa_needs_index_query(h_step_, R);
     if (do_ple && !ss_->ple.table->gather_batch(ple_rows, (size_t) R, h_ple_, err)) return false;
     *(volatile uint32_t*) h_seq_ = 0;
     *(volatile uint32_t*) h_flag_ = 0;
@@ -260,7 +263,8 @@ bool Verifier::commit_slots_begin(const int* n_keep, std::string& err) {
     const cudaError_t le = cudaGraphLaunch(commit_bm_[last_t_], cs_);
     if (le != cudaSuccess) { err = std::string("verify: batch commit launch: ") + cudaGetErrorString(le); return false; }
     // (the PLE history the commit leaves is known from the tokens: it advances now, the graph runs beside the caller)
-    for (int sg = 0, r0 = 0; sg < last_nseg_; r0 += last_seg_len_[sg], ++sg) {
+    if (ss_->ple.ready())
+        for (int sg = 0, r0 = 0; sg < last_nseg_; r0 += last_seg_len_[sg], ++sg) {
             SessionState& sx = *slots_[(size_t) last_seg_slot_[sg]];
             const int k = n_keep != nullptr ? n_keep[sg] : last_seg_len_[sg];
             for (int j = 0; j < k; ++j) {
@@ -317,7 +321,8 @@ bool Verifier::batch_launch(int base, int S, const int32_t* tokens, const int64_
     (void) cudaStreamQuery(cs_);
     if (ar_on()) ar_handoff();
     // the host's side of the commit (the hash's last two tokens)
-    for (int t = 0; t < S; ++t) {
+    if (ss_->ple.ready())
+        for (int t = 0; t < S; ++t) {
             SessionState& sx = *slots_[(size_t) rows[t]];
             sx.ple_prev[0] = sx.ple_prev[1];
             sx.ple_prev[1] = tokens[t];

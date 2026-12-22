@@ -53,7 +53,7 @@ class ScriptEngine(MockEngine):
             full = self.thought + c.close + self.reply
             said = text[text.rfind(c.opener) + len(c.opener):]
             out = full[len(said):] if full.startswith(said) else full
-        for t in (self.tok.encode(out) + self.tok.encode(c.end, parse_special=True))[:max_new]:
+        for t in (self.tok.encode(out, parse_special=True) + self.tok.encode(c.end, parse_special=True))[:max_new]:
             if cancel.is_set():
                 return
             yield t
@@ -150,8 +150,8 @@ class Budget:
     def test_a_call_the_capped_pass_cuts_goes_on_with_nothing_inserted(self):
         self.start(self.case.call)
         tok = self.case.tok
-        written = tok.encode(THOUGHT + self.case.close + self.case.call)
-        budget = len(tok.encode(THOUGHT + self.case.close)) + 12     # the thinking ends inside the pass, the call does not
+        written = tok.encode(THOUGHT + self.case.close + self.case.call, parse_special=True)
+        budget = len(tok.encode(THOUGHT + self.case.close, parse_special=True)) + 12     # the thinking ends inside the pass, the call does not
         code, b = self.chat(reasoning_budget_tokens=budget, tools=TOOLS)
         self.assertEqual(code, 200, b)
         self.assertEqual(self.engine.caps[0], budget)

@@ -211,6 +211,7 @@ bool conversation_checkpoint_restore(const ConversationCheckpoint& c, SessionSta
         }
     }
     const size_t tokens = c.ids.size();
+    // the last two ids, as main sets them; a pack with no PLE never reads them
     ss.ple_prev[0] = tokens >= 2 ? c.ids[tokens - 2] : -1;
     ss.ple_prev[1] = tokens >= 1 ? c.ids[tokens - 1] : -1;
     return sync(error);

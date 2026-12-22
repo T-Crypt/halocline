@@ -19,6 +19,7 @@ struct Context {
     const bool* no_spec = nullptr;
     halo::kernels::RopeScaling* rope_cfg = nullptr;
     std::string* err = nullptr;
+    bool ple_optional = false;   // the pack has no PLE table and no blk.*.ple_* tensors
     halo::core::ModelGeometry* g = nullptr;
     int64_t* K = nullptr;
     std::set<std::string>* skip = nullptr;

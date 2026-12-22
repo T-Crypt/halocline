@@ -111,6 +111,9 @@ no key, and the page asks for the key when the server requires one.
 its answer, and the log warns once for each client address. A wrong key gets a 401. The next release refuses a request
 without the key. While the key is in grace, the Host and Origin checks for an open server stay on.
 
+**Update 2026-12-20:** the grace stays for all of 0.5.x, including 0.5.3. A request without the key still passes with
+a warning through 0.5.x (`serve/server.py:346`).
+
 - To keep a server open as before, start it with `--no-api-key`.
 - To require the key now, pass `--api-key-file ~/.config/halo/api.key`.
 - A key given with `--api-key`, `--api-key-file` or `$HALOCLINE_API_KEY` is required from the first request.

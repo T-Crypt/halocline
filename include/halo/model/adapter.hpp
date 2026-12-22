@@ -27,6 +27,7 @@ struct ConversationKv;
 namespace halo::program {
 struct CommonOptions;
 struct GpuCard;
+struct MemoryProfile;
 struct ProbeEnv;
 }
 
@@ -306,6 +307,13 @@ public:
     };
     virtual PreTokenizer pretokenizer() const = 0;
     virtual program::grammar::ToolForm tool_form() const = 0;
+    /// --gpu-plan's memory section: a dry run of this model's start from the pack's tables (its meta and index
+    /// sections alone; no weight byte is read and the card is not opened for weights).  `free_bytes` is the card's
+    /// free VRAM read by the caller.  Fills `out` and returns true, or returns false with `err` set.
+    virtual bool plan_memory(const program::CommonOptions& /*o*/, const std::string& /*path*/, uint64_t /*free_bytes*/,
+                             program::MemoryProfile& /*out*/, std::string& /*err*/) const {
+        return false;
+    }
     /// The options object of this model: the common flags and its own.
     virtual std::unique_ptr<program::CommonOptions> make_options() const;
     /// Takes a flag outside the common set; false when this model has no such flag. `code`: an exit code for a bad value.

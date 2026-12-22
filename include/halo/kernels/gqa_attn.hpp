@@ -67,6 +67,7 @@ struct KvFar {
     uint16_t* k = nullptr;
     uint16_t* v = nullptr;
     KvInt8 q8 = {};
+    bool device = false;   ///< the far buffers are device memory (the pinned-host fallback): no staging copies needed
 };
 
 /// Scratch floats gqa_decode_attn needs for up to `max_cells` cells and `T` rows (gqa_window_attn: cells its window

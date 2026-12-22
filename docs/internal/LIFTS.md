@@ -31,3 +31,11 @@ results in the message and its hash files under `gates/`.
 ## Taken after the snapshot
 
 Nothing yet.
+
+2026-12-18: Basalt PR #2373 (port plan S7). `ExpertCache::shrink` retires tail residency entries and clamps the
+admission cursors; `admit` and `device_slot` follow the live slot count; the qwen4exp fused prompt path refuses a
+null expert blob before launch. Tests: `tests/core/expert_cache_segmented_test.cpp` and
+`tests/models/qwen4exp/prefill/prefill_fused_refusal_test.cpp`.
+
+2026-12-22: the two README sponsor badges, `assets/donate/github.svg` and `kofi.svg`, from Basalt `ed1d5900` (MIT). `discord.svg` beside them is ours: the
+Simple Icons mark (CC0) and Geist outlines (OFL) in the same layout.

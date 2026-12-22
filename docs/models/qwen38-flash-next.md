@@ -38,6 +38,13 @@ shows how to add the shipped draft64 ID list to a copy of an existing Flash-Next
 For a new GGUF conversion, use `--draft-vocab tools/draft_vocab/data/qwen38-27b-wikitext103-src-n65536.bin` with `--mtp-source`.
 Do not combine `--draft-vocab` with `--sections-from`. Only the drafter uses the subset. The verifier still scores the full vocabulary.
 
+Basalt's 24,000-token Qwen4-MTP ranking is available as
+`tools/draft_vocab/data/qwen4-mtp-basalt-n24000.bin` (with its provenance in the `.json` beside it) for Flash-Next
+and Qwen4-35B-A3B (`qwen4exp`) drafters through the same `--draft-vocab` flag; it is Basalt's ranking, not a re-run
+of `tools/draft_vocab/make_draft_vocab.py`. Still to measure on the card: acceptance and decode on conv/struct/prose
+at 8K/32K/128K, greedy identity with drafting on and off, and unchanged KLD (the verifier still scores the full
+vocabulary).
+
 ## Run
 
 ```sh

@@ -69,8 +69,9 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     rms_rows(m.q, (const float*) wqn->data, T * NH, 256, 256, EPS, m.cs);
     rope(m.q, T, NH, 256, QD, p0, halo::kernels::rope_scaling(), m.cs);
     if (st.kv_rot) halo::kernels::fwht256_inplace_cuda(m.q, T * NH, m.cs);
-    rms_rows(m.q_idx, (const float*) wiqn->data, T * 4, 128, 128, EPS, m.cs);
-    rope(m.q_idx, T, 4, 128, 512, p0, halo::kernels::rope_scaling(), m.cs);
+    const int64_t iq = s.idx_n_head, id = s.idx_dim, iq_stride = iq * id;
+    rms_rows(m.q_idx, (const float*) wiqn->data, T * iq, id, id, EPS, m.cs);
+    rope(m.q_idx, T, iq, id, iq_stride, p0, halo::kernels::rope_scaling(), m.cs);
     // the indexer appends, token by token; then scores + selection for many queries at once:
     // a query reads completed blocks (final once completed) and `dead` for its own tail block
     const halo::kernels::QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
@@ -88,10 +89,10 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
         const int64_t active = (int64_t) m.steps_host[(size_t) ((t0 + nb - 1) * halo::kernels::kStepCount +
                                                                 halo::kernels::kStepNBid)] + 1;
         // the scores on tensor cores (3xTF32: FP32-level, not bitwise)
-        if (!halo::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
+        if (!halo::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * iq_stride,
                                                              steps0, nb, m.max_blocks, s, m.sel_scores,
                                                              m.cs, active))
-            halo::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
+            halo::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * iq_stride, steps0, nb,
                                               m.max_blocks, s, m.sel_scores, m.cs, active);
         halo::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
                                         m.sel_ids + t0 * m.cap, m.cs, active);

@@ -302,6 +302,34 @@ class Vision:
         im.save(out, format="PNG")
         return out.getvalue()
 
+    @staticmethod
+    def _image_key(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()[:32]
+
+    def recorded_image_rows(self, source) -> int | None:
+        """The rows recorded for an inline data: URL picture in the encoder's cache, or None when absent, not
+        inline, unreadable, or an encode holds the lock. A count prices such a picture from these rows without
+        reading a named path or URL or running the encoder."""
+        if not isinstance(source, str) or source[:5].lower() != "data:":
+            return None
+        cache = getattr(self, "cache", None)
+        if not cache:
+            return None
+        try:
+            data = self.normalize(load_image(source, ImageSources()))
+        except Exception:
+            return None
+        key = self._image_key(data)
+        lock = getattr(self, "lock", None)
+        if lock is not None and not lock.acquire(blocking=False):
+            return None                      # an encode holds it: use the ceiling rather than wait
+        try:
+            entry = cache.get(key)
+        finally:
+            if lock is not None:
+                lock.release()
+        return int(entry[1]) if entry is not None else None
+
     def encode(self, images: list[bytes]) -> tuple[Path, list[int]]:
         """Encode a request's images (from read) into one embeddings file; return it and each image's token count."""
         pins = []
@@ -398,7 +426,7 @@ class Vision:
         return [self._encode_one(data, pins) for data in images]
 
     def _encode_one(self, data: bytes, pins: list[str]) -> tuple[Path, int, int]:
-        key = hashlib.sha256(data).hexdigest()[:32]
+        key = self._image_key(data)
         with self.lock:
             self._pin(key, pins)
             if key in self.cache:
@@ -525,7 +553,7 @@ class EngineVision(Vision):
         """Every image not cached yet goes to the engine in one ENC, so it borrows its slots once."""
         keys, datas = [], {}
         for data in images:
-            key = hashlib.sha256(data).hexdigest()[:32]
+            key = self._image_key(data)
             keys.append(key)
             datas[key] = data
         with self.lock:

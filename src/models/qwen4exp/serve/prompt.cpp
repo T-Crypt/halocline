@@ -210,7 +210,7 @@ bool QfnRequest::park_read(int64_t q, int ys, std::string& ye, int64_t chunk) {
         runtime_.bs[(size_t) ys].cached = false;   // half written
         return false;
     }
-    if (in_slot) {   // the read ran in this slot's own state: its PLE token window goes with it
+    if (in_slot && rview->ple.ready()) {   // the read ran in this slot's own state: its PLE token window goes with it
         halo::core::SessionState& t = *runtime_.bslot_ss[0][(size_t) ys];
         t.ple_prev[0] = (*rview).ple_prev[0];
         t.ple_prev[1] = (*rview).ple_prev[1];

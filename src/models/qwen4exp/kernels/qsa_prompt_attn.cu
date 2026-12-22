@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "halo/models/qwen4exp/kernels/qsa_prompt_attn.hpp"
+#include "halo/kernels/f16_bits.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q4.hpp"
 
@@ -49,6 +50,11 @@ __device__ __forceinline__ uint32_t i8x2_to_h2(uint32_t x) {
 __device__ __forceinline__ uint32_t pack_h2(float lo_k, float hi_k) {   // element k in the low half
     __half2 h = __floats2half2_rn(lo_k, hi_k);
     return *reinterpret_cast<uint32_t*>(&h);
+}
+
+// A stored fp16 scale as half, with inf or NaN (an old or corrupt cache) read as zero.
+__device__ __forceinline__ __half f16_scale_half(uint16_t bits) {
+    return __ushort_as_half(f16_finite_bits(bits));
 }
 
 // KV_MODE 1: int8 codes + fp16 scale per 64 values (served by `prompt_attn_i8_kernel`, not instantiated from
@@ -148,7 +154,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                 float d = 0.0f;
                 if (r >= 0) {
                     const block_q4_0* blk = reinterpret_cast<const block_q4_0*>((kv == 0 ? p.k_q4 : p.v_q4) + r * BYTES) + b;
-                    d = __half2float(__ushort_as_half(__ldg(&blk->d)));
+                    d = f16_finite_scale(__ldg(&blk->d));
                     const uint16_t* q16 = reinterpret_cast<const uint16_t*>(blk->qs);
                     uint32_t w[4];
 #pragma unroll
@@ -191,7 +197,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                     for (int j = 0; j < QK4_0; ++j) S.v[c][b * QK4_0 + j] = __half(0);
                     if (r >= 0) {
                         const block_q4_0* blk = reinterpret_cast<const block_q4_0*>(p.v_q4 + r * BYTES) + b;
-                        const float d = __half2float(__ushort_as_half(blk->d));
+                        const float d = f16_finite_scale(blk->d);
 #pragma unroll
                         for (int j = 0; j < QK4_0 / 2; ++j) {
                             S.v[c][b * QK4_0 + j] = __float2half_rn((float) ((int)(blk->qs[j] & 0x0F) - 8) * d);
@@ -221,10 +227,10 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                 float a = 0.0f, b = 0.0f;
                 if (r >= 0) {
                     if constexpr (KV_MODE == 1) {
-                        a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
-                        b = __half2float(__ushort_as_half(p.v_scale[r * (HD / KV_Q8_GROUP) + g]));
+                        a = f16_finite_scale(p.k_scale[r * (HD / KV_Q8_GROUP) + g]);
+                        b = f16_finite_scale(p.v_scale[r * (HD / KV_Q8_GROUP) + g]);
                     } else if constexpr (KV_MODE == 3) {   // K as int8, V dequantized to fp16 (scale 1)
-                        a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
+                        a = f16_finite_scale(p.k_scale[r * (HD / KV_Q8_GROUP) + g]);
                         b = 1.0f;
                     } else {
                         a = b = 1.0f;
@@ -593,8 +599,8 @@ __global__ void __launch_bounds__(THREADS, 2) prompt_attn_i8_kernel(const float*
         __syncwarp();
         const unsigned char* k_s = stg + st * STAGE_BYTES;
         const unsigned char* v_s = k_s + TILE * KROW;
-        const __half* ksc = reinterpret_cast<const __half*>(v_s + TILE * KROW);
-        const __half* vsc = ksc + TILE * 4;
+        const uint16_t* ksc = reinterpret_cast<const uint16_t*>(v_s + TILE * KROW);
+        const uint16_t* vsc = ksc + TILE * 4;
 
         // q.k: 16 k steps per cell pair; each 64-dim group's partial is scaled by that group's K scale
         float score[2][4];
@@ -620,7 +626,7 @@ __global__ void __launch_bounds__(THREADS, 2) prompt_attn_i8_kernel(const float*
 #pragma unroll
             for (int nt = 0; nt < 2; ++nt) {
                 const int key = nt * 8 + 2 * lid;
-                const float ks0 = __half2float(ksc[key * 4 + g]), ks1 = __half2float(ksc[(key + 1) * 4 + g]);
+                const float ks0 = f16_finite_scale(ksc[key * 4 + g]), ks1 = f16_finite_scale(ksc[(key + 1) * 4 + g]);
                 score[nt][0] = fmaf(ks0, acc[nt][0], score[nt][0]);
                 score[nt][1] = fmaf(ks1, acc[nt][1], score[nt][1]);
                 score[nt][2] = fmaf(ks0, acc[nt][2], score[nt][2]);
@@ -676,7 +682,7 @@ __global__ void __launch_bounds__(THREADS, 2) prompt_attn_i8_kernel(const float*
         // p.v: B = code * V scale in FP16. A tile whose largest scale exceeds 256 decodes with scales divided by
         // 2^shift and p multiplied by 2^shift (exact), keeping every product finite.
         {
-            const __half2 pair = *reinterpret_cast<const __half2*>(vsc + 2 * lane);
+            const __half2 pair = __halves2half2(f16_scale_half(vsc[2 * lane]), f16_scale_half(vsc[2 * lane + 1]));
             float vmax = fmaxf(fabsf(__low2float(pair)), fabsf(__high2float(pair)));
 #pragma unroll
             for (int x = 16; x > 0; x >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, x));
@@ -698,8 +704,10 @@ __global__ void __launch_bounds__(THREADS, 2) prompt_attn_i8_kernel(const float*
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const int g = (db + h) >> 2;
-                    const __half2 s01 = __hmul2(__halves2half2(vsc[key * 4 + g], vsc[(key + 1) * 4 + g]), down);
-                    const __half2 s89 = __hmul2(__halves2half2(vsc[(key + 8) * 4 + g], vsc[(key + 9) * 4 + g]), down);
+                    const __half2 s01 = __hmul2(__halves2half2(f16_scale_half(vsc[key * 4 + g]),
+                                                                f16_scale_half(vsc[(key + 1) * 4 + g])), down);
+                    const __half2 s89 = __hmul2(__halves2half2(f16_scale_half(vsc[(key + 8) * 4 + g]),
+                                                                f16_scale_half(vsc[(key + 9) * 4 + g])), down);
                     uint32_t e0, o0, e1, o1;
                     decode_v_pair(r[2 * h], s01, e0, o0);
                     decode_v_pair(r[2 * h + 1], s89, e1, o1);

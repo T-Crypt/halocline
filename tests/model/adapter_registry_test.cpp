@@ -35,7 +35,8 @@ int main() {
 
     // the shipped Flash-Next pack's geometry keys (QFN-UD-IQ4_XS-v3.1)
     auto qwen4exp_keys = [](uint64_t layers, uint64_t embd, uint64_t experts, uint64_t used, uint64_t ff,
-                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr) {
+                            uint64_t heads, uint64_t ssm_v, uint64_t ssm_inner, uint64_t lr,
+                            uint64_t idx_heads = 4, uint64_t idx_dim = 128) {
         return std::vector<Kv>{str("general.architecture", "qwen4exp"),
                                u32("qwen4exp.block_count", layers),
                                u32("qwen4exp.embedding_length", embd),
@@ -45,8 +46,8 @@ int main() {
                                u32("qwen4exp.attention.head_count", heads),
                                u32("qwen4exp.attention.head_count_kv", 2),
                                u32("qwen4exp.attention.key_length", 256),
-                               u32("qwen4exp.attention.indexer.head_count", 4),
-                               u32("qwen4exp.attention.indexer.key_length", 128),
+                               u32("qwen4exp.attention.indexer.head_count", idx_heads),
+                               u32("qwen4exp.attention.indexer.key_length", idx_dim),
                                u32("qwen4exp.full_attention_interval", 4),
                                u32("qwen4exp.ssm.state_size", 128),
                                u32("qwen4exp.ssm.group_count", 16),
@@ -67,6 +68,70 @@ int main() {
         check(models::qwen4exp::read_geometry(fn, g).empty() && g.ssm_conv_channels == 10240 && g.hc_dim() == 10240,
               "the derived GDN and gated-residual widths match the kernels'");
     }
+    // output gate: sigmoid is the compiled gate; silu is refused by the key that names it
+    {
+        auto with_gate = [&](const char* key, const char* gate) {
+            auto v = qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320);
+            v.push_back(str(key, gate));
+            return v;
+        };
+        write(dir / "gate_sigmoid.gguf", with_gate("qwen4exp.output_gate_type", "sigmoid"), {});
+        check(model::check_architecture(GgufFile((dir / "gate_sigmoid.gguf").string())).empty(),
+              "a pack with output_gate_type sigmoid is accepted");
+        write(dir / "gate_silu.gguf", with_gate("qwen4exp.output_gate_type", "silu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_silu.gguf").string()));
+            check(e.find("qwen4exp.output_gate_type") != std::string::npos && e.find("silu") != std::string::npos,
+                  "output_gate_type silu is refused by key name");
+        }
+        write(dir / "gate_fallback.gguf", with_gate("qwen4exp.hidden_activation", "silu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_fallback.gguf").string()));
+            check(e.find("qwen4exp.hidden_activation") != std::string::npos && e.find("silu") != std::string::npos,
+                  "hidden_activation silu is refused by key name");
+        }
+        {
+            auto v = with_gate("qwen4exp.output_gate_type", "sigmoid");
+            v.push_back(str("qwen4exp.hidden_activation", "silu"));
+            write(dir / "gate_override.gguf", v, {});
+            check(model::check_architecture(GgufFile((dir / "gate_override.gguf").string())).empty(),
+                  "output_gate_type takes precedence over hidden_activation");
+        }
+        write(dir / "gate_other.gguf", with_gate("qwen4exp.output_gate_type", "gelu"), {});
+        {
+            const std::string e = model::check_architecture(GgufFile((dir / "gate_other.gguf").string()));
+            check(e.find("qwen4exp.output_gate_type") != std::string::npos && e.find("gelu") != std::string::npos,
+                  "an unknown output_gate_type is refused by value");
+        }
+    }
+    // optional PLE: no table and no blk.*.ple_* tensors is a valid pack; a lone half is refused by name
+    {
+        auto ple_pack = [&](std::vector<Tensor> extra) {
+            write(dir / "ple.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320), extra);
+            const GgufModel m({(dir / "ple.gguf").string()});
+            bool optional = false;
+            const std::string e = models::qwen4exp::check_ple_pack(m, optional);
+            return std::make_pair(e, optional);
+        };
+        auto [e0, optional0] = ple_pack({});
+        check(e0.empty() && optional0, "a pack without PLE is accepted as optional");
+        auto [e1, optional1] = ple_pack({{"blk.1.ple_key.weight", {1}, 0, 1}});
+        check(!optional1 && e1.find("blk.*.ple_*") != std::string::npos &&
+                  e1.find("per_layer_token_embd.weight") != std::string::npos,
+              "PLE tensors without the table are refused by name");
+        auto [e2, optional2] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1}});
+        check(!optional2 && e2.find("per_layer_token_embd.weight") != std::string::npos,
+              "the PLE table without its tensors is refused by name");
+        auto [e3, optional3] = ple_pack({{"per_layer_token_embd.weight", {1}, 0, 1},
+                                        {"blk.1.ple_key.weight", {1}, 0, 1},
+                                        {"blk.1.ple_value.weight", {1}, 0, 1}});
+        check(e3.empty() && !optional3, "a pack with the table and PLE tensors enables the PLE");
+        check(models::qwen4exp::is_ple_tensor_name("blk.27.ple_conv1d.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.1.pleasure.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("blk.ple_key.weight") &&
+                  !models::qwen4exp::is_ple_tensor_name("per_layer_token_embd.weight"),
+              "only blk.<layer>.ple_* names count as PLE tensors");
+    }
     write(dir / "pruned.gguf", qwen4exp_keys(48, 2560, 384, 10, 640, 24, 48, 6144, 320), {});
     check(model::check_architecture(GgufFile((dir / "pruned.gguf").string())).empty(),
           "a pruned pack with fewer experts is accepted");
@@ -86,6 +151,26 @@ int main() {
         check(d.n_layers == 40 && d.n_embd == 2048 && d.n_expert == 256 && d.n_expert_used == 8 && d.n_ff_exp == 512,
               "describe reads the A3B geometry from the pack");
     }
+    for (bool a3b : {false, true}) {
+        const int k = a3b ? 8 : 10;
+        const int limit = a3b ? 256 : 512;
+        for (int experts : {k - 1, k, limit / 2, limit + 1}) {
+            const auto keys = a3b ? qwen4exp_keys(40, 2048, experts, k, 512, 16, 32, 4096, 256)
+                                  : qwen4exp_keys(48, 2560, experts, k, 640, 24, 48, 6144, 320);
+            write(dir / "width.gguf", keys, {});
+            const GgufFile pack((dir / "width.gguf").string());
+            const std::string e = model::check_architecture(pack);
+            if (experts < k || experts > limit) {
+                check(e.find("expert_count " + std::to_string(experts) + " ") != std::string::npos,
+                      "reject expert counts outside the routed width and kernel limit");
+            } else {
+                core::ModelGeometry g;
+                check(e.empty() && models::qwen4exp::read_geometry(pack, g).empty() &&
+                          models::qwen4exp::is_a3b_shape(g) == a3b,
+                      "pruning preserves the model family down to the routed width");
+            }
+        }
+    }
     // the A3B size with another gated-residual rank: refused with the dimensions that differ from the prediction
     write(dir / "a3b_lr.gguf", qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 320), {});
     {
@@ -99,6 +184,176 @@ int main() {
         const std::string e = model::check_architecture(GgufFile((dir / "odd.gguf").string()));
         check(e.find("no kernels for") != std::string::npos && e.find("attention.head_count 32") != std::string::npos,
               "another shape is refused with its dimensions");
+    }
+    // the 16 x 256 indexer shape: a normal build refuses it by name; the test-only option lifts that shape only
+    write(dir / "indexer16x256.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 256), {});
+    {
+        const std::string e = model::check_architecture(GgufFile((dir / "indexer16x256.gguf").string()));
+#ifdef HALO_TEST_16X256_CHAIN
+        check(e.empty(), "the 16 x 256 indexer shape is accepted under HALO_TEST_16X256_CHAIN");
+        write(dir / "indexer16x128.gguf", qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320, 16, 128), {});
+        const std::string e2 = model::check_architecture(GgufFile((dir / "indexer16x128.gguf").string()));
+        check(e2.find("no kernels for") != std::string::npos &&
+                  e2.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos,
+              "the test-only lift accepts 16 x 256 only, not 16 x 128");
+#else
+        check(e.find("no kernels for") != std::string::npos &&
+                  e.find("attention.indexer.head_count 16 (kernels: 4)") != std::string::npos &&
+                  e.find("attention.indexer.key_length 256 (kernels: 128)") != std::string::npos,
+              "a normal build refuses the 16 x 256 indexer shape by name");
+#endif
+    }
+
+    // The optional Qwen4 keys llama.cpp writes: absent takes the compiled value, the compiled value passes, and
+    // any other value is refused by its own key before the shape check.
+    const auto flash = qwen4exp_keys(48, 2560, 512, 10, 640, 24, 48, 6144, 320);
+    auto with = [&](Kv kv) {
+        auto v = flash;
+        v.push_back(std::move(kv));
+        return v;
+    };
+    auto refused = [&](const std::vector<Kv>& kv, const char* key) {
+        write(dir / "opt.gguf", kv, {});
+        const std::string e = model::check_architecture(GgufFile((dir / "opt.gguf").string()));
+        return e.find(key) != std::string::npos && e.find("this build runs") != std::string::npos;
+    };
+    check(refused(with(u32("qwen4exp.attention.indexer.top_k", 1024)), "qwen4exp.attention.indexer.top_k"),
+          "a 1024 indexer top_k is refused by key");
+    check(refused(with(u32("qwen4exp.attention.indexer.block_size", 8)), "qwen4exp.attention.indexer.block_size"),
+          "an indexer block_size other than 4 is refused by key");
+    check(refused(with(u32("qwen4exp.attention.indexer.local_blocks", 4)), "qwen4exp.attention.indexer.local_blocks"),
+          "indexer local_blocks other than zero is refused by key");
+    check(refused(with(u32("qwen4exp.attention.indexer.kpool", 8)), "qwen4exp.attention.indexer.kpool"),
+          "indexer kpool other than 4 is refused by key");
+    check(refused(with(boolean("qwen4exp.attention.indexer.kpool_select_tail", false)),
+                  "qwen4exp.attention.indexer.kpool_select_tail"),
+          "disabled indexer kpool_select_tail is refused by key");
+    check(refused(with(i32("qwen4exp.attention.indexer.candidate_source_layer", 2)),
+                  "qwen4exp.attention.indexer.candidate_source_layer"),
+          "candidate_source_layer other than -1 is refused by key");
+    check(refused(with(u32("qwen4exp.attention.indexer.candidate_top_k_blocks", 512)),
+                  "qwen4exp.attention.indexer.candidate_top_k_blocks"),
+          "candidate_top_k_blocks other than zero is refused by key");
+    check(refused(with(u32("qwen4exp.attention.indexer.candidate_block_size", 32)),
+                  "qwen4exp.attention.indexer.candidate_block_size"),
+          "candidate_block_size other than zero is refused by key");
+    check(refused(with(u32("qwen4exp.hyper_connection.sinkhorn_iterations", 3)),
+                  "qwen4exp.hyper_connection.sinkhorn_iterations"),
+          "hyper_connection.sinkhorn_iterations other than zero is refused by key");
+    check(refused(with(f32("qwen4exp.hyper_connection.epsilon", 0.5f)), "qwen4exp.hyper_connection.epsilon"),
+          "hyper_connection.epsilon other than 0 or 1e-6 is refused by key");
+    check(refused(with(f32("qwen4exp.hyper_connection.magnitude", 1.5f)), "qwen4exp.hyper_connection.magnitude"),
+          "hyper_connection.magnitude other than 0 or 2 is refused by key");
+    check(refused(with(boolean("qwen4exp.hyper_connection.single_pass", true)),
+                  "qwen4exp.hyper_connection.single_pass"),
+          "hyper_connection.single_pass is refused by key");
+    check(refused(with(arr_u32("qwen4exp.attention.types", {0, 1, 0, 0})), "qwen4exp.attention.types"),
+          "a wrong indexer types array is refused by key");
+    check(refused(with(arr_u32("qwen4exp.attention.indexer.source_layers", {0, 1})),
+                  "qwen4exp.attention.indexer.source_layers"),
+          "a wrong indexer source_layers array is refused by key");
+    check(refused(with(arr_u32("qwen4exp.attention.compress_ratios", {4})), "qwen4exp.attention.compress_ratios"),
+          "a wrong compress_ratios array is refused by key");
+    check(refused(with(arr_bool("qwen4exp.attention.recurrent_layers", {1, 1})),
+                  "qwen4exp.attention.recurrent_layers"),
+          "a wrong recurrent_layers array is refused by key");
+    check(refused(with(u32("qwen4exp.ple.ngram_size", 4)), "qwen4exp.ple.ngram_size"),
+          "a PLE n-gram size other than 3 is refused by key");
+    check(refused(with(u32("qwen4exp.ple.heads_per_ngram", 4)), "qwen4exp.ple.heads_per_ngram"),
+          "a PLE heads_per_ngram other than 8 is refused by key");
+    check(refused(with(u32("qwen4exp.ple.conv_kernel", 3)), "qwen4exp.ple.conv_kernel"),
+          "a PLE conv_kernel other than 4 is refused by key");
+    check(refused(with(arr_u32("qwen4exp.ple.layers", {0})), "qwen4exp.ple.layers"),
+          "a PLE layer other than 1 is refused by key");
+    check(refused(with(arr_u32("qwen4exp.ple.layer_multipliers", {1, 2})),
+                  "qwen4exp.ple.layer_multipliers"),
+          "a PLE layer_multipliers array of another length is refused by key");
+    check(refused(with(arr_u32("qwen4exp.ple.head_vocab_sizes", {10, 10})), "qwen4exp.ple.head_vocab_sizes"),
+          "a PLE head_vocab_sizes array of another length is refused by key");
+    check(refused(with(arr_u32("qwen4exp.ple.head_offsets", {0, 1})), "qwen4exp.ple.head_offsets"),
+          "a PLE head_offsets array of another length is refused by key");
+    {
+        std::vector<uint64_t> sizes(16, 10), offsets(16);
+        for (size_t i = 1; i < offsets.size(); ++i) offsets[i] = offsets[i - 1] + 10;
+        auto bad = with(arr_u32("qwen4exp.ple.head_vocab_sizes", sizes));
+        bad.push_back(arr_u32("qwen4exp.ple.head_offsets", offsets));
+        check(!refused(bad, "qwen4exp.ple.head_offsets") &&
+                  model::check_architecture(GgufFile((dir / "opt.gguf").string())).empty(),
+              "a PLE vocab/offset pair that adds up is accepted");
+        offsets[3] = 99;
+        bad.pop_back();
+        bad.push_back(arr_u32("qwen4exp.ple.head_offsets", offsets));
+        check(refused(bad, "qwen4exp.ple.head_offsets"), "PLE head_offsets that are not a running sum are refused by key");
+    }
+    {
+        auto good = with(u32("qwen4exp.attention.indexer.top_k", 2048));
+        good.push_back(u32("qwen4exp.attention.indexer.block_size", 4));
+        good.push_back(boolean("qwen4exp.attention.indexer.kpool_select_tail", true));
+        good.push_back(f32("qwen4exp.hyper_connection.epsilon", 1e-6f));
+        good.push_back(f32("qwen4exp.hyper_connection.magnitude", 2.0f));
+        std::vector<uint64_t> types(48, 0), rec(48, 1), ratios(48, 0);
+        for (size_t i = 3; i < 48; i += 4) { rec[i] = 0; ratios[i] = 4; }
+        good.push_back(arr_u32("qwen4exp.attention.types", types));
+        good.push_back(arr_u32("qwen4exp.attention.compress_ratios", ratios));
+        good.push_back(arr_bool("qwen4exp.attention.recurrent_layers", rec));
+        good.push_back(u32("qwen4exp.ple.ngram_size", 3));
+        good.push_back(u32("qwen4exp.ple.heads_per_ngram", 8));
+        good.push_back(u32("qwen4exp.ple.conv_kernel", 4));
+        good.push_back(arr_u32("qwen4exp.ple.layers", {1}));
+        good.push_back(arr_u32("qwen4exp.ple.layer_multipliers", {3, 5, 7}));
+        write(dir / "opt.gguf", good, {});
+        const std::string e = model::check_architecture(GgufFile((dir / "opt.gguf").string()));
+        check(e.empty(), "the compiled optional-key values are accepted");
+    }
+    {
+        // the real A3B pack's optional keys: block_count 40 plus its MTP drafter layer (nextn_predict_layers 1)
+        // in the two per-layer arrays; the drafter layer is QSA (compress ratio 4, not recurrent)
+        auto arr_u64 = [](const std::string& k, const std::vector<uint64_t>& v) {
+            Kv x;
+            x.key = k;
+            x.type = 9;
+            x.elem = 10;
+            x.arr = v;
+            return x;
+        };
+        auto a3b_pack = qwen4exp_keys(40, 2048, 256, 8, 512, 16, 32, 4096, 256);
+        std::vector<uint64_t> ratios, rec;
+        for (int i = 0; i < 40; ++i) {
+            const bool qsa = i % 4 == 3;
+            ratios.push_back(qsa ? 4 : 0);
+            rec.push_back(qsa ? 0 : 1);
+        }
+        ratios.push_back(4);
+        rec.push_back(0);
+        a3b_pack.push_back(u32("qwen4exp.nextn_predict_layers", 1));
+        a3b_pack.push_back(u32("qwen4exp.attention.indexer.top_k", 2048));
+        a3b_pack.push_back(arr_u32("qwen4exp.attention.compress_ratios", ratios));
+        a3b_pack.push_back(arr_bool("qwen4exp.attention.recurrent_layers", rec));
+        a3b_pack.push_back(arr_u32("qwen4exp.ple.layers", {1}));
+        a3b_pack.push_back(u32("qwen4exp.ple.ngram_size", 3));
+        a3b_pack.push_back(u32("qwen4exp.ple.heads_per_ngram", 8));
+        a3b_pack.push_back(u32("qwen4exp.ple.conv_kernel", 4));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.layer_multipliers", {23703573157769ull, 20109073645365ull, 8052911324071ull}));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.head_vocab_sizes",
+                                   {10000019, 10000079, 10000103, 10000121, 10000139, 10000141, 10000169, 10000189,
+                                    10000223, 10000229, 10000247, 10000253, 10000261, 10000271, 10000303, 10000339}));
+        a3b_pack.push_back(arr_u64("qwen4exp.ple.head_offsets",
+                                   {0, 10000019, 20000098, 30000201, 40000322, 50000461, 60000602, 70000771,
+                                    80000960, 90001183, 100001412, 110001659, 120001912, 130002173, 140002444,
+                                    150002747}));
+        write(dir / "opt.gguf", a3b_pack, {});
+        check(model::check_architecture(GgufFile((dir / "opt.gguf").string())).empty(),
+              "the real A3B key layout with its MTP layer is accepted");
+        auto bad_ratio = a3b_pack;
+        for (Kv& k : bad_ratio)
+            if (k.key == "qwen4exp.attention.compress_ratios") k.arr[40] = 0;
+        check(refused(bad_ratio, "qwen4exp.attention.compress_ratios"),
+              "an MTP compress ratio that is not the indexer ratio is refused by key");
+        auto bad_rec = a3b_pack;
+        for (Kv& k : bad_rec)
+            if (k.key == "qwen4exp.attention.recurrent_layers") k.arr[40] = 1;
+        check(refused(bad_rec, "qwen4exp.attention.recurrent_layers"),
+              "a recurrent MTP layer in recurrent_layers is refused by key");
     }
 
     std::filesystem::remove_all(dir);

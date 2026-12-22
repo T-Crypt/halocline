@@ -213,6 +213,7 @@ class Refusals(unittest.TestCase):
 
 
 FAKE = r'''
+import os
 import sys
 print("INFO engine=fake context=4096", flush=True)
 print("VIDEO on FFmpeg 8 (libavformat 62.3.100) from /lib/libavformat.so.62", flush=True)
@@ -220,7 +221,7 @@ print("READY 4096 stop", flush=True)
 for raw in sys.stdin:
     if raw.startswith("ENCV "):
         w = raw.split()
-        if "bad" in w[1]:
+        if os.path.basename(w[1]) == "bad.mp4":
             print("ENC ERR FFmpeg cannot open the video: Invalid data found when processing input", flush=True)
         else:
             open(w[2], "wb").write(b"rows")

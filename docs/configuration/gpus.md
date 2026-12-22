@@ -43,3 +43,18 @@ halocline --model PACK.halo --gpu auto --gpu-plan
 
 The server prints the same notes and warning at start. `--vision <GPU number>` runs the image encoder on that card;
 with one card that is card 0 ([image input](../running.md#vision---vision)).
+
+### The memory section (2026-12-18)
+
+With `--model PACK`, `--gpu-plan` also prints a `"memory"` object: a dry run of the start from the pack's meta and
+index sections alone. It reads no weight bytes and opens no card for weights; only the chosen card's free VRAM is
+queried (`cudaMemGetInfo`). The numbers are the model's own planner functions: on a dense pack the weights by section
+(layers, head, drafter), the token embedding in host RAM, `dense::session_bytes` at `--max-context`, the scratch of
+`dense::shared_bytes` and its 512 MiB capture term, and the fit against free VRAM with the reserve (`--vram-reserve-mib`
+plus 512 MiB). On a sparse pack: the dense, head, drafter and hc8 sections (`WeightTable::pool_bytes`,
+`NativeHead::plan_bytes`, `MtpDrafter::plan_bytes`, `Verifier::hc8_plan_bytes`), `session_bytes` (KV cache and recurrent
+state at the asked context), the expert cache slots the free VRAM leaves after those with the layout's largest blob,
+the hit-path scratch, the 96 MiB verify-window margin and the reserve. When no model is given, or the pack has no
+plan, the old fields are printed unchanged and `"memory"` is absent or says why (`ok:false`, `reason`).
+Notes: the dense section plans one session; the sparse section's `session_bytes` is the whole session state, not only
+the KV bytes; the fit check is a plan, not a promise (the start rechecks free memory after loading weights).

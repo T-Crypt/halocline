@@ -1,0 +1,3 @@
+# day0-pack-keys: meta.hpp and tests only; no CUDA source changed.
+# git diff --name-only origin/main -- '*.cu' '*.cuh' -> empty
+# Flash-Next and A3B PTX therefore match origin/main; no SASS check on this host.

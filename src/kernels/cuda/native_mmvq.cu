@@ -1203,7 +1203,7 @@ __global__ void native_mmvq_multi_kernel(const typename F::Block* __restrict__ w
 // reference warp w at iqs L in ascending kbx (that warp's sum), then the four sums in warp order (the partial[] fold),
 // then warp_sum: the exact layout's order, so every column is bitwise a single-column call's.
 constexpr int kStagedWarps = 8;
-constexpr int kStagedMaxBlocks = 8;   // blocks of 256 per row that take it
+constexpr int kStagedMaxBlocks = 8;   // inclusive, with the shape check below
 constexpr int kStagedRowsPerSm = 16;  // and the fewest rows per SM
 constexpr int kStagedRowsPerWarp = 2;
 
@@ -1298,13 +1298,15 @@ int device_sms() {
     return known[dev] > 0 ? known[dev] : 0;
 }
 
-// Rows shorter than kStagedMaxBlocks blocks, at least kStagedRowsPerSm per SM. Each warp takes kStagedRowsPerWarp rows:
+// At eight blocks, stage only the wide windows selected by the caller.
+// Require at least kStagedRowsPerSm rows per SM. Each warp takes kStagedRowsPerWarp rows:
 // the staging is shared by enough rows, and the blocks still end often enough for the kernels of the head's other
 // branches (a cluster launch needs several free slots at once) to start beside it.
 template<int NCOLS>
-bool launch_q6_k_staged(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s) {
+bool launch_q6_k_staged(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s,
+                        bool stage_eight) {
     const int sms = device_sms();
-    if (n_in / 256 >= kStagedMaxBlocks || sms == 0 || n_out < kStagedRowsPerSm * sms) return false;
+    if (n_in / 256 > kStagedMaxBlocks || sms == 0 || n_out < kStagedRowsPerSm * sms) return false;
     constexpr int kRowsPerBlock = kStagedWarps * kStagedRowsPerWarp;
     const dim3 grid(unsigned((n_out + kRowsPerBlock - 1) / kRowsPerBlock)), threads(WARP, kStagedWarps);
     const auto* w = static_cast<const Q6KBlock*>(weights);
@@ -1317,6 +1319,13 @@ bool launch_q6_k_staged(const void* weights, const void* x_q8_1, float* y, int n
     case 5: launch_pdl(native_q6_k_staged_kernel<NCOLS, 5>, grid, threads, 0, s, w, x, y, n_out); return true;
     case 6: launch_pdl(native_q6_k_staged_kernel<NCOLS, 6>, grid, threads, 0, s, w, x, y, n_out); return true;
     case 7: launch_pdl(native_q6_k_staged_kernel<NCOLS, 7>, grid, threads, 0, s, w, x, y, n_out); return true;
+    case 8:
+        if constexpr (NCOLS >= 5) {
+            if (!stage_eight) return false;
+            launch_pdl(native_q6_k_staged_kernel<NCOLS, 8>, grid, threads, 0, s, w, x, y, n_out);
+            return true;
+        }
+        return false;
     default: return false;
     }
 }
@@ -1325,7 +1334,8 @@ bool launch_q6_k_staged(const void* weights, const void* x_q8_1, float* y, int n
 constexpr int kLongRowIn = 16384;
 
 template<typename F, int NCOLS>
-void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s) {
+void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, cudaStream_t s,
+                    bool stage_eight = false) {
     const auto* w = static_cast<const typename F::Block*>(weights);
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     if (!g_multi_exact) {
@@ -1335,7 +1345,7 @@ void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in,
         return;
     }
     if constexpr (std::is_same_v<F, Q6KTraits>) {
-        if (launch_q6_k_staged<NCOLS>(weights, x_q8_1, y, n_in, n_out, s)) return;
+        if (launch_q6_k_staged<NCOLS>(weights, x_q8_1, y, n_in, n_out, s, stage_eight)) return;
     }
     const dim3 threads(WARP, WARPS);
     if (n_in / F::DIV < F::BPI) {
@@ -1361,16 +1371,16 @@ void launch_multi_n(const void* weights, const void* x_q8_1, float* y, int n_in,
 
 template<typename F>
 void launch_multi(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
-                  void* stream) {
+                  void* stream, bool stage_eight = false) {
     const auto s = static_cast<cudaStream_t>(stream);
     switch (ncols) {
         case 2: launch_multi_n<F, 2>(weights, x_q8_1, y, n_in, n_out, s); break;
         case 3: launch_multi_n<F, 3>(weights, x_q8_1, y, n_in, n_out, s); break;
         case 4: launch_multi_n<F, 4>(weights, x_q8_1, y, n_in, n_out, s); break;
-        case 5: launch_multi_n<F, 5>(weights, x_q8_1, y, n_in, n_out, s); break;
-        case 6: launch_multi_n<F, 6>(weights, x_q8_1, y, n_in, n_out, s); break;
-        case 7: launch_multi_n<F, 7>(weights, x_q8_1, y, n_in, n_out, s); break;
-        case 8: launch_multi_n<F, 8>(weights, x_q8_1, y, n_in, n_out, s); break;
+        case 5: launch_multi_n<F, 5>(weights, x_q8_1, y, n_in, n_out, s, stage_eight); break;
+        case 6: launch_multi_n<F, 6>(weights, x_q8_1, y, n_in, n_out, s, stage_eight); break;
+        case 7: launch_multi_n<F, 7>(weights, x_q8_1, y, n_in, n_out, s, stage_eight); break;
+        case 8: launch_multi_n<F, 8>(weights, x_q8_1, y, n_in, n_out, s, stage_eight); break;
         default: throw std::invalid_argument("native MMVQ multi-column launch requires 2 <= ncols <= 8");
     }
 }
@@ -1927,7 +1937,7 @@ void native_q4_k_mmvq(const void* weights, const void* x_q8_1, float* y,
 }
 
 void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
-                      int n_in, int n_out, int ncols, void* stream) {
+                      int n_in, int n_out, int ncols, void* stream, bool stage_eight) {
     validate_shape(n_in, ncols, 256);
     if (n_out <= 0) throw std::invalid_argument("native MMVQ requires n_out > 0");
     validate_pointer(weights);
@@ -1935,7 +1945,7 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     validate_pointer(y);
     validate_stream(stream);
     if (ncols > 1) {
-        launch_multi<Q6KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
+        launch_multi<Q6KTraits>(weights, x_q8_1, y, n_in, n_out, ncols, stream, stage_eight);
         launch_check();
         return;
     }
@@ -2061,7 +2071,7 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
     case 11: native_q3_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 12: native_q4_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 13: native_q5_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
-    case 14: native_q6_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 14: native_q6_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream, false); break;
     case 23: native_iq4_xs_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 42: native_q2_0_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 16: case 17: case 18: case 21: case 22: case 29:

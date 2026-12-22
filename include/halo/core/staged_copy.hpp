@@ -24,6 +24,9 @@ public:
     /// Copies from card `src_dev` to card `dst_dev` through `kBufs` pinned buffers of `piece_bytes`.
     bool init(int src_dev, int dst_dev, size_t piece_bytes, std::string& err);
     bool ready() const { return dst_stream_ != nullptr; }
+    /// The staging buffers are pageable (the pin was refused or the page-lock budget allowed nothing): copies are
+    /// synchronous through them instead of stream-ordered on pinned buffers.
+    bool pageable() const { return pageable_; }
     /// Queues `bytes` from `src` (on the source card) to `dst` (on the destination card).
     bool copy(void* dst, const void* src, uint64_t bytes, std::string& err);
     /// Waits until every queued copy has landed.
@@ -36,6 +39,7 @@ private:
     uint8_t* buf_[kBufs] = {};
     cudaEvent_t d2h_[kBufs] = {}, h2d_[kBufs] = {};   // d2h_ on the source card, h2d_ on the destination card
     bool live_[kBufs] = {};
+    bool pageable_ = false;
     cudaStream_t src_stream_ = nullptr, dst_stream_ = nullptr;
     int next_ = 0;
 };

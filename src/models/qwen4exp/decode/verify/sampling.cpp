@@ -5,7 +5,6 @@
 #include "halo/core/on_device.hpp"
 #include "halo/platform/compiler.hpp"
 #include "halo/kernels/pdl.hpp"
-#include "halo/kernels/native_mmvq.hpp"
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"
 #include "halo/models/qwen4exp/kernels/q80_vhead.hpp"
 #include "halo/kernels/logprobs.hpp"
@@ -78,10 +77,7 @@ bool Verifier::exact_head_rows(int T, std::string& err) {
     const OnDevice on_device(device_);
     const int N = (int) g_->n_embd;
     try {
-        if (q6k_head_supported(N, T))
-            q6k_head_mmvq(head_->weights(), xq_, head_logits_, N, (int) n_vocab_, T, cs_);
-        else
-            native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, N, (int) n_vocab_, T, cs_);
+        q6k_head_mmvq(head_->weights(), xq_, head_logits_, N, (int) n_vocab_, T, cs_);
     } catch (const std::exception& e) {
         err = std::string("verify head: ") + e.what();
         return false;

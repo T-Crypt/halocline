@@ -57,6 +57,40 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_kernel(const fl
     }
 }
 
+// 16 x 256 block scores: the key is 256 wide, so each lane holds dims lane*4..lane*4+3 and 128+lane*4..131+lane*4.
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_16x256_kernel(const float* __restrict__ pooled,
+                                                                                const float* __restrict__ dead,
+                                                                                const float* __restrict__ q_idx,
+                                                                                const int32_t* __restrict__ steps,
+                                                                                int64_t max_blocks,
+                                                                                float* __restrict__ out) {
+    const int64_t qi = blockIdx.y;
+    const int32_t* st = steps + qi * kStepCount;
+    const int64_t n_kv = st[kStepNKv], n_bid = st[kStepNBid];
+    const int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (threadIdx.x >> 5);
+    if (b > n_bid || b >= max_blocks) return;
+    const int lane = threadIdx.x & 31;
+    const float* key = (b == n_bid) ? dead : pooled + b * 256;
+    const float4 ka = *reinterpret_cast<const float4*>(key + lane * 4);
+    const float4 kb = *reinterpret_cast<const float4*>(key + 128 + lane * 4);
+    const float* q = q_idx + qi * 16 * 256 + lane * 4;
+    float score = 0.0f;
+#pragma unroll
+    for (int h = 0; h < 16; ++h) {
+        const float4 qa = *reinterpret_cast<const float4*>(q + h * 256);
+        const float4 qb = *reinterpret_cast<const float4*>(q + h * 256 + 128);
+        float d = ka.x * qa.x + ka.y * qa.y + ka.z * qa.z + ka.w * qa.w +
+                  kb.x * qb.x + kb.y * qb.y + kb.z * qb.z + kb.w * qb.w;
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) d += __shfl_xor_sync(0xffffffffu, d, o);
+        score += d > 0.0f ? d : 0.0f;
+    }
+    if (lane == 0) {
+        if (b == n_bid && n_kv % R != 0) score += 1e9f;
+        out[qi * max_blocks + b] = score;
+    }
+}
+
 __global__ void __launch_bounds__(TOPK_T) block_topk_kernel(const float* __restrict__ scores,
                                                             const int32_t* __restrict__ steps, int64_t max_blocks,
                                                             int64_t cap, int32_t* __restrict__ ids) {
@@ -623,6 +657,48 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_kernel(QsaS
     }
 }
 
+// 16 x 256 segment scores: one CTA row per query, its query staged once in shared (16 KB).
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_seg_16x256_kernel(QsaSegTable tab,
+                                                                                   const float* __restrict__ q_idx,
+                                                                                   const int32_t* __restrict__ steps,
+                                                                                   int nq, int64_t max_blocks,
+                                                                                   float* __restrict__ out,
+                                                                                   int skip_identity) {
+    const int qi = blockIdx.y;
+    if (qi >= nq) return;
+    const int32_t* st = steps + qi * kStepCount;
+    const int64_t n_kv = st[kStepNKv], n_bid = st[kStepNBid];
+    if (skip_identity && n_kv <= st[kStepWidth]) return;
+    __shared__ __align__(16) float qs[16 * 256];
+    const int t = threadIdx.x;
+    for (int i = t; i < 16 * 256; i += blockDim.x) qs[i] = q_idx[(size_t) qi * 16 * 256 + i];
+    __syncthreads();
+    const QsaSegSlot& sl = tab.slots[tab.rows[qi].slot];
+    const int lane = t & 31;
+    const int64_t wstride = (int64_t) gridDim.x * SCORE_WARPS;
+    for (int64_t b = (int64_t) blockIdx.x * SCORE_WARPS + (t >> 5); b <= n_bid && b < max_blocks; b += wstride) {
+        const float* key = (b == n_bid) ? sl.dead : sl.pooled + b * 256;
+        const float4 ka = *reinterpret_cast<const float4*>(key + lane * 4);
+        const float4 kb = *reinterpret_cast<const float4*>(key + 128 + lane * 4);
+        const float* q = qs + lane * 4;
+        float score = 0.0f;
+#pragma unroll
+        for (int h = 0; h < 16; ++h) {
+            const float4 qa = *reinterpret_cast<const float4*>(q + h * 256);
+            const float4 qb = *reinterpret_cast<const float4*>(q + h * 256 + 128);
+            float d = ka.x * qa.x + ka.y * qa.y + ka.z * qa.z + ka.w * qa.w +
+                      kb.x * qb.x + kb.y * qb.y + kb.z * qb.z + kb.w * qb.w;
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) d += __shfl_xor_sync(0xffffffffu, d, o);
+            score += d > 0.0f ? d : 0.0f;
+        }
+        if (lane == 0) {
+            if (b == n_bid && n_kv % R != 0) score += 1e9f;
+            out[(size_t) qi * max_blocks + b] = score;
+        }
+    }
+}
+
 // The four heads' dot products summed across the warp with the xor butterfly's pairing (16, 8, 4, 2, 1), but transposed so
 // that each exchange moves only the values the partner keeps: the sums are the butterfly's bit for bit (an add commutes).
 // Lane 0 returns the relu-sum over the heads in head order.
@@ -719,9 +795,20 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
                       int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks,
                       bool skip_identity) {
     if (nq <= 0) return;
-    if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535) {
+    const bool g4 = s.idx_dim == IDX_DIM && s.idx_n_head == IDX_HEADS;
+    const bool g16 = s.idx_dim == 256 && s.idx_n_head == 16;
+    if ((!g4 && !g16) || s.idx_block != R || nq > 65535) {
         halo::log::error("halo", "qsa_block_scores: unsupported indexer geometry");
         std::exit(1);
+    }
+    if (g16) {
+        const int64_t reach = active_blocks > 0 && active_blocks < max_blocks ? active_blocks : max_blocks;
+        const dim3 grid((unsigned) ((reach + SCORE_WARPS - 1) / SCORE_WARPS), (unsigned) nq);
+        block_scores_16x256_kernel<<<grid, SCORE_WARPS * 32, 0, (cudaStream_t) stream>>>(
+            pooled, dead, q_idx, steps, max_blocks, scores);
+        const cudaError_t e = cudaGetLastError();
+        if (e != cudaSuccess) { halo::log::error("halo", "qsa_block_scores 16x256: %s", cudaGetErrorString(e)); std::exit(1); }
+        return;
     }
     // a block past a query's n_bid returns at once: the grid need only reach the batch's largest n_bid (C-1)
     if (nq <= MQ && active_blocks <= 0) {   // no active count: decode (captured or not) and prefill's pooled16
@@ -761,9 +848,19 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
 void qsa_block_scores_seg(const QsaSegTable& t, const float* q_idx, const int32_t* steps, int64_t nq, int64_t max_blocks,
                           const QsaShapes& s, float* scores, void* stream, bool skip_identity) {
     if (nq <= 0) return;
-    if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > MQS || t.n_rows < nq) {
+    const bool g4 = s.idx_dim == IDX_DIM && s.idx_n_head == IDX_HEADS;
+    const bool g16 = s.idx_dim == 256 && s.idx_n_head == 16;
+    if ((!g4 && !g16) || s.idx_block != R || nq > MQS || t.n_rows < nq) {
         halo::log::error("halo", "qsa_block_scores_seg: unsupported indexer geometry or row count");
         std::exit(1);
+    }
+    if (g16) {
+        const dim3 grid((unsigned) ((max_blocks + SCORE_WARPS - 1) / SCORE_WARPS), (unsigned) nq);
+        block_scores_seg_16x256_kernel<<<grid, SCORE_WARPS * 32, 0, (cudaStream_t) stream>>>(
+            t, q_idx, steps, (int) nq, max_blocks, scores, skip_identity ? 1 : 0);
+        const cudaError_t e = cudaGetLastError();
+        if (e != cudaSuccess) { halo::log::error("halo", "qsa_block_scores_seg 16x256: %s", cudaGetErrorString(e)); std::exit(1); }
+        return;
     }
     launch_pdl(block_scores_seg_kernel, dim3(256), dim3(SCORE_WARPS * 32), 0, (cudaStream_t) stream, t, q_idx, steps,
                (int) nq, max_blocks, scores, skip_identity ? 1 : 0);
@@ -774,6 +871,7 @@ void qsa_block_scores_seg(const QsaSegTable& t, const float* q_idx, const int32_
 bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                          int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
     if (nq <= 0) return true;
+    if (s.idx_dim == 256 && s.idx_n_head == 16) return false;   // the 16 x 256 shape takes the warp kernel
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535 * TC_QT) return false;
     {   // TF32 MMA needs a recent card; an older one keeps the warp kernel
         static int cc_major[64] = {};
