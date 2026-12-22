@@ -191,9 +191,10 @@ inline bool QfnRequest::run_window(int T, int e0) {
             cv->set_head_from(e0);
         // a window of drafts after the last kept token (no prompt rows folded in) keeps them by speculative sampling
         // when the request samples and lets its drafts be drawn; the quality gate and relaxed acceptance keep their rules
-        cv->set_drawn_drafts(e0 == 0 && ppl == nullptr && !relax_on);
+        const bool drawn_window = halo::kernels::drawn_window_on(mtp_drawn, e0, ppl != nullptr, relax_on);
+        cv->set_drawn_drafts(drawn_window);
         // the drafts' own q: the MTP's last round's, row for row, when this window verifies the MTP's drafts
-        if (own_window && e0 == 0 && ppl == nullptr && !relax_on && T > 1 && mtp_drawn)
+        if (own_window && T > 1 && drawn_window)
             cv->set_draft_q(qids.data(), qprob.data(), runtime_.err);
         return cv->run(T, window.data(), p, runtime_.win_pool_fn, runtime_.win_pool_user, outv.data(), runtime_.err);
 }

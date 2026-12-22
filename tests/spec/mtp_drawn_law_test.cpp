@@ -372,6 +372,15 @@ int main() {
         check(won > 0 && lost > 0 && kept == lost, "a lost lookup leaves the MTP window");
         check(pol.choose(3, 3, kMatch).t == pol.choose(3, 3, kMatch, false).t, "drawn off: the old choice");
     }
+    std::printf("verifier drawn gate\n");
+    {
+        using halo::kernels::drawn_window_on;
+        check(drawn_window_on(true, 0, false, false), "drawn request, all-draft window: drawn verification on");
+        check(!drawn_window_on(false, 0, false, false), "argmax or in-slot request: old verification path");
+        check(!drawn_window_on(true, 1, false, false), "prompt rows folded in: old verification path");
+        check(!drawn_window_on(true, 0, true, false), "quality gate: old verification path");
+        check(!drawn_window_on(true, 0, false, true), "relaxed acceptance: old verification path");
+    }
     std::printf("per-request draw state\n");
     {
         halo::kernels::DraftDrawState solo, slot;

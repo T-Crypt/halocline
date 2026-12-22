@@ -71,6 +71,13 @@ struct DraftDrawState {
     }
 };
 
+/// Whether the sparse verifier's drawn rule applies to a window: only a request that lets the MTP draw its drafts
+/// (`mtp_drawn`), a window of drafts after the last kept token (`e0 == 0`), and neither the quality gate nor relaxed
+/// acceptance.  A seeded, greedy, batch-slot or other argmax request sets false and keeps the old path.
+inline bool drawn_window_on(bool mtp_drawn, int e0, bool quality_gate, bool relaxed) {
+    return mtp_drawn && e0 == 0 && !quality_gate && !relaxed;
+}
+
 /// One thread: from the n listed entries (rows[i], score(i); a negative row, a row whose map entry is negative and a
 /// score that is not finite are skipped) the draft's q into q_ids / q_p (kDraftQ slots, unused ones -1 and 0) and the
 /// draft drawn on the uniform u in [0, 1).  Returns the draft's token id, or -1 when no entry qualifies.
