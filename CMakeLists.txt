@@ -817,6 +817,9 @@ if(NOT _iq_python STREQUAL "")
   # the sampling-distribution gate (tools/sampling_dist): against a fake OpenAI endpoint on loopback, host only
   halo_cpu_test(NAME sampling_dist_tests COMMAND ${_iq_python} -m unittest discover -s tools/sampling_dist -p "test_*.py"
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  # the ABBA gate (tools/abba_gate.py) against a stand-in bench, and the commit an archive build names, host only
+  halo_cpu_test(NAME abba_gate_tests COMMAND ${_iq_python} -m unittest tools.test_abba_gate
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   # the draft vocabulary builder (tools/draft_vocab): the ranking, the id file, the provenance (no pack, no regex)
   halo_cpu_test(NAME draft_vocab_tests COMMAND ${_iq_python} -m unittest discover -s tools/draft_vocab -p "test_*.py"
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
