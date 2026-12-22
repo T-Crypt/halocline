@@ -1,0 +1,1 @@
+["ctest", "--test-dir", "/home/sam/halo-review-796/qwen/213/build-213gpu", "-L", "gpu", "-j1", "--no-tests=error", "--tests-from-file", "/home/sam/halo-review-796/evidence/tail1127/1/names", "-V", "--output-junit", "/home/sam/halo-review-796/evidence/tail1127/1/cases.xml"]

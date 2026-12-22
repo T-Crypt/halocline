@@ -206,7 +206,7 @@ bool Prefill::carve(size_t T, void* alloc) {
     bool ok = true;
     m.R = o.take<float>(T * D, ok);
     m.inj = o.take<float>(T * HC, ok);
-    m.mixed = o.take<float>(T * N, ok); m.bo = o.take<float>(T * N, ok);
+    m.bo = o.take<float>(T * N, ok);
     // Each half consumes both 16-bit images before it writes bo. PLE finishes before layer 1 mixes.
     static_assert(sizeof(float) == 2 * sizeof(uint16_t));
     m.mixed_bf = reinterpret_cast<uint16_t*>(m.bo);
@@ -226,18 +226,17 @@ bool Prefill::carve(size_t T, void* alloc) {
                                                                            m.attn_batch, s), moe.physical,
                                           hc_set_bytes(T)});
         uint8_t* base = o.take<uint8_t>((size_t) region, ok);
+        if (!base || !ok) return false;
         m.region = base;
         m.region_bytes = region;
         m.draft_budget = std::max(region, moe.draft);
-        {
-            // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
-            // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
-            Alloc h;
-            h.base = base; h.cap = region; h.owned = &m.owned;
-            m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
-            m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
-            m.emb = m.gated;
-        }
+        // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
+        // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
+        Alloc h;
+        h.base = base; h.cap = region; h.owned = &m.owned;
+        m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
+        m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
+        m.emb = m.gated;
         Alloc a;
         a.base = base; a.cap = region; a.owned = &m.owned;
         m.qkv = (float*) a.take<uint8_t>(gdn_qkv_bytes(T), ok); m.z = a.take<float>(T * ZV, ok); m.ab = a.take<float>(T * 2 * HV, ok);
@@ -261,6 +260,11 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.GU = c.take<float>(mb.gu, ok);
         m.Hh = mp.fallback ? c.take<uint16_t>(T * K * FF, ok) : nullptr;
         m.Dm = c.take<float>(T * K * N, ok);
+        if (!m.Dm || K < 1) return false;
+        // Only the FFN writes the FP32 mix. Quantization and any CPU download finish before
+        // the expert outputs overwrite it. Use the tail to clear the live hyper-connection rows.
+        m.mixed = m.Dm + T * (K - 1) * N;
+        if (reinterpret_cast<uint8_t*>(m.mixed) < base + h.used) return false;
         m.sgate = c.take<float>(T * FF, ok); m.sup = c.take<float>(T * FF, ok); m.sh_h = c.take<uint16_t>(T * FF, ok);
         m.shared = c.take<float>(T * N, ok); m.sg = c.take<float>(T, ok);
         if (mp.any) {
@@ -274,7 +278,6 @@ bool Prefill::carve(size_t T, void* alloc) {
             }
         }
         if (c.used != moe.physical) return false;
-        if (base == nullptr) ok = false;
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
@@ -345,10 +348,10 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     take_weights(o, gemm_scratch_elems(g), mmq_plan(), ok);
     o.take<uint8_t>(GEMM_WS, ok);
     auto f = [&](size_t n) { o.take<float>(n, ok); };
-    // `carve`'s order, buffer for buffer: R, inj, mixed, bo (mixed_bf and mixed_h alias bo; the hyper-connection rows
-    // live in the region).
+    // `carve`'s order, buffer for buffer: R, inj, bo (the FP32 mix is in Dm's tail; mixed_bf and mixed_h alias bo;
+    // the hyper-connection rows live in the region).
     f(T * D);
-    f(T * HC); f(T * N); f(T * N);
+    f(T * HC); f(T * N);
     o.take<int32_t>(T * halo::kernels::kStepCount, ok);
     halo::kernels::QsaShapes s = halo::kernels::qsa_real_shapes();
     s.n_head = g.n_head; s.n_head_kv = g.n_head_kv; s.head_dim = g.head_dim; s.idx_n_head = g.idx_q_heads;
@@ -397,6 +400,7 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     ok = p.carve((size_t) chunk, &o) && ok;
     ok = ok && m.ple_emb == m.bo && m.ple_norm == m.gated && halo::kernels::ple_hc_dim() <= D;
     ok = ok && m.mixed_bf == reinterpret_cast<uint16_t*>(m.bo) && m.mixed_h == m.mixed_bf + chunk * N;
+    ok = ok && m.mixed + chunk * N == m.Dm + chunk * K * N;
     if (mmq_plan().any && halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) {
         ok = ok && !m.H && m.Hq == m.GU && m.draft_budget >= m.region_bytes;
     }

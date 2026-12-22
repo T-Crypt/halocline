@@ -1,0 +1,52 @@
+RTX 4090, driver 620.85.02, 450 W. QFN-UD-IQ4_XS-draft64.halo (97,645,345,643 bytes).
+Pack SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Control: 93fa64f4fbb897049e1126c33fff22696a6f6ce6. Candidate engine: ef1080caa70cbf068f5532d395d862b7b565867e.
+Test tree: 5f1e95853afda11a2470939d3a6f5cae0ec498e7. Only the layout test and records changed after the engine build.
+Each lease log records service state, start timestamp, restart count, GPU readings and load. The service stayed inactive.
+Each phase has command arguments, SHA256 pins and raw results. Host records include Unix time, load and initial link state.
+
+GPU suite
+Release, sm_89, WERROR, both default adapters. See configure.log.gz, build.log.gz and targets.
+CTest selected 129 GPU tests plus the CPU fixture iq_parity_fixtures. 126 passed and four skipped.
+The four earlier layout cases used the qwen4exp build. See ../../dm-tail and layout/cases.xml.gz.
+The three new serial runs covered all other names once. See selection.json.gz and 0, 1 and 2.
+The two qwen35 tests lacked a 27B pack. generate_prompt_test lacked its fixture pack. window_gemm_two_gpu needs two GPUs.
+No kernel changed. The timing and ordering runs use separate qwen4exp builds, not the default suite executable.
+
+Ordering probe
+probe.py relinks two instrumented objects per build. See ref.link.gz and new.link.gz.
+An 8 ms host callback delays the copy stream before each activation download. The compute stream reads routing as usual.
+The probe queries cpu_ev_x at that point and after CPU selection, before expert products can overwrite Dm.
+It synchronizes only the compute stream before the second query. It drains any pending copy after that observation.
+ORDER fields: position, chunk length, layer, tail alias, eligible, copy stream, pending before, pending after, CPU experts, CPU rows.
+The negative control has separate storage. It does not need the wait and does not demonstrate corruption on main.
+The first control invocation used --spec 0. Non-serving generation refused that value before prefill. See rejected/.
+The completed probe uses --spec 7. Do not compare timings from these instrumented builds.
+arm        share   tokens layers pending_before pending_after CPU_rows
+base       0.0001   64     48      48             48              0
+base       0.0001   33     48      48             48              0
+candidate  0.0001   64     48      48              0              0
+candidate  0.0001   33     48      48              0              0
+candidate  0.25     64     48      48              0           1257
+candidate  0.25     33     48      48              0            897
+candidate  0        64     48       0              0              0
+candidate  0        33     48       0              0              0
+The zero-share candidate created no copy stream. With a positive share, every observed download finished before reuse.
+
+Cold ABBA
+The control benchmark driver ran both uninstrumented engines. See cold/pins.json and ../identity-result.txt for the separate identity check.
+Each engine started at PCIe Gen1 x16. The benchmark requested --spec 7. The runtime reports eight verifier rows.
+Each conversation stopped after 957 tokens. Each prefill used 16,676 prompt tokens without reuse.
+All arms reported 6,411 GPU slots, 15,037 MiB of expert cache, PCIe fraction 0.55 and no spill.
+The prompt path borrowed 792 slots on the control and 775 on the candidate. The arena changed from 44,406 to 44,366 MiB.
+The host swap counters moved, most in A2. The benchmark records work counts, not token identity.
+arm  ms/window  passes/s  prefill_tokens/s  windows  accepted  drafted  hits
+A1   20.3553    49.1271   2602.74           421      540       790      378829
+B1   20.4287    48.9506   2636.52           421      540       791      379153
+B2   20.3682    49.0962   2628.79           421      540       791      379153
+A2   20.8960    47.8561   2606.44           421      540       790      378829
+Mean decode changed from 20.62565 to 20.39845 ms/window. Both candidate samples fall within the control range.
+Mean prefill changed from 2604.59 to 2632.655 tokens/s. These observations do not establish a speedup.
+
+Use steps.sh to prepare the builds and run each phase. From the work directory, run python3 /path/to/check.py suite order cold.
+The suite check includes the four archived layout results. The ordering check requires the control to expose pending copies.
