@@ -1,0 +1,21 @@
+auto flags: resident 43.6 GB, pool-affinity auto, pool-workers 15
+INFO logit_bias=248320 context=32768 kv=int8 kv_resident=0 expert_slots=6411 expert_cache_mib=15037 expert_slots_primary=6411 expert_cache_primary_mib=15037 spec=1 mtp_max=0 lookup=0 vram_free_mib=3371 cvec=0 arena_mib=44326 pool_workers=15 pcie_frac=0.19 conversation_cache_mib=0 conversation_cache_slots=4 conversation_cache_min_free_mib=2560 conversation_cache_min_tokens=0 tail_role_token=-1 vram_elastic=0 quant=IQ4_XS gpus=0000:01:00.0 engine=0.5.2
+INFO eos_ids=248044,248046
+INFO text_prompt=1
+INFO spill_experts=0 spill_total=24576 spill_bytes=0
+READY 32768 stop
+RESUME 0
+PL 144 4159 514 280.0
+PL 1488 4159 1030 1444.3
+PP 2304 4159 1340 1719.3
+PL 2806 4159 1541 1821.2
+PL 3964 4159 2054 1930.0
+PP 4158 4159 2136 1946.3
+REUSED 0
+P 3336 -0.560993 3336:-0.560993 43387:-1.569437 14:-2.502693 79131:-3.181356 248046:-3.361789
+T 3336
+P 9504 -0.586749 9504:-0.586749 4520:-0.943141 21214:-3.501792 70:-5.425425 9992:-5.575894
+T 9504
+P 248046 -0.031018 248046:-0.031018 197:-4.635742 297:-5.403202 556:-5.453720 42590:-5.870673
+T 248046
+DONE 3 4159 2186.8 55.0 stop 0 0 0 389 1440 1051 0 0.0 4159 0
