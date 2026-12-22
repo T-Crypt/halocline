@@ -305,7 +305,9 @@ class ConvertTest(unittest.TestCase):
         self._verify_tokenizer()
         g = GGUFWriter()
         g.add("general.architecture", "qwen4exp")
-        put_meta(g, dense27b_kv())
+        # no n-gram table: neither the tensor nor its keys
+        put_meta(g, {k: v for k, v in dense27b_kv().items()
+                     if not k.startswith("qwen4exp.ple.") and k != convert.PLE_WIDTH_KEY})
         g.add("tokenizer.ggml.tokens", TOKENS)
         rng = np.random.default_rng(12)
         raw = {}
@@ -1281,6 +1283,66 @@ class Qwen4ExpCheckTest(unittest.TestCase):
 
     def test_dense_27b_shape_passes(self):
         S.QWEN.check(self.kv(), {})
+
+    def without_ple(self, kv):
+        return {k: v for k, v in kv.items()
+                if not k.startswith("qwen4exp.ple.") and k != "qwen4exp.embedding_length_per_layer_input"}
+
+    def test_dense_27b_candidate_shapes_pass(self):
+        for ffn in (14336, 17408):
+            for rank in (320, 640):
+                for heads, width in ((4, 128), (16, 256)):
+                    for ple in (True, False):
+                        with self.subTest(ffn=ffn, rank=rank, indexer=(heads, width), ple=ple):
+                            kv = self.kv() if ple else self.without_ple(self.kv())
+                            kv.update({"qwen4exp.feed_forward_length": ffn,
+                                       "qwen4exp.hyper_connection.low_rank": rank,
+                                       "qwen4exp.attention.indexer.head_count": heads,
+                                       "qwen4exp.attention.indexer.key_length": width})
+                            S.QWEN.check(kv, {})
+
+    def test_dense_27b_refuses_values_outside_the_candidates(self):
+        for key, value in (("feed_forward_length", 16384), ("hyper_connection.low_rank", 512),
+                           ("attention.indexer.head_count", 16), ("attention.indexer.key_length", 256),
+                           ("attention.indexer.top_k", 1024), ("rope.dimension_count", 128),
+                           ("nextn_predict_layers", 2)):
+            with self.subTest(key=key):
+                kv = self.kv()
+                kv["qwen4exp." + key] = value
+                with self.assertRaises(S.ConvertError) as cm:
+                    S.QWEN.check(kv, {})
+                self.assertIn("qwen4exp." + key, str(cm.exception))
+
+    def test_dense_27b_with_part_of_the_ple_keys_is_refused(self):
+        kv = self.without_ple(self.kv())
+        kv["qwen4exp.ple.ngram_size"] = 3
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("embedding_length_per_layer_input", str(cm.exception))
+
+    def test_dense_27b_takes_the_drafter_entry_of_the_layer_arrays(self):
+        # what unfuse() leaves of a source with its drafter as layer 64: block_count 64 and arrays of 65
+        kv = self.kv()
+        kv["qwen4exp.attention.compress_ratios"].append(4)
+        kv["qwen4exp.attention.recurrent_layers"].append(False)
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(dict(kv), {})
+        self.assertIn("compress_ratios", str(cm.exception))
+        kv["qwen4exp.nextn_predict_layers"] = 1
+        S.QWEN.check(dict(kv), {})
+        kv["qwen4exp.attention.compress_ratios"][-1] = 0
+        with self.assertRaises(S.ConvertError) as cm:
+            S.QWEN.check(kv, {})
+        self.assertIn("compress_ratios[64]", str(cm.exception))
+
+    def test_dense_ple_table_and_width_key_come_together(self):
+        table, key = [("per_layer_token_embd.weight", None, 0, 0, None)], convert.PLE_WIDTH_KEY
+        convert.check_dense_ple_pair(table, {key: 320})
+        convert.check_dense_ple_pair([], {})
+        for tensors, kv in ((table, {}), ([], {key: 320})):
+            with self.subTest(kv=kv), self.assertRaises(S.ConvertError) as cm:
+                convert.check_dense_ple_pair(tensors, kv)
+            self.assertIn(key, str(cm.exception))
 
     def test_output_gate_type_is_carried_and_unknown_values_refused(self):
         kv = self.kv()
