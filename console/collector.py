@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from console.supervisor import Supervisor, get_json
+from console.supervisor import Supervisor, fetch_json, get_json
 from serve.util.telemetry import Telemetry
 
 LIVE_POINTS = 300            # 5 minutes of one-second points for the live charts
@@ -34,6 +34,7 @@ class Collector:
         self.lock = threading.Lock()
         self.metrics: dict[str, dict] = {}        # the last /metrics each model answered, kept after it unloads
         self.metrics_at: dict[str, float] = {}
+        self.refused: dict[str, bool] = {}        # models whose engine answered 401 to the console's key
         self.slots: dict[str, list] = {}
         self.engine_logs: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=3000))
         self.log_after: dict[str, int] = {}
@@ -64,10 +65,12 @@ class Collector:
         m = self.sup.fleet.get(name) if name else None
         metrics = slots = None
         if m is not None and self.sup.state[name] in ("ready", "loading", "external", "stopping"):
-            metrics = get_json(m.base + "/metrics", timeout=2.0)
-            slots = get_json(m.base + "/slots", timeout=2.0)
+            key = m.engine_key()
+            status, metrics = fetch_json(m.base + "/metrics", timeout=2.0, key=key)
+            self.refused[name] = status in (401, 403)
+            slots = get_json(m.base + "/slots", timeout=2.0, key=key)
             if self.viewers:
-                self._pull_logs(m)
+                self._pull_logs(m, key)
         with self.lock:
             if isinstance(metrics, dict) and "engine" in metrics:
                 self.metrics[name] = metrics
@@ -158,10 +161,10 @@ class Collector:
         self.prefill_done += [(time.time(), v) for v in out]
         return out
 
-    def _pull_logs(self, m) -> None:
+    def _pull_logs(self, m, key: str | None = None) -> None:
         after = self.log_after.get(m.name)
         url = m.base + "/api/logs" + (f"?after={after}" if after is not None else "?limit=400")
-        got = get_json(url, timeout=2.0)
+        got = get_json(url, timeout=2.0, key=key)
         if not isinstance(got, dict):
             return
         lines = got.get("lines") or []
@@ -183,6 +186,8 @@ class Collector:
             name = self.sup.active()
             metrics = self.metrics.get(name) if name else None
             return {"live": live, "metrics": metrics, "metrics_model": name if metrics else None,
+                    "metrics_at": self.metrics_at.get(name) if name else None,
+                    "metrics_refused": bool(name and self.refused.get(name)),
                     "slots": self.slots.get(name, []) if name else [], "apps": self.apps,
                     "static": self.tel.static}
 

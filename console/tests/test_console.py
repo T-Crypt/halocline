@@ -271,6 +271,68 @@ class FleetFileCase(unittest.TestCase):
             self.assertIn(word, str(cm.exception))
 
 
+class KeyedEngineCase(unittest.TestCase):
+    """An engine started with its own key answers 401 to a request without it (#237): the console sends the key on its
+    own reads too, so the page has figures and a stop sees the running requests."""
+
+    KEY = "halo-test-key/with+odd=chars"
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.port, cls.pe = free_port(), free_port()
+        path = Path(cls.tmp.name) / "fleet.toml"
+        path.write_text(f'[console]\nport = {cls.port}\ndata = "{cls.tmp.name}/data"\n\n[[model]]\nname = "Keyed"\n'
+                        f'release = "{ROOT}"\nexe = "{sys.executable}"\nport = {cls.pe}\n'
+                        f'args = ["-m", "serve.server", "--mock-engine", "--api-key", "{cls.KEY}"]\n')
+        cls.con = Console(fleet_mod.load(str(path)), api_key="page key;%", telemetry=FakeTelemetry())
+        cls.httpd = serve(cls.con, "127.0.0.1", cls.port)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.con.sup.load("Keyed")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.con.sup.shutdown()
+        cls.con.col.stopping.set()
+        cls.tmp.cleanup()
+
+    def get(self, path, headers=None):
+        req = urllib.request.Request(self.base + path, headers=headers or {"x-api-key": "page key;%"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.read().decode()
+
+    def wait(self, cond, what, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return
+            time.sleep(0.25)
+        self.fail(f"timed out waiting for {what}")
+
+    def test_metrics_arrive_and_the_page_cookie_is_decoded(self):
+        self.wait(lambda: json.loads(self.get("/api/state"))["metrics"] is not None, "metrics of a keyed engine")
+        self.assertFalse(json.loads(self.get("/api/state"))["metrics_refused"])
+        self.assertTrue(self.get("/api/state", {"Cookie": "hc_key=page%20key%3B%25"}))
+        # an engine that refuses the key says so instead of looking idle
+        self.con.fleet.models[0].args[-1] = "another-key"
+        try:
+            self.wait(lambda: json.loads(self.get("/api/state"))["metrics_refused"], "the refusal")
+        finally:
+            self.con.fleet.models[0].args[-1] = self.KEY
+
+
+class VersionCase(unittest.TestCase):
+    def test_the_console_states_the_projects_version(self):
+        import re
+
+        from console import __version__
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertEqual(__version__, re.search(r"project\(halocline VERSION (\S+)", cmake)[1])
+
+
 class HoldersCase(unittest.TestCase):
     def test_release_paths_are_ours(self):
         f = fleet_mod.parse({"model": [{"name": "A", "release": "/opt/rel/abc", "port": 8001, "args": []}]}, Path("/"))

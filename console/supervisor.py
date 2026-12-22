@@ -34,13 +34,23 @@ LOG_FILE_MAX = 32 * 2**20             # the per-model log file rolls over at thi
 GATEWAY_LOAD_S = 900                  # gateway mode: how long a switch may take before the model is marked failed
 
 
-def get_json(url: str, timeout: float = 2.0):
-    """The URL's JSON, or None when nothing answers or the answer is not JSON."""
+def fetch_json(url: str, timeout: float = 2.0, key: str | None = None) -> tuple[int, object]:
+    """The HTTP status and the URL's JSON: status 0 when nothing answers, None when the answer is not JSON. `key` is
+    the API key the engine requires; without it an engine started with --api-key answers 401 here too."""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            return json.loads(r.read())
-    except (OSError, ValueError, urllib.error.URLError):
-        return None
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code, None
+    except (OSError, ValueError):
+        return 0, None
+
+
+def get_json(url: str, timeout: float = 2.0, key: str | None = None):
+    """The URL's JSON, or None when nothing answers or the answer is not JSON."""
+    return fetch_json(url, timeout, key)[1]
 
 
 class EngineRun:
@@ -408,7 +418,7 @@ class Supervisor:
         if drain:                                   # let running requests finish, up to drain_max
             end = time.time() + drain_max
             while time.time() < end and run.alive():
-                slots = get_json(m.base + "/slots", timeout=2.0)
+                slots = get_json(m.base + "/slots", timeout=2.0, key=m.engine_key())
                 if not isinstance(slots, list) or not any(s.get("is_processing") for s in slots):
                     break
                 time.sleep(1.0)

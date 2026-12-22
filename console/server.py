@@ -126,7 +126,8 @@ def make_handler(con: Console):
             token = got[7:] if got.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
             if not token:
                 cookie = self.headers.get("Cookie", "")
-                token = next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), "")
+                # the page writes the cookie with encodeURIComponent
+                token = unquote(next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), ""))
             if hmac.compare_digest(token.encode(), con.api_key.encode()):
                 return True
             self._json(401, {"error": {"message": "this console needs its API key"}})
