@@ -647,4 +647,5 @@ sections, 1,301 tensors). The converter was the one in PR #229 at `e98be02f`; th
 The weights are random, so this shows that the shape loads and runs. It says nothing about quality or speed, and the
 logits were not compared with a reference.
 
-Still open: a parity test for the 16 x 256 indexer with 24 query and 4 KV heads.
+**Update 2026-12-22:** `q27_prefill_qsa_parity` now covers the 16 x 256 indexer with 24 query and 4 KV heads at
+n_embd 5120 (prefill, decode T = 1 and T = 4, exact selected ids, negative controls). Not run on a card yet.
