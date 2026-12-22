@@ -39,31 +39,32 @@ NATIVE_FFN_CODE_BITS = {
     "Q3_K": 3, "Q4_K": 4, "Q5_K": 5, "Q6_K": 6, "IQ4_NL": 4, "IQ4_XS": 4,
 }
 
-# The predicted dense Qwen4-27B shape (docs/qwen4-27b.md); sparse Flash-Next and A3B packs keep their
-# existing metadata unchanged, and are not checked against this table.
+# The candidate shapes of the dense Qwen4-27B (docs/qwen4-27b.md). No config is public, so the FFN width, the
+# hyper-connection rank and the indexer each take every value the public code names. Sparse Flash-Next and A3B packs
+# keep their existing metadata unchanged, and are not checked against this table.
 DENSE_27B_GEOMETRY = {
     "qwen4exp.block_count": 64,
     "qwen4exp.embedding_length": 5120,
-    "qwen4exp.feed_forward_length": 17408,
+    "qwen4exp.feed_forward_length": (14336, 17408),
     "qwen4exp.attention.head_count": 24,
     "qwen4exp.attention.head_count_kv": 4,
     "qwen4exp.attention.key_length": 256,
-    "qwen4exp.embedding_length_per_layer_input": 320,
-    "qwen4exp.hyper_connection.low_rank": 640,
+    "qwen4exp.hyper_connection.low_rank": (320, 640),
     "qwen4exp.ssm.group_count": 16,
     "qwen4exp.ssm.time_step_rank": 48,
     "qwen4exp.ssm.inner_size": 6144,
     "qwen4exp.full_attention_interval": 4,
 }
 DENSE_27B_OPTIONAL = {
-    "qwen4exp.attention.indexer.head_count": 4,
-    "qwen4exp.attention.indexer.key_length": 128,
     "qwen4exp.attention.indexer.top_k": 2048,
     "qwen4exp.hyper_connection.count": 4,
     "qwen4exp.ssm.state_size": 128,
     "qwen4exp.ssm.conv_kernel": 4,
     "qwen4exp.ple.conv_kernel": 4,
+    "qwen4exp.rope.dimension_count": 64,
 }
+DENSE_27B_INDEXERS = ((4, 128), (16, 256))   # (heads, key width): the pairs the indexer kernels are built for
+DENSE_27B_PLE_WIDTH = 320
 DENSE_27B_LAYERS = 64
 PLE_NGRAM_SIZE = 3
 PLE_HEADS_PER_NGRAM = 8
@@ -119,8 +120,10 @@ class Qwen4Exp(Arch):
             if key not in kv:
                 raise ConvertError(f"missing {key}")
             value = kv[key]
-            if isinstance(value, bool) or value != want:
-                raise ConvertError(f"{key} is {value!r}, the dense Qwen4-27B shape requires {want}")
+            allowed = want if isinstance(want, tuple) else (want,)
+            if isinstance(value, bool) or value not in allowed:
+                raise ConvertError(f"{key} is {value!r}, the dense Qwen4-27B shape requires "
+                                   f"{' or '.join(str(w) for w in allowed)}")
 
         layers = kv.get("qwen4exp.block_count")
         if isinstance(layers, bool) or not isinstance(layers, int) or layers <= 0:
@@ -139,11 +142,29 @@ class Qwen4Exp(Arch):
         if used is not None and (isinstance(used, bool) or used != 0):
             raise ConvertError(f"qwen4exp.expert_used_count is {used!r}, the dense Qwen4-27B shape requires 0")
 
-        Qwen4Exp._check_ple_constants(kv, ConvertError, "dense Qwen4-27B shape")
+        heads_key, width_key = "qwen4exp.attention.indexer.head_count", "qwen4exp.attention.indexer.key_length"
+        indexer = (kv.get(heads_key, 4), kv.get(width_key, 128))   # an absent key reads as the loader's 4 x 128
+        if indexer not in DENSE_27B_INDEXERS:
+            raise ConvertError(f"{heads_key} x {width_key} is {indexer[0]!r} x {indexer[1]!r}, the dense Qwen4-27B "
+                               f"shape requires {' or '.join(f'{h} x {w}' for h, w in DENSE_27B_INDEXERS)}")
+
+        # The n-gram table is optional; its keys come with it (convert.py checks them against the tensors).
+        ple_width = "qwen4exp.embedding_length_per_layer_input"
+        if ple_width in kv or any(key.startswith("qwen4exp.ple.") for key in kv):
+            expect(ple_width, DENSE_27B_PLE_WIDTH)
+            Qwen4Exp._check_ple_constants(kv, ConvertError, "dense Qwen4-27B shape")
+
+        # unfuse() lowers block_count to the main layers when the source holds its drafter; the per-layer arrays keep
+        # the drafter's entry, which is a QSA layer, as the loader reads them (src/models/qwen4exp/meta.hpp).
+        nextn = kv.get("qwen4exp.nextn_predict_layers", 0)
+        if isinstance(nextn, bool) or nextn not in (0, 1):
+            raise ConvertError(f"qwen4exp.nextn_predict_layers is {nextn!r}, the dense Qwen4-27B shape requires 0 or 1")
+        lengths = {layers, layers + nextn}
+        is_qsa = [layer % 4 == 3 or layer >= layers for layer in range(layers + nextn)]
 
         ratios = kv.get("qwen4exp.attention.compress_ratios")
-        want_ratios = [4 if layer % 4 == 3 else 0 for layer in range(layers)]
-        if not isinstance(ratios, list) or len(ratios) != layers:
+        want_ratios = [4 if qsa else 0 for qsa in is_qsa]
+        if not isinstance(ratios, list) or len(ratios) not in lengths:
             got = len(ratios) if isinstance(ratios, list) else type(ratios).__name__
             raise ConvertError(f"qwen4exp.attention.compress_ratios has {got} entries, "
                                f"expected qwen4exp.block_count {layers}")
@@ -151,8 +172,8 @@ class Qwen4Exp(Arch):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value != want:
                 raise ConvertError(f"qwen4exp.attention.compress_ratios[{i}] is {value!r}, expected {want}")
         rec = kv.get("qwen4exp.attention.recurrent_layers")
-        want_rec = [layer % 4 != 3 for layer in range(layers)]
-        if not isinstance(rec, list) or len(rec) != layers:
+        want_rec = [not qsa for qsa in is_qsa]
+        if not isinstance(rec, list) or len(rec) not in lengths:
             got = len(rec) if isinstance(rec, list) else type(rec).__name__
             raise ConvertError(f"qwen4exp.attention.recurrent_layers has {got} entries, "
                                f"expected qwen4exp.block_count {layers}")

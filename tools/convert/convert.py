@@ -274,6 +274,14 @@ def check_ple_type(tensors, kv=None) -> None:
                 die(f"{PLE_WIDTH_KEY} is {width}, not a multiple of the PLE reader's 32-value block")
 
 
+def check_dense_ple_pair(tensors, kv) -> None:
+    """A dense source has the n-gram table and its width key, or neither. The loader checks the blk.*.ple_* tensors."""
+    table = any(t[0] == "per_layer_token_embd.weight" for t in tensors)
+    if table != (PLE_WIDTH_KEY in kv):
+        have, lack = ("per_layer_token_embd.weight", PLE_WIDTH_KEY)[::1 if table else -1]
+        raise S.ConvertError(f"the source has {have} but no {lack}")
+
+
 # ------------------------------------------------------------------ the conversion
 class DryWriter:
     """ModelWriter's interface without writing: sections get the offsets and sizes a real build would give them."""
@@ -432,6 +440,8 @@ def convert(a) -> None:
         for k, v in arch.sampling_kv.items():
             kv.setdefault(k, v)
         has_experts = normalize_expert_metadata(kv, model)
+        if arch.name == "qwen4exp" and not has_experts:
+            check_dense_ple_pair(tensors, kv)
         arch.check(kv, own)
         dense = S.Dense(model, a.compat_bf16, arch)
         experts = S.Experts(model) if has_experts else None

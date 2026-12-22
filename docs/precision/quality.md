@@ -143,7 +143,7 @@ The comments in `src/kernels/cuda/quantize_act.cu` about FP16 activations descri
 `s_gemv_split_kernel` are the only FP16-activation kernels, and only parity tests call them. No decode, verify or
 expert path calls them.
 
-Item 2 closes on this trace and the R1 placement record (`evals/2026-12-09/a3b-placement-rounding` on branch
-`origin/evals/2026-12-09-campaign`). This work does not build the scratch patch because no FP16 activation gap
+Item 2 closes on this trace and the R1 placement record (`evals/2026-12-09/a3b-placement-rounding` under tag
+`archive/evals-2026-12-09-campaign`). This work does not build the scratch patch because no FP16 activation gap
 exists. An FP32-activation arm would need a new scratch change in the Q8_0 GPU kernel. That probe measures activation
 quantization error; it does not repair a live path.
