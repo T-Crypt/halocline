@@ -15,7 +15,9 @@ The payoff ceiling is small at gate depth. On the 512-token gate int8 KV costs +
 floor.
 
 Correction, 2026-12-22: the ± 0.000427 above is a row-iid standard error. Recomputed per 512-token window from the
-committed rows, the int8-over-fp16 difference is +0.001073, SE 0.000508, z 2.11, 95% [+0.00008, +0.00207]. KV format matters at depth, and the one depth number on hand (0.097 mean KL at 250K) comes from 12 probes on one
+committed rows, the int8-over-fp16 difference is +0.001073, SE 0.000508, z 2.11, 95% [+0.00008, +0.00207].
+
+KV format matters at depth, and the one depth number on hand (0.097 mean KL at 250K) comes from 12 probes on one
 document (`evals/2026-12-04/qwen4-a3b-kv`).
 
 ## Wrong, and blocks the plan
