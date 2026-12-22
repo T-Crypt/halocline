@@ -626,5 +626,25 @@ rank 320), `q27_dense_ffn_parity` (17,408 and the new 14,336), `q27_ple_postops_
 `q27_dense_mtp_step_parity`, `qsa_decode_attn_groups_parity`, `q6k_head_parity --q27`, `q80_vhead_parity --q27`,
 `q80_proxy_parity --q27`, `dense_tc_parity`, `gdn_seg_split_parity` and `kv_q8_parity`.
 
-Still open: the likely pack end to end, the 16 x 256 indexer with 4 KV heads, and greedy identity on Flash-Next and the
-A3B.
+**Greedy identity, 2026-12-22, the 0.5.3 release against `51ab667`** (`tools/greedy_identity.py`, 900 tokens a run):
+
+| Pack | Drafts off | Drafts on |
+|---|---|---|
+| Flash-Next UD-IQ4_XS | identical | identical, 2 runs of 2, with `--expert-cache 6400` on both |
+| A3B UD-Q6_K_XL | identical | identical |
+
+With auto-sized tiers, Flash-Next with drafts differed at token 89 of `conv`: the builds fitted 7,487 and 7,485 experts,
+and placement changes rounding. An earlier attempt at 08:31 does not count: the binary had no `data/` folder beside it.
+
+**The likely shape end to end, 2026-12-22 09:11.** A synthetic pack with FFN 14,336, a 16 x 256 indexer and no n-gram
+table went through `tools/synth_qwen4exp.py`, `llama-quantize` to Q4_K_M, the converter and `verify_pack.py` (10
+sections, 1,301 tensors). The converter was the one in PR #229 at `e98be02f`; this branch's own still refuses FFN 14,336.
+
+- The `HALO_Q27_GATE_BUILD=ON` build loaded it and decoded 16 tokens with `--spec 2`.
+- The normal build refused it by name.
+- `halocline generate` refuses `--spec 0` on this path, as it does for the other sparse packs. `--serve` takes 0.
+
+The weights are random, so this shows that the shape loads and runs. It says nothing about quality or speed, and the
+logits were not compared with a reference.
+
+Still open: a parity test for the 16 x 256 indexer with 24 query and 4 KV heads.
