@@ -1,0 +1,24 @@
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+pre ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.45 ['/usr/bin/kwin_wayland'] 57.616241455078125 (1.00390625, 3.10498046875, 4.90185546875)
+Running as unit: halocline-matched-666312.service
+berth: granted calibrate-worker-1985
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+arm ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.45 ['/usr/bin/kwin_wayland'] 57.59833908081055 (1.00390625, 3.10498046875, 4.90185546875)
+['ctest', '--test-dir', '/home/sam/halo-review-796/qwen/216/build-216', '-L', 'gpu', '-j1', '--no-tests=error', '--tests-from-file', '/home/sam/halo-review-796/evidence/gpu216b/1.names', '-V', '--output-junit', '/home/sam/halo-review-796/evidence/gpu216b/1.xml']
+1 65 ['qwen35_checkpoint_round_trip', 'qwen35_mtp_cache_test', 'window_gemm_two_gpu', 'generate_prompt_test']
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 3min 13.070s
+             CPU time consumed: 10ms
+                   Memory peak: 7.3M (swap: 0B)
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+released ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 48.07 ['/usr/bin/kwin_wayland'] 57.587181091308594 (0.9267578125, 2.08203125, 4.154296875)

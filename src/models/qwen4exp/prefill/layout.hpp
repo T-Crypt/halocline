@@ -37,7 +37,10 @@ struct Alloc {
     }
 };
 
-constexpr int64_t GEMM_SCRATCH = 32ll << 20;        // FP16 elements for the largest dequantized dense weight
+// Keep the gated query, GDN QKV and PLE key whole. They bound all other projections on both supported shapes.
+inline int64_t gemm_scratch_elems(const core::ModelGeometry& g) {
+    return g.n_embd * std::max({2 * g.n_head * g.head_dim, g.ssm_conv_channels, g.hc_dim()});
+}
 constexpr size_t GEMM_WS = 32u << 20;               // cuBLAS workspace
 
 // Which layers' experts go through MMQ (both weight types covered; the Q2_0 pack always - its blob
@@ -60,6 +63,20 @@ struct MmqPlan {
 
 constexpr size_t al256(size_t v) { return (v + 255) & ~(size_t) 255; }
 
+// Dense projections finish before the MMQ gather on the compute stream. The last down product
+// finishes before the next dense projection. Neither path shares the cuBLAS workspace with these weights.
+struct WeightScratch {
+    uint16_t* dense;
+    uint8_t* gu;
+    uint8_t* down;
+};
+
+inline WeightScratch take_weights(Alloc& o, size_t elems, const MmqPlan& mp, bool& ok) {
+    const size_t offset = al256(MMQ_GROUP * mp.gu_max + MMQ_TAIL);
+    const size_t group = mp.any ? offset + MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES : 0;
+    auto* base = o.take<uint8_t>(std::max(elems * sizeof(uint16_t), group), ok);
+    return {reinterpret_cast<uint16_t*>(base), mp.any ? base : nullptr, mp.any && base ? base + offset : nullptr};
+}
 
 const MmqPlan& mmq_plan();
 float* grp_scales(uint8_t* grp_d);

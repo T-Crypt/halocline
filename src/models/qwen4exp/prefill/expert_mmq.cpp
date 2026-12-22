@@ -44,13 +44,13 @@ void Prefill::Run::Chunk::Experts::Group::flush() {
     const auto& f = lay.fmt[(size_t) l];
     // every copy: slots copied ahead of the routing need not land in the group's order
     for (int i = 0; i < gg_nslots; ++i) cudaStreamWaitEvent(m.cs, m.copied[gg_slots[i]], 0);
-    float* sc = f.tail ? grp_scales(m.grp_d) : nullptr;
-    if (!mmq::gather_native_group(gg, f.up_off, mmq_gb, f.down_off, mmq_db, m.grp_gu, mmq_gub,
-                                  m.grp_d, mmq_db, m.cs, sc ? f.bytes - f.tail : 0, sc, mmq_ub)) {
+    float* sc = f.tail ? grp_scales(m.weights.down) : nullptr;
+    if (!mmq::gather_native_group(gg, f.up_off, mmq_gb, f.down_off, mmq_db, m.weights.gu, mmq_gub,
+                                  m.weights.down, mmq_db, m.cs, sc ? f.bytes - f.tail : 0, sc, mmq_ub)) {
         for (int i = gg.first; i < gg.n; ++i) {   // not 16-byte aligned: one at a time
             const uint8_t* b = gg.blob[i];
             mmq::gather_native(b, b + f.up_off, mmq_gb, b + f.down_off, mmq_db,
-                               m.grp_gu + i * mmq_gub, m.grp_d + i * mmq_db, m.cs,
+                               m.weights.gu + i * mmq_gub, m.weights.down + i * mmq_db, m.cs,
                                sc ? b + f.bytes - f.tail : nullptr, sc ? sc + 4 * i : nullptr, mmq_ub);
         }
     }
@@ -76,11 +76,11 @@ bool Prefill::Run::Chunk::Experts::Group::compute_mmq(size_t j, const uint8_t* b
     } else if (lay.native) {
         const auto& f = lay.fmt[(size_t) l];
         mmq::gather_native(blob_dev, blob_dev + f.up_off, mmq_gb, blob_dev + f.down_off,
-                           mmq_db, m.grp_gu + q * mmq_gub, m.grp_d + q * mmq_db, m.cs,
+                           mmq_db, m.weights.gu + q * mmq_gub, m.weights.down + q * mmq_db, m.cs,
                            f.tail ? blob_dev + f.bytes - f.tail : nullptr,
-                           grp_scales(m.grp_d) + 4 * q, mmq_ub);
+                           grp_scales(m.weights.down) + 4 * q, mmq_ub);
     } else {
-        mmq::gather_q2(blob_dev, m.grp_gu + q * mmq_gub, m.grp_d + q * mmq_db, m.cs);
+        mmq::gather_q2(blob_dev, m.weights.gu + q * mmq_gub, m.weights.down + q * mmq_db, m.cs);
     }
     if (slot >= 0 && !group_gather) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
     if (q + 1 < MMQ_GROUP && j + 1 < order.size()) return true;
@@ -91,25 +91,25 @@ bool Prefill::Run::Chunk::Experts::Group::compute_mmq(size_t j, const uint8_t* b
     int64_t maxr = 0;
     for (size_t i = j0; i <= j; ++i) maxr = std::max<int64_t>(maxr, m.cnt[(size_t) order[i]]);
     // the zeroed tail after the group's last expert (see MMQ_TAIL)
-    cudaMemsetAsync(m.grp_gu + (size_t) ngx * mmq_gub, 0, MMQ_TAIL, m.cs);
-    cudaMemsetAsync(m.grp_d + (size_t) ngx * mmq_db, 0, MMQ_TAIL, m.cs);
+    cudaMemsetAsync(m.weights.gu + (size_t) ngx * mmq_gub, 0, MMQ_TAIL, m.cs);
+    cudaMemsetAsync(m.weights.down + (size_t) ngx * mmq_db, 0, MMQ_TAIL, m.cs);
     mmq::Product gu;
-    gu.w = m.grp_gu; gu.type = mmq_gt; gu.w_rows = 2 * FF; gu.w_cols = N; gu.expert_bytes = mmq_gub;
+    gu.w = m.weights.gu; gu.type = mmq_gt; gu.w_rows = 2 * FF; gu.w_cols = N; gu.expert_bytes = mmq_gub;
     gu.n = ngx; gu.xq = m.Xq; gu.bounds = m.bounds_dev + j0; gu.ids = m.ids_identity;
     gu.total_rows = T * K; gu.max_rows = maxr; gu.dst = m.GU; gu.ld_dst = 2 * FF;
     if (mmq_ut != mmq_gt) {   // gate rows and up rows of two types: a product each, into the two halves of GU
         gu.w_rows = FF;
         m.mmq_ctx->run(gu, m.cs);
-        gu.w = m.grp_gu + mmq_gb; gu.type = mmq_ut; gu.dst = m.GU + FF;
+        gu.w = m.weights.gu + mmq_gb; gu.type = mmq_ut; gu.dst = m.GU + FF;
     }
     m.mmq_ctx->run(gu, m.cs);
     const bool scaled = lay.native && lay.fmt[(size_t) l].tail != 0;
     mmq::swiglu(m.GU + r0 * 2 * FF, m.H + r0 * FF, nr, FF, !lay.native, m.cs,
-                scaled ? grp_scales(m.grp_d) : nullptr,
+                scaled ? grp_scales(m.weights.down) : nullptr,
                 m.bounds_dev + n + 1 + g * (MMQ_GROUP + 1), ngx);
     mmq::quantize(m.H + r0 * FF, nullptr, m.Hq, mmq_dt, FF, FF, nr, m.cs);
     mmq::Product dn;
-    dn.w = m.grp_d; dn.type = mmq_dt; dn.w_rows = N; dn.w_cols = FF; dn.expert_bytes = mmq_db;
+    dn.w = m.weights.down; dn.type = mmq_dt; dn.w_rows = N; dn.w_cols = FF; dn.expert_bytes = mmq_db;
     dn.n = ngx; dn.xq = m.Hq; dn.bounds = m.bounds_dev + n + 1 + g * (MMQ_GROUP + 1);
     dn.ids = m.ids_identity; dn.total_rows = nr; dn.max_rows = maxr; dn.dst = m.Dm + r0 * N;
     dn.ld_dst = N;
