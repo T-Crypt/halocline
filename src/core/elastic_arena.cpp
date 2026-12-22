@@ -1,0 +1,135 @@
+// src/core/elastic_arena.cpp - see include/halo/core/elastic_arena.hpp.
+#include "halo/core/elastic_arena.hpp"
+#include "halo/core/vmm.hpp"
+
+#include <cuda_runtime.h>
+
+#include <algorithm>
+
+namespace halo::core {
+namespace {
+uint64_t round_up(uint64_t n, uint64_t a) { return a > 0 ? (n + a - 1) / a * a : n; }
+}  // namespace
+
+ElasticArena::~ElasticArena() { close(); }
+
+bool ElasticArena::open(int arrays, uint64_t max_bytes, std::string& err) {
+    close();
+    if (arrays <= 0 || max_bytes == 0) {
+        err = "ElasticArena: empty layout";
+        return false;
+    }
+    if (!vmm::supported() || (gran_ = vmm::granularity()) == 0) {
+        err = "ElasticArena: elastic VRAM needs the driver's virtual memory management, which this GPU or driver "
+              "does not offer";
+        return false;
+    }
+    max_bytes_ = max_bytes;
+    reserved_ = round_up(max_bytes, gran_);
+    arrays_.reserve((size_t) arrays);
+    for (int i = 0; i < arrays; ++i) {
+        Array a;
+        a.base = vmm::reserve(reserved_);
+        if (a.base == nullptr) {
+            err = "ElasticArena: cannot reserve the address range";
+            close();
+            return false;
+        }
+        arrays_.push_back(std::move(a));
+    }
+    return true;
+}
+
+void ElasticArena::close() {
+    if (!arrays_.empty()) cudaDeviceSynchronize();
+    for (Array& a : arrays_) {
+        for (const Extent& x : a.extents) vmm::unmap(a.base + x.off, x.bytes, x.handle);
+        vmm::release_range(a.base, reserved_);
+    }
+    arrays_.clear();
+    max_bytes_ = 0;
+    reserved_ = 0;
+    gran_ = 0;
+}
+
+uint64_t ElasticArena::total_mapped_bytes() const {
+    uint64_t n = 0;
+    for (const Array& a : arrays_) n += a.mapped;
+    return n;
+}
+
+uint64_t ElasticArena::grow_bytes_for(uint64_t bytes) const {
+    if (arrays_.empty()) return 0;
+    const uint64_t want = std::min(reserved_, round_up(bytes, gran_));
+    if (want <= arrays_[0].mapped) return 0;
+    return (want - arrays_[0].mapped) * (uint64_t) arrays_.size();
+}
+
+bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
+    if (arrays_.empty()) {
+        err = "ElasticArena::map: arena is not open";
+        return false;
+    }
+    const uint64_t want = std::min(reserved_, round_up(bytes, gran_));
+    const uint64_t before = arrays_[0].mapped;
+    const uint64_t chunk = std::max<uint64_t>(gran_, (512ull << 20) / gran_ * gran_);
+    bool any = false;
+    for (Array& a : arrays_) {
+        if (want <= a.mapped) continue;
+        while (a.mapped < want) {
+            const uint64_t len = std::min(chunk, want - a.mapped);
+            const unsigned long long h = vmm::map(a.base + a.mapped, len);
+            if (h == 0) {
+                (void) cudaGetLastError();
+                err = "ElasticArena: the driver has no VRAM for another mapping";
+                return false;
+            }
+            a.extents.push_back({a.mapped, len, h});
+            a.mapped += len;
+        }
+        any = true;
+    }
+    if (zero && any) {
+        for (Array& a : arrays_) {
+            if (cudaMemset(a.base + before, 0, (size_t) (want - before)) != cudaSuccess) {
+                err = std::string("ElasticArena: zeroing new bytes failed: ") +
+                      cudaGetErrorString(cudaGetLastError());
+                return false;
+            }
+        }
+        if (cudaDeviceSynchronize() != cudaSuccess) {
+            err = std::string("ElasticArena: zeroing new bytes failed: ") +
+                  cudaGetErrorString(cudaGetLastError());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ElasticArena::unmap(uint64_t keep_bytes, std::string& err) {
+    if (arrays_.empty()) return true;
+    const uint64_t keep = std::min(reserved_, round_up(keep_bytes, gran_));
+    bool synced = false;
+    for (Array& a : arrays_) {
+        while (!a.extents.empty() && a.extents.back().off >= keep) {
+            if (!synced) {
+                if (cudaDeviceSynchronize() != cudaSuccess) {
+                    err = std::string("ElasticArena: the device failed before the arena shrank: ") +
+                          cudaGetErrorString(cudaGetLastError());
+                    return false;
+                }
+                synced = true;
+            }
+            const Extent x = a.extents.back();
+            if (!vmm::unmap(a.base + x.off, x.bytes, x.handle)) {
+                err = "ElasticArena: the driver refused to release a mapping";
+                return false;
+            }
+            a.extents.pop_back();
+            a.mapped = a.extents.empty() ? 0 : x.off;
+        }
+    }
+    return true;
+}
+
+}  // namespace halo::core

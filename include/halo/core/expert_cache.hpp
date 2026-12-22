@@ -165,6 +165,8 @@ public:
     /// The device address of one slot.
     uint8_t* device_slot(int32_t slot);
     const uint8_t* device_slot(int32_t slot) const;
+    /// Whether `slot` lies in the VRAM backed after a segmented shrink.
+    bool slot_backed(int32_t slot) const;
 
     /// Copies `(layer, expert)`'s blob from `host_blob` into `slot` on `stream`.  Asynchronous: the caller orders it.
     /// Returns false if the indices are out of range rather than reading past the arena.
@@ -203,6 +205,9 @@ private:
     std::vector<unsigned long long> segs_;   // each segment's physical handle (0: unmapped)
     std::vector<int64_t> seg_size_;   // each segment's size (the last one may be shorter)
     std::vector<int64_t> seg_off_;    // each segment's offset in the arena
+    std::vector<int32_t> phys_of_;    // layered caches: logical slot -> physical slot (round-robin across layers)
+    std::vector<int32_t> layer_live_hi_;  // layered caches: live logical range end of each layer
+    void update_layered_live();
     int64_t tail_req_ = 0;   // the elastic tail asked for (0: none)
     int64_t head_end_ = 0;   // where the granule-sized tail segments start
     int64_t mapped_segs_ = 0;   // segments [0, mapped_segs_) are backed

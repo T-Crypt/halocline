@@ -1,4 +1,4 @@
-// tests/models/mistral5/host_kv_gpu_test.cpp - GPU parity of the --kv-host row gather and scratch attention.
+// tests/models/mistral5/host_kv_gpu_test.cpp - GPU parity of the streamed KV row gather and scratch attention.
 // Run on the card: mistral5_host_kv_gpu_test.
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/models/mistral5/kernels.hpp"
@@ -349,6 +349,89 @@ int main() {
         }
         cudaFree(ks_d); cudaFree(vs_d); cudaFree(ids_d); cudaFree(q_d); cudaFree(ref_d); cudaFree(batch_d);
         cudaFreeHost(kh_host); cudaFreeHost(vh_host);
+    }
+
+    // 5. Split KV streaming: store rows across a VRAM prefix and a mapped host tail, gather both back, and
+    //    stage the prefix into VRAM.  The bytes must match the all-VRAM store of the same source rows.
+    {
+        constexpr int kPrefix = 512, kTail = 1536, kRows = kPrefix + kTail, kDim = 256;
+        std::vector<float> k_src((size_t) kRows * kDim), v_src((size_t) kRows * kDim);
+        for (int r = 0; r < kRows; ++r)
+            for (int d = 0; d < kDim; ++d) {
+                k_src[(size_t) r * kDim + d] = std::sin((float) (r * 131 + d) * 0.0031f);
+                v_src[(size_t) r * kDim + d] = std::cos((float) (r * 257 + d) * 0.0017f);
+            }
+        float *kf = nullptr, *vf = nullptr;
+        uint16_t *full_k = nullptr, *full_v = nullptr, *dev_k = nullptr, *dev_v = nullptr;
+        void *hk_host = nullptr, *vk_host = nullptr, *hk_dev = nullptr, *vk_dev = nullptr;
+        uint16_t *scratch_k = nullptr, *scratch_v = nullptr, *stage_k = nullptr, *stage_v = nullptr;
+        const bool mapped =
+            mapped_alloc((size_t) kTail * kDim * sizeof(uint16_t), &hk_host, &hk_dev) &&
+            mapped_alloc((size_t) kTail * kDim * sizeof(uint16_t), &vk_host, &vk_dev);
+        check(mapped, "split KV mapped host tail allocations");
+        if (!mapped) return 1;
+        check(cudaMalloc(&kf, k_src.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&vf, v_src.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&full_k, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&full_v, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&dev_k, (size_t) kPrefix * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&dev_v, (size_t) kPrefix * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&scratch_k, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&scratch_v, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&stage_k, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess &&
+                  cudaMalloc(&stage_v, (size_t) kRows * kDim * sizeof(uint16_t)) == cudaSuccess,
+              "split KV allocations");
+        check(cudaMemcpy(kf, k_src.data(), k_src.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(vf, v_src.data(), v_src.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "split KV source upload");
+        cudaStream_t split_stream = nullptr;
+        check(cudaStreamCreateWithFlags(&split_stream, cudaStreamNonBlocking) == cudaSuccess, "split KV stream");
+        kernels::store_sparse_kv_rows(full_k, full_v, 0, kf, vf, kDim, kRows, split_stream);
+        kernels::store_sparse_kv_rows(dev_k, dev_v, 0, kf, vf, kDim, kPrefix, split_stream);
+        kernels::store_sparse_kv_rows(static_cast<uint16_t*>(hk_dev), static_cast<uint16_t*>(vk_dev), 0,
+                                      kf + (size_t) kPrefix * kDim, vf + (size_t) kPrefix * kDim, kDim, kTail,
+                                      split_stream);
+        kernels::gather_kv_rows_bf16_split(dev_k, dev_v, static_cast<const uint16_t*>(hk_dev),
+                                           static_cast<const uint16_t*>(vk_dev), kPrefix, nullptr, kRows, scratch_k,
+                                           scratch_v, split_stream);
+        check(cudaMemcpyAsync(stage_k, dev_k, (size_t) kPrefix * kDim * sizeof(uint16_t),
+                              cudaMemcpyDeviceToDevice, split_stream) == cudaSuccess &&
+                  cudaMemcpyAsync(stage_v, dev_v, (size_t) kPrefix * kDim * sizeof(uint16_t),
+                                  cudaMemcpyDeviceToDevice, split_stream) == cudaSuccess &&
+                  cudaMemcpyAsync(stage_k + (size_t) kPrefix * kDim, hk_dev,
+                                  (size_t) kTail * kDim * sizeof(uint16_t), cudaMemcpyDefault, split_stream) ==
+                      cudaSuccess &&
+                  cudaMemcpyAsync(stage_v + (size_t) kPrefix * kDim, vk_dev,
+                                  (size_t) kTail * kDim * sizeof(uint16_t), cudaMemcpyDefault, split_stream) ==
+                      cudaSuccess,
+              "split KV staging copies");
+        check(cudaStreamSynchronize(split_stream) == cudaSuccess, "split KV stream sync");
+        cudaStreamDestroy(split_stream);
+        if (cuda_ok("split KV store/gather/stage")) {
+            std::vector<uint16_t> fk((size_t) kRows * kDim), fv((size_t) kRows * kDim);
+            std::vector<uint16_t> gk((size_t) kRows * kDim), gv((size_t) kRows * kDim);
+            std::vector<uint16_t> sk((size_t) kRows * kDim), sv((size_t) kRows * kDim);
+            check(cudaMemcpy(fk.data(), full_k, fk.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(fv.data(), full_v, fv.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(gk.data(), scratch_k, gk.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess &&
+                      cudaMemcpy(gv.data(), scratch_v, gv.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess &&
+                      cudaMemcpy(sk.data(), stage_k, sk.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess &&
+                      cudaMemcpy(sv.data(), stage_v, sv.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess,
+                  "split KV download");
+            check(std::memcmp(fk.data(), gk.data(), fk.size() * sizeof(uint16_t)) == 0 &&
+                      std::memcmp(fv.data(), gv.data(), fv.size() * sizeof(uint16_t)) == 0,
+                  "split gather equals the all-VRAM store byte for byte");
+            check(std::memcmp(fk.data(), sk.data(), fk.size() * sizeof(uint16_t)) == 0 &&
+                      std::memcmp(fv.data(), sv.data(), fv.size() * sizeof(uint16_t)) == 0,
+                  "split staging equals the all-VRAM store byte for byte");
+        }
+        cudaFree(kf); cudaFree(vf); cudaFree(full_k); cudaFree(full_v); cudaFree(dev_k); cudaFree(dev_v);
+        cudaFree(scratch_k); cudaFree(scratch_v); cudaFree(stage_k); cudaFree(stage_v);
+        cudaFreeHost(hk_host); cudaFreeHost(vk_host);
     }
 
     if (failures) {

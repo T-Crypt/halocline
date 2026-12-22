@@ -192,6 +192,18 @@ void gather_kv_rows_fp8(const uint8_t* cache_rows, const int32_t* ids, int n, ui
 // min(nk_base + r, 2048) cells from ids[r][2048] and writes them at scratch + r * row_stride.
 void gather_kv_rows_fp8_batch(const uint8_t* cache_rows, const int32_t* ids, int nk_base, int n_rows,
                               uint8_t* scratch, int64_t row_stride, void* stream);
+// Split KV streaming (--kv-resident): cells [0, prefix) live in the VRAM arrays, cells [prefix, ...) in the
+// mapped host arrays.  The selects are the same as the single-array gathers above.
+void gather_kv_rows_bf16_split(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
+                               const uint16_t* host_v, int prefix, const int32_t* ids, int n,
+                               uint16_t* k_scratch, uint16_t* v_scratch, void* stream);
+void gather_kv_rows_bf16_split_batch(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
+                                     const uint16_t* host_v, int prefix, const int32_t* ids, int nk_base, int n_rows,
+                                     uint16_t* k_scratch, uint16_t* v_scratch, int64_t row_stride, void* stream);
+void gather_kv_rows_fp8_split(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix, const int32_t* ids,
+                              int n, uint8_t* scratch, void* stream);
+void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix, const int32_t* ids,
+                                    int nk_base, int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
 // Quantize indexer queries q[n_tokens][heads][128] and weights[n_tokens][heads] into q_codes and
 // weights_out = bf16(weight) * q_scale * weights_scale (the q scale folded into the head weights).
 void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,

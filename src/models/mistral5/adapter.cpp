@@ -22,9 +22,9 @@ namespace {
 class Loaded final : public model::LoadedModel {
 public:
     Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, int64_t mtp_window, bool draft,
-           bool kv_fp8, bool kv_host, bool no_gdp_graphs, std::string sparse_force, bool diag_mistral_timing)
+           bool kv_fp8, int64_t kv_resident, bool no_gdp_graphs, std::string sparse_force, bool diag_mistral_timing)
         : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), mtp_window_(mtp_window), draft_(draft),
-          kv_fp8_(kv_fp8), kv_host_(kv_host),
+          kv_fp8_(kv_fp8), kv_resident_(kv_resident),
           no_gdp_graphs_(no_gdp_graphs), sparse_force_(std::move(sparse_force)),
           diag_mistral_timing_(diag_mistral_timing) {}
 
@@ -32,7 +32,7 @@ public:
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
-        out = mistral5::make_session(m_, ctx_, spec_, mtp_window_, draft_, kv_fp8_, kv_host_, no_gdp_graphs_,
+        out = mistral5::make_session(m_, ctx_, spec_, mtp_window_, draft_, kv_fp8_, kv_resident_, no_gdp_graphs_,
                                      sparse_force_, diag_mistral_timing_, err);
         if (!out) return {model::Status::Error, err};
         return {};
@@ -46,7 +46,7 @@ private:
     int64_t mtp_window_ = 0;
     bool draft_ = false;
     bool kv_fp8_ = false;
-    bool kv_host_ = false;
+    int64_t kv_resident_ = 0;
     bool no_gdp_graphs_ = false;
     std::string sparse_force_;
     bool diag_mistral_timing_ = false;
@@ -133,6 +133,10 @@ public:
             o.spec = 1;
             o.suffix_draft = 0;
         }
+        if (o.kv_resident < 0) {
+            halo::log::error("halo mistral5", "--kv-resident must be >= 0");
+            return 2;
+        }
         return std::nullopt;
     }
 
@@ -151,12 +155,8 @@ public:
                 return true;
             }
             halo::core::diagnostics().draft_window = (int) value;
-        } else if (a == "--kv-host") {
-            o.kv_host = true;
         } else if (a == "--kv-resident") {
-            (void) args.next("--kv-resident");
-            halo::log::error("halo mistral5", "--kv-resident is not supported; use --kv-host");
-            code = 2;
+            o.kv_resident = std::atoll(args.next("--kv-resident"));
         } else if (a == "--diag-mistral-timing") {
             o.diag_mistral_timing = true;
         } else if (a == "--diag-no-gdp-graphs") {
@@ -182,7 +182,7 @@ public:
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
-                                       req.spec, req.mtp_window, req.draft, req.kv == "fp8", req.kv_host,
+                                       req.spec, req.mtp_window, req.draft, req.kv == "fp8", req.kv_resident,
                                        req.diag_no_gdp_graphs, req.diag_sparse_force, req.diag_mistral_timing);
         return {};
     }
@@ -195,7 +195,7 @@ public:
         req.cvec_last = o.cvec_last;
         req.cvec_mode = o.cvec_mode;
         req.cvec_single = o.cvec_single;
-        req.kv_host = o.kv_host;
+        req.kv_resident = o.kv_resident;
         req.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
         req.diag_sparse_force = o.diag_sparse_force;
         req.diag_mistral_timing = o.diag_mistral_timing;

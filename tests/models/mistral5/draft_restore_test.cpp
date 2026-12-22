@@ -43,14 +43,14 @@ int main(int argc, char** argv) {
         std::printf("FAIL: Mistral did not consume --draft-log FILE\n");
         return 1;
     }
-    char kv_host_arg[] = "--kv-host";
-    char* kv_args[] = {kv_host_arg};
+    char kv_res_arg[] = "--kv-resident", kv_num[] = "5120";
+    char* kv_args[] = {kv_res_arg, kv_num};
     int kv_index = 0;
-    halo::model::FlagArgs kv_cursor(1, kv_args, kv_index);
+    halo::model::FlagArgs kv_cursor(2, kv_args, kv_index);
     const auto kv_options = adapter->make_options();
-    if (!adapter->parse_flag(kv_host_arg, kv_cursor, *kv_options, code) || code != 0 || kv_index != 0 ||
-        !static_cast<const halo::models::mistral5::Options&>(*kv_options).kv_host) {
-        std::printf("FAIL: Mistral did not consume --kv-host\n");
+    if (!adapter->parse_flag(kv_res_arg, kv_cursor, *kv_options, code) || code != 0 || kv_index != 1 ||
+        kv_options->kv_resident != 5120) {
+        std::printf("FAIL: Mistral did not consume --kv-resident N\n");
         return 1;
     }
     if (argc == 2 && std::string(argv[1]) == "--flags") return 0;

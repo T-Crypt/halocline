@@ -454,7 +454,7 @@ endif()
 # Defined in cmake/platform.cmake, included above with `warnings`.
 
 # ---- core (GPU runtime) ---------------------------------------------
-add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
+add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/elastic_arena.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
                              src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp)
 target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
@@ -563,6 +563,16 @@ if(BUILD_TESTING)
   set_tests_properties(host_registration_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()
 # file ranges to the GPU through unbuffered reads
+if(BUILD_TESTING)
+  add_executable(expert_cache_layered_test tests/core/expert_cache_layered_test.cpp)
+  target_link_libraries(expert_cache_layered_test PRIVATE tiers)
+  halo_gpu_test(NAME expert_cache_layered_test COMMAND expert_cache_layered_test)
+  set_tests_properties(expert_cache_layered_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+  add_executable(elastic_arena_test tests/core/elastic_arena_test.cpp)
+  target_link_libraries(elastic_arena_test PRIVATE core)
+  halo_gpu_test(NAME elastic_arena_test COMMAND elastic_arena_test)
+  set_tests_properties(elastic_arena_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
 if(BUILD_TESTING)
   add_executable(direct_upload_test tests/core/direct_upload_test.cpp)
   target_link_libraries(direct_upload_test PRIVATE core)

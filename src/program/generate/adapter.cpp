@@ -113,6 +113,7 @@ bool adapter_prompt(halo::model::ModelSession& sess, const std::vector<int32_t>&
             pr.tokens = toks.data() + done;
             pr.n_tokens = (int) (end - done);
             pr.pos = pos;
+            pr.total_tokens = (int) std::max<int64_t>(0, total - 1 - pos);
             pr.rows_after = total - 1 - (pos + pr.n_tokens);
             if (g_diag_serial_prompt) {   // one token per step, through the decode path
                 for (int t = 0; r.ok() && t < pr.n_tokens; ++t) {
@@ -155,6 +156,7 @@ bool adapter_prompt(halo::model::ModelSession& sess, const std::vector<int32_t>&
             if (r.ok()) report_at(pos);
         }
     }
+    if (r.ok()) sess.end_prompt();
     if (r.ok()) {
         halo::model::DecodeRequest dr;
         dr.tokens = toks.data() + n_pre;

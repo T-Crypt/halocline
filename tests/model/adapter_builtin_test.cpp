@@ -194,12 +194,15 @@ int main() {
                 check(!m->finish_flags(*no_spec) && no_spec->spec == 1 && no_spec->suffix_draft == 0,
                       "Mistral serve without speculation uses one-token windows and no lookup");
                 auto mistral_only = m->make_options();
-                char kh[] = "--kv-host", dg[] = "--diag-no-gdp-graphs", dt[] = "--diag-mistral-timing";
+                char kr[] = "--kv-resident", krv[] = "5120", dg[] = "--diag-no-gdp-graphs",
+                     dt[] = "--diag-mistral-timing";
                 {
-                    char* a1[] = {program_name, kh};
+                    char* a1[] = {program_name, kr, krv};
                     int ai = 1, ac = 0;
-                    model::FlagArgs fa(2, a1, ai);
-                    check(m->parse_flag(kh, fa, *mistral_only, ac) && ac == 0, "Mistral accepts --kv-host");
+                    model::FlagArgs fa(3, a1, ai);
+                    check(m->parse_flag(kr, fa, *mistral_only, ac) && ac == 0 &&
+                              mistral_only->kv_resident == 5120,
+                          "Mistral accepts the shared --kv-resident N");
                 }
                 {
                     char* a2[] = {program_name, dg};
@@ -217,7 +220,7 @@ int main() {
                 }
                 model::LoadRequest lr;
                 m->fill_load_request(*mistral_only, lr);
-                check(lr.kv_host && lr.diag_no_gdp_graphs && lr.diag_mistral_timing,
+                check(lr.kv_resident == 5120 && lr.diag_no_gdp_graphs && lr.diag_mistral_timing,
                       "Mistral copies its model-only options into the load request");
                 auto shared = m->make_options();
                 std::vector<std::string> words = {"--short-read", "16", "--prompt-cache-every", "32",

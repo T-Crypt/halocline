@@ -108,7 +108,6 @@ struct LoadRequest {
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
-    bool kv_host = false;             ///< --kv-host: keep the target and MTP sparse K/V caches in pinned host RAM
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)
     int64_t mtp_window = 0;           ///< --mtp-window: cells of context the dense drafter reads (0: every cell)
     std::string draft_vocab;          ///< --draft-vocab: the MTP drafter's token subset (empty: the full head)

@@ -12,13 +12,13 @@ FP32 online-softmax sparse-attention kernel, and the parallel GDP scan prefetche
 
 ## Which build to use
 
-Work in `/home/sam/projects/halocline-mistral` on local `halo-mistral`.
+Work in `/home/sam/projects/halocline-mistral` on local `m5-consolidated`.
 The [branch guide](../branches/halo-mistral/README.md) describes the architecture and pack format.
 Use the measurements here for the integrated build.
 
 | Reference | Role |
 |---|---|
-| `8c68298` | Current consolidated `m5-consolidated` source and `build/bin/halocline` (`faa43aea9712cfeab159b4e28c6cef4752484e7209c9f581155e1d758b9489b4`). Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, and fixed split-BF16 prefill. |
+| `m5-consolidated` | Current consolidated source and `build/bin/halocline`. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
 | `/home/sam/projects/halocline-mistral/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
 
@@ -41,83 +41,106 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 ## Deployed 1,048,576-token configuration
 
 `/home/sam/projects/halocline-mistral/halo_config.json` selects
-`--resident-experts`, `--kv bf16`, `--kv-host`, `--max-context 1048576`, `--spec 4`,
-`--mtp-window 32768`, `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
-`--gpu 0`. The shared suffix widening makes the effective verification ceiling 6 rows with the
+`--resident-experts`, `--kv bf16`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1048576`,
+`--spec 4`, `--mtp-window 32768`, `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`,
+and `--gpu 0`. The shared suffix widening makes the effective verification ceiling 6 rows with the
 drafter capped at 4; the ring limits MTP attention and cache to the last 32,783 cells. It does not
 select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 tensor
-prefill, the resident RAM mode, `kv=bf16`, `kv-host`, and CPU expert assist with the automatic
-worker count.
+prefill, the resident RAM mode, `kv=bf16`, `kv-resident=5120`, `indexer elastic floor 32768
+cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 5079.7 MiB`, an expert cache of
+4,196 slots, and CPU expert assist with the automatic worker count.
 
-Measured without `--resident-experts` on the RTX 4090 (24 GiB), 14,852-token document prompt,
-`--spec 4`, fresh native process, warm page cache:
+Measured deployed budget on the RTX 4090 (24 GiB):
 
-| KV mode | Auto prefill block | Expert cache | Pinned host K/V | Prompt time | 32-token decode |
-|---|---:|---:|---:|---:|---:|
-| `bf16 --kv-host` | 8,192 rows | about 2,400 slots (7.5 GiB) | 9.00 GiB, plus 1,024 MiB VRAM stage | 5.6–7.6 s (1,945–2,665 tok/s), median 5.9 s | 0.44–0.51 s (63–73 tok/s) |
-| `fp8 --kv-host` | 8,192 rows | about 2,900 slots (9.0 GiB) | 5.12 GiB, plus 528 MiB VRAM stage | 10.9–11.4 s (1,297–1,366 tok/s) | 0.46 s (69–70 tok/s) |
-| `fp8`, no host | 256 rows | about 2,150 slots (6.7 GiB) | none | about 21–25 s (595–711 tok/s) | 0.48 s (67 tok/s) |
-| `bf16`, no host | 256 rows | about 550 slots (1.7 GiB) | none | about 27–32 s (461–545 tok/s) | 0.67 s (48 tok/s) |
+| Consumer | Size |
+|---|---:|
+| GPU trunk and MTP weights | 8.14 GiB |
+| Expert cache | 4,196 slots (13.06 GiB) |
+| Target KV VRAM prefix (`kv-resident 5120`, 8 layers) | 40 MiB |
+| Target KV pinned tail | 7.96 GiB in host RAM |
+| MTP KV ring (32,783 cells, VRAM) and MTP indexer | 32 MiB + 8 MiB |
+| Indexer elastic floor (32,768 cells) | 64 MiB VRAM, grows on demand |
+| Borrowed prefill scratch ceiling (16,384 rows plus 1,024 MiB worst-case stage at 1M) | 5,079.7 MiB, mapped at the reached prefix and released after the prompt |
+| Free VRAM after load | 633 MiB |
 
-BF16 with `--kv-host` was both faster and higher precision than FP8 KV on this workload. It
-stores the target, MTP, and indexer caches at BF16 precision and performs the same attention
-arithmetic; `--kv-host` moves only the target and MTP sparse K/V into pinned host RAM. Without
-`--kv-host`, BF16 at 1,048,576 cells leaves only a small expert cache and a 256-row prefill block.
-Setting `HALO_MISTRAL_PREFILL_ROWS=16384` with BF16 and `--kv-host` reduced the expert cache to
-1,647 slots and stalled on major page faults. The automatic 8,192-row block is the practical
-choice. CPU expert assist uses the shared topology-based worker count; lowering it to 10 or 12
-gave no repeatable improvement.
+Three fresh native processes with this configuration read the same 14,851-token random-token
+prompt in 3,864, 3,827 and 3,891 ms (median 3,864 ms, 3,843 tok/s); the prompt phase took a median
+of 3,952 ms. An 8,192-row build with adaptive score batching and scratch aliasing but synchronous
+refill measured 4,058 ms prefill and 4,318 ms prompt; the earlier deployed build took 7,636 ms
+(1,945 tok/s) with an 8,345 ms prompt phase, and the build before adaptive-width score batching
+and scratch aliasing took 5,948 ms. A live server request with a 6,015-token text
+prompt read it in 2,858 ms (2,104 tok/s) and
+decoded at 71.4 tok/s with both supplied drafts accepted; a short 22-token prompt decoded 8 tokens
+at 49.6 tok/s with 7 of 7 drafts accepted. Prompt time includes first-use kernel loading on a fresh
+server.
+
+`--kv-resident 5120` keeps the first 5,120 target cells of each sparse layer in VRAM and pins
+the rest in mapped host RAM. The MTP windowed ring stays in VRAM. The target indexer cache is
+VMM-backed from a 32,768-cell floor and maps more pages as the reached context grows; a reset
+unmaps the tail back to the floor. Prompt row scratch and the one-layer prefix stage are mapped
+from VRAM borrowed from the segmented expert cache for the duration of the prompt. The borrowed
+region is released. A background worker copies the evicted expert slots back while decoding starts;
+pending slots are hidden from cache selection and CPU expert choice until their copies complete.
+Any prefill, cache resize or profile save finishes pending copies first. Physical slot order
+interleaves layers so a shrink removes the tail of every layer's quota instead of whole layers.
+
+### Adaptive-width score batching and scratch tail reuse
+
+The prefill indexer score buffer holds about 8,388,608 floats. At a 1M context the old row count
+was eight rows (`score_rows(1048576) = 8`) because every score row carried a `max_ctx` stride. Each
+prefill block therefore ran 1,024 indexer and attention batches of only eight rows, leaving
+most SMs idle. Score rows now use the current causal width as their row stride, bounded by the
+shared score buffer, the prefill row arena's dot storage, and a 256-row cap. `idx_dev` is sized for
+256 selection rows. Staged prefix attention runs at the full batch, and streamed KV attention
+gathers in eight-row sub-batches under the existing scratch bound. On the 14,851-token prompt at
+the deployed 1M configuration, the GPU profiler's indexer phase fell from 574 ms to about 150 ms
+and sparse attention from 1,729 ms to about 355 ms; prefill fell from 5,948 ms to about 4,058 ms
+with identical tokens. The background refill worker then cut the end-of-prompt cache work from
+245 ms to about 37 ms at the 14,851-token prompt; with 16,384-row blocks the median prefill is
+3,864 ms (prompt 3,952 ms).
+
+The prefill row arena reserves the first 128 MiB of its `b_` scratch for indexer head dots and
+aliases `tc_x16` and `tc_xlo16` into the remaining tail. `tc_xlo16` holds at most 4,096 values per
+row, and the dense activation `tc_x16` may overwrite its unused tail between projection phases.
+The GDP convolution still uses `b_` in sequence on the same stream. This cuts borrowed prefill
+scratch from 3,449.8 MiB to 3,065.8 MiB at 8,192 rows and from 5,847.7 MiB to 5,079.7 MiB at 16,384
+rows, with identical tokens.
+
+Semantics are unchanged from whole-cache VRAM: BF16 output tokens match `--kv-resident 8192`
+(all prompt positions in the VRAM prefix) byte for byte, including MTP drafting and the
+non-ringed `--mtp-window 0` path. `--kv-resident 0` keeps all target and MTP KV in VRAM; at 1M
+BF16 that leaves too little VRAM for a useful expert cache on a 24 GiB card.
 
 `--resident-experts` uses the shared `FileExpertSource` resident mechanism that QFN uses:
 after the per-layer VRAM slot geometry is known, the engine copies the complement of those
 slots into RAM, page-locks it when the driver allows, leaves the RAM reserve and file-cache
 floor free, and keeps the hottest experts that fit when RAM is short. The complement is ranked
 by `--expert-profile` when given, otherwise by router bias. On this host the complement is
-12,409 of 14,848 experts, 38.63 GiB; 9.00 GiB remains pinned for BF16 KV. With the resident
-copy active, a 14,852-token prompt read in 5.1–7.8 s and decoded 32 tokens in 0.46–0.57 s
-(56–70 tok/s). The copy is byte-identical raw expert data and changes no arithmetic.
+10,652 of 14,848 experts, 33.16 GiB; 7.96 GiB of host RAM holds the streamed BF16 target KV
+tail. The copy is byte-identical raw expert data and changes no arithmetic.
 `--resident-budget-gib N` caps the resident copy; `--resident-cpu-experts --mmap-experts`
 keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior.
 
-With the model file's page cache dropped, the resident run copied 38.63 GiB in 7.1 s and became
-ready in 13.4 s; its 14,852-token prompt took 7.80 s (1,904 tok/s) and the 32-token decode
-0.535 s (59.8 tok/s), and a second prompt in the same process took 5.08 s (2,923 tok/s) and
-0.427 s (74.9 tok/s). The same non-resident configuration became ready in 4.72 s but took
-12.85 s (1,155 tok/s) for the cold prompt and 1.45 s (22.0 tok/s) for decode. Both runs emitted
-the same 32 token IDs. When RAM is short, the resident mode keeps the hottest experts that fit
-and leaves the rest in the file.
+When RAM is short, the resident mode keeps the hottest experts that fit and leaves the rest in
+the file.
 
 ### KV format comparison
 
-All arms used the deployed 1M configuration (`--spec 4 --kv-host
---resident-experts`) with the model file's page cache dropped before the run:
+The deployed configuration keeps `--kv bf16`: 1,024-byte K/V rows and 256-byte indexer rows
+at full precision. `--kv fp16` is an alias for the same BF16 rows and matches its output.
+`--kv fp8` stores the reference 528-byte KV and 132-byte indexer rows; it has the measured
+distribution shift recorded against the frozen BF16 self-reference
+([validation](../branches/halo-mistral/evals/2026-12-17/validation.md)). Mistral5 refuses
+`--kv int8`.
 
-| `--kv` | Stored layout | Host K/V | VRAM expert cache | Prompt, first / second | 32-token decode | Quality against BF16 |
-|---|---|---:|---:|---:|---:|---|
-| `bf16` | 1,024/256-byte BF16 rows | 9.00 GiB | 2,439 slots (7.59 GiB) | 7.80 / 5.08 s | 0.535 / 0.427 s (59.8 / 74.9 tok/s) | reference |
-| `fp16` | alias: same BF16 rows | 9.00 GiB | 2,439 slots (7.59 GiB) | 7.78 / 5.08 s | 0.490 / 0.424 s (65.3 / 75.4 tok/s) | identical to BF16 |
-| `fp8` | 528/132-byte FP8 rows, BF16 MTP K/V | 5.12 GiB | 2,944 slots (9.16 GiB) | 12.998 / 10.458 s | 0.596 / 0.463 s (53.7 / 69.1 tok/s) | KLD 0.00140 ± 0.00022, top-1 98.65%, PPL 6.9281 vs base 6.9246 on 20 chunks |
-| `int8` | refused: `--kv int8` is not supported | n/a | n/a | n/a | n/a | n/a |
-
-The engine reports `--kv fp16` as the BF16 layout (`KV cache: bf16 1024/256-byte rows`) and it
-matches BF16 timings and token IDs. Mistral5 has no INT8 KV format; the reference serving stack
-also supports only BF16 and `fp8_ds_mla`. FP8 KV saves 3.88 GiB of pinned host RAM and adds 505
-VRAM expert slots, but it carries the measured distribution shift and is slower for long-prompt
-prefill in this build. BF16 remains the best balance on this 62 GiB host. The FP8 quality score
-is from the 20-chunk Mistral validation against the frozen BF16 self-reference
-([validation](../branches/halo-mistral/evals/2026-12-17/validation.md)); the full 100-chunk gate
-is still open.
-
-Decode throughput depends on depth. With the same resident 1M configuration, a 128-token
-generation after a 384-token prompt ran at 108.7 tok/s (82 of 86 drafts accepted), matching the
-earlier 110.3 tok/s short-prompt result. After the 14,852-token prompt, the same configuration
-ran at 60–75 tok/s because the indexer scores the whole prefix and draft acceptance is lower.
+Decode throughput depends on depth: short prompts keep most drafts accepted, while a longer
+prefix makes the indexer score more keys and lowers draft acceptance.
 
 ### QFN shared options and code paths
 
 Mistral5 now uses the shared `FileExpertSource`, `ExpertCache`, `read_expert_profile`,
 `auto_pool_workers`, and resident-complement code paths used by QFN. The common option parser owns
-the shared flags (`kv`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`,
+the shared flags (`kv`, `kv-resident`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`,
 `no-capture`, `vision-weights`, `prefill`, `prefill-cpu-share`, `suffix-draft`, `vram-elastic`, and
 `vram-segment-mib`); the Mistral5 adapter only enforces its model-specific bounds. The option audit is:
 See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the capability comparison and remaining gaps.
@@ -126,10 +149,10 @@ See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the
 |---|---|---|
 | Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the LFU heat order, and ranks the resident RAM complement; budget and soft fallback match QFN. |
 | CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. `--prefill-cpu-share` defaults to 0.6 and caps prompt CPU entries. |
-| Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` selects or caps the automatic prompt block. Split-BF16 prefill is fixed on long blocks, with automatic exact fallback on short blocks. |
-| Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. `--vram-elastic` segments the shared `ExpertCache` for serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. RAM reserve applies to the resident copy; `--no-capture` disables Mistral's GDP graphs. |
+| Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` selects or caps the automatic prompt block. The automatic block is sized against VRAM borrowable from the expert cache after the indexer tail and cache floor; row scratch and prefix staging use that borrowed region and are released after the prompt. Split-BF16 prefill is fixed on long blocks, with automatic exact fallback on short blocks. |
+| Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. The expert cache is segmented for borrowed prefill/stage scratch, elastic indexer growth and serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. `--vram-elastic` selects the explicit segment size for cache resizing. RAM reserve applies to the resident copy; `--no-capture` disables Mistral's GDP graphs. |
 | Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
-| KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-host`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-host` is the host-backed sparse KV tier. `kv-resident` is refused with a pointer to `kv-host`. `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
+| KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-resident`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-resident N` uses the shared streaming contract, keeping the first N target cells of each sparse layer in VRAM and the rest in pinned mapped RAM. The indexer cache is VMM-elastic from a 32,768-cell floor (4,096 per slot with `parallel`). `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
 | Shared serving controls | `short-read`, `prompt-cache-every`, `mtp-max-t`, `mtp-window`, `expert-profile-save`, `expert-profile-save-every`, `control-vector*`, `cvec-*` | Shared with QFN: short prompt parts can read through decode windows, periodic prompt checkpoints save on part stride, MTP windows cap separately from suffix lookup with a windowed ring cache, the current LFU placement and heat can be saved as a profile, and loaded control vectors steer residual streams with a per-request switch. |
 | Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `adapt-every`, `adapt-decay`, `adapt-swaps`, `shared-expert-arena` | QFN architecture, adaptive-tier, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. Mistral's per-block LFU cache remains its adaptive policy. |
 
@@ -140,9 +163,9 @@ activations into three, accumulates the tensor-core products in FP32, and applie
 rounding point before w2. Weights unpack to exact BF16 values. On the packed-model tests, grouped
 MoE relative L2 against the exact grouped path is `2.0e-7` and the split projection relative L2 is
 `2.6e-6`. The BF16 indexer splits its query into three terms; the FP8 indexer keeps its exact path.
-The automatic split-BF16 block reaches 16,384 rows at 65,536 context with one slot, shrinks
-to 8,192 rows for the 1,048,576-cell BF16 `--kv-host` session above, and uses at most 2,048 rows
-with multiple batch slots to keep expert-cache capacity.
+The deployed `--prefill auto:16384` configuration uses 16,384-row blocks at a 1,048,576-cell BF16
+`--kv-resident 5120` session; `auto:8192` and explicit sizes up to 16,384 are accepted. Multiple
+batch slots use at most 2,048 rows to keep expert-cache capacity.
 Unpacked expert weights use one thread per 32 MXFP4 values, four times fewer weight threads than
 before; the unpacked values remain bit-identical.
 Consecutive projections that share an input reuse its BF16 split. The cache is invalidated whenever
@@ -161,7 +184,11 @@ avoiding a float round trip and the BF16 conversion launch. The MoE shortcut add
 wide-write kernel, removing a separate update read/write pass and cutting `d_wide` by about 11 ms
 at 14,852 tokens. For tensor prefill, the GDP convolution folds Q/K RMS normalization into its
 window kernel and a small kernel computes decay and beta controls, removing the separate
-`gdp_prepare` pass; outputs are bitwise identical and `c_gdp` is about 370 ms at 14,852 tokens.
+`gdp_prepare` pass; outputs are bitwise identical. Prefill convolution uses 16-row channel tiles
+and hoists the four channel weights out of the row loop. The wide residual read keeps the 3,072
+values per block in registers instead of shared memory when H is 3,072. Alternating base and
+current binaries at 14,851 tokens gave 3,964 ms and 3,895 ms mean prefill times; the profiler's
+`c_gdp` phase fell from 432 to about 387 ms and `d_wide` from 176 to about 155 ms.
 
 | Prompt tokens | Split-BF16 prefill |
 |---:|---:|
@@ -194,31 +221,24 @@ eight weight rows against three token rows at a time to amortise weight and acti
 
 ## Batch slots
 
-Mistral5 gives every batch slot `max-context` cells. Each slot owns its KV, indexer and scratch
-buffers; all slots share one VRAM expert cache and one KV staging buffer. Startup reserves every
-slot's fixed VRAM before it allocates the shared cache. Slot windows still decode one session at a
-time, so concurrent slots isolate requests and preserve cache heat, without multiplying compute
-throughput.
+The server gives each slot `max-context / N` cells unless `slot-full-context` is set. Each session
+owns its KV, elastic indexer, state and decode row arena. Sessions share one VRAM expert cache,
+prefill and KV-stage borrowing, and the model-wide scratch buffers protected by the run lock:
+scores, selection ids, expert scratch blobs, group hidden, cuBLAS workspace, KV gather scratch,
+tensor weight scratch and CPU staging. Startup plans those shared bytes once. With
+`--kv-resident`, each slot keeps its first N target cells in VRAM, pins the rest in host RAM and
+maps its indexer cache from a 4,096-cell floor. Prompt row scratch and prefix staging borrow VRAM
+from the shared cache for the active request and refill through the background worker while
+decoding starts. Slot windows still decode one
+session at a time, so concurrent slots isolate requests and preserve cache heat without
+multiplying compute throughput.
 
-Measured with four slots and the same 384-token prompt for all slots:
-
-| Configuration | Shared expert cache | Output parity | Notes |
-|---|---:|---|---|
-| 16,384 context, BF16 | 3,201 slots, 9.96 GiB | All four slots match solo | Four requests run concurrently. |
-| 65,536 context, BF16 | 2,514 slots, 7.83 GiB | All four match solo | 2,048-row prefill blocks. |
-| 65,536 context, `--kv fp8 --kv-host` | 3,302 slots, 10.28 GiB | All four match solo | 0.32 GiB pinned K/V per slot. |
-| 1,048,576 context, `--kv fp8 --kv-host` | 1,699 slots, 5.29 GiB | All four match solo | 5.12 GiB pinned K/V per slot, 20.5 GiB total. |
-| 1,048,576 context, `--kv bf16 --kv-host` | 552 slots, 1.72 GiB | All four match solo | 9 GiB pinned K/V per slot. It runs, but page-cache pressure and the small cache make throughput poor. |
-
-At 1,048,576 context, BF16 without `--kv-host` does not fit four sessions on a 24 GiB card.
-Use fewer slots, a smaller context, or FP8 KV for concurrent long-context work.
-Four-slot 65,536-context BF16 runs with the same output tokens as the prior control took 5.10 s
-with CPU expert assist; the FP8 `--kv-host` four-slot run took 5.70 s (four 384-token prompts, 32
-generated tokens each). Prior CPU-off controls took 7.71 s and 8.37 s.
-For 384-token slot prompts, the split-BF16 path is slower than the exact path: the same
-four-slot BF16 run took 6.05 s on the split-BF16 path versus 5.10 s on the earlier exact control,
-with identical output tokens.
-Fast prefill targets long prompts where its tensor-core savings exceed the short-prompt overhead.
+On the deployed model with `--parallel 4`, 256k cells per slot, `--prefill auto:16384`, and
+`--kv-resident 5120`, startup chooses 2,048-row automatic blocks, reports 851.5 MiB of borrowable
+prefill scratch per slot, 3,761 shared expert-cache slots (11.71 GiB), 1.96 GiB of pinned target KV
+tail per slot, and 821 MiB of free VRAM. Four concurrent deterministic requests returned the same
+content and reasoning tokens as a single-slot request. Four concurrent 26-token prompts completed
+in 1.84 s wall against 0.52 s for one prompt; four 267-token prompts completed in 3.26 s wall.
 
 ## Measured performance
 

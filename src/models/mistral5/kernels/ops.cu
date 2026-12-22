@@ -125,6 +125,51 @@ __global__ void wide_read_kernel(const uint16_t* __restrict__ streams, const uin
     for (int i = tid; i < H; i += nt) out[i] = buf[i] * inv * bf_to_f(norm_w[i]);
 }
 
+template <int H>
+__global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
+                                       const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out) {
+    static_assert(H % 256 == 0);
+    constexpr int kPer = H / 256;
+    streams += (size_t) blockIdx.x * 3 * H;
+    out += (size_t) blockIdx.x * H;
+    __shared__ float red[8];
+    __shared__ float s_fac[3];
+    const int tid = (int) threadIdx.x;
+    if (tid == 0) {
+        for (int s = 0; s < 3; ++s)
+            s_fac[s] = bf_round(silence_sigmoid(bf_to_f(read_logit[s])));
+    }
+    __syncthreads();
+    float fac[3];
+    for (int s = 0; s < 3; ++s) fac[s] = s_fac[s];
+    float vals[kPer];
+    float sq = 0.f;
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+        const int i = tid + k * 256;
+        float v = 0.f;
+        for (int s = 0; s < 3; ++s) v += fac[s] * bf_to_f(streams[(size_t) s * H + i]);
+        vals[k] = v;
+        sq += v * v;
+    }
+    sq = warp_sum(sq);
+    const int warp = tid >> 5, lane = tid & 31;
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.f;
+        for (int w = 0; w < 8; ++w) total += red[w];
+        red[0] = rsqrtf(total / (float) H + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+        const int i = tid + k * 256;
+        out[i] = vals[k] * inv * bf_to_f(norm_w[i]);
+    }
+}
+
 __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
                                   const uint16_t* __restrict__ write_logit, const uint16_t* __restrict__ retention_logit, int H,
                                   float max_forget, const float* __restrict__ add) {
@@ -784,7 +829,11 @@ void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out
 
 void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, int rows,
                    float eps, float* out, void* stream) {
-    wide_read_kernel<<<rows, 256, (size_t) H * sizeof(float), (cudaStream_t) stream>>>(streams, read_logit, norm_w, H, eps, out);
+    if (H == 3072)
+        wide_read_fixed_kernel<3072><<<rows, 256, 0, (cudaStream_t) stream>>>(streams, read_logit, norm_w, eps, out);
+    else
+        wide_read_kernel<<<rows, 256, (size_t) H * sizeof(float), (cudaStream_t) stream>>>(streams, read_logit, norm_w, H,
+                                                                                         eps, out);
     check("wide_read_rms");
 }
 
@@ -816,7 +865,7 @@ void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, fl
 
 // Only the first tile reads or updates live history. Other tiles take their three
 // predecessors directly from the immutable prompt, so time tiles need no barrier.
-constexpr int kConvTile = 8;
+constexpr int kConvTile = 16;
 __global__ void conv4_window_kernel(const float* __restrict__ raw, float* __restrict__ hist, const uint16_t* __restrict__ w,
                                     int C, float* __restrict__ out, float* __restrict__ conv_slot, size_t slot_stride,
                                     size_t layer_base, int T) {
@@ -825,10 +874,11 @@ __global__ void conv4_window_kernel(const float* __restrict__ raw, float* __rest
     const int first = (int) blockIdx.y * kConvTile;
     const float* prev = first ? raw + (size_t) (first - 3) * C : hist;
     float x0 = prev[i], x1 = prev[C + i], x2 = prev[2 * C + i];
+    const float c0 = bf_to_f(w[i * 4 + 0]), c1 = bf_to_f(w[i * 4 + 1]);
+    const float c2 = bf_to_f(w[i * 4 + 2]), c3 = bf_to_f(w[i * 4 + 3]);
     for (int t = first; t < min(first + kConvTile, T); ++t) {
         const float x3 = raw[(size_t) t * C + i];
-        const float acc = bf_to_f(w[i * 4 + 0]) * x0 + bf_to_f(w[i * 4 + 1]) * x1 + bf_to_f(w[i * 4 + 2]) * x2 +
-                          bf_to_f(w[i * 4 + 3]) * x3;
+        const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
         out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
         x0 = x1;
         x1 = x2;
@@ -887,11 +937,13 @@ __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, flo
     __shared__ float parts[kConvTile][8];
     float val[kConvTile];
     const int nt = min(kConvTile, T - first);
+    const float c0 = bf_to_f(w[i * 4 + 0]), c1 = bf_to_f(w[i * 4 + 1]);
+    const float c2 = bf_to_f(w[i * 4 + 2]), c3 = bf_to_f(w[i * 4 + 3]);
+    const float qscale = rsqrtf(128.f);
     for (int l = 0; l < nt; ++l) {
         const int t = first + l;
         const float x3 = raw[(size_t) t * C + i];
-        const float acc = bf_to_f(w[i * 4 + 0]) * x0 + bf_to_f(w[i * 4 + 1]) * x1 + bf_to_f(w[i * 4 + 2]) * x2 +
-                          bf_to_f(w[i * 4 + 3]) * x3;
+        const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
         const float v = acc / (1.0f + expf(-acc));
         val[l] = v;
         const float sq = warp_sum(v * v);
@@ -905,7 +957,7 @@ __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, flo
         float total = 0.f;
         for (int w = 0; w < 4; ++w) total += parts[l][half * 4 + w];
         const float inv = rsqrtf(total + 1e-6f);
-        const float factor = scale_q ? inv * rsqrtf(128.f) : inv;
+        const float factor = scale_q ? inv * qscale : inv;
         out[(size_t) (first + l) * C + i] = val[l] * factor;
     }
     if (first == 0) {

@@ -5,10 +5,12 @@
 #include "halo/artifact/gguf_reader.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/core/conversation_cache.hpp"
+#include "halo/core/elastic_arena.hpp"
 #include "halo/core/expert_cache.hpp"
 #include "halo/core/expert_source.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/core/ram_load.hpp"
+#include "halo/core/vmm.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/cpu/cpu_quota.hpp"
@@ -43,6 +45,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -91,6 +94,7 @@ constexpr int kMoeHidden = 4096;
 
 constexpr size_t kExpertWorkspace = (2 * kMoeLatent * kMoeHidden + kGroupEntries * kMoeHidden) * sizeof(uint16_t);
 constexpr size_t kBlasWorkspace = 32ull << 20;
+constexpr int64_t kInternalElasticSegmentBytes = 64ll << 20;
 constexpr int kDenseHidden = 12288;
 constexpr int kExperts = 512;
 constexpr int kTopK = 10;
@@ -102,6 +106,8 @@ constexpr int kConvCh = 16896;  // 3072 + 9216 + 4608
 constexpr int kSparseHeads = 16;
 constexpr int kSparseHeadDim = 256;
 constexpr int kSparseTopK = 2048;
+constexpr int kMaxScoreBatch = 256;  // prefill indexer rows per score/selection pass
+constexpr int32_t kPendingExpertSlot = -2;  // refill copy in flight; not visible to residency lookups
 constexpr int kIdxHeads = 4;
 constexpr int kIdxDim = 128;
 constexpr float kEps = 1e-5f;
@@ -125,68 +131,200 @@ int score_rows(int64_t max_ctx) {
     return (int) std::clamp<int64_t>((8 << 20) / max_ctx, 8, 128);
 }
 
-// Exact VRAM cost of one prefill row's working buffers (the per-row terms in Session::init).
-size_t prefill_row_vram_bytes(bool kv_fp8) {
-    return (size_t) 4 * kH * 2
-         + (size_t) 4 * kH * 4
-         + (size_t) 3 * kMoeLatent * 4
-         + (size_t) kExperts * 4
-         + (size_t) 2 * kConvCh * 4
-         + (size_t) 1536 * 4
-         + (size_t) (24 + 72) * 4
-         + (size_t) kTopK * 4      // router_ids_dev_
-         + (size_t) 4              // pick_dev_
-         + (size_t) kTopK * 4      // expert_w_dev_
-         + (size_t) kTopK * 8      // expert_ptrs_dev_
-         + (size_t) kTopK * 4      // group_rows_dev_
-         + (size_t) kTopK * 4      // group_entries_dev_
-         + (size_t) kTopK * 4      // group_order_dev_
-         + (size_t) kTopK * 8      // group_blob_dev_
-         + (kv_fp8 ? (size_t) 512 + (size_t) 4 * 4 : 0)  // idx_q8_, idx_w8_
-         + (size_t) 2 * kDenseHidden * 2 + kTopK * kMoeLatent * 4;
+constexpr size_t kArenaAlign = 256;
+inline size_t align_arena(size_t n) { return (n + kArenaAlign - 1) / kArenaAlign * kArenaAlign; }
+
+// One row arena is either the permanent decode set (kMaxRows rows) or the prefill set mapped into the borrowed
+// elastic region.  The layout is bump-carved in this order, and row_arena_bytes() counts the same order.
+struct RowArena {
+    uint8_t* base = nullptr;
+    size_t bytes = 0;
+    uint16_t *streams = nullptr, *input_rows = nullptr, *tc_x16 = nullptr, *tc_xlo16 = nullptr;
+    float *norm = nullptr, *shortcut = nullptr, *update = nullptr, *hid = nullptr;
+    float *moe_latent_in = nullptr, *moe_latent_out = nullptr, *latent = nullptr, *router_logits = nullptr;
+    float *a = nullptr, *b = nullptr, *gdp_gate = nullptr, *decay = nullptr, *beta = nullptr;
+    float *qraw = nullptr, *kraw = nullptr, *vraw = nullptr, *qconv = nullptr, *kconv = nullptr, *vconv = nullptr;
+    float *gdp_raw = nullptr, *gdp_gated = nullptr;
+    float *sa_q = nullptr, *sa_k = nullptr, *sa_v = nullptr, *sa_attn = nullptr;
+    float *idx_qin = nullptr, *idx_q = nullptr, *idx_kraw = nullptr, *idx_k = nullptr, *idx_w = nullptr;
+    float* expert_partials = nullptr;
+    int32_t *router_ids_dev = nullptr, *pick_dev = nullptr;
+    float* expert_w_dev = nullptr;
+    uint64_t* expert_ptrs_dev = nullptr;
+    int32_t *group_rows_dev = nullptr, *group_entries_dev = nullptr, *group_order_dev = nullptr;
+    uint64_t* group_blob_dev = nullptr;
+    uint8_t* idx_q8 = nullptr;
+    float* idx_w8 = nullptr;
+    uint16_t *kv_stage_k = nullptr, *kv_stage_v = nullptr;
+    uint8_t* kv_stage_fp8 = nullptr;
+    uint16_t* moe_scratch = nullptr;
+};
+
+struct RowBump {
+    uint8_t* base = nullptr;
+    size_t cap = 0;
+    size_t used = 0;
+    bool ok = true;
+
+    template <class T>
+    T* take(size_t count) {
+        used = align_arena(used);
+        const size_t bytes = count * sizeof(T);
+        if (base != nullptr && (bytes > cap || used > cap - bytes)) {
+            ok = false;
+            return nullptr;
+        }
+        T* p = base != nullptr ? reinterpret_cast<T*>(base + used) : nullptr;
+        used += bytes;
+        return p;
+    }
+};
+
+void layout_row_arena(RowBump& b, int rows, bool kv_fp8, int64_t stage_cells, RowArena* out,
+                      bool with_tensor_scratch = false) {
+    const size_t R = (size_t) rows;
+    RowArena tmp;
+    tmp.base = b.base;
+    tmp.streams = b.take<uint16_t>(R * 3 * kH);
+    tmp.input_rows = b.take<uint16_t>(R * kH);
+    tmp.norm = b.take<float>(R * kH);
+    tmp.shortcut = b.take<float>(R * kH);
+    tmp.update = b.take<float>(R * kH);
+    tmp.hid = b.take<float>(R * kH);
+    tmp.moe_latent_in = b.take<float>(R * kMoeLatent);
+    tmp.moe_latent_out = b.take<float>(R * kMoeLatent);
+    tmp.latent = b.take<float>(R * kMoeLatent);
+    tmp.router_logits = b.take<float>(R * kExperts);
+    tmp.a = b.take<float>(R * kConvCh);
+    tmp.b = b.take<float>(R * kConvCh);
+    const size_t b_bytes = R * kConvCh * sizeof(float);
+    const size_t dots_bytes = (size_t) kIdxHeads * (size_t) (8u << 20) * sizeof(float);
+    const size_t split_bytes = R * 4096 * sizeof(uint16_t);
+    const size_t act_bytes = R * kDenseHidden * sizeof(uint16_t);
+    const bool alias_tail = b_bytes >= dots_bytes &&
+                            b_bytes - dots_bytes >= std::max(act_bytes, 2 * split_bytes);
+    tmp.gdp_gate = b.take<float>(R * 1536);
+    tmp.decay = b.take<float>(R * 24);
+    tmp.beta = b.take<float>(R * 72);
+    tmp.router_ids_dev = b.take<int32_t>(R * kTopK);
+    tmp.pick_dev = b.take<int32_t>(R);
+    tmp.expert_w_dev = b.take<float>(R * kTopK);
+    tmp.expert_ptrs_dev = b.take<uint64_t>(R * kTopK);
+    tmp.group_rows_dev = b.take<int32_t>(R * kTopK);
+    tmp.group_entries_dev = b.take<int32_t>(R * kTopK);
+    tmp.group_order_dev = b.take<int32_t>(R * kTopK);
+    tmp.group_blob_dev = b.take<uint64_t>(R * kTopK);
+    if (kv_fp8) {
+        tmp.idx_q8 = b.take<uint8_t>(R * 512);
+        tmp.idx_w8 = b.take<float>(R * 4);
+    }
+    if (alias_tail) {
+        uint8_t* tail = reinterpret_cast<uint8_t*>(tmp.b) + dots_bytes;
+        tmp.tc_x16 = reinterpret_cast<uint16_t*>(tail);
+        tmp.tc_xlo16 = reinterpret_cast<uint16_t*>(tail + split_bytes);
+    } else {
+        tmp.tc_x16 = b.take<uint16_t>(R * kDenseHidden);
+        tmp.tc_xlo16 = b.take<uint16_t>(R * 4096);
+    }
+    tmp.expert_partials = b.take<float>(R * kTopK * kMoeLatent);
+    if (with_tensor_scratch)
+        tmp.moe_scratch = b.take<uint16_t>((kExpertWorkspace + sizeof(uint16_t) - 1) / sizeof(uint16_t));
+    if (stage_cells > 0) {
+        if (kv_fp8) {
+            tmp.kv_stage_fp8 = b.take<uint8_t>((size_t) stage_cells * f8::kKvRowBytes);
+        } else {
+            tmp.kv_stage_k = b.take<uint16_t>((size_t) stage_cells * kSparseHeadDim);
+            tmp.kv_stage_v = b.take<uint16_t>((size_t) stage_cells * kSparseHeadDim);
+        }
+    }
+    if (tmp.a != nullptr) {
+        tmp.qraw = tmp.a;
+        tmp.kraw = tmp.qraw + R * 3072;
+        tmp.vraw = tmp.kraw + R * 9216;
+        tmp.qconv = tmp.b;
+        tmp.kconv = tmp.qconv + R * 3072;
+        tmp.vconv = tmp.kconv + R * 9216;
+        tmp.gdp_raw = tmp.a;
+        tmp.gdp_gated = tmp.gdp_raw + R * 1536;
+        tmp.sa_q = tmp.a;
+        tmp.sa_k = tmp.sa_q + R * 4096;
+        tmp.sa_v = tmp.sa_k + R * 256;
+        tmp.sa_attn = tmp.sa_v + R * 256;
+        tmp.idx_qin = tmp.sa_attn + R * 4096;
+        tmp.idx_q = tmp.idx_qin + R * kH;
+        tmp.idx_kraw = tmp.idx_q + R * 512;
+        tmp.idx_k = tmp.idx_kraw + R * 128;
+        tmp.idx_w = tmp.idx_k + R * 128;
+    }
+    if (out != nullptr) *out = tmp;
 }
 
-size_t prefill_scratch_vram_bytes(int rows, int64_t max_ctx, bool kv_fp8) {
-    return (size_t) rows * prefill_row_vram_bytes(kv_fp8)
-         + (size_t) kGroupEntries * kMoeHidden * 4
-         + (size_t) kTopK * kMoeHidden * 4
-         + (size_t) score_rows(max_ctx) * (size_t) max_ctx * 4
-         + (size_t) score_rows(max_ctx) * kSparseTopK * 4;
+size_t row_arena_bytes(int rows, bool kv_fp8) {
+    RowBump b;
+    layout_row_arena(b, rows, kv_fp8, 0, nullptr, false);
+    return align_arena(b.used);
 }
 
-// Fixed session VRAM (everything except the per-row prefill block): KV/indexer caches, running state,
-// logits, scores, MTP buffers and the permanent expert scratch blobs.
-size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_fp8, bool kv_host,
-                                int64_t mtp_window) {
+size_t prefill_scratch_vram_bytes(int rows, int64_t stage_cells, bool kv_fp8) {
+    RowBump b;
+    layout_row_arena(b, rows, kv_fp8, stage_cells, nullptr, true);
+    return align_arena(b.used);
+}
+
+inline size_t elastic_round(uint64_t bytes, uint64_t gran) {
+    return (size_t) ((bytes + gran - 1) / gran * gran);
+}
+
+size_t indexer_floor_bytes(int64_t max_ctx, int64_t floor_cells, bool kv_fp8, uint64_t gran) {
+    const int64_t cells = std::min<int64_t>(std::max<int64_t>(floor_cells, 0), max_ctx);
+    const uint64_t row = kv_fp8 ? (uint64_t) f8::kIndexerRowBytes : (uint64_t) kIdxDim * 2;
+    return (size_t) kSparseLayers * elastic_round((uint64_t) cells * row, gran);
+}
+
+size_t indexer_max_bytes(int64_t max_ctx, bool kv_fp8, uint64_t gran) {
+    const uint64_t row = kv_fp8 ? (uint64_t) f8::kIndexerRowBytes : (uint64_t) kIdxDim * 2;
+    return (size_t) kSparseLayers * elastic_round((uint64_t) max_ctx * row, gran);
+}
+
+// Fixed session VRAM (everything except the borrowed prefill block): the permanent decode row arena,
+// KV/indexer caches (the indexer only its elastic floor), running state, logits, scores, MTP buffers and
+// the permanent expert scratch blobs.
+size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_fp8, int64_t kv_resident,
+                                int64_t mtp_window, int64_t indexer_floor_cells, uint64_t gran, bool mx_trunk) {
+    const bool streamed = kv_resident > 0 && kv_resident < max_ctx;
+    const int64_t kv_dev_cells = streamed ? kv_resident : max_ctx;
     size_t n = (size_t) kH * 4                                         // tail_
              + (size_t) kTopK * kMoeHidden * 4                         // expert_h_
              + (size_t) kMaxRows * kVocab * 4                          // logits_
              + (size_t) score_rows(max_ctx) * (size_t) max_ctx * 4                    // scores_
-             + (size_t) score_rows(max_ctx) * kSparseTopK * 4                         // idx_dev_
+             + (size_t) kMaxScoreBatch * kSparseTopK * 4                               // idx_dev_
              + 4                                                        // pick_zero_
              + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4     // gdp_state_
-             + (size_t) kGdpLayers * 3 * kConvCh * 4;                  // conv_state_
-    if (draft && spec >= 2)
-        n += (size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4
-           + (size_t) kMaxWindow * kGdpLayers * 3 * kConvCh * 4;
-    if (kv_fp8) {
-        if (!kv_host) n += (size_t) kSparseLayers * (size_t) max_ctx * (size_t) f8::kKvRowBytes;
-        n += (size_t) kSparseLayers * (size_t) max_ctx * (size_t) f8::kIndexerRowBytes;
-    } else {
-        if (!kv_host) n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) kSparseHeadDim * 2 * 2);
-        n += (size_t) kSparseLayers * (size_t) max_ctx * ((size_t) kIdxDim * 2);
+             + (size_t) kGdpLayers * 3 * kConvCh * 4                   // conv_state_
+             + row_arena_bytes(kMaxRows, kv_fp8);                     // permanent decode rows
+    if (draft && spec >= 2) {
+        const int state_slots = std::clamp(spec, 1, kMaxWindow);
+        n += (size_t) state_slots * kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4
+           + (size_t) state_slots * kGdpLayers * 3 * kConvCh * 4;
     }
-    if (kv_host) {
+    if (kv_fp8) {
+        n += (size_t) kSparseLayers * (size_t) kv_dev_cells * (size_t) f8::kKvRowBytes;
+    } else {
+        n += (size_t) kSparseLayers * (size_t) kv_dev_cells * ((size_t) kSparseHeadDim * 2 * 2);
+    }
+    n += indexer_floor_bytes(max_ctx, indexer_floor_cells, kv_fp8, gran);
+    if (streamed) {
         n += hkv::scratch_bytes(kv_fp8, draft, kSparseTopK, kSparseHeadDim, f8::kKvRowBytes, kMaxWindow, kMaxWindow);
-        n += hkv::stage_bytes(max_ctx, kv_fp8, kSparseHeadDim, f8::kKvRowBytes);
     }
     n += (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;    // expert_blobs_/scratch
     n += (size_t) kGroupEntries * kMoeHidden * 4;                     // group_h_
-    n += (size_t) kDenseHidden * kH * 2 + kExpertWorkspace + kBlasWorkspace;
+    n += (mx_trunk ? (size_t) kDenseHidden * kH * 2 : 0) + kBlasWorkspace;
     if (draft) {
         const int64_t ring = mtp_ring_cap(max_ctx, mtp_window);
         const int64_t mtp_cells = ring > 0 ? ring : max_ctx;
-        if (!kv_host) n += (size_t) mtp_cells * kSparseHeadDim * 2 * 2;  // mtp_kv_cache_
+        const bool mtp_streamed = streamed && ring == 0;
+        const int64_t mtp_dev_cells = mtp_streamed ? kv_resident : mtp_cells;
+        n += (size_t) mtp_dev_cells * kSparseHeadDim * 2 * 2;         // mtp_kv_cache_
         n += kv_fp8 ? (size_t) mtp_cells * (size_t) f8::kIndexerRowBytes : (size_t) mtp_cells * kIdxDim * 2;
         n += (size_t) 15 * kH * 4                                     // mtp_embed_, cat(2), x, normed, normed_ffn,
                                                                       // attn_out, res, routed_in, shared, routed_up,
@@ -199,6 +337,20 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, int spec, bool draft, bool kv_f
            + (size_t) kMaxWindow * hk::kLogprobStride * 4
            + (size_t) hk::row_logprobs_scratch_floats(1, kVocab) * 4;
     }
+    return n;
+}
+
+// Scratch buffers that the model-wide run lock lets every session share.  `session_fixed_vram_bytes` counts
+// one copy per session; planning subtracts the duplicate copies for a multi-session load.
+size_t shared_scratch_vram_bytes(int64_t max_ctx, bool kv_fp8, bool draft, bool streamed, bool mx_trunk) {
+    size_t n = (size_t) score_rows(max_ctx) * (size_t) max_ctx * 4
+             + (size_t) kMaxScoreBatch * kSparseTopK * 4
+             + (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes
+             + (size_t) kGroupEntries * kMoeHidden * 4
+             + kBlasWorkspace;
+    if (streamed)
+        n += hkv::scratch_bytes(kv_fp8, draft, kSparseTopK, kSparseHeadDim, f8::kKvRowBytes, kMaxWindow, kMaxWindow);
+    if (mx_trunk) n += (size_t) kDenseHidden * kH * 2;
     return n;
 }
 
@@ -442,6 +594,8 @@ struct Model {
     int planned_prefill_rows = 0;
     int planned_cache_slots = 0;
     int planned_cache_layers = kMoeLayers;
+    int64_t indexer_floor_cells = 0;
+    uint64_t planned_elastic_tail_bytes = 0;
     int requested_expert_cache = 0;
     int vram_reserve_mib = 0;
     bool vram_elastic = false;
@@ -452,12 +606,28 @@ struct Model {
     bool no_pool = false;
     bool cache_ready = false;
     core::ExpertCache expert_cache;
-    bool stage_ready = false;
-    int64_t stage_ctx = 0;
-    bool stage_fp8 = false;
-    uint16_t* kv_stage_k = nullptr;
-    uint16_t* kv_stage_v = nullptr;
-    uint8_t* kv_stage_fp8 = nullptr;
+    int64_t free_floor_bytes_ = 0;
+    struct SharedScratch {
+        bool ready = false;
+        size_t score_floats = 0;
+        std::vector<void*> device, pinned;
+        float* scores = nullptr;
+        int32_t* idx_dev = nullptr;
+        uint8_t* expert_blobs = nullptr;
+        float* group_h = nullptr;
+        void* blas_workspace = nullptr;
+        uint8_t* kv_scratch_fp8 = nullptr;
+        uint16_t *kv_scratch_k = nullptr, *kv_scratch_v = nullptr;
+        int32_t* gather_ids = nullptr;
+        uint16_t* tc_weight16 = nullptr;
+        uint16_t* host_rows = nullptr;
+        uint64_t* host_ptrs = nullptr;
+        int32_t *router_ids_host = nullptr, *group_rows_host = nullptr, *group_entries_host = nullptr,
+                *group_order_host = nullptr;
+        uint64_t* group_blob_host = nullptr;
+        float *cpu_x_host = nullptr, *cpu_partial_host = nullptr;
+    };
+    SharedScratch shared;
     std::vector<int32_t> slot_expert;
     std::vector<uint64_t> slot_stamp, expert_heat;
     struct EvictedSlot {
@@ -465,7 +635,17 @@ struct Model {
         int32_t expert = 0;
         int32_t slot = 0;
     };
+    struct RefillJob {
+        uint8_t* dst = nullptr;
+        const uint8_t* src = nullptr;
+    };
     std::vector<EvictedSlot> vram_evicted;   ///< tail slots a VRAM shrink gave back, refilled on grow
+    std::vector<EvictedSlot> vrefill_pending;  ///< copies in flight into mapped slots marked kPendingExpertSlot
+    cudaStream_t refill_stream_ = nullptr;
+    std::thread refill_thread_;
+    std::atomic<bool> refill_done_{true};
+    int refill_ok_count_ = 0;
+    std::string refill_error_;
     unsigned group_windows[kMoeLayers]{};
     uint64_t use_clock = 0;
     std::unique_ptr<CpuExpertPool> cpu_pool;
@@ -505,6 +685,24 @@ struct Model {
     bool prepare_resident_experts(int planned_layers, std::string& err);
     bool load_expert_profile(std::string& err);
     bool prefill_profile_cache(std::string& err);
+    bool lease_expert_vram(int64_t bytes, std::string& err);
+    bool grow_expert_cache_to_free(std::string& err, bool async_refill = false);
+    bool refill_evicted_slots(std::string& err);
+    bool refill_evicted_slots_async(std::string& err);
+    bool finish_pending_refills(std::string& err);
+    bool poll_pending_refills(std::string& err);
+    int pending_slots(int64_t lo, int64_t hi) const {
+        if (vrefill_pending.empty()) return 0;
+        int n = 0;
+        for (int64_t s = lo; s < hi; ++s)
+            if ((size_t) s < slot_expert.size() && slot_expert[(size_t) s] == kPendingExpertSlot) ++n;
+        return n;
+    }
+    bool pending_expert(int64_t layer, int64_t expert) const {
+        for (const EvictedSlot& ev : vrefill_pending)
+            if (ev.layer == layer && ev.expert == expert) return true;
+        return false;
+    }
     size_t reserve_bytes(int sessions) const {
         if (vram_reserve_mib > 0)
             return ((size_t) vram_reserve_mib + (size_t) 64 * (size_t) std::max(sessions - 1, 0)) << 20;
@@ -512,9 +710,13 @@ struct Model {
     }
 
     ~Model() {
-        if (kv_stage_k != nullptr) cudaFree(kv_stage_k);
-        if (kv_stage_v != nullptr) cudaFree(kv_stage_v);
-        if (kv_stage_fp8 != nullptr) cudaFree(kv_stage_fp8);
+        if (refill_thread_.joinable()) refill_thread_.join();
+        if (refill_stream_ != nullptr) {
+            (void) cudaStreamSynchronize(refill_stream_);
+            cudaStreamDestroy(refill_stream_);
+        }
+        for (void* p : shared.device) if (p != nullptr) cudaFree(p);
+        for (void* p : shared.pinned) if (p != nullptr) cudaFreeHost(p);
         if (draft_head != nullptr) cudaFree(draft_head);
         if (draft_embeddings) cudaFree(draft_embeddings);
         if (weights_base != nullptr) {
@@ -815,6 +1017,232 @@ bool Model::prepare_resident_experts(int planned_layers, std::string& err) {
                     expert_source.locked_bytes() > 0 ? "locked" : "pageable",
                     (long long) expert_cache.resident());
     return true;
+}
+
+// Give back tail segments of the segmented expert cache until `bytes` more VRAM is free above the reserve.
+// Evicted experts stay in vram_evicted and are refilled when the cache grows again.
+bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
+    if (bytes <= 0) return true;
+    if (!finish_pending_refills(err)) return false;
+    const int64_t want_free =
+        free_floor_bytes_ > 0 ? free_floor_bytes_ : (int64_t) reserve_bytes(std::max(sessions, 1));
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        size_t free_b = 0, total_b = 0;
+        if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
+            (void) cudaGetLastError();
+            err = "mistral5: cannot read free VRAM";
+            return false;
+        }
+        const int64_t deficit = bytes + want_free - (int64_t) free_b;
+        if (deficit <= 0) return true;
+        if (!expert_cache.valid() || !expert_cache.segmented()) {
+            err = "mistral5: the elastic scratch/indexer needs a segmented expert cache";
+            return false;
+        }
+        const int64_t mapped = expert_cache.mapped_bytes();
+        const int64_t floor_slots = std::min<int64_t>(expert_cache.full_slots(), 128);
+        const int64_t floor_bytes = expert_cache.bytes_of(floor_slots);
+        int64_t keep = mapped - deficit;
+        const int64_t step = (int64_t) std::max<uint64_t>(core::vmm::granularity(), 1);
+        while (keep > floor_bytes && expert_cache.slots_after_shrink(keep) >= expert_cache.slots())
+            keep -= step;
+        if (keep < floor_bytes) keep = floor_bytes;
+        if (keep >= mapped) {
+            err = "mistral5: the expert cache floor leaves too little VRAM for borrowed buffers";
+            return false;
+        }
+        if (!expert_cache.shrink(keep, err)) {
+            err = "mistral5: " + err;
+            return false;
+        }
+        for (int l = 0; l < planned_cache_layers; ++l) {
+            for (int e = 0; e < kExperts; ++e) {
+                const int32_t slot = expert_cache.slot_of(l, e);
+                if (slot >= 0 && !expert_cache.slot_backed(slot)) {
+                    vram_evicted.push_back({l, e, slot});
+                    expert_cache.evict(l, e);
+                    if ((size_t) slot < slot_expert.size()) slot_expert[(size_t) slot] = -1;
+                }
+            }
+        }
+    }
+    size_t free_b = 0, total_b = 0;
+    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) (void) cudaGetLastError();
+    err = "mistral5: borrowed buffers need " + std::to_string((bytes + 1048575) >> 20) +
+          " MiB above the reserve, " +
+          std::to_string((int64_t) free_b > want_free ? ((int64_t) free_b - want_free) >> 20 : 0) +
+          " MiB available";
+    return false;
+}
+
+bool Model::grow_expert_cache_to_free(std::string& err, bool async_refill) {
+    if (!expert_cache.valid() || !expert_cache.segmented()) return true;
+    if (!finish_pending_refills(err)) return false;
+    size_t free_b = 0, total_b = 0;
+    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "mistral5: cannot read free VRAM";
+        return false;
+    }
+    const int64_t want_free =
+        free_floor_bytes_ > 0 ? free_floor_bytes_ : (int64_t) reserve_bytes(std::max(sessions, 1));
+    const int64_t mapped = expert_cache.mapped_bytes();
+    const int64_t full = expert_cache.full_bytes();
+    if (mapped >= full) {
+        if (async_refill && !vram_evicted.empty()) return refill_evicted_slots_async(err);
+        return true;
+    }
+    const int64_t room = (int64_t) free_b - want_free;
+    if (room <= 0) return true;
+    std::string gerr;
+    if (!expert_cache.grow(mapped + room, gerr)) {
+        if (expert_cache.mapped_bytes() == mapped) return true;
+    }
+    return async_refill ? refill_evicted_slots_async(err) : refill_evicted_slots(err);
+}
+
+bool Model::finish_pending_refills(std::string& err) {
+    if (vrefill_pending.empty()) return true;
+    if (refill_thread_.joinable()) refill_thread_.join();
+    if (refill_stream_ != nullptr && cudaStreamSynchronize(refill_stream_) != cudaSuccess) {
+        refill_error_ = cudaGetErrorString(cudaGetLastError());
+        (void) cudaGetLastError();
+    }
+    const std::string refill_err = refill_error_;
+    const int ok_count = refill_ok_count_;
+    bool ok = refill_err.empty();
+    for (size_t i = 0; i < vrefill_pending.size(); ++i) {
+        const EvictedSlot& ev = vrefill_pending[i];
+        if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size() ||
+            slot_expert[(size_t) ev.slot] != kPendingExpertSlot)
+            continue;
+        if (!ok || (int) i >= ok_count) {
+            slot_expert[(size_t) ev.slot] = -1;
+            continue;
+        }
+        if (!expert_cache.place(ev.layer, ev.slot, ev.expert)) {
+            slot_expert[(size_t) ev.slot] = -1;
+            ok = false;
+            continue;
+        }
+        slot_expert[(size_t) ev.slot] = ev.expert;
+        slot_stamp[(size_t) ev.slot] = ++use_clock;
+    }
+    vrefill_pending.clear();
+    refill_error_.clear();
+    if (!refill_err.empty()) {
+        err = "mistral5: refilling the expert cache failed: " + refill_err;
+        return false;
+    }
+    if (!ok) {
+        err = "mistral5: refilling the expert cache failed: cannot place an expert";
+        return false;
+    }
+    return true;
+}
+
+bool Model::poll_pending_refills(std::string& err) {
+    if (vrefill_pending.empty()) return true;
+    if (!refill_done_.load(std::memory_order_acquire)) return true;
+    return finish_pending_refills(err);
+}
+
+bool Model::refill_evicted_slots_async(std::string& err) {
+    if (vram_evicted.empty()) return true;
+    if (!finish_pending_refills(err)) return false;
+    if (refill_stream_ == nullptr &&
+        cudaStreamCreateWithFlags(&refill_stream_, cudaStreamNonBlocking) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "mistral5: refilling the expert cache failed: cannot create a copy stream";
+        return false;
+    }
+    std::vector<EvictedSlot> keep;
+    std::vector<RefillJob> jobs;
+    jobs.reserve(vram_evicted.size());
+    for (const EvictedSlot& ev : vram_evicted) {
+        if (!expert_cache.slot_backed(ev.slot)) {
+            keep.push_back(ev);
+            continue;
+        }
+        if (expert_cache.slot_of(ev.layer, ev.expert) >= 0) continue;
+        if (ev.slot < 0 || (size_t) ev.slot >= slot_expert.size() || slot_expert[(size_t) ev.slot] != -1) continue;
+        const uint8_t* blob = expert_source.blob(ev.layer, ev.expert);
+        if (blob == nullptr) {
+            err = "mistral5: refilling the expert cache failed: an expert has no RAM copy";
+            for (const EvictedSlot& p : vrefill_pending) {
+                if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot)
+                    slot_expert[(size_t) p.slot] = -1;
+            }
+            vrefill_pending.clear();
+            return false;
+        }
+        uint8_t* dst = expert_cache.device_slot(ev.slot);
+        if (dst == nullptr) {
+            err = "mistral5: refilling the expert cache failed: an expert slot is not backed";
+            for (const EvictedSlot& p : vrefill_pending) {
+                if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot)
+                    slot_expert[(size_t) p.slot] = -1;
+            }
+            vrefill_pending.clear();
+            return false;
+        }
+        slot_expert[(size_t) ev.slot] = kPendingExpertSlot;
+        vrefill_pending.push_back(ev);
+        jobs.push_back({dst, blob});
+    }
+    vram_evicted.swap(keep);
+    if (jobs.empty()) return true;
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "mistral5: refilling the expert cache failed: cannot read the CUDA device";
+        return false;
+    }
+    refill_done_.store(false, std::memory_order_release);
+    refill_ok_count_ = 0;
+    refill_error_.clear();
+    try {
+        refill_thread_ = std::thread([this, device, jobs = std::move(jobs)]() {
+            (void) cudaSetDevice(device);
+            int ok = 0;
+            std::string ferr;
+            for (const RefillJob& job : jobs) {
+                const cudaError_t e =
+                    cudaMemcpyAsync(job.dst, job.src, kBlobBytes, cudaMemcpyHostToDevice, refill_stream_);
+                if (e != cudaSuccess) {
+                    ferr = cudaGetErrorString(e);
+                    (void) cudaGetLastError();
+                    break;
+                }
+                ++ok;
+            }
+            if (ferr.empty()) {
+                const cudaError_t e = cudaStreamSynchronize(refill_stream_);
+                if (e != cudaSuccess) {
+                    ferr = cudaGetErrorString(e);
+                    (void) cudaGetLastError();
+                }
+            }
+            refill_ok_count_ = ok;
+            refill_error_ = std::move(ferr);
+            refill_done_.store(true, std::memory_order_release);
+        });
+    } catch (const std::system_error& e) {
+        for (const EvictedSlot& p : vrefill_pending) {
+            if ((size_t) p.slot < slot_expert.size() && slot_expert[(size_t) p.slot] == kPendingExpertSlot)
+                slot_expert[(size_t) p.slot] = -1;
+        }
+        vrefill_pending.clear();
+        refill_done_.store(true, std::memory_order_release);
+        err = std::string("mistral5: refilling the expert cache failed: ") + e.what();
+        return false;
+    }
+    return true;
+}
+
+bool Model::refill_evicted_slots(std::string& err) {
+    if (!refill_evicted_slots_async(err)) return false;
+    return finish_pending_refills(err);
 }
 
 namespace {
@@ -1174,12 +1602,12 @@ struct Tok {
 class Session final : public model::ModelSession {
 public:
     Session(std::shared_ptr<Model> m, int64_t max_context, int spec, int64_t mtp_window, bool draft, bool kv_fp8,
-            bool kv_host, bool no_gdp_graphs, const std::string& sparse_force, bool diag_mistral_timing)
+            int64_t kv_resident, bool no_gdp_graphs, const std::string& sparse_force, bool diag_mistral_timing)
         : m_(std::move(m)), max_ctx_(max_context), mtp_window_(mtp_window),
           mtp_cells_(draft ? [&] { const int64_t ring = mtp_ring_cap(max_context, mtp_window);
                                    return ring > 0 ? ring : max_context; }()
                             : max_context),
-          spec_(spec), kv_fp8_(kv_fp8), kv_host_(kv_host),
+          spec_(spec), kv_fp8_(kv_fp8), kv_resident_(kv_resident),
           dirty_target_(max_ctx_), dirty_drafter_(mtp_cells_), sparse_force_flag_(sparse_force),
           diag_mistral_timing_(diag_mistral_timing) {
         // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
@@ -1219,9 +1647,10 @@ public:
             tc_handle_ = nullptr;
         }
         stage_.reset();
+        if (stream_ != nullptr) (void) cudaStreamSynchronize(stream_);
         if (kv_stage_stream_ != nullptr) (void) cudaStreamSynchronize(kv_stage_stream_);
         if (kv_stage_ready_ != nullptr) cudaEventDestroy(kv_stage_ready_);
-        if (kv_stage_host_done_ != nullptr) cudaEventDestroy(kv_stage_host_done_);
+        if (kv_store_done_ != nullptr) cudaEventDestroy(kv_store_done_);
         if (kv_stage_stream_ != nullptr) cudaStreamDestroy(kv_stage_stream_);
         for (auto event : upload_done_) if (event) cudaEventDestroy(event);
         if (scratch_done_) cudaEventDestroy(scratch_done_);
@@ -1239,11 +1668,275 @@ public:
         if (stream_) cudaStreamDestroy(stream_);
     }
 
+    bool kv_streamed() const { return kv_resident_ > 0 && kv_resident_ < max_ctx_; }
+    int64_t kv_dev_cells() const { return kv_streamed() ? kv_resident_ : max_ctx_; }
+    bool mtp_ringed() const { return mtp_cells_ != max_ctx_; }
+    bool mtp_streamed() const { return draft_ && kv_streamed() && !mtp_ringed(); }
+    uint64_t idx_row_bytes() const {
+        return kv_fp8_ ? (uint64_t) f8::kIndexerRowBytes : (uint64_t) kIdxDim * 2;
+    }
+    int64_t idx_floor_cells() const {
+        const int64_t f = m_->indexer_floor_cells > 0 ? m_->indexer_floor_cells
+                                                       : (m_->sessions > 1 ? 4096 : 32768);
+        return std::min<int64_t>(max_ctx_, std::max<int64_t>(f, 1));
+    }
+    uint16_t* ik_base(int si) {
+        return reinterpret_cast<uint16_t*>(idx_arena_.array((size_t) si));
+    }
+    uint8_t* ik_base8(int si) { return idx_arena_.array((size_t) si); }
+    uint8_t* target_dev8(int si) {
+        return kv_cache_fp8_ + (size_t) si * (size_t) kv_dev_cells() * (size_t) f8::kKvRowBytes;
+    }
+    uint16_t* target_dev_k(int si) {
+        return kv_cache_ + (size_t) si * (size_t) kv_dev_cells() * (size_t) kSparseHeadDim * 2;
+    }
+    uint16_t* target_dev_v(int si) {
+        return target_dev_k(si) + (size_t) kv_dev_cells() * (size_t) kSparseHeadDim;
+    }
+    uint16_t* mtp_dev_v() {
+        return mtp_kv_cache_ + (size_t) (mtp_streamed() ? kv_resident_ : mtp_cells_) * (size_t) kSparseHeadDim;
+    }
+
+    bool ensure_indexer_cells(int64_t cells, std::string& err) {
+        cells = std::clamp<int64_t>(cells, 0, max_ctx_);
+        if (cells <= idx_cells_) return true;
+        if (!idx_arena_.valid()) {
+            err = "mistral5: the elastic indexer arena is not open";
+            return false;
+        }
+        const uint64_t bytes = (uint64_t) cells * idx_row_bytes();
+        const uint64_t grow = idx_arena_.grow_bytes_for(bytes);
+        const int64_t had = idx_cells_;
+        if (grow > 0 && !m_->lease_expert_vram((int64_t) grow, err)) return false;
+        if (!idx_arena_.map(bytes, true, err)) {
+            err = "mistral5: elastic indexer: " + err;
+            std::string regrow;
+            (void) m_->grow_expert_cache_to_free(regrow);
+            return false;
+        }
+        idx_cells_ = cells;
+        if (grow > 0)
+            halo::log::info("halo mistral5", "elastic indexer: %lld -> %lld cells backed (+%.1f MiB)",
+                            (long long) had, (long long) cells, (double) grow / 1048576.0);
+        return true;
+    }
+
+    bool release_indexer_to_floor(std::string& err) {
+        const int64_t keep = idx_floor_cells();
+        if (!idx_arena_.valid() || idx_cells_ <= keep) return true;
+        const int64_t had = idx_cells_;
+        if (!idx_arena_.unmap((uint64_t) keep * idx_row_bytes(), err)) {
+            err = "mistral5: elastic indexer: " + err;
+            return false;
+        }
+        idx_cells_ = keep;
+        halo::log::info("halo mistral5", "elastic indexer: %lld -> %lld cells backed", (long long) had,
+                        (long long) keep);
+        return m_->grow_expert_cache_to_free(err);
+    }
+
+    void use_rows(const RowArena& a) {
+        streams_ = a.streams;
+        input_rows_ = a.input_rows;
+        norm_ = a.norm;
+        shortcut_ = a.shortcut;
+        update_ = a.update;
+        hid_ = a.hid;
+        moe_latent_in_ = a.moe_latent_in;
+        moe_latent_out_ = a.moe_latent_out;
+        latent_ = a.latent;
+        router_logits_ = a.router_logits;
+        a_ = a.a;
+        b_ = a.b;
+        gdp_gate_ = a.gdp_gate;
+        decay_ = a.decay;
+        beta_ = a.beta;
+        qraw_ = a.qraw;
+        kraw_ = a.kraw;
+        vraw_ = a.vraw;
+        qconv_ = a.qconv;
+        kconv_ = a.kconv;
+        vconv_ = a.vconv;
+        gdp_raw_ = a.gdp_raw;
+        gdp_gated_ = a.gdp_gated;
+        sa_q_ = a.sa_q;
+        sa_k_ = a.sa_k;
+        sa_v_ = a.sa_v;
+        sa_attn_ = a.sa_attn;
+        idx_qin_ = a.idx_qin;
+        idx_q_ = a.idx_q;
+        idx_kraw_ = a.idx_kraw;
+        idx_k_ = a.idx_k;
+        idx_w_ = a.idx_w;
+        expert_partials_ = a.expert_partials;
+        router_ids_dev_ = a.router_ids_dev;
+        pick_dev_ = a.pick_dev;
+        expert_w_dev_ = a.expert_w_dev;
+        expert_ptrs_dev_ = a.expert_ptrs_dev;
+        group_rows_dev_ = a.group_rows_dev;
+        group_entries_dev_ = a.group_entries_dev;
+        group_order_dev_ = a.group_order_dev;
+        group_blob_dev_ = a.group_blob_dev;
+        idx_q8_ = a.idx_q8;
+        idx_w8_ = a.idx_w8;
+        tc_x16_ = a.tc_x16;
+        tc_xlo16_ = a.tc_xlo16;
+        kv_stage_k_ = a.kv_stage_k;
+        kv_stage_v_ = a.kv_stage_v;
+        kv_stage_fp8_ = a.kv_stage_fp8;
+        moe_scratch_ = a.moe_scratch;
+    }
+
+    bool map_prefill_scratch(int rows, int64_t stage_cells, std::string& err) {
+        if (rows <= kMaxRows) return true;
+        stage_cells = std::clamp<int64_t>(stage_cells, 0, max_ctx_);
+        if (prefill_mapped_ && prefill_rows_mapped_ >= rows &&
+            prefill_stage_cells_mapped_ >= stage_cells)
+            return true;
+        if (prefill_mapped_ && prefill_rows_mapped_ >= rows) {
+            const size_t need = prefill_scratch_vram_bytes(prefill_rows_mapped_, stage_cells, kv_fp8_);
+            const int64_t grow = (int64_t) prefill_region_.grow_bytes_for(need);
+            if (!m_->lease_expert_vram(grow, err))
+                return false;
+            if (!prefill_region_.map(need, false, err)) {
+                err = "mistral5: prefill scratch: " + err;
+                std::string regrow;
+                (void) m_->grow_expert_cache_to_free(regrow);
+                return false;
+            }
+            prefill_stage_cells_mapped_ = stage_cells;
+            return true;
+        }
+        if (prefill_mapped_ && !unmap_prefill_scratch(err)) return false;
+        const size_t need = prefill_scratch_vram_bytes(rows, stage_cells, kv_fp8_);
+        if (!m_->lease_expert_vram((int64_t) prefill_region_.grow_bytes_for(need), err)) return false;
+        if (!prefill_region_.map(need, false, err)) {
+            err = "mistral5: prefill scratch: " + err;
+            std::string regrow;
+            (void) m_->grow_expert_cache_to_free(regrow);
+            return false;
+        }
+        RowBump b;
+        b.base = prefill_region_.array(0);
+        b.cap = need;
+        layout_row_arena(b, rows, kv_fp8_, stage_cells, &prefill_rows_layout_, true);
+        if (!b.ok || align_arena(b.used) > need) {
+            err = "mistral5: prefill scratch layout does not fit the borrowed region";
+            std::string ignore;
+            (void) prefill_region_.unmap(0, ignore);
+            (void) m_->grow_expert_cache_to_free(ignore);
+            return false;
+        }
+        prefill_mapped_ = true;
+        prefill_rows_mapped_ = rows;
+        prefill_stage_cells_mapped_ = stage_cells;
+        return true;
+    }
+
+    bool unmap_prefill_scratch(std::string& err) {
+        if (!prefill_mapped_) return true;
+        if (cudaStreamSynchronize(stream_) != cudaSuccess) {
+            err = std::string("mistral5: prefill scratch sync failed: ") + cudaGetErrorString(cudaGetLastError());
+            return false;
+        }
+        if (!prefill_region_.unmap(0, err)) {
+            err = "mistral5: prefill scratch: " + err;
+            return false;
+        }
+        prefill_mapped_ = false;
+        prefill_rows_mapped_ = 0;
+        prefill_stage_cells_mapped_ = 0;
+        use_rows(decode_rows_);
+        return m_->grow_expert_cache_to_free(err, true);
+    }
+
+    void store_target_kv_bf16(int si, int64_t pos, int T, const float* k, const float* v) {
+        using namespace kernels;
+        uint16_t* dk = target_dev_k(si);
+        uint16_t* dv = target_dev_v(si);
+        if (!kv_streamed()) {
+            store_sparse_kv_rows(dk, dv, (int) pos, k, v, kSparseHeadDim, T, stream_);
+            return;
+        }
+        const int64_t end = pos + T;
+        if (pos < kv_resident_) {
+            const int64_t n = std::min<int64_t>(end, kv_resident_) - pos;
+            store_sparse_kv_rows(dk, dv, (int) pos, k, v, kSparseHeadDim, (int) n, stream_);
+        }
+        if (end > kv_resident_) {
+            const int64_t p0 = std::max<int64_t>(pos, kv_resident_);
+            const int64_t t0 = p0 - pos;
+            const int64_t n = end - p0;
+            store_sparse_kv_rows(kv_host_k_[(size_t) si], kv_host_v_[(size_t) si], (int) (p0 - kv_resident_),
+                                 k + (size_t) t0 * kSparseHeadDim, v + (size_t) t0 * kSparseHeadDim, kSparseHeadDim,
+                                 (int) n, stream_);
+        }
+    }
+
+    void store_target_kv_fp8(int si, int64_t pos, int T, const float* k, const float* v) {
+        using namespace kernels;
+        for (int t = 0; t < T; ++t) {
+            const int64_t cell = pos + t;
+            if (kv_streamed() && cell >= kv_resident_) {
+                store_sparse_kv_fp8(kv_host_fp8_[(size_t) si], (int) (cell - kv_resident_),
+                                    k + (size_t) t * kSparseHeadDim, v + (size_t) t * kSparseHeadDim, stream_);
+            } else {
+                store_sparse_kv_fp8(target_dev8(si), (int) cell, k + (size_t) t * kSparseHeadDim,
+                                    v + (size_t) t * kSparseHeadDim, stream_);
+            }
+        }
+    }
+
+    void store_mtp_kv_cell(int64_t cell, const float* k, const float* v) {
+        using namespace kernels;
+        if (mtp_streamed() && cell >= kv_resident_) {
+            store_sparse_kv(mtp_host_k_, mtp_host_v_, (int) (cell - kv_resident_), k, v, kSparseHeadDim, stream_);
+        } else {
+            const int slot = mtp_streamed() ? (int) cell : mtp_slot(cell);
+            store_sparse_kv(mtp_kv_cache_, mtp_dev_v(), slot, k, v, kSparseHeadDim, stream_);
+        }
+    }
+
+    void store_mtp_kv_rows(int64_t pos, int T, const float* k, const float* v) {
+        using namespace kernels;
+        if (mtp_ringed()) {
+            int64_t off = 0;
+            while (off < T) {
+                const int64_t slot = (pos + off) % mtp_cells_;
+                const int64_t chunk = std::min<int64_t>(T - off, mtp_cells_ - slot);
+                store_sparse_kv_rows(mtp_kv_cache_, mtp_dev_v(), (int) slot,
+                                     k + (size_t) off * kSparseHeadDim, v + (size_t) off * kSparseHeadDim,
+                                     kSparseHeadDim, (int) chunk, stream_);
+                off += chunk;
+            }
+            return;
+        }
+        if (!mtp_streamed()) {
+            store_sparse_kv_rows(mtp_kv_cache_, mtp_dev_v(), (int) pos, k, v, kSparseHeadDim, T, stream_);
+            return;
+        }
+        const int64_t end = pos + T;
+        if (pos < kv_resident_) {
+            const int64_t n = std::min<int64_t>(end, kv_resident_) - pos;
+            store_sparse_kv_rows(mtp_kv_cache_, mtp_dev_v(), (int) pos, k, v, kSparseHeadDim, (int) n, stream_);
+        }
+        if (end > kv_resident_) {
+            const int64_t p0 = std::max<int64_t>(pos, kv_resident_);
+            const int64_t t0 = p0 - pos;
+            const int64_t n = end - p0;
+            store_sparse_kv_rows(mtp_host_k_, mtp_host_v_, (int) (p0 - kv_resident_),
+                                 k + (size_t) t0 * kSparseHeadDim, v + (size_t) t0 * kSparseHeadDim, kSparseHeadDim,
+                                 (int) n, stream_);
+        }
+    }
+
     bool ensure_expert_cache(std::string& err) {
         if (m_->cache_ready) return true;
         const int ns = std::max(1, m_->sessions);
         const int cache_layers = m_->planned_cache_layers;
         if (m_->vram_elastic) m_->expert_cache.set_segment_bytes(m_->vram_segment_mib << 20);
+        else if (m_->planned_elastic_tail_bytes > 0)
+            m_->expert_cache.set_segment_bytes(kInternalElasticSegmentBytes);
         const size_t reserve = m_->reserve_bytes(ns);
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
@@ -1280,53 +1973,23 @@ public:
         }
         if (!m_->prefill_profile_cache(err) || !m_->prepare_resident_experts(m_->planned_cache_layers, err))
             return false;
+        {
+            size_t fb = 0, tb = 0;
+            if (cudaMemGetInfo(&fb, &tb) == cudaSuccess) {
+                const int64_t reserve = (int64_t) m_->reserve_bytes(std::max(1, m_->sessions));
+                m_->free_floor_bytes_ = std::min<int64_t>(reserve, (int64_t) fb);
+            } else {
+                (void) cudaGetLastError();
+            }
+        }
         m_->cache_ready = true;
         return true;
-    }
-
-    bool ensure_shared_stage(std::string& err) {
-        if (!kv_host_) return true;
-        if (m_->stage_ready) {
-            if (m_->stage_ctx != max_ctx_ || m_->stage_fp8 != kv_fp8_) {
-                err = "mistral5: batch slots disagree on the --kv-host staging geometry";
-                return false;
-            }
-            return true;
-        }
-        if (kv_fp8_) {
-            if (cudaMalloc((void**) &m_->kv_stage_fp8, (size_t) max_ctx_ * f8::kKvRowBytes) != cudaSuccess) {
-                (void) cudaGetLastError();
-                err = "mistral5: out of device memory for the shared FP8 KV staging buffer";
-                return false;
-            }
-        } else {
-            const size_t plane = (size_t) max_ctx_ * kSparseHeadDim * sizeof(uint16_t);
-            if (cudaMalloc((void**) &m_->kv_stage_k, plane) != cudaSuccess ||
-                cudaMalloc((void**) &m_->kv_stage_v, plane) != cudaSuccess) {
-                (void) cudaGetLastError();
-                if (m_->kv_stage_k != nullptr) { cudaFree(m_->kv_stage_k); m_->kv_stage_k = nullptr; }
-                if (m_->kv_stage_v != nullptr) { cudaFree(m_->kv_stage_v); m_->kv_stage_v = nullptr; }
-                err = "mistral5: out of device memory for the shared BF16 KV staging buffer";
-                return false;
-            }
-        }
-        m_->stage_ctx = max_ctx_;
-        m_->stage_fp8 = kv_fp8_;
-        m_->stage_ready = true;
-        return true;
-    }
-
-    void bind_stage() {
-        kv_stage_k_ = m_->kv_stage_k;
-        kv_stage_v_ = m_->kv_stage_v;
-        kv_stage_fp8_ = m_->kv_stage_fp8;
     }
 
     Result prepare() override {
         std::lock_guard<std::mutex> lock(m_->run_mu);
         std::string e;
-        if (!ensure_shared_stage(e) || !ensure_expert_cache(e)) return {model::Status::Error, e};
-        bind_stage();
+        if (!ensure_expert_cache(e)) return {model::Status::Error, e};
         return {};
     }
 
@@ -1335,9 +1998,10 @@ public:
             err = "mistral5: cannot create a CUDA stream";
             return false;
         }
-        if (kv_host_ && (cudaStreamCreateWithFlags(&kv_stage_stream_, cudaStreamNonBlocking) != cudaSuccess ||
-                         cudaEventCreateWithFlags(&kv_stage_host_done_, cudaEventDisableTiming) != cudaSuccess ||
-                         cudaEventCreateWithFlags(&kv_stage_ready_, cudaEventDisableTiming) != cudaSuccess)) {
+        if (kv_streamed() &&
+            (cudaStreamCreateWithFlags(&kv_stage_stream_, cudaStreamNonBlocking) != cudaSuccess ||
+             cudaEventCreateWithFlags(&kv_store_done_, cudaEventDisableTiming) != cudaSuccess ||
+             cudaEventCreateWithFlags(&kv_stage_ready_, cudaEventDisableTiming) != cudaSuccess)) {
             err = "mistral5: cannot create the KV staging stream";
             return false;
         }
@@ -1368,7 +2032,9 @@ public:
         }
         halo::log::info("halo mistral5", "split-BF16 tensor prefill (three activation terms, FP32 sums)");
         // bf16_tc_mm rounds even a single history row. The tile keeps FP32 activations.
-        batch_history_ = draft_ && mtp_cells_ == max_ctx_ && !kv_fp8_ && !hk::bf16_tc_on() && mtp_weights_are_bf16();
+        batch_history_ = draft_ && !kv_fp8_ && !hk::bf16_tc_on() && mtp_weights_are_bf16();
+        const bool streamed = kv_streamed();
+        const bool mx_trunk = !m_->mx_scales.empty();
         std::string rows_source = "auto";
         if (!m_->plan_ready) {
             size_t free_at_start = 0, total_at_start = 0;
@@ -1377,18 +2043,38 @@ public:
                 free_at_start = 0;
             }
             const int ns = std::max(1, m_->sessions);
-            const size_t row_bytes = prefill_row_vram_bytes(kv_fp8_);
-            const size_t fixed_bytes =
-                session_fixed_vram_bytes(max_ctx_, spec_, draft_, kv_fp8_, kv_host_, mtp_window_);
-            const size_t stage_bytes =
-                kv_host_ ? hkv::stage_bytes(max_ctx_, kv_fp8_, kSparseHeadDim, f8::kKvRowBytes) : 0;
-            const size_t session_fixed = fixed_bytes - stage_bytes;
+            const uint64_t gran = std::max<uint64_t>(core::vmm::granularity(), 1);
+            const int64_t floor_cells = std::min<int64_t>(max_ctx_, ns > 1 ? 4096 : 32768);
+            m_->indexer_floor_cells = floor_cells;
+            const size_t session_fixed = session_fixed_vram_bytes(
+                max_ctx_, spec_, draft_, kv_fp8_, kv_resident_, mtp_window_, floor_cells, gran, mx_trunk);
             const size_t reserve = m_->reserve_bytes(ns);
             const uint64_t max_slots = (uint64_t) cache_layers_ * kExperts;
             const bool cache_given = m_->requested_expert_cache > 0;
-            const size_t min_cache =
-                cache_given ? (size_t) std::min<uint64_t>((uint64_t) m_->requested_expert_cache, max_slots) * kBlobBytes
-                            : (size_t) (ns == 1 ? 80 : 16) * cache_layers_ * kBlobBytes;
+            const size_t idx_floor = indexer_floor_bytes(max_ctx_, floor_cells, kv_fp8_, gran);
+            const size_t idx_total = indexer_max_bytes(max_ctx_, kv_fp8_, gran);
+            const size_t idx_tail = idx_total > idx_floor ? idx_total - idx_floor : 0;
+            const size_t shared_vram = shared_scratch_vram_bytes(max_ctx_, kv_fp8_, draft_, streamed, mx_trunk);
+            const size_t fixed_total =
+                (size_t) ns * session_fixed - (ns > 1 ? (size_t) (ns - 1) * shared_vram : 0);
+            const uint64_t free_left =
+                free_at_start > fixed_total + reserve ? free_at_start - fixed_total - reserve : 0;
+            const uint64_t cache_slots =
+                cache_given ? std::min<uint64_t>((uint64_t) m_->requested_expert_cache, max_slots)
+                            : std::min<uint64_t>(free_left / kBlobBytes, max_slots);
+            const uint64_t cache_bytes = cache_slots * kBlobBytes;
+            const uint64_t extra_free = cache_given && free_left > cache_bytes ? free_left - cache_bytes : 0;
+            const uint64_t cache_floor =
+                (uint64_t) std::min<uint64_t>(cache_slots, 128) * kBlobBytes;
+            const uint64_t tail_needed = (uint64_t) ns * idx_tail;
+            int64_t borrow_budget = (int64_t) extra_free;
+            if (cache_bytes > cache_floor + tail_needed)
+                borrow_budget += (int64_t) (cache_bytes - cache_floor - tail_needed);
+            const auto fits = [&](int rows) {
+                return (int64_t) elastic_round(
+                           prefill_scratch_vram_bytes(rows, kv_streamed() ? max_ctx_ : 0, kv_fp8_), gran) <=
+                       borrow_budget;
+            };
             int chosen = 0;
             const char* env_rows = std::getenv("HALO_MISTRAL_PREFILL_ROWS");
             if (env_rows != nullptr && *env_rows != '\0') {
@@ -1408,9 +2094,7 @@ public:
                 for (int cand : candidates) {
                     if (cand > kMaxPrefillRows && (ns > 1 || cand > max_ctx_)) continue;
                     if (cand > m_->prefill_auto_max) continue;
-                    if (free_at_start >=
-                        (size_t) ns * (session_fixed + (size_t) cand * row_bytes) + stage_bytes + reserve +
-                            min_cache) {
+                    if (fits(cand)) {
                         chosen = cand;
                         break;
                     }
@@ -1418,12 +2102,11 @@ public:
             }
             m_->planned_prefill_rows = chosen;
             m_->planned_cache_layers = cache_layers_;
-            const size_t used =
-                (size_t) ns * (session_fixed + (size_t) chosen * row_bytes) + stage_bytes;
-            const uint64_t avail = free_at_start > used + reserve ? free_at_start - used - reserve : 0;
-            m_->planned_cache_slots =
-                cache_given ? (int) std::min<uint64_t>((uint64_t) m_->requested_expert_cache, max_slots)
-                            : (int) std::min<uint64_t>(avail / kBlobBytes, max_slots);
+            m_->planned_cache_slots = (int) cache_slots;
+            const uint64_t max_scratch =
+                elastic_round(prefill_scratch_vram_bytes(chosen, kv_streamed() ? max_ctx_ : 0, kv_fp8_), gran);
+            m_->planned_elastic_tail_bytes =
+                std::min<uint64_t>(cache_bytes, tail_needed + max_scratch);
             m_->plan_ready = true;
         }
         prefill_rows_ = m_->planned_prefill_rows;
@@ -1455,7 +2138,6 @@ public:
             if (sparse_force_ == SparseForceMode::Bypass)
                 halo::log::info("halo mistral5", "--diag-sparse-force bypass: contiguous sparse attention on every window (test mode)");
         }
-        const size_t kv_per_layer = (size_t) max_ctx_ * kSparseHeadDim * 2;
         std::string alloc_err;
         auto alloc = [&](size_t bytes, void** out) -> bool {
             if (cudaMalloc(out, bytes) != cudaSuccess) {
@@ -1481,7 +2163,7 @@ public:
                 if (h != nullptr) cudaFreeHost(h);
                 (void) cudaGetLastError();
                 alloc_err = "mistral5: cannot pin " + std::to_string((unsigned long long) (bytes >> 20)) +
-                            " MiB of host RAM for --kv-host (lower --max-context or omit --kv-host)";
+                            " MiB of host RAM for --kv-resident (lower --max-context or raise --kv-resident)";
                 return false;
             }
             pinned_.push_back(h);
@@ -1497,92 +2179,121 @@ public:
         };
         const size_t R = (size_t) prefill_rows_;
         bool ok = true;
-        ok = ok && A(R * 3 * kH, 2, streams_) && A(R * kH, 2, input_rows_) &&
-             pin(R * kH * sizeof(uint16_t), (void**) &host_rows_);
-        ok = ok && A(R * kH, 4, norm_) && A(R * kH, 4, shortcut_) && A(R * kH, 4, update_) &&
-             A(R * kH, 4, hid_) && A((size_t) kH, 4, tail_);
-        ok = ok && A(R * kMoeLatent, 4, moe_latent_in_) && A(R * kMoeLatent, 4, moe_latent_out_) &&
-             A(R * kMoeLatent, 4, latent_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_) &&
-             A(R * kExperts, 4, router_logits_);
-        ok = ok && A(R * kConvCh, 4, a_) && A(R * kConvCh, 4, b_) &&
-             A(R * 1536, 4, gdp_gate_) && A(R * 24, 4, decay_) && A(R * 72, 4, beta_);
-        // The compute stream finishes a mixer before its FFN. Neither arena holds saved state
-        // or upload destinations. Keep addresses fixed for graph replay.
+        score_batch_ = score_rows(max_ctx_);
+        auto salloc = [&](size_t bytes, void** out) -> bool {
+            if (cudaMalloc(out, bytes) != cudaSuccess) {
+                (void) cudaGetLastError();
+                return false;
+            }
+            m_->shared.device.push_back(*out);
+            return true;
+        };
+        auto spin_shared = [&](size_t bytes, void** out) -> bool {
+            if (cudaHostAlloc(out, bytes, cudaHostAllocPortable) != cudaSuccess) {
+                (void) cudaGetLastError();
+                return false;
+            }
+            m_->shared.pinned.push_back(*out);
+            return true;
+        };
+        if (!m_->shared.ready) {
+            auto& sh = m_->shared;
+            auto SA = [&](size_t count, size_t elem, auto& ptr) {
+                void* v = nullptr;
+                if (!salloc(count * elem, &v)) return false;
+                ptr = static_cast<std::decay_t<decltype(ptr)>>(v);
+                return true;
+            };
+            sh.score_floats = (size_t) score_batch_ * (size_t) max_ctx_;
+            ok = ok && SA(sh.score_floats, 4, sh.scores) &&
+                 SA((size_t) kMaxScoreBatch * kSparseTopK, 4, sh.idx_dev) &&
+                 SA((size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes, 1, sh.expert_blobs) &&
+                 SA((size_t) kGroupEntries * kMoeHidden, 4, sh.group_h) &&
+                 salloc(kBlasWorkspace, &sh.blas_workspace);
+            if (ok && streamed) {
+                if (kv_fp8_) {
+                    ok = ok && SA((size_t) kMaxWindow * kSparseTopK * (size_t) f8::kKvRowBytes, 1,
+                                  sh.kv_scratch_fp8) &&
+                         SA((size_t) kMaxWindow * kSparseTopK, sizeof(int32_t), sh.gather_ids);
+                    if (ok && sh.gather_ids != nullptr) {
+                        std::vector<int32_t> ids((size_t) kMaxWindow * kSparseTopK);
+                        for (size_t i = 0; i < ids.size(); ++i) ids[i] = (int32_t) (i % (size_t) kSparseTopK);
+                        ok = cudaMemcpy(sh.gather_ids, ids.data(), ids.size() * sizeof(int32_t),
+                                        cudaMemcpyHostToDevice) == cudaSuccess;
+                        if (!ok) (void) cudaGetLastError();
+                    }
+                }
+                if (ok && (!kv_fp8_ || draft_))
+                    ok = ok && SA((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, sh.kv_scratch_k) &&
+                         SA((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, sh.kv_scratch_v);
+            }
+            if (ok && mx_trunk) ok = ok && SA((size_t) kDenseHidden * kH, 2, sh.tc_weight16);
+            ok = ok && spin_shared(R * kH * sizeof(uint16_t), (void**) &sh.host_rows) &&
+                 spin_shared(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &sh.host_ptrs) &&
+                 spin_shared(R * kTopK * sizeof(int32_t), (void**) &sh.router_ids_host) &&
+                 spin_shared((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &sh.group_rows_host) &&
+                 spin_shared((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &sh.group_entries_host) &&
+                 spin_shared((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &sh.group_order_host) &&
+                 spin_shared((size_t) kMoeLayers * R * kTopK * sizeof(uint64_t), (void**) &sh.group_blob_host);
+            sh.ready = ok;
+        }
+        {
+            const auto& sh = m_->shared;
+            scores_ = sh.scores;
+            idx_dev_ = sh.idx_dev;
+            expert_blobs_ = sh.expert_blobs;
+            group_h_ = sh.group_h;
+            kv_scratch_fp8_ = sh.kv_scratch_fp8;
+            kv_scratch_k_ = sh.kv_scratch_k;
+            kv_scratch_v_ = sh.kv_scratch_v;
+            gather_ids_ = sh.gather_ids;
+            tc_weight16_ = sh.tc_weight16;
+            host_rows_ = sh.host_rows;
+            host_ptrs_ = sh.host_ptrs;
+            router_ids_host_ = sh.router_ids_host;
+            group_rows_host_ = sh.group_rows_host;
+            group_entries_host_ = sh.group_entries_host;
+            group_order_host_ = sh.group_order_host;
+            group_blob_host_ = sh.group_blob_host;
+        }
         static_assert(kConvCh == 3072 + 9216 + 4608 && kConvCh >= kDenseHidden && kConvCh >= kTopK * kMoeLatent);
         static_assert(kConvCh >= 4096 + 256 + 256 + 4096 + kH + 512 + 128 + 128 + 4);
-        if (ok) {
-            qraw_ = a_;
-            kraw_ = qraw_ + R * 3072;
-            vraw_ = kraw_ + R * 9216;
-            qconv_ = b_;
-            kconv_ = qconv_ + R * 3072;
-            vconv_ = kconv_ + R * 9216;
-            gdp_raw_ = a_;
-            gdp_gated_ = gdp_raw_ + R * 1536;
-            sa_q_ = a_;
-            sa_k_ = sa_q_ + R * 4096;
-            sa_v_ = sa_k_ + R * 256;
-            sa_attn_ = sa_v_ + R * 256;
-            idx_qin_ = sa_attn_ + R * 4096;
-            idx_q_ = idx_qin_ + R * kH;
-            idx_kraw_ = idx_q_ + R * 512;
-            idx_k_ = idx_kraw_ + R * 128;
-            idx_w_ = idx_k_ + R * 128;
-            expert_partials_ = a_;
-        }
+        ok = ok && A(kH, 4, tail_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_);
         ok = ok && A((size_t) kMaxRows * kVocab, 4, logits_);
-        score_batch_ = score_rows(max_ctx_);
-        ok = ok && A((size_t) score_batch_ * (size_t) max_ctx_, 4, scores_);
-        ok = ok && A((size_t) score_batch_ * kSparseTopK, 4, idx_dev_);
-        ok = ok && A(R * kTopK, 4, router_ids_dev_);
-        ok = ok && A(R, 4, pick_dev_);
         ok = ok && A(1, 4, pick_zero_);
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
         ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_state_);
         if (draft_ && spec_ >= 2) {
-            ok = ok && A((size_t) kMaxWindow * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
-            ok = ok && A((size_t) kMaxWindow * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
+            const int state_slots = std::clamp(spec_, 1, kMaxWindow);
+            ok = ok && A((size_t) state_slots * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_slots_);
+            ok = ok && A((size_t) state_slots * kGdpLayers * 3 * kConvCh, 4, conv_slots_);
         }
-        if (kv_host_) {
+        if (streamed) {
+            const size_t tail_cells = (size_t) (max_ctx_ - kv_resident_);
             if (kv_fp8_) {
+                ok = ok && A((size_t) kSparseLayers * (size_t) kv_resident_, f8::kKvRowBytes, kv_cache_fp8_);
                 kv_host_fp8_.assign(kSparseLayers, nullptr);
                 for (int si = 0; si < kSparseLayers && ok; ++si)
-                    ok = pin_mapped((size_t) max_ctx_ * (size_t) f8::kKvRowBytes, (void**) &kv_host_fp8_[(size_t) si]);
+                    ok = pin_mapped(tail_cells * (size_t) f8::kKvRowBytes, (void**) &kv_host_fp8_[(size_t) si]);
             } else {
-                const size_t plane = (size_t) max_ctx_ * (size_t) kSparseHeadDim;
+                ok = ok && A((size_t) kSparseLayers * (size_t) kv_resident_ * 2 * kSparseHeadDim, 2, kv_cache_);
                 kv_host_k_.assign(kSparseLayers, nullptr);
                 kv_host_v_.assign(kSparseLayers, nullptr);
                 for (int si = 0; si < kSparseLayers && ok; ++si)
-                    ok = pin_mapped(plane * sizeof(uint16_t), (void**) &kv_host_k_[(size_t) si]) &&
-                         pin_mapped(plane * sizeof(uint16_t), (void**) &kv_host_v_[(size_t) si]);
+                    ok = pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &kv_host_k_[(size_t) si]) &&
+                         pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &kv_host_v_[(size_t) si]);
             }
-        } else if (kv_fp8_) {
-            ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kKvRowBytes, 1, kv_cache_fp8_);
         } else {
-            ok = ok && A((size_t) kSparseLayers * kv_per_layer, 2, kv_cache_);
-        }
-        if (kv_fp8_) {
-            ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * (size_t) f8::kIndexerRowBytes, 1, ik_cache_fp8_);
-            ok = ok && A(R * 512, 1, idx_q8_) && A(R * 4, 4, idx_w8_);
-        } else {
-            ok = ok && A((size_t) kSparseLayers * max_ctx_ * kIdxDim, 2, ik_cache_);
-        }
-        if (kv_host_) {
             if (kv_fp8_) {
-                ok = ok && A((size_t) kMaxWindow * kSparseTopK * (size_t) f8::kKvRowBytes, 1, kv_scratch_fp8_);
-                ok = ok && A((size_t) kMaxWindow * kSparseTopK, sizeof(int32_t), gather_ids_);
-            }
-            if (!kv_fp8_ || draft_)
-                ok = ok && A((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, kv_scratch_k_) &&
-                     A((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, kv_scratch_v_);
-            if (ok && kv_fp8_ && gather_ids_ != nullptr) {
-                std::vector<int32_t> ids((size_t) kMaxWindow * kSparseTopK);
-                for (size_t i = 0; i < ids.size(); ++i) ids[i] = (int32_t) (i % (size_t) kSparseTopK);
-                ok = cudaMemcpy(gather_ids_, ids.data(), ids.size() * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess;
-                if (!ok) (void) cudaGetLastError();
+                ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_, f8::kKvRowBytes, kv_cache_fp8_);
+            } else {
+                ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_ * 2 * kSparseHeadDim, 2, kv_cache_);
             }
         }
-        ok = ok && A((size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes, 1, expert_blobs_);
+        if (ok && !idx_arena_.open(kSparseLayers, (uint64_t) max_ctx_ * idx_row_bytes(), alloc_err)) {
+            ok = false;
+        }
+        if (ok && !ensure_indexer_cells(idx_floor_cells(), alloc_err)) ok = false;
         if (ok) {
             ok = pin(kUploadSlots * kBlobBytes, (void**) &upload_host_);
             try {
@@ -1594,26 +2305,16 @@ public:
             for (auto& event : upload_done_)
                 ok = ok && cudaEventCreateWithFlags(&event, cudaEventDisableTiming) == cudaSuccess;
         }
-        ok = ok && A(R * kTopK, 4, expert_w_dev_);
-        ok = ok && A(R * kTopK, sizeof(uint64_t), expert_ptrs_dev_);
-        ok = ok && A((size_t) kGroupEntries * kMoeHidden, 4, group_h_) &&
-             A(R * kTopK, 4, group_rows_dev_) &&
-             A(R * kTopK, 4, group_entries_dev_) &&
-             A(R * kTopK, 4, group_order_dev_) &&
-             A(R * kTopK, sizeof(uint64_t), group_blob_dev_);
-        ok = ok && pin(kExpertLayers * R * kTopK * sizeof(uint64_t), (void**) &host_ptrs_) &&
-             pin(R * kTopK * sizeof(int32_t), (void**) &router_ids_host_) &&
-             pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_rows_host_) &&
-             pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_entries_host_) &&
-             pin((size_t) kMoeLayers * R * kTopK * sizeof(int32_t), (void**) &group_order_host_) &&
-             pin((size_t) kMoeLayers * R * kTopK * sizeof(uint64_t), (void**) &group_blob_host_) &&
-             pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
+        ok = ok && pin(kMaxRows * sizeof(int32_t), (void**) &h_picks_);
         if (ok && draft_) {
-            if (kv_host_)
-                ok = ok && pin_mapped((size_t) mtp_cells_ * kSparseHeadDim * 2 * sizeof(uint16_t),
-                                      (void**) &mtp_kv_cache_);
-            else
+            if (mtp_streamed()) {
+                ok = ok && A((size_t) kv_resident_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
+                const size_t tail_cells = (size_t) (max_ctx_ - kv_resident_);
+                ok = ok && pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &mtp_host_k_) &&
+                     pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &mtp_host_v_);
+            } else {
                 ok = ok && A((size_t) mtp_cells_ * kSparseHeadDim * 2, 2, mtp_kv_cache_);
+            }
             if (kv_fp8_)
                 ok = ok && A((size_t) mtp_cells_ * (size_t) f8::kIndexerRowBytes, 1, mtp_ik_cache_fp8_);
             else
@@ -1632,19 +2333,36 @@ public:
                  A((size_t) kMaxWindow * hk::kLogprobStride, 4, mtp_lp_) &&
                  A(hk::row_logprobs_scratch_floats(1, kVocab), 4, mtp_lp_scratch_);
         }
+        if (ok)
+            ok = cublasSetWorkspace(tc_handle_, m_->shared.blas_workspace, kBlasWorkspace) == CUBLAS_STATUS_SUCCESS;
         if (ok) {
-            void* ws = nullptr;
-            ok = alloc(kBlasWorkspace, &ws) && cublasSetWorkspace(tc_handle_, ws, kBlasWorkspace) == CUBLAS_STATUS_SUCCESS &&
-                 A(R * kDenseHidden, 2, tc_x16_) && A((size_t) kDenseHidden * kH, 2, tc_weight16_) &&
-                 A(kExpertWorkspace, 1, moe_scratch_) && A(R * kTopK * kMoeLatent, 4, expert_partials_);
-            if (ok) ok = A(R * kDenseHidden, 2, tc_xlo16_);
+            const size_t decode_bytes = row_arena_bytes(kMaxRows, kv_fp8_);
+            void* raw = nullptr;
+            if (!alloc(decode_bytes, &raw)) {
+                ok = false;
+            } else {
+                RowBump rb;
+                rb.base = reinterpret_cast<uint8_t*>(raw);
+                rb.cap = decode_bytes;
+                layout_row_arena(rb, kMaxRows, kv_fp8_, 0, &decode_rows_);
+                ok = rb.ok;
+                if (ok) use_rows(decode_rows_);
+            }
+            const size_t max_prefill =
+                prefill_scratch_vram_bytes(prefill_rows_, streamed ? max_ctx_ : 0, kv_fp8_);
+            if (ok && !prefill_region_.open(1, max_prefill, alloc_err)) ok = false;
         }
         if (ok && m_->cpu_pool && m_->cpu_pool->usable()) {
-            const bool cpu_ok =
-                cudaStreamCreateWithFlags(&cpu_stream_, cudaStreamNonBlocking) == cudaSuccess &&
-                pin((size_t) prefill_rows_ * kMoeLatent * sizeof(float), (void**) &cpu_x_host_) &&
-                pin((size_t) kCpuHostEntries * kMoeLatent * sizeof(float), (void**) &cpu_partial_host_);
+            bool cpu_ok = cudaStreamCreateWithFlags(&cpu_stream_, cudaStreamNonBlocking) == cudaSuccess;
+            if (cpu_ok && m_->shared.cpu_x_host == nullptr)
+                cpu_ok = spin_shared((size_t) prefill_rows_ * kMoeLatent * sizeof(float),
+                                     (void**) &m_->shared.cpu_x_host);
+            if (cpu_ok && m_->shared.cpu_partial_host == nullptr)
+                cpu_ok = spin_shared((size_t) kCpuHostEntries * kMoeLatent * sizeof(float),
+                                     (void**) &m_->shared.cpu_partial_host);
             if (cpu_ok) {
+                cpu_x_host_ = m_->shared.cpu_x_host;
+                cpu_partial_host_ = m_->shared.cpu_partial_host;
                 cpu_assist_ = true;
                 halo::log::info("halo mistral5", "CPU expert assist: %d workers", m_->cpu_pool->workers());
             } else {
@@ -1654,38 +2372,38 @@ public:
                     cudaStreamDestroy(cpu_stream_);
                     cpu_stream_ = nullptr;
                 }
-                cpu_x_host_ = nullptr;
-                cpu_partial_host_ = nullptr;
             }
         }
-        if (ok && m_->sessions <= 1) {
-            if (!ensure_shared_stage(err) || !ensure_expert_cache(err)) ok = false;
-            else bind_stage();
-        }
+        if (ok && m_->sessions <= 1 && !ensure_expert_cache(err)) ok = false;
         if (ok) {
-            const size_t prefill_scratch = prefill_scratch_vram_bytes(prefill_rows_, max_ctx_, kv_fp8_);
+            const size_t prefill_scratch =
+                prefill_scratch_vram_bytes(prefill_rows_, streamed ? max_ctx_ : 0, kv_fp8_);
             const size_t expert_scratch = (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;
             halo::log::info("halo mistral5", "tensor-core scratch: x16 %.1f MiB, weight16 %.1f MiB",
                             (double) ((size_t) prefill_rows_ * kDenseHidden * 2) / 1048576.0,
                             (double) ((size_t) kDenseHidden * kH * 2) / 1048576.0);
             halo::log::info("halo mistral5",
                             "prefill block: %d rows (%s), group chunk %d entries, group scratch %d blobs, "
-                            "prefill scratch %.1f MiB, expert scratch %.1f MiB",
+                            "borrowed prefill scratch %.1f MiB, expert scratch %.1f MiB",
                             prefill_rows_, rows_source.c_str(), kGroupEntries, kGroupScratchBlobs,
                             (double) prefill_scratch / 1048576.0, (double) expert_scratch / 1048576.0);
             const f8::CacheBytes cb = f8::cache_bytes(max_ctx_, kSparseLayers, draft_ ? 1 : 0);
-            halo::log::info("halo mistral5", "KV cache: %s (%zu bytes target%s; fp8 target kv %zu + idx %zu bytes)",
+            halo::log::info("halo mistral5", "KV cache: %s (%zu bytes target%s; fp8 target kv %zu + idx %zu bytes), "
+                                            "indexer elastic floor %lld cells",
                             kv_fp8_ ? "fp8 528/132-byte reference rows" : "bf16 1024/256-byte rows",
                             kv_fp8_ ? cb.total_fp8_target_only() : cb.total_bf16_target_only(),
-                            draft_ ? ", plus MTP" : "", cb.target_kv_fp8, cb.target_idx_fp8);
-            if (kv_host_)
+                            draft_ ? ", plus MTP" : "", cb.target_kv_fp8, cb.target_idx_fp8,
+                            (long long) idx_floor_cells());
+            if (streamed) {
                 halo::log::info("halo mistral5",
-                                "KV host: %.2f GiB of target%s K/V pinned in RAM; indexers stay in VRAM; "
-                                "gather scratch %.2f MiB, stage %.2f MiB",
-                                (double) kv_host_bytes_ / 1073741824.0, draft_ ? " and MTP" : "",
+                                "KV resident: %lld cells of each sparse layer in VRAM; %.2f GiB of target%s K/V "
+                                "pinned in RAM; gather scratch %.2f MiB, borrowed stage up to %.2f MiB",
+                                (long long) kv_resident_, (double) kv_host_bytes_ / 1073741824.0,
+                                draft_ ? " and MTP" : "",
                                 (double) hkv::scratch_bytes(kv_fp8_, draft_, kSparseTopK, kSparseHeadDim,
                                                             f8::kKvRowBytes, kMaxWindow, kMaxWindow) / 1048576.0,
                                 (double) hkv::stage_bytes(max_ctx_, kv_fp8_, kSparseHeadDim, f8::kKvRowBytes) / 1048576.0);
+            }
         }
         if (!ok) {
             if (!alloc_err.empty()) {
@@ -1711,12 +2429,21 @@ public:
 
     Result decode_window(const model::DecodeRequest& r) override {
         std::lock_guard<std::mutex> run_lock(m_->run_mu);
+        {
+            std::string e;
+            if (!m_->poll_pending_refills(e)) return fail(e);
+        }
         const int T = r.n_tokens;
         if (T < 1 || T > max_window())
             return fail("mistral5: a window of " + std::to_string(T) + " rows (max " + std::to_string(max_window()) + ")");
         if (r.pos < 0 || r.pos + T > max_ctx_) return fail("mistral5: the window passes the context");
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
+        use_rows(decode_rows_);
         if (Result s = settle(r.pos); !s.ok()) return s;
+        {
+            std::string e;
+            if (!ensure_indexer_cells(r.pos + T, e)) return fail(e);
+        }
         const bool capture = T > 1;
         if (capture) {
             if (gdp_slots_ == nullptr || conv_slots_ == nullptr) return fail("mistral5: no state slots for a verify window");
@@ -1764,20 +2491,48 @@ public:
 
     Result prefill_chunk(const model::PrefillRequest& r) override {
         std::lock_guard<std::mutex> run_lock(m_->run_mu);
+        {
+            std::string e;
+            if (!m_->finish_pending_refills(e)) return fail(e);
+        }
         if (r.pos < 0 || r.pos + r.n_tokens > max_ctx_) return fail("mistral5: the prompt passes the context");
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
+        if (!prefill_mapped_) use_rows(decode_rows_);
         if (Result s = settle(r.pos); !s.ok()) return s;
+        {
+            std::string e;
+            const int64_t stage_cells = kv_streamed() ? std::min(max_ctx_, r.pos + r.n_tokens) : 0;
+            if (!map_prefill_scratch(std::min(prefill_rows_, r.n_tokens), stage_cells, e))
+                return fail(e);
+        }
         for (int at = 0; at < r.n_tokens;) {
             const int n = std::min(prefill_rows_, r.n_tokens - at);
             const int64_t p = r.pos + at;
+            std::string e;
+            if (!ensure_indexer_cells(p + n, e)) return fail(e);
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
-            if (draft_ && !update_mtp_history(p, n)) return fail("mistral5: the drafter history failed");
+            if (draft_) {
+                int64_t skip_before = -1;
+                if (r.total_tokens > 0) {
+                    const int64_t final_end = r.pos + r.total_tokens;
+                    const int64_t keep = (mtp_window_ > 0 ? mtp_cells_ : max_ctx_) + 64;
+                    if (final_end > keep) skip_before = final_end - keep;
+                }
+                const bool keep_history = skip_before < 0 || p + n > skip_before;
+                if (!update_mtp_history(p, n, keep_history)) return fail("mistral5: the drafter history failed");
+            }
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
             at += n;
             if (r.progress) r.progress(at);
             if (at < r.n_tokens && r.stop && r.stop()) break;
         }
         return {};
+    }
+
+    void end_prompt() override {
+        std::lock_guard<std::mutex> run_lock(m_->run_mu);
+        std::string e;
+        if (!unmap_prefill_scratch(e)) halo::log::warn("halo mistral5", "end_prompt: %s", e.c_str());
     }
 
     int max_window() const override {
@@ -1791,6 +2546,7 @@ public:
     Result draft_begin(int32_t anchor, int64_t pos, int n) override {
         std::lock_guard<std::mutex> run_lock(m_->run_mu);
         if (!draft_ || max_window() < 2) return {model::Status::NotImplemented, "mistral5: no drafter is loaded"};
+        use_rows(decode_rows_);
         if (Result s = settle(pos); !s.ok()) return s;
         if (tail_cell_ != pos - 1) return fail("mistral5: the drafter has no row before position " + std::to_string((long long) pos));
         if (pos < 1 || pos > max_ctx_) return fail("mistral5: no room for a draft");
@@ -1909,11 +2665,20 @@ public:
         (void) grid;
         if (n_rows < 0 || pos < 0 || pos + n_rows > max_ctx_) return fail("mistral5: the image passes the context");
         if (pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
+        if (!prefill_mapped_) use_rows(decode_rows_);
         if (Result s = settle(pos); !s.ok()) return s;
+        {
+            std::string e;
+            const int64_t stage_cells = kv_streamed() ? std::min(max_ctx_, pos + n_rows) : 0;
+            if (!map_prefill_scratch(std::min(prefill_rows_, n_rows), stage_cells, e))
+                return fail(e);
+        }
         for (int at = 0; at < n_rows;) {
             const int n = std::min(prefill_rows_, n_rows - at);
             const int64_t p = pos + at;
             const float* emb_rows = rows + (size_t) at * kH;
+            std::string e;
+            if (!ensure_indexer_cells(p + n, e)) return fail(e);
             if (!forward_rows(nullptr, p, n, false, draft_, false, emb_rows)) return fail("mistral5: forward failed");
             if (draft_ && !update_mtp_history_embed(emb_rows, p, n))
                 return fail("mistral5: the drafter history failed");
@@ -2003,6 +2768,10 @@ public:
     }
     Result save_expert_profile(const std::string& path) override {
         if (!m_->cache_ready || m_->expert_heat.empty()) return fail("mistral5: no expert heat to save");
+        {
+            std::string e;
+            if (!m_->finish_pending_refills(e)) return fail(e);
+        }
         const int n_layers = std::min(m_->planned_cache_layers,
                                       (int) (m_->expert_heat.size() / kExperts));
         if (n_layers <= 0) return fail("mistral5: no expert layers to save");
@@ -2027,7 +2796,9 @@ public:
                (draft_ ? " drafter=mtp" : "") +
                (mtp_window_ > 0 ? " mtp_window=" + std::to_string((long long) mtp_window_) : "") +
                (mtp_ringed() ? " mtp_ring=" + std::to_string((long long) mtp_cells_) : "") +
-               (kv_host_ ? " kv_host=1 host_kv_bytes=" + std::to_string(kv_host_bytes_) : "") +
+               (kv_streamed() ? " kv_resident=" + std::to_string((long long) kv_resident_) +
+                                    " host_kv_bytes=" + std::to_string(kv_host_bytes_)
+                              : "") +
                " cvec=" + m_->cvec_summary + " proj=bf16-tc-split";
     }
     int64_t disk_min_tokens() const override { return 8192; }
@@ -2058,6 +2829,10 @@ private:
         std::lock_guard<std::mutex> lock(m_->run_mu);
         if (cudaDeviceSynchronize() != cudaSuccess)
             return fail(std::string("mistral5: VRAM: ") + cudaGetErrorString(cudaGetLastError()));
+        {
+            std::string e;
+            if (!m_->finish_pending_refills(e)) return fail("mistral5: VRAM: " + e);
+        }
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess)
             return fail(std::string("mistral5: VRAM: ") + cudaGetErrorString(cudaGetLastError()));
@@ -2071,51 +2846,24 @@ private:
             const int64_t floor_slots = std::min<int64_t>(m_->expert_cache.full_slots(), 128);
             const int64_t floor_bytes = m_->expert_cache.bytes_of(floor_slots);
             if (keep < floor_bytes) keep = floor_bytes;
-            const int64_t live_after = m_->expert_cache.slots_after_shrink(keep);
+            if (!m_->expert_cache.shrink(keep, err)) return fail("mistral5: VRAM: " + err);
             for (int l = 0; l < m_->planned_cache_layers; ++l)
                 for (int e = 0; e < kExperts; ++e) {
                     const int32_t slot = m_->expert_cache.slot_of(l, e);
-                    if (slot >= live_after) {
+                    if (slot >= 0 && !m_->expert_cache.slot_backed(slot)) {
                         m_->vram_evicted.push_back({l, e, slot});
                         m_->expert_cache.evict(l, e);
                         if ((size_t) slot < m_->slot_expert.size()) m_->slot_expert[(size_t) slot] = -1;
                     }
                 }
-            if (!m_->expert_cache.shrink(keep, err)) return fail("mistral5: VRAM: " + err);
         } else if (mapped < full) {
             const int64_t want = mapped + ((int64_t) free_b - want_free);
             std::string grow_note;
             if (!m_->expert_cache.grow(want, err)) grow_note = " (" + err + ")";
-            const int64_t live = m_->expert_cache.slots();
-            std::vector<Model::EvictedSlot> keep;
-            std::vector<Model::EvictedSlot> filled;
-            std::string ferr;
-            for (const Model::EvictedSlot& ev : m_->vram_evicted) {
-                if (ev.slot >= live) {
-                    keep.push_back(ev);
-                    continue;
-                }
-                if (m_->expert_cache.slot_of(ev.layer, ev.expert) >= 0) continue;
-                if (ev.slot < 0 || (size_t) ev.slot >= m_->slot_expert.size() ||
-                    m_->slot_expert[(size_t) ev.slot] >= 0) continue;
-                const uint8_t* blob = m_->expert_source.blob(ev.layer, ev.expert);
-                if (blob == nullptr)
-                    return fail("mistral5: VRAM: refilling the cache failed: an expert has no RAM copy");
-                if (!m_->expert_cache.fill_slot_queued(ev.slot, blob, ferr, kBlobBytes))
-                    return fail("mistral5: VRAM: refilling the cache failed: " + ferr);
-                filled.push_back(ev);
-            }
-            if (!m_->expert_cache.sync_queued(ferr))
-                return fail("mistral5: VRAM: refilling the cache failed: " + ferr);
-            for (const Model::EvictedSlot& ev : filled) {
-                if (!m_->expert_cache.place(ev.layer, ev.slot, ev.expert))
-                    return fail("mistral5: VRAM: refilling the cache failed: cannot place an expert");
-                m_->slot_expert[(size_t) ev.slot] = ev.expert;
-                m_->slot_stamp[(size_t) ev.slot] = ++m_->use_clock;
-            }
-            m_->vram_evicted.swap(keep);
+            if (!m_->refill_evicted_slots(err)) return fail("mistral5: VRAM: " + err);
             if (!grow_note.empty()) halo::log::warn("halo serve", "VRAM grow%s", grow_note.c_str());
         }
+        m_->free_floor_bytes_ = want_free;
         expert_slots = m_->expert_cache.slots();
         return {};
     }
@@ -2141,31 +2889,29 @@ private:
     // [0, drafter_rows) of the drafter's. Every class keeps the capacity stride it was allocated with, so a short
     // clear never reaches another layer's rows. init passes the whole capacity; a reset passes what its marks raised.
     bool clear_state_gpu(int64_t target_rows, int64_t drafter_rows) {
-        CacheBuffer target[3];
-        int n_target = 0;
+        CacheBuffer target_kv[3];
+        int n_kv = 0;
+        const int64_t kv_rows = std::min(target_rows, kv_dev_cells());
         if (kv_fp8_) {
-            if (!kv_host_)
-                target[n_target++] = {kv_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kKvRowBytes,
-                                      (size_t) f8::kKvRowBytes};
-            target[n_target++] = {ik_cache_fp8_, kSparseLayers, (size_t) max_ctx_ * f8::kIndexerRowBytes,
-                                  (size_t) f8::kIndexerRowBytes};
+            target_kv[n_kv++] = {kv_cache_fp8_, kSparseLayers, (size_t) kv_dev_cells() * f8::kKvRowBytes,
+                                 (size_t) f8::kKvRowBytes};
         } else {
-            const size_t kv_stride = (size_t) 2 * max_ctx_ * kSparseHeadDim * 2;
-            if (!kv_host_) {
-                target[n_target++] = {kv_cache_, kSparseLayers, kv_stride, (size_t) kSparseHeadDim * 2};
-                target[n_target++] = {kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, kSparseLayers, kv_stride,
-                                      (size_t) kSparseHeadDim * 2};
-            }
-            target[n_target++] = {ik_cache_, kSparseLayers, (size_t) max_ctx_ * kIdxDim * 2, (size_t) kIdxDim * 2};
+            const size_t kv_stride = (size_t) 2 * kv_dev_cells() * kSparseHeadDim * 2;
+            target_kv[n_kv++] = {kv_cache_, kSparseLayers, kv_stride, (size_t) kSparseHeadDim * 2};
+            target_kv[n_kv++] = {kv_cache_ + (size_t) kv_dev_cells() * kSparseHeadDim, kSparseLayers, kv_stride,
+                                 (size_t) kSparseHeadDim * 2};
         }
-        CacheBuffer drafter[3];
+        CacheBuffer drafter[4];
         int n_drafter = 0;
         if (draft_) {
             // Draft KV stays BF16; only its indexer rows follow --kv fp8. A windowed drafter keeps a ring.
-            if (!kv_host_) {
+            if (mtp_streamed()) {
+                drafter[n_drafter++] = {mtp_kv_cache_, 1, 0, (size_t) kSparseHeadDim * 2};
+                drafter[n_drafter++] = {mtp_dev_v(), 1, 0, (size_t) kSparseHeadDim * 2};
+            } else {
                 drafter[n_drafter++] = {mtp_kv_cache_, 1, (size_t) mtp_cells_ * kSparseHeadDim * 2,
                                         (size_t) kSparseHeadDim * 2};
-                drafter[n_drafter++] = {mtp_kv_cache_ + (size_t) mtp_cells_ * kSparseHeadDim, 1,
+                drafter[n_drafter++] = {mtp_dev_v(), 1,
                                         (size_t) mtp_cells_ * kSparseHeadDim * 2, (size_t) kSparseHeadDim * 2};
             }
             if (kv_fp8_)
@@ -2179,10 +2925,24 @@ private:
         };
         const size_t gdp_bytes = (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4;
         const size_t conv_bytes = (size_t) kGdpLayers * 3 * kConvCh * 4;
-        return cudaMemsetAsync(gdp_state_, 0, gdp_bytes, stream_) == cudaSuccess &&
-               cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) == cudaSuccess &&
-               for_each_clear_span(target, n_target, target_rows, enqueue) &&
-               for_each_clear_span(drafter, n_drafter, drafter_rows, enqueue);
+        if (cudaMemsetAsync(gdp_state_, 0, gdp_bytes, stream_) != cudaSuccess ||
+            cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) != cudaSuccess ||
+            !for_each_clear_span(target_kv, n_kv, kv_rows, enqueue))
+            return false;
+        const int64_t idx_rows = std::min(target_rows, idx_cells_);
+        for (int si = 0; si < kSparseLayers; ++si) {
+            CacheBuffer b;
+            b.base = kv_fp8_ ? static_cast<void*>(ik_base8(si)) : static_cast<void*>(ik_base(si));
+            b.layers = 1;
+            b.row_bytes = kv_fp8_ ? (size_t) f8::kIndexerRowBytes : (size_t) kIdxDim * 2;
+            if (!for_each_clear_span(&b, 1, idx_rows, enqueue)) return false;
+        }
+        if (mtp_streamed()) {
+            if (!for_each_clear_span(drafter, 2, std::min<int64_t>(drafter_rows, kv_resident_), enqueue))
+                return false;
+            return for_each_clear_span(drafter + 2, n_drafter - 2, drafter_rows, enqueue);
+        }
+        return for_each_clear_span(drafter, n_drafter, drafter_rows, enqueue);
     }
 
     // The committed sparse cells: one ConversationKv per sparse target layer, followed by the drafter layer when
@@ -2191,13 +2951,17 @@ private:
     Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override {
         if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
         if (positions < 0 || positions > max_ctx_) return fail("mistral5: the parked cells pass the context");
+        if (positions > idx_cells_) return fail("mistral5: the parked cells are past the backed indexer pages");
         if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell save sync failed");
         kv.clear();
-        const auto rd = [](const void* dev, core::ConversationBuffer& dst, size_t bytes) {
-            return dst.visit(0, bytes, [&](uint8_t* p, size_t n, size_t at) {
-                return cudaMemcpy(p, (const uint8_t*) dev + at, n, cudaMemcpyDeviceToHost) == cudaSuccess;
+        const auto rd = [](const void* dev, core::ConversationBuffer& dst, size_t off, size_t bytes) {
+            if (bytes == 0) return true;
+            return dst.visit(off, bytes, [&](uint8_t* p, size_t n, size_t at) {
+                return cudaMemcpy(p, (const uint8_t*) dev + (at - off), n, cudaMemcpyDeviceToHost) == cudaSuccess;
             });
         };
+        const int64_t dev_rows = kv_streamed() ? std::min<int64_t>(positions, kv_resident_) : positions;
+        const int64_t tail_rows = positions - dev_rows;
         for (int si = 0; si < kSparseLayers; ++si) {
             core::ConversationKv k;
             k.cells = positions;
@@ -2212,10 +2976,11 @@ private:
                 const size_t ik_bytes = (size_t) positions * (size_t) f8::kIndexerRowBytes;
                 k.k.resize_for_overwrite(kv_bytes);
                 k.k_scale.resize_for_overwrite(ik_bytes);
-                const uint8_t* rows = kv_host_ ? kv_host_fp8_[(size_t) si]
-                                               : kv_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kKvRowBytes;
-                const uint8_t* ic = ik_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kIndexerRowBytes;
-                ok = rd(rows, k.k, kv_bytes) && rd(ic, k.k_scale, ik_bytes);
+                const size_t row = (size_t) f8::kKvRowBytes;
+                ok = rd(target_dev8(si), k.k, 0, (size_t) dev_rows * row) &&
+                     rd(tail_rows > 0 ? kv_host_fp8_[(size_t) si] : nullptr, k.k,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     rd(ik_base8(si), k.k_scale, 0, ik_bytes);
             } else {
                 k.format = parked::kFormat16Bit;
                 const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
@@ -2223,12 +2988,14 @@ private:
                 k.k.resize_for_overwrite(plane_bytes);
                 k.v.resize_for_overwrite(plane_bytes);
                 k.k_scale.resize_for_overwrite(ik_bytes);
-                const uint16_t* kc = kv_host_ ? kv_host_k_[(size_t) si]
-                                              : kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
-                const uint16_t* vc = kv_host_ ? kv_host_v_[(size_t) si]
-                                              : kc + (size_t) max_ctx_ * kSparseHeadDim;
-                const uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
-                ok = rd(kc, k.k, plane_bytes) && rd(vc, k.v, plane_bytes) && rd(ic, k.k_scale, ik_bytes);
+                const size_t row = (size_t) kSparseHeadDim * 2;
+                ok = rd(target_dev_k(si), k.k, 0, (size_t) dev_rows * row) &&
+                     rd(target_dev_v(si), k.v, 0, (size_t) dev_rows * row) &&
+                     rd(tail_rows > 0 ? kv_host_k_[(size_t) si] : nullptr, k.k,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     rd(tail_rows > 0 ? kv_host_v_[(size_t) si] : nullptr, k.v,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     rd(ik_base(si), k.k_scale, 0, ik_bytes);
             }
             if (!ok) return fail("mistral5: reading the sparse cells back failed");
             kv.push_back(std::move(k));
@@ -2247,10 +3014,21 @@ private:
             k.k.resize_for_overwrite(plane_bytes);
             k.v.resize_for_overwrite(plane_bytes);
             k.k_scale.resize_for_overwrite(ik_bytes);
-            const uint16_t* kc = mtp_kv_cache_;
-            const uint16_t* vc = mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim;
             const void* ic = kv_fp8_ ? (const void*) mtp_ik_cache_fp8_ : (const void*) mtp_ik_cache_;
-            const bool ok = rd(kc, k.k, plane_bytes) && rd(vc, k.v, plane_bytes) && rd(ic, k.k_scale, ik_bytes);
+            bool ok = false;
+            if (mtp_streamed()) {
+                const int64_t mtp_dev = std::min<int64_t>(positions, kv_resident_);
+                const int64_t mtp_tail = positions - mtp_dev;
+                const size_t row = (size_t) kSparseHeadDim * 2;
+                ok = rd(mtp_kv_cache_, k.k, 0, (size_t) mtp_dev * row) &&
+                     rd(mtp_dev_v(), k.v, 0, (size_t) mtp_dev * row) &&
+                     rd(mtp_host_k_, k.k, (size_t) mtp_dev * row, (size_t) mtp_tail * row) &&
+                     rd(mtp_host_v_, k.v, (size_t) mtp_dev * row, (size_t) mtp_tail * row) &&
+                     rd(ic, k.k_scale, 0, ik_bytes);
+            } else {
+                ok = rd(mtp_kv_cache_, k.k, 0, plane_bytes) && rd(mtp_dev_v(), k.v, 0, plane_bytes) &&
+                     rd(ic, k.k_scale, 0, ik_bytes);
+            }
             if (!ok) return fail("mistral5: reading the drafter cells back failed");
             kv.push_back(std::move(k));
         }
@@ -2274,31 +3052,37 @@ private:
                                                      kv_fp8_))
             return fail("mistral5: a parked conversation has other caches");
         if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
+        std::string e;
+        if (!ensure_indexer_cells(positions, e)) return fail(e);
         raise_dirty_bounds(positions);
-        const auto up = [](void* dev, const core::ConversationBuffer& from, size_t bytes) {
-            return from.visit(0, bytes, [&](const uint8_t* p, size_t n, size_t at) {
-                return cudaMemcpy((uint8_t*) dev + at, p, n, cudaMemcpyHostToDevice) == cudaSuccess;
+        const auto up = [](void* dev, const core::ConversationBuffer& from, size_t off, size_t bytes) {
+            if (bytes == 0) return true;
+            return from.visit(off, bytes, [&](const uint8_t* p, size_t n, size_t at) {
+                return cudaMemcpy((uint8_t*) dev + (at - off), p, n, cudaMemcpyHostToDevice) == cudaSuccess;
             });
         };
+        const int64_t dev_rows = kv_streamed() ? std::min<int64_t>(positions, kv_resident_) : positions;
+        const int64_t tail_rows = positions - dev_rows;
         for (int si = 0; si < kSparseLayers; ++si) {
             const core::ConversationKv& k = kv[(size_t) si];
             bool ok = false;
             if (kv_fp8_) {
-                const size_t kv_bytes = (size_t) positions * (size_t) f8::kKvRowBytes;
                 const size_t ik_bytes = (size_t) positions * (size_t) f8::kIndexerRowBytes;
-                uint8_t* rows = kv_host_ ? kv_host_fp8_[(size_t) si]
-                                         : kv_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kKvRowBytes;
-                uint8_t* ic = ik_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kIndexerRowBytes;
-                ok = up(rows, k.k, kv_bytes) && up(ic, k.k_scale, ik_bytes);
+                const size_t row = (size_t) f8::kKvRowBytes;
+                ok = up(target_dev8(si), k.k, 0, (size_t) dev_rows * row) &&
+                     up(tail_rows > 0 ? kv_host_fp8_[(size_t) si] : nullptr, k.k,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     up(ik_base8(si), k.k_scale, 0, ik_bytes);
             } else {
-                const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
                 const size_t ik_bytes = parked::scale_bytes(kIdxDim, positions);
-                uint16_t* kc = kv_host_ ? kv_host_k_[(size_t) si]
-                                        : kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
-                uint16_t* vc = kv_host_ ? kv_host_v_[(size_t) si]
-                                        : kc + (size_t) max_ctx_ * kSparseHeadDim;
-                uint16_t* ic = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
-                ok = up(kc, k.k, plane_bytes) && up(vc, k.v, plane_bytes) && up(ic, k.k_scale, ik_bytes);
+                const size_t row = (size_t) kSparseHeadDim * 2;
+                ok = up(target_dev_k(si), k.k, 0, (size_t) dev_rows * row) &&
+                     up(target_dev_v(si), k.v, 0, (size_t) dev_rows * row) &&
+                     up(tail_rows > 0 ? kv_host_k_[(size_t) si] : nullptr, k.k,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     up(tail_rows > 0 ? kv_host_v_[(size_t) si] : nullptr, k.v,
+                        (size_t) dev_rows * row, (size_t) tail_rows * row) &&
+                     up(ik_base(si), k.k_scale, 0, ik_bytes);
             }
             if (!ok) return fail("mistral5: writing the sparse cells failed");
         }
@@ -2307,10 +3091,22 @@ private:
             const size_t plane_bytes = parked::kv_plane_bytes(kSparseHeadDim, positions);
             const size_t ik_bytes = kv_fp8_ ? (size_t) positions * (size_t) f8::kIndexerRowBytes
                                             : parked::scale_bytes(kIdxDim, positions);
-            uint16_t* kc = mtp_kv_cache_;
-            uint16_t* vc = mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim;
             void* ic = kv_fp8_ ? (void*) mtp_ik_cache_fp8_ : (void*) mtp_ik_cache_;
-            if (!up(kc, k.k, plane_bytes) || !up(vc, k.v, plane_bytes) || !up(ic, k.k_scale, ik_bytes))
+            bool ok = false;
+            if (mtp_streamed()) {
+                const int64_t mtp_dev = std::min<int64_t>(positions, kv_resident_);
+                const int64_t mtp_tail = positions - mtp_dev;
+                const size_t row = (size_t) kSparseHeadDim * 2;
+                ok = up(mtp_kv_cache_, k.k, 0, (size_t) mtp_dev * row) &&
+                     up(mtp_dev_v(), k.v, 0, (size_t) mtp_dev * row) &&
+                     up(mtp_host_k_, k.k, (size_t) mtp_dev * row, (size_t) mtp_tail * row) &&
+                     up(mtp_host_v_, k.v, (size_t) mtp_dev * row, (size_t) mtp_tail * row) &&
+                     up(ic, k.k_scale, 0, ik_bytes);
+            } else {
+                ok = up(mtp_kv_cache_, k.k, 0, plane_bytes) && up(mtp_dev_v(), k.v, 0, plane_bytes) &&
+                     up(ic, k.k_scale, 0, ik_bytes);
+            }
+            if (!ok)
                 return fail("mistral5: writing the drafter cells failed");
         }
         // The restored rows end at `positions`; the drafter tail starts over from there and no window stays.
@@ -2337,6 +3133,11 @@ private:
         if (cudaStreamSynchronize(stream_) != cudaSuccess) {
             reset_incomplete_ = true;
             return false;
+        }
+        {
+            std::string e;
+            if (!release_indexer_to_floor(e))
+                halo::log::warn("halo mistral5", "reset: %s", e.c_str());
         }
         dirty_target_.cleared();
         dirty_drafter_.cleared();
@@ -2424,8 +3225,7 @@ private:
         // so a store that fails to enqueue cannot hide a written row from the next reset.
         const int slot = mtp_slot(cell);
         dirty_drafter_.raise((int64_t) slot + 1);
-        store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) mtp_cells_ * kSparseHeadDim, slot, mtp_k_, mtp_v_,
-                        kSparseHeadDim, stream_);
+        store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
         mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
@@ -2483,7 +3283,7 @@ private:
     bool tc_proj_precise(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
         const size_t x_elems = (size_t) n_tok * (size_t) n_in;
         const size_t w_elems = (size_t) n_in * (size_t) n_out;
-        if (x_elems > (size_t) prefill_rows_ * kDenseHidden || w_elems > (size_t) kDenseHidden * kH) return false;
+        if (x_elems > (size_t) prefill_rows_ * 4096 || w_elems > (size_t) kDenseHidden * kH) return false;
         const void* a = (const void*) w;
         const auto it = m_->mx_scales.find(w);
         if (it != m_->mx_scales.end()) {
@@ -2547,16 +3347,14 @@ private:
     int layer_slots(int layer) const {
         int64_t lo = 0, hi = 0;
         if (m_->expert_cache.valid()) m_->expert_cache.layer_slot_range(layer, lo, hi);
-        hi = std::max(lo, std::min<int64_t>(hi, m_->expert_cache.slots()));
-        return (int) (hi - lo);
+        return (int) (hi - lo) - m_->pending_slots(lo, hi);
     }
 
     // The router event retires the preceding layer before this block reuses its scratch.
     bool run_grouped_moe(int layer, int T) {
         int64_t slot_lo = 0, slot_hi = 0;
         if (m_->expert_cache.valid()) m_->expert_cache.layer_slot_range(layer, slot_lo, slot_hi);
-        slot_hi = std::max(slot_lo, std::min<int64_t>(slot_hi, m_->expert_cache.slots()));
-        const int capacity = (int) (slot_hi - slot_lo);
+        const int capacity = (int) (slot_hi - slot_lo) - m_->pending_slots(slot_lo, slot_hi);
         ExpertGroupPlan plan = build_expert_group_plan(router_ids_host_, T, kTopK, kExperts);
         const int entries = plan.entries;
         const size_t base_e = (size_t) layer * kExperts;
@@ -2568,6 +3366,10 @@ private:
         update_expert_history(plan, heat, kExperts, m_->group_windows[layer]);
         std::vector<uint8_t> resident =
             select_resident_experts(plan, cached.data(), heat, kExperts, capacity);
+        if (!m_->vrefill_pending.empty()) {
+            for (int e = 0; e < kExperts; ++e)
+                if (resident[(size_t) e] && m_->pending_expert(layer, e)) resident[(size_t) e] = 0;
+        }
 
         // Cache hit counters for this block (cache contents before this block's expert loads).
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
@@ -2608,8 +3410,10 @@ private:
             for (size_t g = 0; g < plan.group_expert.size(); ++g) {
                 const int e = plan.group_expert[g];
                 const int count = plan.group_count[g];
-                if (!resident[(size_t) e] && count > 0) ++n_stream;
-                if (!resident[(size_t) e] && count > 0 && count <= kCpuMaxRows) cand.push_back({e, count});
+                const bool pending = m_->pending_expert(layer, e);
+                if (!resident[(size_t) e] && !pending && count > 0) ++n_stream;
+                if (!resident[(size_t) e] && !pending && count > 0 && count <= kCpuMaxRows)
+                    cand.push_back({e, count});
             }
             std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) {
                 return a.count != b.count ? a.count < b.count : a.e < b.e;
@@ -2643,7 +3447,7 @@ private:
             if (slot < 0) {
                 int32_t free_slot = -1;
                 for (int32_t s = (int32_t) slot_lo; s < (int32_t) slot_hi; ++s)
-                    if (m_->slot_expert[(size_t) s] < 0) {
+                    if (m_->slot_expert[(size_t) s] == -1) {
                         free_slot = s;
                         break;
                     }
@@ -2791,12 +3595,16 @@ private:
         const size_t base_slot = ((size_t) layer * (size_t) prefill_rows_ + row) * kTopK;
         int64_t slot_lo = 0, slot_hi = 0;
         if (m_->expert_cache.valid()) m_->expert_cache.layer_slot_range(layer, slot_lo, slot_hi);
-        slot_hi = std::max(slot_lo, std::min<int64_t>(slot_hi, m_->expert_cache.slots()));
-        const int capacity = (int) (slot_hi - slot_lo);
+        const int capacity = (int) (slot_hi - slot_lo) - m_->pending_slots(slot_lo, slot_hi);
         if (capacity > 0) {
             bool uploaded = false;
             for (int i = 0; i < kTopK; ++i) {
                 const int e = ids[i];
+                if (m_->pending_expert(layer, e)) {
+                    if (!upload_expert(expert_blobs_ + (size_t) i * kBlobBytes, layer, e, stream_)) return false;
+                    host_ptrs_[base_slot + i] = (uint64_t) (expert_blobs_ + (size_t) i * kBlobBytes);
+                    continue;
+                }
                 int32_t slot = m_->expert_cache.slot_of(layer, e);
                 if (slot >= 0) {
                     m_->slot_stamp[(size_t) slot] = ++m_->use_clock;
@@ -2804,14 +3612,15 @@ private:
                 } else {
                     int32_t s = -1;
                     for (int32_t j = (int32_t) slot_lo; j < (int32_t) slot_hi; ++j)
-                        if (m_->slot_expert[(size_t) j] < 0) {
+                        if (m_->slot_expert[(size_t) j] == -1) {
                             s = j;
                             break;
                         }
                     if (s < 0) {
                         uint64_t best = UINT64_MAX;
                         for (int32_t j = (int32_t) slot_lo; j < (int32_t) slot_hi; ++j)
-                            if (m_->slot_stamp[(size_t) j] < best) {
+                            if (m_->slot_expert[(size_t) j] != kPendingExpertSlot &&
+                                m_->slot_stamp[(size_t) j] < best) {
                                 best = m_->slot_stamp[(size_t) j];
                                 s = j;
                             }
@@ -2853,7 +3662,6 @@ private:
     }
 
     // The MTP indexer K row: BF16 indexer cache by default, reference 132-byte FP8 row with --kv fp8.
-    bool mtp_ringed() const { return mtp_cells_ != max_ctx_; }
     int mtp_slot(int64_t cell) const { return (int) (mtp_ringed() ? cell % mtp_cells_ : cell); }
     void mtp_indexer_write(const MtpW& d, int cell, const float* k_raw) {
         using namespace kernels;
@@ -2895,14 +3703,14 @@ private:
         return true;
     }
 
-    bool update_mtp_history(int64_t pos, int T) {
+    bool update_mtp_history(int64_t pos, int T, bool keep_history = true) {
         const Model& m = *m_;
         using namespace kernels;
         const MtpW& d = m.mtp;
         const bool tail_pending = tail_cell_ == pos - 1 && pos > 0;
-        if (tail_pending && !mtp_history_row(0, tail_, pos - 1)) return false;
+        if (keep_history && tail_pending && !mtp_history_row(0, tail_, pos - 1)) return false;
         const int n = T - 1;
-        if (batch_history_ && n >= kMinHistoryRows) {
+        if (keep_history && batch_history_ && n >= kMinHistoryRows) {
             // The mixer scratch is idle after forward_rows. Keep the final hidden row for the next block.
             static_assert(kConvCh >= 4 * kH + 2 * kSparseHeadDim + 2 * kIdxDim);
             float* cat = a_;
@@ -2917,13 +3725,24 @@ private:
             rmsnorm_rows(x, d.attn_norm, kH, n, kEps, normed, stream_);
             bf16_proj_rows(d.wk, normed, k, kH, kSparseHeadDim, n, stream_);
             bf16_proj_rows(d.wv, normed, v, kH, kSparseHeadDim, n, stream_);
-            dirty_drafter_.raise(pos + n);
-            store_sparse_kv_rows(mtp_kv_cache_, mtp_kv_cache_ + (size_t) max_ctx_ * kSparseHeadDim, (int) pos,
-                                 k, v, kSparseHeadDim, n, stream_);
+            if (mtp_ringed()) dirty_drafter_.raise(mtp_cells_);
+            else dirty_drafter_.raise(pos + n);
+            store_mtp_kv_rows(pos, n, k, v);
             bf16_proj_rows(d.idx_wk, normed, raw, kH, kIdxDim, n, stream_);
             layernorm_rows(raw, d.idx_kn_w, d.idx_kn_b, kIdxDim, n, kIdxEps, ik, stream_);
-            store_indexer_k_rows(mtp_ik_cache_, (int) pos, ik, kIdxDim, n, stream_);
-        } else {
+            if (mtp_ringed()) {
+                int64_t off = 0;
+                while (off < n) {
+                    const int64_t slot = (pos + off) % mtp_cells_;
+                    const int64_t chunk = std::min<int64_t>(n - off, mtp_cells_ - slot);
+                    store_indexer_k_rows(mtp_ik_cache_, (int) slot, ik + (size_t) off * kIdxDim, kIdxDim,
+                                         (int) chunk, stream_);
+                    off += chunk;
+                }
+            } else {
+                store_indexer_k_rows(mtp_ik_cache_, (int) pos, ik, kIdxDim, n, stream_);
+            }
+        } else if (keep_history) {
             for (int t = 0; t < n; ++t)
                 if (!mtp_history_row(t + 1, hid_ + (size_t) t * kH, pos + t)) return false;
         }
@@ -2948,8 +3767,7 @@ private:
         if (!proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1)) return false;
         const int slot = mtp_slot(cell);
         dirty_drafter_.raise((int64_t) slot + 1);  // this cell's drafter KV and indexer rows, as above
-        store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) mtp_cells_ * kSparseHeadDim, slot, mtp_k_, mtp_v_,
-                        kSparseHeadDim, stream_);
+        store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
         mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
@@ -2983,8 +3801,7 @@ private:
         if (!proj(d.wv, mtp_normed_, mtp_v_, kH, 256, 1)) return false;
         const int slot = mtp_slot(cell);
         dirty_drafter_.raise((int64_t) slot + 1);  // this cell's drafter KV and indexer rows, as above
-        store_sparse_kv(mtp_kv_cache_, mtp_kv_cache_ + (size_t) mtp_cells_ * kSparseHeadDim, slot, mtp_k_, mtp_v_,
-                        kSparseHeadDim, stream_);
+        store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
         layernorm_vec(mtp_normed_, d.idx_qin_w, d.idx_qin_b, kH, kIdxEps, mtp_idx_qin_, stream_);
         if (!proj(d.idx_wqb, mtp_idx_qin_, mtp_idx_q_, kH, 512, 1)) return false;
         hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
@@ -2999,13 +3816,14 @@ private:
         const int cache_off = mtp_ringed() ? 0 : start;
         if (mtp_ringed())
             indexer_add_mod(idx_dev_, nk, start % (int) mtp_cells_, (int) mtp_cells_, stream_);
-        const uint16_t* kbase = mtp_kv_cache_ + (size_t) cache_off * kSparseHeadDim;
-        const uint16_t* vbase = mtp_kv_cache_ + (size_t) (mtp_cells_ + cache_off) * kSparseHeadDim;
-        if (kv_host_) {
-            gather_kv_rows_bf16(kbase, vbase, idx_dev_, nk, kv_scratch_k_, kv_scratch_v_, stream_);
+        if (mtp_streamed()) {
+            gather_kv_rows_bf16_split(mtp_kv_cache_, mtp_dev_v(), mtp_host_k_, mtp_host_v_, (int) kv_resident_,
+                                      idx_dev_, nk, kv_scratch_k_, kv_scratch_v_, stream_);
             sparse_attn(mtp_q_, kv_scratch_k_, kv_scratch_v_, nullptr, nk, 1, kSparseHeads, kSparseHeadDim,
                         1.0f / 16.0f, mtp_attn_, stream_);
         } else {
+            const uint16_t* kbase = mtp_kv_cache_ + (size_t) cache_off * kSparseHeadDim;
+            const uint16_t* vbase = mtp_dev_v() + (size_t) cache_off * kSparseHeadDim;
             sparse_attn(mtp_q_, kbase, vbase, idx_dev_, nk, 1, kSparseHeads, kSparseHeadDim, 1.0f / 16.0f,
                         mtp_attn_, stream_);
         }
@@ -3151,6 +3969,12 @@ private:
         const Model& m = *m_;
         using namespace kernels;
         if (T < 1 || T > prefill_rows_ || (need_logits && T > kMaxRows)) return false;
+        if (T > kMaxRows) {
+            if (!prefill_mapped_ || T > prefill_rows_mapped_) return false;
+            use_rows(prefill_rows_layout_);
+        } else {
+            use_rows(decode_rows_);
+        }
         const bool graph_eligible =
             graph_plan_decision(is_decode, T, need_logits, profile_, need_hidden, save_state_rows, false,
                                 graph_poisoned_) == GraphPlan::kCapture;
@@ -3232,18 +4056,12 @@ private:
                 uint8_t* kv8 = nullptr;
                 uint8_t* ik8 = nullptr;
                 if (kv_fp8_) {
-                    kv8 = kv_host_ ? kv_host_fp8_[(size_t) si]
-                                   : kv_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kKvRowBytes;
-                    ik8 = ik_cache_fp8_ + (size_t) si * (size_t) max_ctx_ * f8::kIndexerRowBytes;
+                    kv8 = target_dev8(si);
+                    ik8 = ik_base8(si);
                 } else {
-                    if (kv_host_) {
-                        kc = kv_host_k_[(size_t) si];
-                        vc = kv_host_v_[(size_t) si];
-                    } else {
-                        kc = kv_cache_ + (size_t) si * max_ctx_ * kSparseHeadDim * 2;
-                        vc = kc + (size_t) max_ctx_ * kSparseHeadDim;
-                    }
-                    ikc = ik_cache_ + (size_t) si * max_ctx_ * kIdxDim;
+                    kc = target_dev_k(si);
+                    vc = target_dev_v(si);
+                    ikc = ik_base(si);
                 }
                 pbegin(kProfProj, kProfBucketSparse);
                 if (!proj(b.sa_wq, norm_, sa_q_, kH, 4096, T)) return false;
@@ -3255,32 +4073,49 @@ private:
                 // enqueue, so a store that fails to enqueue cannot hide a written row from the next reset.
                 dirty_target_.raise(pos + T);
                 if (kv_fp8_) {
-                    for (int t = 0; t < T; ++t)
-                        store_sparse_kv_fp8(kv8, (int) (pos + t), sa_k_ + (size_t) t * 256, sa_v_ + (size_t) t * 256,
-                                            stream_);
+                    store_target_kv_fp8(si, pos, T, sa_k_, sa_v_);
                 } else {
-                    store_sparse_kv_rows(kc, vc, (int) pos, sa_k_, sa_v_, kSparseHeadDim, T, stream_);
+                    store_target_kv_bf16(si, pos, T, sa_k_, sa_v_);
                 }
                 bool staged_kv = false;
                 uint8_t* attn_kv8 = kv8;
                 uint16_t* attn_kc = kc;
                 uint16_t* attn_vc = vc;
-                if (kv_host_) {
+                if (kv_streamed() && T > kMaxRows) {
                     const int64_t prefix = pos + T;
                     const int64_t gather_rows = (int64_t) T * std::min<int64_t>(kSparseTopK, prefix);
                     if (prefix < gather_rows) {
-                        if (cudaEventRecord(kv_stage_host_done_, stream_) != cudaSuccess ||
-                            cudaStreamWaitEvent(kv_stage_stream_, kv_stage_host_done_, 0) != cudaSuccess)
+                        const int64_t devn = std::min<int64_t>(prefix, kv_resident_);
+                        const int64_t hostn = prefix - devn;
+                        if (cudaEventRecord(kv_store_done_, stream_) != cudaSuccess ||
+                            cudaStreamWaitEvent(kv_stage_stream_, kv_store_done_, 0) != cudaSuccess)
                             return false;
                         if (kv_fp8_) {
-                            if (cudaMemcpyAsync(kv_stage_fp8_, kv8, (size_t) prefix * f8::kKvRowBytes,
+                            if (devn > 0 &&
+                                cudaMemcpyAsync(kv_stage_fp8_, kv8, (size_t) devn * f8::kKvRowBytes,
+                                                cudaMemcpyDeviceToDevice, kv_stage_stream_) != cudaSuccess)
+                                return false;
+                            if (hostn > 0 &&
+                                cudaMemcpyAsync(kv_stage_fp8_ + (size_t) devn * f8::kKvRowBytes,
+                                                kv_host_fp8_[(size_t) si], (size_t) hostn * f8::kKvRowBytes,
                                                 cudaMemcpyDefault, kv_stage_stream_) != cudaSuccess)
                                 return false;
                             attn_kv8 = kv_stage_fp8_;
                         } else {
-                            const size_t bytes = (size_t) prefix * kSparseHeadDim * sizeof(uint16_t);
-                            if (cudaMemcpyAsync(kv_stage_k_, kc, bytes, cudaMemcpyDefault, kv_stage_stream_) != cudaSuccess ||
-                                cudaMemcpyAsync(kv_stage_v_, vc, bytes, cudaMemcpyDefault, kv_stage_stream_) != cudaSuccess)
+                            const size_t row = (size_t) kSparseHeadDim * sizeof(uint16_t);
+                            if (devn > 0 &&
+                                (cudaMemcpyAsync(kv_stage_k_, kc, (size_t) devn * row, cudaMemcpyDeviceToDevice,
+                                                 kv_stage_stream_) != cudaSuccess ||
+                                 cudaMemcpyAsync(kv_stage_v_, vc, (size_t) devn * row, cudaMemcpyDeviceToDevice,
+                                                 kv_stage_stream_) != cudaSuccess))
+                                return false;
+                            if (hostn > 0 &&
+                                (cudaMemcpyAsync(kv_stage_k_ + (size_t) devn * kSparseHeadDim,
+                                                 kv_host_k_[(size_t) si], (size_t) hostn * row, cudaMemcpyDefault,
+                                                 kv_stage_stream_) != cudaSuccess ||
+                                 cudaMemcpyAsync(kv_stage_v_ + (size_t) devn * kSparseHeadDim,
+                                                 kv_host_v_[(size_t) si], (size_t) hostn * row, cudaMemcpyDefault,
+                                                 kv_stage_stream_) != cudaSuccess))
                                 return false;
                             attn_kc = kv_stage_k_;
                             attn_vc = kv_stage_v_;
@@ -3319,26 +4154,20 @@ private:
                 if (staged_kv && cudaStreamWaitEvent(stream_, kv_stage_ready_, 0) != cudaSuccess) return false;
                 if (skip_selection) {
                     pbegin(kProfSparseAttn, kProfBucketSparse);
-                    if (kv_host_ && !staged_kv) {
-                        if (T <= kMaxWindow) {
-                            const int nk_base = std::min(kSparseTopK, (int) pos + 1);
-                            const int64_t stride = (int64_t) kSparseTopK * kSparseHeadDim;
-                            gather_kv_rows_bf16_batch(kc, vc, nullptr, nk_base, T, kv_scratch_k_, kv_scratch_v_,
-                                                      stride, stream_);
-                            sparse_attn(sa_q_, kv_scratch_k_, kv_scratch_v_, nullptr, nk_base, T, kSparseHeads,
-                                        kSparseHeadDim, 1.0f / 16.0f, sa_attn_, stream_, stride);
-                        } else {
-                            for (int t = 0; t < T; ++t) {
-                                const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                                gather_kv_rows_bf16(kc, vc, nullptr, nk, kv_scratch_k_, kv_scratch_v_, stream_);
-                                sparse_attn(sa_q_ + (size_t) t * 4096, kv_scratch_k_, kv_scratch_v_, nullptr, nk, 1,
-                                            kSparseHeads, kSparseHeadDim, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096,
-                                            stream_);
-                            }
-                        }
+                    const int nk_base = std::min(kSparseTopK, (int) pos + 1);
+                    if (staged_kv) {
+                        sparse_attn(sa_q_, attn_kc, attn_vc, nullptr, nk_base, T, kSparseHeads, kSparseHeadDim,
+                                    1.0f / 16.0f, sa_attn_, stream_);
+                    } else if (kv_streamed()) {
+                        const int max_nk = std::min(kSparseTopK, (int) pos + T);
+                        gather_kv_rows_bf16_split(kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
+                                                  (int) kv_resident_, nullptr, max_nk, kv_scratch_k_,
+                                                  kv_scratch_v_, stream_);
+                        sparse_attn(sa_q_, kv_scratch_k_, kv_scratch_v_, nullptr, nk_base, T, kSparseHeads,
+                                    kSparseHeadDim, 1.0f / 16.0f, sa_attn_, stream_, 0);
                     } else {
-                        sparse_attn(sa_q_, attn_kc, attn_vc, nullptr, std::min(kSparseTopK, (int) pos + 1), T, kSparseHeads,
-                                    kSparseHeadDim, 1.0f / 16.0f, sa_attn_, stream_);
+                        sparse_attn(sa_q_, attn_kc, attn_vc, nullptr, nk_base, T, kSparseHeads, kSparseHeadDim,
+                                    1.0f / 16.0f, sa_attn_, stream_);
                     }
                     pend();
                 } else {
@@ -3346,10 +4175,21 @@ private:
                     if (tensor_scores) {
                         kernels::f32_to_bf16_split(idx_q_, tc_x16_, tc_xlo16_, (int64_t) T * 512, stream_);
                     }
-                    const int batch = tensor_scores ? std::min<int64_t>(score_batch_,
-                        (int64_t) prefill_rows_ * kConvCh / (kIdxHeads * (pos + T))) : score_batch_;
+                    // The score buffer is bounded, but its rows need only the current causal width.
+                    // Use that width as the row stride so a 1M context no longer forces 8-row
+                    // prefill batches, which starved the GEMMs, top-k and attention grids.
+                    int64_t max_rows = (int64_t) m_->shared.score_floats /
+                                       std::max<int64_t>(1, pos + T);
+                    if (tensor_scores)
+                        max_rows = std::min(max_rows,
+                            (int64_t) prefill_rows_ * kConvCh / (kIdxHeads * (pos + T)));
+                    else
+                        max_rows = std::min<int64_t>(max_rows, 128);
+                    max_rows = std::min<int64_t>(max_rows, kMaxScoreBatch);
+                    const int batch = (int) std::max<int64_t>(1, max_rows);
                     for (int r0 = 0; r0 < T; r0 += batch) {
                         const int C = std::min(batch, T - r0);
+                        const int width = (int) pos + r0 + C;
                         pbegin(kProfIndexer, kProfBucketSparse);
                         if (kv_fp8_) {
                             if (C == 1) {
@@ -3359,13 +4199,12 @@ private:
                             } else {
                                 indexer_scores_fp8_rows(idx_q8_ + (size_t) r0 * 512, idx_w8_ + (size_t) r0 * 4,
                                                         512, 4, ik8, (int) pos + r0 + 1, 1, C, kIdxHeads, kIdxDim,
-                                                        scores_, max_ctx_, stream_);
+                                                        scores_, width, stream_);
                             }
                         } else if (tensor_scores) {
                             tc_split_valid_ = false;
                             // The second mixer arena is idle during sparse attention. Its score bands
                             // hold four head dots per position, not an entire context squared.
-                            const int width = (int) pos + r0 + C;
                             const float alpha = 1.f;
                             auto gemm = [&](const uint16_t* q16, float beta) {
                                 return cublasGemmEx(tc_handle_, CUBLAS_OP_T, CUBLAS_OP_N, width, C * kIdxHeads,
@@ -3381,7 +4220,7 @@ private:
                                 tc_xlo16_ + (size_t) r0 * 512, (int64_t) C * 512, stream_);
                             if (!gemm(tc_xlo16_ + (size_t) r0 * 512, 1.f)) return false;
                             indexer_sum_heads(b_, idx_w_ + (size_t) r0 * kIdxHeads, width, C, kIdxScale, scores_,
-                                              max_ctx_, stream_);
+                                              width, stream_);
                         } else if (C == 1) {
                             // single-row decode keeps the single-row kernel: no tile to amortize
                             indexer_scores(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, kIdxScale, ikc,
@@ -3389,33 +4228,26 @@ private:
                         } else {
                             // adjacent chunk rows share every key read; scores are bit-identical to the per-row kernel
                             indexer_scores_rows(idx_q_ + (size_t) r0 * 512, idx_w_ + (size_t) r0 * 4, 512, 4, kIdxScale,
-                                                ikc, (int) pos + r0 + 1, 1, C, kIdxHeads, kIdxDim, scores_, max_ctx_,
+                                                ikc, (int) pos + r0 + 1, 1, C, kIdxHeads, kIdxDim, scores_, width,
                                                 stream_);
                         }
-                        indexer_topk(scores_, C, max_ctx_, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
+                        indexer_topk(scores_, C, width, (int) pos + r0 + 1, 1, kSparseTopK, idx_dev_, stream_);
                         pend();
                         pbegin(kProfSparseAttn, kProfBucketSparse);
                         if (kv_fp8_) {
-                            if (kv_host_ && !staged_kv) {
-                                if (C <= kMaxWindow) {
-                                    const int nk_base = std::min(kSparseTopK, (int) pos + r0 + 1);
-                                    gather_kv_rows_fp8_batch(kv8, idx_dev_, nk_base, C, kv_scratch_fp8_,
-                                                             (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes,
-                                                             stream_);
-                                    sparse_attn_fp8_batch(sa_q_ + (size_t) r0 * 4096, kv_scratch_fp8_,
-                                                          (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes,
-                                                          gather_ids_, nk_base, C, kSparseHeads, 1.0f / 16.0f,
-                                                          sa_attn_ + (size_t) r0 * 4096, stream_);
-                                } else {
-                                    for (int c = 0; c < C; ++c) {
-                                        const int t = r0 + c;
-                                        const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                                        gather_kv_rows_fp8(kv8, idx_dev_ + (size_t) c * kSparseTopK, nk,
-                                                           kv_scratch_fp8_, stream_);
-                                        sparse_attn_fp8(sa_q_ + (size_t) t * 4096, kv_scratch_fp8_, gather_ids_, nk,
-                                                        kSparseHeads, 1.0f / 16.0f, sa_attn_ + (size_t) t * 4096,
-                                                        stream_);
-                                    }
+                            if (kv_streamed() && !staged_kv) {
+                                const int64_t stride = (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes;
+                                for (int a0 = 0; a0 < C; a0 += kMaxWindow) {
+                                    const int ca = std::min(kMaxWindow, C - a0);
+                                    const int nk_base = std::min(kSparseTopK, (int) pos + r0 + a0 + 1);
+                                    const int32_t* ids = idx_dev_ + (size_t) a0 * kSparseTopK;
+                                    gather_kv_rows_fp8_split_batch(
+                                        kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, ids, nk_base, ca,
+                                        kv_scratch_fp8_, stride, stream_);
+                                    sparse_attn_fp8_batch(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
+                                                          stride, gather_ids_, nk_base, ca, kSparseHeads,
+                                                          1.0f / 16.0f,
+                                                          sa_attn_ + (size_t) (r0 + a0) * 4096, stream_);
                                 }
                             } else if (C == 1) {
                                 const int t = r0;
@@ -3429,25 +4261,20 @@ private:
                                                       sa_attn_ + (size_t) r0 * 4096, stream_);
                             }
                         } else {
-                            if (kv_host_ && !staged_kv) {
-                                if (C <= kMaxWindow) {
-                                    const int nk_base = std::min(kSparseTopK, (int) pos + r0 + 1);
-                                    const int64_t stride = (int64_t) kSparseTopK * kSparseHeadDim;
-                                    gather_kv_rows_bf16_batch(kc, vc, idx_dev_, nk_base, C, kv_scratch_k_,
-                                                              kv_scratch_v_, stride, stream_);
-                                    sparse_attn(sa_q_ + (size_t) r0 * 4096, kv_scratch_k_, kv_scratch_v_, nullptr,
-                                                nk_base, C, kSparseHeads, kSparseHeadDim, 1.0f / 16.0f,
-                                                sa_attn_ + (size_t) r0 * 4096, stream_, stride);
-                                } else {
-                                    for (int c = 0; c < C; ++c) {
-                                        const int t = r0 + c;
-                                        const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                                        gather_kv_rows_bf16(kc, vc, idx_dev_ + (size_t) c * kSparseTopK, nk,
-                                                            kv_scratch_k_, kv_scratch_v_, stream_);
-                                        sparse_attn(sa_q_ + (size_t) t * 4096, kv_scratch_k_, kv_scratch_v_, nullptr,
-                                                    nk, 1, kSparseHeads, kSparseHeadDim, 1.0f / 16.0f,
-                                                    sa_attn_ + (size_t) t * 4096, stream_);
-                                    }
+                            if (kv_streamed() && !staged_kv) {
+                                const int64_t stride = (int64_t) kSparseTopK * kSparseHeadDim;
+                                for (int a0 = 0; a0 < C; a0 += kMaxWindow) {
+                                    const int ca = std::min(kMaxWindow, C - a0);
+                                    const int nk_base = std::min(kSparseTopK, (int) pos + r0 + a0 + 1);
+                                    const int32_t* ids = idx_dev_ + (size_t) a0 * kSparseTopK;
+                                    gather_kv_rows_bf16_split_batch(
+                                        kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
+                                        (int) kv_resident_, ids, nk_base, ca, kv_scratch_k_, kv_scratch_v_,
+                                        stride, stream_);
+                                    sparse_attn(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_k_, kv_scratch_v_,
+                                                nullptr, nk_base, ca, kSparseHeads, kSparseHeadDim,
+                                                1.0f / 16.0f, sa_attn_ + (size_t) (r0 + a0) * 4096, stream_,
+                                                stride);
                                 }
                             } else {
                                 sparse_attn(sa_q_ + (size_t) r0 * 4096, attn_kc, attn_vc, idx_dev_,
@@ -3558,11 +4385,14 @@ private:
     bool draft_ = false;
     bool batch_history_ = false;
     cudaStream_t stream_ = nullptr;
-    cudaStream_t kv_stage_stream_ = nullptr;
     cudaStream_t cpu_stream_ = nullptr;
-    cudaEvent_t kv_stage_host_done_ = nullptr;
-    cudaEvent_t kv_stage_ready_ = nullptr;
     std::vector<void*> owned_, pinned_;
+    RowArena decode_rows_, prefill_rows_layout_;
+    core::ElasticArena prefill_region_, idx_arena_;
+    bool prefill_mapped_ = false;
+    int prefill_rows_mapped_ = 0;
+    int64_t prefill_stage_cells_mapped_ = 0;
+    int64_t idx_cells_ = 0;
     float* cpu_x_host_ = nullptr;
     float* cpu_partial_host_ = nullptr;
     std::vector<float> cpu_h_work_;
@@ -3607,13 +4437,11 @@ private:
     float* conv_slots_ = nullptr;
     int state_capture_T_ = 0;
     uint16_t* kv_cache_ = nullptr;
-    uint16_t* ik_cache_ = nullptr;
     uint8_t* kv_cache_fp8_ = nullptr;
-    uint8_t* ik_cache_fp8_ = nullptr;
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;
-    bool kv_host_ = false;
+    int64_t kv_resident_ = 0;
     uint64_t kv_host_bytes_ = 0;
     std::vector<uint8_t*> kv_host_fp8_;
     std::vector<uint16_t*> kv_host_k_, kv_host_v_;
@@ -3649,6 +4477,8 @@ private:
     cudaEvent_t upload_done_[kUploadSlots]{};
     int next_upload_ = 0;
     cudaStream_t upload_stream_ = nullptr;
+    cudaStream_t kv_stage_stream_ = nullptr;
+    cudaEvent_t kv_store_done_ = nullptr, kv_stage_ready_ = nullptr;
     cudaEvent_t uploads_ready_ = nullptr;
     cudaEvent_t scratch_done_ = nullptr;
     uint8_t* expert_blobs_ = nullptr;
@@ -3674,6 +4504,7 @@ private:
     int32_t* h_picks_ = nullptr;
     // MTP drafter state
     uint16_t* mtp_kv_cache_ = nullptr;
+    uint16_t *mtp_host_k_ = nullptr, *mtp_host_v_ = nullptr;
     uint16_t* mtp_ik_cache_ = nullptr;
     uint8_t* mtp_ik_cache_fp8_ = nullptr;
     float *mtp_embed_ = nullptr, *mtp_cat_ = nullptr, *mtp_x_ = nullptr, *mtp_normed_ = nullptr, *mtp_normed_ffn_ = nullptr;
@@ -3836,11 +4667,11 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 }
 
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec,
-                                                  int64_t mtp_window, bool draft, bool kv_fp8, bool kv_host,
+                                                  int64_t mtp_window, bool draft, bool kv_fp8, int64_t kv_resident,
                                                   bool no_gdp_graphs, const std::string& sparse_force,
                                                   bool diag_mistral_timing, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
-    auto s = std::make_unique<Session>(std::move(model), ctx, spec, mtp_window, draft, kv_fp8, kv_host, no_gdp_graphs,
+    auto s = std::make_unique<Session>(std::move(model), ctx, spec, mtp_window, draft, kv_fp8, kv_resident, no_gdp_graphs,
                                        sparse_force, diag_mistral_timing);
     if (!s->init(err)) return nullptr;
     return s;
