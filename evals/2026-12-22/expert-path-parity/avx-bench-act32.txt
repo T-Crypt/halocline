@@ -1,0 +1,46 @@
+avx_bench: 12th Gen Intel(R) Core(TM) i9-12900HK, 1 tokens, 1 threads, 1 experts per pass, 1 passes (weight bytes read / s)
+no AVX-512 on this CPU: its rows are left out
+q8_K quantize 2560   ggml scalar 7.18 us   avx2 1.94 us   avx512 nan us
+q8_0 quantize 2560   ggml avx2 2.30 us   ggml avx512 nan us
+q8_1 quantize  640   avx2 0.96 us   avx512 nan us
+IQ3_XXS gate/up    avx2        0.8 GB/s (1600.6 us/call) on 1 threads     4.7 GB/s ( 269.1 us/call) on 1 thread in cache
+IQ3_S gate/up      avx2        0.8 GB/s (1671.7 us/call) on 1 threads     4.7 GB/s ( 300.1 us/call) on 1 thread in cache
+IQ2_XXS gate/up    avx2        1.9 GB/s (448.5 us/call) on 1 threads     3.2 GB/s ( 262.5 us/call) on 1 thread in cache
+IQ2_XS gate/up     avx2        2.2 GB/s (435.7 us/call) on 1 threads     3.1 GB/s ( 308.1 us/call) on 1 thread in cache
+IQ2_S gate/up      avx2        1.6 GB/s (646.4 us/call) on 1 threads     3.9 GB/s ( 269.1 us/call) on 1 thread in cache
+IQ3_XXS 32 gu      avx2        1.3 GB/s (936.0 us/call) on 1 threads     3.2 GB/s ( 393.4 us/call) on 1 thread in cache
+IQ3_XXS 32 gu      vnni        1.7 GB/s (756.6 us/call) on 1 threads     1.6 GB/s ( 801.2 us/call) on 1 thread in cache
+IQ2_S 32 gu        avx2        1.3 GB/s (796.2 us/call) on 1 threads     3.0 GB/s ( 347.7 us/call) on 1 thread in cache
+IQ2_S 32 gu        vnni        1.5 GB/s (683.9 us/call) on 1 threads     1.5 GB/s ( 702.9 us/call) on 1 thread in cache
+IQ4_XS 32 gu       avx2        5.3 GB/s (330.2 us/call) on 1 threads     2.8 GB/s ( 618.7 us/call) on 1 thread in cache
+IQ4_XS 32 gu       vnni        2.7 GB/s (640.1 us/call) on 1 threads     6.8 GB/s ( 256.0 us/call) on 1 thread in cache
+Q4_K gate/up       avx2        4.4 GB/s (415.6 us/call) on 1 threads    10.6 GB/s ( 173.4 us/call) on 1 thread in cache
+NVFP4 gate/up      avx2        2.5 GB/s (730.0 us/call) on 1 threads     5.4 GB/s ( 339.6 us/call) on 1 thread in cache
+NVFP4 gate/up      avx2 mt     4.6 GB/s (403.8 us/call) on 1 threads    11.0 GB/s ( 168.2 us/call) on 1 thread in cache
+NVFP4 down         avx2 mt     7.5 GB/s (122.9 us/call) on 1 threads    11.1 GB/s (  83.1 us/call) on 1 thread in cache
+NVFP4 down         avx2        2.4 GB/s (379.7 us/call) on 1 threads     5.3 GB/s ( 172.7 us/call) on 1 thread in cache
+IQ4_NL down        avx2        5.2 GB/s (178.8 us/call) on 1 threads    14.6 GB/s (  63.2 us/call) on 1 thread in cache
+Q2_0 down          avx2        2.3 GB/s (197.3 us/call) on 1 threads     4.9 GB/s (  95.0 us/call) on 1 thread in cache
+NVFP4 expert via the pool (11 workers + host, 2.76 MB): cold 188.3 us (14.7 GB/s)   idle read 195.7 us   after the read 141.7 us
+NVFP4 expert,   1 active workers + host: cold 373.0 us (7.4 GB/s)
+NVFP4 expert,   2 active workers + host: cold 323.7 us (8.5 GB/s)
+NVFP4 expert,   4 active workers + host: cold 235.2 us (11.8 GB/s)
+NVFP4 expert,   8 active workers + host: cold 239.2 us (11.6 GB/s)
+NVFP4 expert,  11 active workers + host: cold 180.9 us (15.3 GB/s)
+expert bench, old and new (--exp cpu_act32=1), ABBA A B B A A B, 3 runs each, one thread, one expert in cache
+expert IQ3_XXS/Q5_0       nt 1: old 424.5 454.8 445.2 us   new 617.4 623.5 625.5 us   new/old 1.41
+expert IQ3_XXS/Q5_0       nt 4: old 1049.5 1042.0 1031.3 us   new 1458.2 1449.5 1411.3 us   new/old 1.38
+expert IQ4_XS/Q5_0        nt 1: old 360.9 430.3 397.9 us   new 463.8 498.0 476.0 us   new/old 1.21
+expert IQ4_XS/Q5_0        nt 4: old 989.2 965.1 957.1 us   new 1380.2 1385.7 1348.9 us   new/old 1.41
+expert IQ3_XXS/IQ4_NL     nt 1: old 382.1 379.0 384.2 us   new 550.1 548.8 553.8 us   new/old 1.44
+expert IQ3_XXS/IQ4_NL     nt 4: old 634.1 630.6 622.1 us   new 1047.4 1050.1 1050.9 us   new/old 1.67
+expert IQ4_XS/IQ4_NL      nt 1: old 296.2 299.8 303.2 us   new 391.2 400.0 385.6 us   new/old 1.31
+expert IQ4_XS/IQ4_NL      nt 4: old 555.3 542.7 547.3 us   new 936.5 926.3 929.2 us   new/old 1.70
+expert IQ2_S/IQ4_NL       nt 1: old 369.8 363.4 367.5 us   new 453.4 454.1 462.5 us   new/old 1.24
+expert IQ2_S/IQ4_NL       nt 4: old 650.2 636.2 638.5 us   new 985.5 989.5 1026.4 us   new/old 1.56
+expert IQ2_S/Q2_0         nt 1: old 376.0 376.7 375.9 us   new 467.4 469.8 458.5 us   new/old 1.24
+expert IQ2_S/Q2_0         nt 4: old 673.2 684.3 685.1 us   new 1018.2 1017.1 1052.3 us   new/old 1.51
+expert Q6_K/Q6_K A3B      nt 1: old 353.0 351.4 356.1 us   new 4004.1 4042.4 4082.8 us   new/old 11.44
+expert Q6_K/Q6_K A3B      nt 4: old 816.4 828.0 819.4 us   new 15602.8 14916.6 15066.7 us   new/old 18.50
+expert Q8_0/Q8_0 A3B      nt 1: old 390.4 376.0 391.5 us   new 418.6 411.2 405.8 us   new/old 1.07
+expert Q8_0/Q8_0 A3B      nt 4: old 821.2 846.3 843.3 us   new 944.0 911.2 900.2 us   new/old 1.10

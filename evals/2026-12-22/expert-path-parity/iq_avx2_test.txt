@@ -1,0 +1,28 @@
+iq_avx2_test: 12th Gen Intel(R) Core(TM) i9-12900HK, AVX-VNNI yes
+  type 16 base rows: hash 5aa6c46c476d9374 (frozen), token-count dependence 0
+  type 17 base rows: hash e26b83c9c9f6e0be (frozen), token-count dependence 0
+  type 18 base rows: hash 8556519b365713e7 (frozen), token-count dependence 0
+  type 21 base rows: hash 055866d379808976 (frozen), token-count dependence 0
+  type 22 base rows: hash 0dcbe782e8793820 (frozen), token-count dependence 0
+  type 23 base rows: hash db60269c60d1f256 (frozen), token-count dependence 0
+  type 16 vnni rows: hash 5aa6c46c476d9374 (frozen), token-count dependence 0
+  type 17 vnni rows: hash e26b83c9c9f6e0be (frozen), token-count dependence 0
+  type 18 vnni rows: hash 8556519b365713e7 (frozen), token-count dependence 0
+  type 21 vnni rows: hash 055866d379808976 (frozen), token-count dependence 0
+  type 22 vnni rows: hash 0dcbe782e8793820 (frozen), token-count dependence 0
+  type 23 vnni rows: hash db60269c60d1f256 (frozen), token-count dependence 0
+  type 16 rows: vs double reference: max abs 2.41e-05 rel 8.8e-06 (base); vnni 0.000024 / 0.000009
+  type 17 rows: vs double reference: max abs 4.25e-05 rel 1.05e-06 (base); vnni 0.000042 / 0.000001
+  type 18 rows: vs double reference: max abs 9.27e-05 rel 1.15e-06 (base); vnni 0.000093 / 0.000001
+  type 21 rows: vs double reference: max abs 0.000127 rel 3.35e-06 (base); vnni 0.000127 / 0.000003
+  type 22 rows: vs double reference: max abs 5.14e-05 rel 5.74e-05 (base); vnni 0.000051 / 0.000057
+  type 23 rows: vs double reference: max abs 0.00115 rel 2.56e-06 (base); vnni 0.001151 / 0.000003
+  IQ4_NL down rows: vs double reference: max abs 2.2e-05 rel 3.59e-05
+  IQ4_NL down, extreme weights x extreme activations: 5400 comparisons, 0 mismatches; -128 codes (vnni) vs double reference: worst 1.79e-07 of the terms' magnitude
+  Q8_0 down activations: 45440 codes -128, 0 of them in a block with a nonzero scale
+  Q2_0 down rows: vs double reference: max abs 5.94e-07 rel 5.1e-06
+  act32 type 18 gate/up: vs double reference max abs 0.00293 rel 1.73e-07
+  act32 type 22 gate/up: vs double reference max abs 0.000508 rel 1.06e-07
+  act32 type 23 gate/up: vs double reference max abs 1.28 rel 3.48e-07
+  act32 rows: 864 comparisons, 0 mismatches
+iq_avx2_test: 8640 base/vnni and gathered-row comparisons, 0 failures

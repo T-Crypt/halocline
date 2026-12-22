@@ -1,0 +1,2 @@
+pool_native_test: 670 runs over 10 formats, 0 mismatches
+Scheduling contract: 420 uniform/uneven, sync/async, worker-count cases passed
