@@ -4,7 +4,7 @@
 // d = amax/127 in fp32, codes roundf(x/d) clamped to +-127, and the stored scale is fp16(d).  The scalar i-quant
 // rows mirror the AVX2/VNNI row arithmetic exactly (eight int32 lanes, one float FMA per lane per 32-value half,
 // the same horizontal sum) so the two paths are bit-exact.  Q6_K and every other Q8_K format have a scalar
-// fallback; the fast rows cover the three Flash-Next gate/up types.
+// fallback; the fast rows cover the three i-quant gate/up types.
 #include "halo/kernels/cpu/act32.hpp"
 #include "halo/kernels/cpu/expert.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"

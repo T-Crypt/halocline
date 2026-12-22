@@ -21,8 +21,10 @@ iq_avx2_test: 12th Gen Intel(R) Core(TM) i9-12900HK, AVX-VNNI yes
   IQ4_NL down, extreme weights x extreme activations: 5400 comparisons, 0 mismatches; -128 codes (vnni) vs double reference: worst 1.79e-07 of the terms' magnitude
   Q8_0 down activations: 45440 codes -128, 0 of them in a block with a nonzero scale
   Q2_0 down rows: vs double reference: max abs 5.94e-07 rel 5.1e-06
-  act32 type 18 gate/up: vs double reference max abs 0.00293 rel 1.73e-07
-  act32 type 22 gate/up: vs double reference max abs 0.000508 rel 1.06e-07
-  act32 type 23 gate/up: vs double reference max abs 1.28 rel 3.48e-07
+  act32 type 18 gate/up: vs double reference max abs 0.00684 rel 2.21e-06
+  act32 type 22 gate/up: vs double reference max abs 0.00222 rel 5.13e-07
+  act32 type 23 gate/up: vs double reference max abs 0.783 rel 5.28e-07
   act32 rows: 864 comparisons, 0 mismatches
-iq_avx2_test: 8640 base/vnni and gathered-row comparisons, 0 failures
+  quantizers: 216 comparisons, 0 mismatches
+  Q6_K rows: 576 comparisons, 0 mismatches; vs double reference gu rel 1.23e-05, down rel 2.41e-07
+iq_avx2_test: 9432 base/vnni and gathered-row comparisons, 0 failures

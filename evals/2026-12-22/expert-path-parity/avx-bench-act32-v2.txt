@@ -1,0 +1,65 @@
+avx_bench: 12th Gen Intel(R) Core(TM) i9-12900HK, 1 tokens, 1 threads, 1 experts per pass, 1 passes (weight bytes read / s)
+no AVX-512 on this CPU: its rows are left out
+q8_K quantize 2560   ggml scalar 3.98 us   avx2 0.74 us   avx512 nan us
+q8_0 quantize 2560   ggml avx2 0.45 us   ggml avx512 nan us
+q8_1 quantize  640   avx2 0.27 us   avx512 nan us
+q8_32 quantize 2560  scalar 9.40 us   avx2 1.23 us
+q8_0 GPU quant 2560  scalar 9.26 us   avx2 1.14 us
+ActQ GPU quant  640  scalar 2.42 us   avx2 0.41 us
+IQ3_XXS gate/up    avx2        5.2 GB/s (242.1 us/call) on 1 threads     6.9 GB/s ( 181.6 us/call) on 1 thread in cache
+IQ3_S gate/up      avx2        5.2 GB/s (268.8 us/call) on 1 threads     6.5 GB/s ( 216.8 us/call) on 1 thread in cache
+IQ2_XXS gate/up    avx2        3.6 GB/s (231.5 us/call) on 1 threads     5.1 GB/s ( 166.9 us/call) on 1 thread in cache
+IQ2_XS gate/up     avx2        3.9 GB/s (240.6 us/call) on 1 threads     4.6 GB/s ( 207.4 us/call) on 1 thread in cache
+IQ2_S gate/up      avx2        5.3 GB/s (197.1 us/call) on 1 threads     6.0 GB/s ( 175.8 us/call) on 1 thread in cache
+IQ3_XXS 32 gu      avx2        4.4 GB/s (286.2 us/call) on 1 threads     4.9 GB/s ( 257.5 us/call) on 1 thread in cache
+IQ3_XXS 32 gu      vnni        4.4 GB/s (285.3 us/call) on 1 threads     4.9 GB/s ( 257.2 us/call) on 1 thread in cache
+IQ2_S 32 gu        avx2        3.9 GB/s (269.3 us/call) on 1 threads     4.4 GB/s ( 236.4 us/call) on 1 thread in cache
+IQ2_S 32 gu        vnni        3.9 GB/s (267.4 us/call) on 1 threads     5.1 GB/s ( 207.1 us/call) on 1 thread in cache
+IQ4_XS 32 gu       avx2        9.8 GB/s (177.4 us/call) on 1 threads    12.8 GB/s ( 135.7 us/call) on 1 thread in cache
+IQ4_XS 32 gu       vnni       10.8 GB/s (160.8 us/call) on 1 threads    11.7 GB/s ( 149.0 us/call) on 1 thread in cache
+Q4_K gate/up       avx2       11.3 GB/s (162.7 us/call) on 1 threads    16.9 GB/s ( 109.1 us/call) on 1 thread in cache
+NVFP4 gate/up      avx2        5.5 GB/s (337.3 us/call) on 1 threads     6.9 GB/s ( 267.4 us/call) on 1 thread in cache
+NVFP4 gate/up      avx2 mt     9.9 GB/s (185.9 us/call) on 1 threads    17.3 GB/s ( 106.3 us/call) on 1 thread in cache
+NVFP4 down         avx2 mt    13.8 GB/s ( 67.0 us/call) on 1 threads    14.3 GB/s (  64.3 us/call) on 1 thread in cache
+NVFP4 down         avx2        7.5 GB/s (123.4 us/call) on 1 threads     7.5 GB/s ( 122.6 us/call) on 1 thread in cache
+IQ4_NL down        avx2       15.6 GB/s ( 59.2 us/call) on 1 threads    20.5 GB/s (  45.0 us/call) on 1 thread in cache
+Q2_0 down          avx2        6.2 GB/s ( 74.8 us/call) on 1 threads     6.3 GB/s (  73.4 us/call) on 1 thread in cache
+NVFP4 expert via the pool (11 workers + host, 2.76 MB): cold 80.6 us (34.3 GB/s)   idle read 73.9 us   after the read 69.2 us
+NVFP4 expert,   1 active workers + host: cold 137.2 us (20.1 GB/s)
+NVFP4 expert,   2 active workers + host: cold 94.7 us (29.2 GB/s)
+NVFP4 expert,   4 active workers + host: cold 89.1 us (31.0 GB/s)
+NVFP4 expert,   8 active workers + host: cold 83.4 us (33.1 GB/s)
+NVFP4 expert,  11 active workers + host: cold 69.3 us (39.9 GB/s)
+expert bench, old and new (--exp cpu_act32=1), ABBA A B B A A B, 3 runs each, one thread, one expert in cache
+expert IQ3_XXS/Q5_0       nt 1: old 305.9 302.8 298.1 us   new 383.7 384.9 373.9 us   new/old 1.26
+  phases IQ3_XXS/Q5_0       nt 1: gu old 194.0 new 271.8 (1.40)   down old 112.0 new 107.3 (0.96)
+expert IQ3_XXS/Q5_0       nt 4: old 715.0 750.5 708.5 us   new 900.2 850.4 834.3 us   new/old 1.19
+  phases IQ3_XXS/Q5_0       nt 4: gu old 303.1 new 418.5 (1.38)   down old 453.1 new 420.8 (0.93)
+expert IQ4_XS/Q5_0        nt 1: old 227.8 235.7 237.9 us   new 257.8 285.2 261.7 us   new/old 1.15
+  phases IQ4_XS/Q5_0        nt 1: gu old 125.4 new 161.1 (1.29)   down old 106.3 new 103.4 (0.97)
+expert IQ4_XS/Q5_0        nt 4: old 667.5 669.9 677.4 us   new 769.3 765.2 780.9 us   new/old 1.15
+  phases IQ4_XS/Q5_0        nt 4: gu old 251.7 new 356.2 (1.42)   down old 427.7 new 424.9 (0.99)
+expert IQ3_XXS/IQ4_NL     nt 1: old 253.4 248.1 243.2 us   new 325.8 338.9 317.2 us   new/old 1.32
+  phases IQ3_XXS/IQ4_NL     nt 1: gu old 197.2 new 273.6 (1.39)   down old 48.1 new 47.0 (0.98)
+expert IQ3_XXS/IQ4_NL     nt 4: old 436.4 437.0 431.3 us   new 546.6 553.1 550.8 us   new/old 1.27
+  phases IQ3_XXS/IQ4_NL     nt 4: gu old 310.3 new 423.7 (1.37)   down old 136.1 new 129.3 (0.95)
+expert IQ4_XS/IQ4_NL      nt 1: old 172.5 174.9 182.3 us   new 188.6 183.5 213.9 us   new/old 1.11
+  phases IQ4_XS/IQ4_NL      nt 1: gu old 135.5 new 164.6 (1.22)   down old 48.5 new 48.6 (1.00)
+expert IQ4_XS/IQ4_NL      nt 4: old 415.2 411.9 422.5 us   new 525.2 520.1 547.4 us   new/old 1.27
+  phases IQ4_XS/IQ4_NL      nt 4: gu old 281.7 new 406.5 (1.44)   down old 137.1 new 139.1 (1.01)
+expert IQ2_S/IQ4_NL       nt 1: old 255.4 269.4 254.3 us   new 304.6 307.5 287.4 us   new/old 1.15
+  phases IQ2_S/IQ4_NL       nt 1: gu old 209.7 new 240.4 (1.15)   down old 52.2 new 52.3 (1.00)
+expert IQ2_S/IQ4_NL       nt 4: old 497.6 511.8 497.9 us   new 574.7 587.8 575.1 us   new/old 1.15
+  phases IQ2_S/IQ4_NL       nt 4: gu old 364.4 new 435.5 (1.19)   down old 144.5 new 146.8 (1.02)
+expert IQ2_S/Q2_0         nt 1: old 282.2 289.3 279.0 us   new 318.8 327.1 313.9 us   new/old 1.13
+  phases IQ2_S/Q2_0         nt 1: gu old 212.4 new 240.7 (1.13)   down old 81.1 new 79.1 (0.98)
+expert IQ2_S/Q2_0         nt 4: old 526.4 524.0 514.5 us   new 595.4 603.4 603.7 us   new/old 1.15
+  phases IQ2_S/Q2_0         nt 4: gu old 356.1 new 437.4 (1.23)   down old 181.5 new 178.6 (0.98)
+expert Q6_K/Q6_K A3B      nt 1: old 135.3 129.0 136.0 us   new 138.9 137.7 147.1 us   new/old 1.06
+  phases Q6_K/Q6_K A3B      nt 1: gu old 85.3 new 94.2 (1.10)   down old 47.3 new 49.4 (1.04)
+expert Q6_K/Q6_K A3B      nt 4: old 510.5 511.8 533.0 us   new 370.0 366.6 372.7 us   new/old 0.71
+  phases Q6_K/Q6_K A3B      nt 4: gu old 332.5 new 244.9 (0.74)   down old 177.9 new 125.5 (0.71)
+expert Q8_0/Q8_0 A3B      nt 1: old 136.4 137.2 136.5 us   new 137.2 136.9 137.3 us   new/old 1.00
+  phases Q8_0/Q8_0 A3B      nt 1: gu old 89.5 new 91.2 (1.02)   down old 48.6 new 47.6 (0.98)
+expert Q8_0/Q8_0 A3B      nt 4: old 544.0 541.0 541.0 us   new 540.4 550.9 536.7 us   new/old 1.00
+  phases Q8_0/Q8_0 A3B      nt 4: gu old 349.5 new 359.3 (1.03)   down old 181.4 new 184.9 (1.02)
