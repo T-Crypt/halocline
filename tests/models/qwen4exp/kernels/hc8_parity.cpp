@@ -70,8 +70,8 @@ void expect(bool ok, const char* what) {
 }
 
 // 4. the 27B's widths: the 8-bit read against the copies' exact values in double
-void q27_read() {
-    const int N = 5120, HC = 4, D = N * HC, LR = 640, TM = 8;
+void q27_read(const int LR) {
+    const int N = 5120, HC = 4, D = N * HC, TM = 8;
     const float EPS = 1e-6f;
     std::mt19937 rng(27);
     std::normal_distribution<float> nd(0.f, 1.f);
@@ -137,7 +137,7 @@ void q27_read() {
     for (int t = 0; t < TM; ++t) all[t] = t;
     for (int inject = 1; inject >= 0; --inject)
         for (int apply = 0; apply < 2; ++apply) {
-            expect(run(all, apply, inject), "27B: hc8_gr_read_multi takes rank 640");
+            expect(run(all, apply, inject), "27B: hc8_gr_read_multi takes the rank");
             float* dev[5] = {omix, olo, oio, ors, oR};
             const size_t n[5] = {(size_t) TM * N, (size_t) TM * LR, (size_t) TM * HC, (size_t) TM * HC, (size_t) TM * D};
             const char* nm[5] = {"mixed", "lo", "inject", "rs", "R'"};
@@ -185,7 +185,7 @@ void q27_read() {
                 if (apply)
                     for (int j = 0; j < D; ++j) e[4].add(h[4][(size_t) t * D + j], (float) Rp[j]);
             }
-            std::printf("27B read (n_embd 5120, rank 640), 8 tokens, %s, %s:\n", apply ? "pending write" : "no write",
+            std::printf("27B read (n_embd 5120, rank %d), 8 tokens, %s, %s:\n", LR, apply ? "pending write" : "no write",
                         inject ? "injection" : "no injection");
             for (int k = 0; k < 5; ++k) {
                 if ((k == 2 && !inject) || (k == 4 && !apply)) continue;
@@ -479,7 +479,8 @@ int main(int argc, char** argv) {
             cudaFree(dX); cudaFree(Y);
         }
     }
-    q27_read();
+    q27_read(640);
+    q27_read(320);   // a candidate rank: the 512-wide up kernel at n_embd 5120
     std::printf("%s\n", g_fail ? "hc8_parity: FAILED" : "hc8_parity: ok");
     return g_fail ? 1 : 0;
 }

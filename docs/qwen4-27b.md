@@ -590,3 +590,32 @@ Other hits, with whether the dense 27B shape reaches them:
 | `src/models/qwen4exp/load/engine_local.cpp:24,48` | routing trace layer `< 48` | Not reached dense: no expert dispatch/routing trace; if dense routing tracing is ever added use `g.n_layers` |
 | `src/models/qwen4exp/measure/gpu_modes.cpp:215`; `plan/plan.hpp:24,52`; `plan/device_main.cpp:77`, `plan/plan_main.cpp:17-68` | "48 layers" label; planner defaults 48 layers/48 value heads | Not reached by dense pack start; standalone `halocline-plan`/label still Flash-Next defaults (update if the planner is used for Q27) |
 | `src/models/qwen4exp/decode/session.cpp:601+` | legacy `session_loop`/token-graph doorbell waits | Not reached by the dense start (verify path); not wired for a dense layer, list as pending rather than a width fix |
+
+## Merge of 0.5.3 and the candidate shapes, 2026-12-22
+
+**Card results so far (PR #167).** On 2026-12-19 every row of the checklist above passed on the RTX 4090 at `9bce117`.
+The four `q27_*_parity` tests passed too, the PLE one after a fix to the test (`49acb9f`). A 64-layer synthetic Q4_K_M pack
+converted, loaded and decoded 4 tokens. All of this was before this merge.
+
+**The merge.** Ten files conflicted. Three more places merged without a conflict and were wrong for the 27B:
+
+- `mtp_router_refusal` refused a drafter with 0 experts. It now passes a dense drafter, and `mtp_router_test` covers it.
+- `q6k_head_mmvq` sent every width except 2560 to the generic kernel, so the 5120 build never ran. It runs again.
+- `kv_q8_parity` called `kv_append` without the head count and width.
+
+Every engine kernel on main compiles to the same PTX after the merge: 1,525 of 1,525 functions
+(`gates/qwen4-27b-shape/ptx-merge-main-0.5.3.txt`). This is PTX, not SASS.
+
+**Candidate shapes.** `q27_candidate` in `meta.hpp` accepts FFN 14,336 or 17,408, rank 320 or 640, and a 4 x 128 or
+16 x 256 indexer. A pack with no n-gram table loads too. `k27BKernelsReady` stays false, so a normal build still refuses
+every 27B pack by name.
+
+**Next card session, on a `HALO_Q27_GATE_BUILD=ON` build.** None of these has run:
+
+| Check | Command | Why |
+|---|---|---|
+| The checklist above, again | as listed | the merge changed host code on every path |
+| Gated-residual read at rank 320 | `./build/hc8_parity` | new case at n_embd 5120 |
+| Dense FFN at 14,336 | `./build/q27_dense_ffn_parity` | new case |
+| Indexer at 16 x 256 with 24 query and 4 KV heads | no test yet; the pack below covers it end to end | main tests 16 x 256 at Flash-Next's heads only |
+| Likely shape, end to end | `tools/synth_qwen4exp.py --shape dense27b-ff14336 --no-ple`, quantize, convert, `generate --spec 2` | no table, FFN 14,336 and the 16 x 256 indexer in one pack |

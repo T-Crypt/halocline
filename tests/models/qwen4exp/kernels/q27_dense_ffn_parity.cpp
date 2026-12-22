@@ -1,4 +1,4 @@
-// tests/models/qwen4exp/kernels/q27_dense_ffn_parity.cpp - the Q27 dense FFN (n_embd 5120, n_ff 17,408) through
+// tests/models/qwen4exp/kernels/q27_dense_ffn_parity.cpp - the Q27 dense FFN (n_embd 5120, n_ff 17,408 or 14,336) through
 // shared_expert_multi with gate_inp_bf16 == nullptr (the dense MTP and layer FFN branch), against a float64 CPU
 // reference over the same BF16 weights.  Exits 77 with no CUDA device.
 #include "halo/kernels/bf16_bits.hpp"
@@ -18,7 +18,7 @@
 namespace k = halo::kernels;
 
 namespace {
-constexpr int N = 5120, FF = 17408;
+constexpr int N = 5120;
 using k::bf16_from_f32;
 using k::f32_from_bf16;
 
@@ -48,14 +48,8 @@ double rel_l1(const std::vector<float>& got, const std::vector<double>& want, do
     if (worst) *worst = wr;
     return num / (mag > 1e-30 ? mag : 1e-30);
 }
-}  // namespace
 
-int main() {
-    int nd = 0;
-    if (cudaGetDeviceCount(&nd) != cudaSuccess || nd < 1) {
-        std::printf("no CUDA device: skipped\n");
-        return 77;
-    }
+int run(const int FF) {
     std::vector<uint16_t> hg, hu, hd;
     make_weight(hg, (size_t) FF * N);
     make_weight(hu, (size_t) FF * N);
@@ -120,9 +114,23 @@ int main() {
     double worst = 0;
     const double rel = rel_l1(got, want, &worst);
     const bool ok = std::isfinite(rel) && rel < 2e-3;
-    std::printf("  dense FFN 5120 x 17408 vs float64: rel L1 %.3e (limit 2e-3), worst rel %.3e  %s\n", rel, worst,
+    std::printf("  dense FFN 5120 x %d vs float64: rel L1 %.3e (limit 2e-3), worst rel %.3e  %s\n", FF, rel, worst,
                 ok ? "PASS" : "FAIL");
     if (std::isfinite(worst) && worst > 1e-2) std::printf("   worst relative error is high; check BF16 decoding or SwiGLU\n");
-    std::printf("%s\n", ok ? "q27_dense_ffn_parity: OK" : "q27_dense_ffn_parity: FAILED");
+    ck(cudaStreamDestroy(st), "stream destroy");
+    for (void* p : {(void*) dg, (void*) du, (void*) dd, (void*) dx, (void*) dgate, (void*) dup, (void*) dout, dq8})
+        ck(cudaFree(p), "free");
     return ok ? 0 : 1;
+}
+}  // namespace
+
+int main() {
+    int nd = 0;
+    if (cudaGetDeviceCount(&nd) != cudaSuccess || nd < 1) {
+        std::printf("no CUDA device: skipped\n");
+        return 77;
+    }
+    const int failed = run(17408) + run(14336);
+    std::printf("%s\n", failed == 0 ? "q27_dense_ffn_parity: OK" : "q27_dense_ffn_parity: FAILED");
+    return failed == 0 ? 0 : 1;
 }

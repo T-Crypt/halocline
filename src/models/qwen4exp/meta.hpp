@@ -116,6 +116,16 @@ inline core::ModelGeometry q27_geometry() {
     g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_value_dim;
     return g;
 }
+/// The 27B shape `g` is held against.  No config is public, so the FFN width, the hyper-connection rank and the indexer
+/// each take every value the public code names (docs/qwen4-27b.md): a candidate value of `g` stays, any other value
+/// falls back to the predicted one and shows up as a difference.  The runtime reads all four from the pack.
+inline core::ModelGeometry q27_candidate(const core::ModelGeometry& g) {
+    core::ModelGeometry k = q27_geometry();
+    if (g.n_ff == 14336) k.n_ff = g.n_ff;
+    if (g.hc_lr == 320) k.hc_lr = g.hc_lr;
+    if (g.idx_q_heads == 16 && g.idx_key_dim == 256) { k.idx_q_heads = 16; k.idx_key_dim = 256; }
+    return k;
+}
 /// A pack without routed experts: the dense line, of which the 27B is the one predicted shape.
 inline bool is_dense_shape(const core::ModelGeometry& g) { return g.n_expert == 0; }
 
@@ -179,7 +189,7 @@ inline bool shape_of(const core::ModelGeometry& g, halo::kernels::Qwen4Shape& ou
     if (is_16x256_indexer_shape(g)) { out = halo::kernels::Qwen4Shape::FlashNext; return true; }
 #endif
     if (geometry_diff(g, a3b_geometry()).empty()) { out = halo::kernels::Qwen4Shape::A3B; return true; }
-    if (geometry_diff(g, q27_geometry()).empty()) { out = halo::kernels::Qwen4Shape::Q27; return true; }
+    if (geometry_diff(g, q27_candidate(g)).empty()) { out = halo::kernels::Qwen4Shape::Q27; return true; }
     return false;
 }
 
@@ -199,7 +209,7 @@ inline std::string unsupported_geometry(const core::ModelGeometry& g) {
                geometry_diff(g, a3b_geometry());
     if (is_dense_shape(g))
         return "this pack has no routed experts but is not the Qwen4-27B shape it was predicted with "
-               "(docs/qwen4-27b.md): " + geometry_diff(g, q27_geometry());
+               "(docs/qwen4-27b.md): " + geometry_diff(g, q27_candidate(g));
     return "this pack is a qwen4exp shape this build has no kernels for: " + geometry_diff(g, core::ModelGeometry{});
 }
 
