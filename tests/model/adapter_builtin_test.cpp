@@ -222,6 +222,43 @@ int main() {
                 m->fill_load_request(*mistral_only, lr);
                 check(lr.kv_resident == 5120 && lr.diag_no_gdp_graphs && lr.diag_mistral_timing,
                       "Mistral copies its model-only options into the load request");
+                {
+                    auto ao = m->make_options();
+                    std::vector<std::string> words = {"--adapt-every", "2", "--adapt-swaps", "8",
+                                                      "--adapt-decay", "0.75"};
+                    std::vector<char*> av;
+                    for (auto& w : words) av.push_back(w.data());
+                    int ai = 0, ac = 0;
+                    bool parsed = true;
+                    while (ai < (int) av.size()) {
+                        model::FlagArgs fa((int) av.size(), av.data(), ai);
+                        if (!m->parse_flag(av[ai], fa, *ao, ac) || ac != 0) {
+                            parsed = false;
+                            break;
+                        }
+                        ++ai;
+                    }
+                    check(parsed && !m->finish_flags(*ao) &&
+                              static_cast<const models::mistral5::Options&>(*ao).adapt_every == 2 &&
+                              static_cast<const models::mistral5::Options&>(*ao).adapt_swaps == 8 &&
+                              static_cast<const models::mistral5::Options&>(*ao).adapt_decay == 0.75f,
+                          "Mistral accepts adaptive tier controls and keeps explicit values");
+                    model::LoadRequest alr;
+                    m->fill_load_request(*ao, alr);
+                    check(alr.adapt_every == 2 && alr.adapt_swaps == 8 && alr.adapt_decay == 0.75f,
+                          "Mistral copies adaptive tier controls into the load request");
+                    auto sd = m->make_options();
+                    sd->serve = true;
+                    check(!m->finish_flags(*sd) &&
+                              static_cast<const models::mistral5::Options&>(*sd).adapt_swaps == 16 &&
+                              static_cast<const models::mistral5::Options&>(*sd).adapt_every == 1 &&
+                              static_cast<const models::mistral5::Options&>(*sd).adapt_decay == 0.85f,
+                          "Mistral serve adaptive defaults use 16 swaps, every window and 0.85 decay");
+                    auto bad_adapt = m->make_options();
+                    static_cast<models::mistral5::Options&>(*bad_adapt).adapt_swaps = -1;
+                    const auto ba = m->finish_flags(*bad_adapt);
+                    check(ba && *ba == 2, "Mistral refuses negative adaptive swap counts");
+                }
                 auto shared = m->make_options();
                 std::vector<std::string> words = {"--short-read", "16", "--prompt-cache-every", "32",
                                                   "--mtp-max-t", "2", "--mtp-window", "1024",

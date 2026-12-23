@@ -3,7 +3,7 @@
 //
 // The mirror holds the arrays the engine keeps (slot_expert_, expert_slot_, slot_stamp_, expert_heat_ and one clock:
 // model.cpp:2176-2184) and replays both placement rules: the grouped path's LFU resident set with its evict-then-
-// admit sweep (model.cpp:1602-1631) and the per-row path's free-slot scan with LRU eviction (model.cpp:1696-1722).
+// admit sweep and the per-row path's LFU victim selection with its free-slot scan.
 // It is a copy for tests, not the production loop: the engine updates its own cache inside run_grouped_moe and
 // prepare_experts, so a defect in those loops cannot fail a mirror test unless this copy is already wrong.  One
 // mirror models one layer; slots, stamps and heat are per layer in the engine as well.
@@ -79,7 +79,7 @@ class ExpertCacheMirror {
         admissions.clear();
         std::vector<uint8_t> cached((size_t) experts_, 0);
         for (int e = 0; e < experts_; ++e) cached[(size_t) e] = expert_slot_[(size_t) e] >= 0 ? 1 : 0;
-        update_expert_history(plan, heat_.data(), experts_, windows_);
+        update_expert_history(plan, heat_.data(), experts_);
         resident = select_resident_experts(plan, cached.data(), heat_.data(), experts_, slots_);
         for (int e = 0; e < experts_; ++e) {
             if (!cached[(size_t) e] || resident[(size_t) e]) continue;
@@ -114,11 +114,13 @@ class ExpertCacheMirror {
         return c;
     }
 
-    // One row through the per-row rules: a cached expert only moves its stamp, otherwise the free-slot scan admits
-    // it, and a full layer evicts the least recently used slot (model.cpp:1696-1722).  This rule never touches heat.
+    // One row through the per-row rules: fill heat, then a cached expert only moves its stamp; otherwise the free-slot
+    // scan admits it, and a full layer evicts the least-used slot, breaking heat ties by the oldest stamp.
     MirrorCounts per_row_block(const int32_t* ids, int topk, std::vector<MirrorAdmission>& admissions) {
         MirrorCounts c;
         admissions.clear();
+        age_expert_heat(heat_.data(), experts_);
+        for (int i = 0; i < topk; ++i) heat_[(size_t) ids[i]] += 1;
         for (int i = 0; i < topk; ++i) {
             const int32_t e = ids[(size_t) i];
             int32_t slot = expert_slot_[(size_t) e];
@@ -134,13 +136,23 @@ class ExpertCacheMirror {
                     break;
                 }
             if (s < 0) {
-                uint64_t best = UINT64_MAX;
-                for (int j = 0; j < slots_; ++j)
-                    if (slot_stamp_[(size_t) j] < best) {
-                        best = slot_stamp_[(size_t) j];
+                uint64_t best_heat = UINT64_MAX, best_stamp = UINT64_MAX;
+                for (int j = 0; j < slots_; ++j) {
+                    const int32_t old = slot_expert_[(size_t) j];
+                    if (old < 0) continue;
+                    const uint64_t h = heat_[(size_t) old];
+                    if (h < best_heat || (h == best_heat && slot_stamp_[(size_t) j] < best_stamp)) {
+                        best_heat = h;
+                        best_stamp = slot_stamp_[(size_t) j];
                         s = j;
                     }
+                }
+                if (s < 0) {
+                    c.ok = false;
+                    return c;
+                }
                 const int32_t old = slot_expert_[(size_t) s];
+                if (old >= 0 && heat_[(size_t) e] < heat_[(size_t) old] + kPromoteMargin) continue;
                 if (old >= 0) {
                     expert_slot_[(size_t) old] = -1;
                     ++c.evicted;
@@ -178,7 +190,6 @@ class ExpertCacheMirror {
     int experts_, slots_;
     std::vector<int32_t> slot_expert_, expert_slot_;
     std::vector<uint64_t> slot_stamp_, heat_;
-    unsigned windows_ = 0;
     uint64_t clock_ = 0;
 };
 

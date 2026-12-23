@@ -28,9 +28,8 @@ PROMPTS = ("conv", "struct", "prose")
 BASE = ["--spec", "7", "--max-context", "8192"]
 SPARSE_PINNED = ["--adapt-swaps", "0"]   # the sparse path's adaptive expert swaps move experts between builds
 DENSE_ARCH = "qwen35"
-# Packs that take no --adapt-swaps flag. mistral5 has an LRU expert cache and no adaptive swaps; it also has no
-# one-row default gate, so its greedy and quality baselines run --spec 0.
-NO_ADAPT_ARCHES = ("qwen35", "mistral5")
+# Packs that take no --adapt-swaps flag.
+NO_ADAPT_ARCHES = ("qwen35",)
 
 
 def arch_of(model: str) -> str:
@@ -39,7 +38,7 @@ def arch_of(model: str) -> str:
 
 
 def pinned_flags(model: str) -> list[str]:
-    """The placement flags for this pack. Dense packs and mistral5 have no --adapt-swaps flag."""
+    """The placement flags for this pack. Dense packs have no --adapt-swaps flag."""
     return [] if arch_of(model) in NO_ADAPT_ARCHES else SPARSE_PINNED
 
 

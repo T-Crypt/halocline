@@ -338,7 +338,7 @@ void compare_run(const PathBufs& ref, const PathBufs& got, int T, const char* ta
 }
 
 void compare_slots(const SlotBufs& ref, const SlotBufs& got, int T, const char* tag) {
-    char name[192];
+    char name[384];
     for (int s = 1; s < T; ++s) {
         std::snprintf(name, sizeof name, "%s: GDP slot %d matches per-token chain bitwise", tag, s);
         expect_same_device(got.gdp + (size_t) s * got.gdp_stride, ref.gdp + (size_t) s * ref.gdp_stride,
@@ -357,7 +357,7 @@ void compare_slots(const SlotBufs& ref, const SlotBufs& got, int T, const char* 
 
 void compare_slot0(const SlotBufs& slots, const std::vector<float>& gdp0, const std::vector<float>& conv0,
                    const char* tag) {
-    char name[192];
+    char name[384];
     std::snprintf(name, sizeof name, "%s: GDP slot 0 unchanged", tag);
     expect_same_host(slots.gdp, gdp0, name);
     std::snprintf(name, sizeof name, "%s: conv slot 0 unchanged", tag);
@@ -443,7 +443,7 @@ void run_abort_checks(const char* exe) {
         const char* message;
     };
     const Case cases[] = {
-        {"--abort-rows", "halo mistral5: error: conv4_window: bad rows T=5"},
+        {"--abort-rows", "halo mistral5: error: conv4_window: bad rows T=9"},
         {"--abort-geom", "halo mistral5: error: gdp_window: unsupported geometry"},
         {"--abort-slot", "halo mistral5: error: gdp_window: missing slot buffer"},
     };
@@ -469,7 +469,7 @@ void run_abort_checks(const char* exe) {
 
 bool run_abort_mode(const char* mode) {
     if (std::strcmp(mode, "--abort-rows") == 0) {
-        conv4_silu_window(nullptr, nullptr, nullptr, kQCh, nullptr, nullptr, 4096, 0, 5, nullptr);
+        conv4_silu_window(nullptr, nullptr, nullptr, kQCh, nullptr, nullptr, 4096, 0, 9, nullptr);
         std::printf("no abort\n");
         return true;
     }
@@ -873,6 +873,177 @@ int main(int argc, char** argv) {
         win_slots.free();
         iso_slots.free();
         iso_pb.free();
+    }
+
+    // Batched segments share one projection/output row buffer and mix row counts (1, 2 and 4).
+    // Compare every segment, verification slot and unused slot with the per-token chain.
+    {
+        constexpr int nseg = 3;
+        const int ts[nseg] = {1, 2, 4};
+        int row0[nseg];
+        int total = 0;
+        for (int i = 0; i < nseg; ++i) {
+            row0[i] = total;
+            total += ts[i];
+        }
+        Inputs base = make_inputs(rng);
+        Inputs seg_in[nseg];
+        DevInputs seg_din[nseg];
+        PathBufs ref_pb[nseg], batch_pb[nseg];
+        SlotBufs ref_slots[nseg], batch_slots[nseg];
+        std::vector<float> fqraw((size_t) total * kQCh), fkraw((size_t) total * kKCh),
+            fvraw((size_t) total * kVCh), fgate((size_t) total * kOutStride),
+            fdecay((size_t) total * kHeads), fbeta((size_t) total * kHeads * kHouse);
+        for (int i = 0; i < nseg; ++i) {
+            seg_in[i] = make_inputs(rng, ts[i]);
+            seg_in[i].qw = base.qw;
+            seg_in[i].kw = base.kw;
+            seg_in[i].vw = base.vw;
+            seg_in[i].a_log = base.a_log;
+            seg_in[i].dt_bias = base.dt_bias;
+            seg_in[i].onorm = base.onorm;
+            std::memcpy(fqraw.data() + (size_t) row0[i] * kQCh, seg_in[i].qraw.data(),
+                        seg_in[i].qraw.size() * sizeof(float));
+            std::memcpy(fkraw.data() + (size_t) row0[i] * kKCh, seg_in[i].kraw.data(),
+                        seg_in[i].kraw.size() * sizeof(float));
+            std::memcpy(fvraw.data() + (size_t) row0[i] * kVCh, seg_in[i].vraw.data(),
+                        seg_in[i].vraw.size() * sizeof(float));
+            std::memcpy(fgate.data() + (size_t) row0[i] * kOutStride, seg_in[i].gate.data(),
+                        seg_in[i].gate.size() * sizeof(float));
+            std::memcpy(fdecay.data() + (size_t) row0[i] * kHeads, seg_in[i].decay.data(),
+                        seg_in[i].decay.size() * sizeof(float));
+            std::memcpy(fbeta.data() + (size_t) row0[i] * kHeads * kHouse, seg_in[i].beta.data(),
+                        seg_in[i].beta.size() * sizeof(float));
+            seg_din[i].alloc(seg_in[i]);
+            ref_pb[i].alloc(seg_in[i]);
+            batch_pb[i].alloc(seg_in[i]);
+            ref_slots[i].alloc(2);
+            ref_slots[i].init({&seg_in[i], &seg_in[i]});
+            batch_slots[i].alloc(2);
+            batch_slots[i].init({&seg_in[i], &seg_in[i]});
+            run_old_chain(seg_din[i], ref_pb[i], ref_slots[i], 1, ts[i]);
+        }
+        MicroDev<float> qraw((size_t) total * kQCh), kraw((size_t) total * kKCh),
+            vraw((size_t) total * kVCh), gate((size_t) total * kOutStride),
+            decay((size_t) total * kHeads), beta((size_t) total * kHeads * kHouse);
+        MicroDev<float> qconv((size_t) total * kQCh), kconv((size_t) total * kKCh),
+            vconv((size_t) total * kVCh), raw((size_t) total * kOutStride),
+            gated((size_t) total * kOutStride);
+        const bool uploaded = qraw.p && kraw.p && vraw.p && gate.p && decay.p && beta.p && qconv.p && kconv.p &&
+                              vconv.p && raw.p && gated.p && micro_upload(qraw.p, fqraw) &&
+                              micro_upload(kraw.p, fkraw) && micro_upload(vraw.p, fvraw) &&
+                              micro_upload(gate.p, fgate) && micro_upload(decay.p, fdecay) &&
+                              micro_upload(beta.p, fbeta);
+        check(uploaded, "batch parity buffers");
+        GdpBatchSeg batch[nseg] = {};
+        for (int i = 0; i < nseg; ++i) {
+            GdpBatchSeg& d = batch[i];
+            d.qraw = qraw.p + (size_t) row0[i] * kQCh;
+            d.kraw = kraw.p + (size_t) row0[i] * kKCh;
+            d.vraw = vraw.p + (size_t) row0[i] * kVCh;
+            d.qhist = batch_pb[i].hist;
+            d.khist = batch_pb[i].hist + kQHist;
+            d.vhist = batch_pb[i].hist + kQHist + kKHist;
+            d.qconv = qconv.p + (size_t) row0[i] * kQCh;
+            d.kconv = kconv.p + (size_t) row0[i] * kKCh;
+            d.vconv = vconv.p + (size_t) row0[i] * kVCh;
+            d.conv_slot = batch_slots[i].conv;
+            d.conv_slot_stride = batch_slots[i].conv_stride;
+            d.gate = gate.p + (size_t) row0[i] * kOutStride;
+            d.decay = decay.p + (size_t) row0[i] * kHeads;
+            d.beta = beta.p + (size_t) row0[i] * kHeads * kHouse;
+            d.raw = raw.p + (size_t) row0[i] * kOutStride;
+            d.gated = gated.p + (size_t) row0[i] * kOutStride;
+            d.state = batch_pb[i].state;
+            d.gdp_slot = batch_slots[i].gdp;
+            d.gdp_slot_stride = batch_slots[i].gdp_stride;
+            d.rows = ts[i];
+        }
+        conv4_silu_qkv_batch(batch, nseg, seg_din[0].qw, seg_din[0].kw, seg_din[0].vw, 1, nullptr);
+        gdp_recurrence_batch(batch, nseg, seg_din[0].a_log, seg_din[0].dt_bias, 1, nullptr);
+        rmsnorm_gated_batch(batch, nseg, seg_din[0].onorm, kHeads, kVdim, kEps, kOutStride, kOutStride, 4,
+                            nullptr);
+        check(cudaDeviceSynchronize() == cudaSuccess, "batch parity sync");
+        for (int i = 0; i < nseg; ++i) {
+            char name[192];
+            const int r = row0[i], T = ts[i];
+            std::snprintf(name, sizeof name, "batch segment %d: conv q matches per-token chain bitwise", i);
+            expect_same_device(qconv.p + (size_t) r * kQCh, ref_pb[i].qconv, (size_t) T * kQCh, name);
+            std::snprintf(name, sizeof name, "batch segment %d: conv k matches per-token chain bitwise", i);
+            expect_same_device(kconv.p + (size_t) r * kKCh, ref_pb[i].kconv, (size_t) T * kKCh, name);
+            std::snprintf(name, sizeof name, "batch segment %d: conv v matches per-token chain bitwise", i);
+            expect_same_device(vconv.p + (size_t) r * kVCh, ref_pb[i].vconv, (size_t) T * kVCh, name);
+            std::snprintf(name, sizeof name, "batch segment %d: GDP raw matches per-token chain bitwise", i);
+            expect_same_device(raw.p + (size_t) r * kOutStride, ref_pb[i].gdp_out, (size_t) T * kOutStride, name);
+            std::snprintf(name, sizeof name, "batch segment %d: gated norm matches per-token chain bitwise", i);
+            expect_same_device(gated.p + (size_t) r * kOutStride, ref_pb[i].gated, (size_t) T * kOutStride, name);
+            std::snprintf(name, sizeof name, "batch segment %d: live state matches per-token chain", i);
+            expect_same_device(batch_pb[i].state, ref_pb[i].state, kGdpLayer, name);
+            std::snprintf(name, sizeof name, "batch segment %d: live conv history matches", i);
+            expect_same_device(batch_pb[i].hist, ref_pb[i].hist, kConvLayer, name);
+            std::snprintf(name, sizeof name, "batch segment %d", i);
+            compare_slots(ref_slots[i], batch_slots[i], T, name);
+            compare_slot0(batch_slots[i], batch_slots[i].gdp0_host, batch_slots[i].conv0_host, name);
+        }
+        for (int i = 0; i < nseg; ++i) {
+            seg_din[i].free();
+            ref_pb[i].free();
+            batch_pb[i].free();
+            ref_slots[i].free();
+            batch_slots[i].free();
+        }
+    }
+
+    {
+        constexpr int H = 3072;
+        std::mt19937 rng(99);
+        std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+        for (const int rows : {1, 4, 8}) {
+            std::vector<uint16_t> streams0((size_t) rows * 3 * H);
+            for (auto& v : streams0) v = halo::kernels::bf16_from_f32(dist(rng));
+            std::vector<float> update((size_t) rows * H), add((size_t) rows * H);
+            for (auto& v : update) v = dist(rng);
+            for (auto& v : add) v = dist(rng);
+            uint16_t wlogit[3], rlogit[3], nlogit[3], norm[H];
+            for (auto& v : wlogit) v = halo::kernels::bf16_from_f32(dist(rng));
+            for (auto& v : rlogit) v = halo::kernels::bf16_from_f32(dist(rng));
+            for (auto& v : nlogit) v = halo::kernels::bf16_from_f32(dist(rng));
+            for (auto& v : norm) v = halo::kernels::bf16_from_f32(0.5f + dist(rng));
+            uint16_t *sa = nullptr, *sb = nullptr, *dl = nullptr, *dn = nullptr;
+            float *up = nullptr, *ad = nullptr, *oa = nullptr, *ob = nullptr;
+            check(cudaMalloc(&sa, streams0.size() * 2) == cudaSuccess &&
+                      cudaMalloc(&sb, streams0.size() * 2) == cudaSuccess &&
+                      cudaMalloc(&dl, 9 * 2) == cudaSuccess &&
+                      cudaMalloc(&dn, H * 2) == cudaSuccess &&
+                      cudaMalloc(&up, update.size() * 4) == cudaSuccess &&
+                      cudaMalloc(&ad, add.size() * 4) == cudaSuccess &&
+                      cudaMalloc(&oa, (size_t) rows * H * 4) == cudaSuccess &&
+                      cudaMalloc(&ob, (size_t) rows * H * 4) == cudaSuccess,
+                  "wide parity buffers");
+            check(cudaMemcpy(dl, wlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(dl + 3, rlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(dl + 6, nlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(dn, norm, H * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(up, update.data(), update.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(ad, add.data(), add.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+                  "wide parity inputs");
+            for (const bool use_add : {false, true}) {
+                check(cudaMemcpy(sa, streams0.data(), streams0.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                          cudaMemcpy(sb, streams0.data(), streams0.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess,
+                      "wide parity streams reset");
+                const float* add_ptr = use_add ? ad : nullptr;
+                wide_write(sa, up, dl, dl + 3, H, rows, 0.1f, add_ptr, nullptr);
+                wide_read_rms(sa, dl + 6, dn, H, rows, 1e-5f, oa, nullptr);
+                wide_write_read(sb, up, dl, dl + 3, H, rows, 0.1f, add_ptr, dl + 6, dn, 1e-5f, ob, nullptr);
+                check(cudaDeviceSynchronize() == cudaSuccess, "wide parity sync");
+                const auto ha = download(sa, streams0.size(), "wide parity streams a");
+                const auto hb = download(sb, streams0.size(), "wide parity streams b");
+                check(ha == hb, "wide_write_read streams match separate calls bitwise");
+                expect_same_device(oa, ob, (size_t) rows * H, "wide_write_read norm matches separate calls bitwise");
+            }
+            cudaFree(sa); cudaFree(sb); cudaFree(dl); cudaFree(dn); cudaFree(up); cudaFree(ad);
+            cudaFree(oa); cudaFree(ob);
+        }
     }
 
     run_abort_checks(argv[0]);

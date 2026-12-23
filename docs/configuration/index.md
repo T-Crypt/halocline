@@ -147,25 +147,25 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `mmap-experts` | engine | switch | off | Flash-Next: opt out of the default resident arena, back to a file mapping. Mistral5 uses the file mapping by default and accepts this with `resident-cpu-experts`. |
 | `shared-expert-arena` | engine | file path | off | Flash-Next only. One shared file for the resident arena across processes (put it on `/dev/shm`). |
 | `expert-profile` | engine | file | `data/profiles/<arch>-<layers>x<experts>.prof` | Which experts start in VRAM; on Mistral5 it ranks the planned GPU set and the resident complement. |
-| `expert-profile-save` | engine | file | off | Flash-Next and Mistral5. Save the learned placement on exit and periodically; a start places from it. On Flash-Next it needs the adaptive tier; on Mistral5 it saves the current LFU placement and heat. |
+| `expert-profile-save` | engine | file | off | Flash-Next and Mistral5. Save the learned placement on exit and periodically; a start places from it. On Mistral5 it saves the current placement and routing heat. |
 | `expert-profile-save-every` | engine | minutes | 10 (`0` = on exit only) | Flash-Next and Mistral5. Save period. |
 | `resident-cpu-experts` | engine | switch | off (implied by `resident-experts`) | Flash-Next and Mistral5. With `mmap-experts`: keep the non-cached experts in ordinary RAM. |
 | `vram-elastic` | engine | switch | off | Flash-Next and Mistral5. Hold the expert cache in segments so the serve `VRAM [mib]`, `SLEEP`, and `WAKE` commands can lend VRAM between requests. |
 | `vram-segment-mib` | engine | MiB, at least 64 | 512 | Flash-Next and Mistral5. Segment size for `vram-elastic`. |
 | `expert-cache` | engine | `auto` or a count | `auto` with an expert profile | Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. |
 | `ram-reserve-mib` | engine | MiB | 2048 | RAM left free for the rest of the system. The expert tiers take what is above it after the engine's own host buffers, and the serving RAM guard holds it. `0` keeps nothing and turns the guard off. [memory floors](../running.md#memory-floors) |
-| `adapt-every` | engine | windows | 1 on a server, 4 outside `--serve` (`0` = off) | Flash-Next only. An adaptive round every N windows. [adaptive](adaptive.md) |
-| `adapt-swaps` | engine | integer | 96 (`0` = off) | Flash-Next only. Most experts one round swaps into the VRAM cache. [adaptive](adaptive.md) |
-| `adapt-decay` | engine | number | 0.85 with the resident RAM copy (a server's default), 0.7 otherwise | Flash-Next only. Factor applied to routing counts after each round. [adaptive](adaptive.md) |
+| `adapt-every` | engine | windows | 1 on a server, 4 outside `--serve` (`0` = off) | Flash-Next and Mistral5. An adaptive round every N windows. [adaptive](adaptive.md) |
+| `adapt-swaps` | engine | integer | 96 (`16` for Mistral5, `0` = off) | Flash-Next and Mistral5. Most experts one round swaps into the VRAM cache. [adaptive](adaptive.md) |
+| `adapt-decay` | engine | number | 0.85 with the resident RAM copy (a server's default), 0.7 otherwise | Flash-Next and Mistral5. Factor applied to routing counts after each round. [adaptive](adaptive.md) |
 
 ## Prompt processing
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `prefill` | engine | `auto`, `auto:N` (N = 8192, 16384 or 32768), or tokens | `auto` | Flash-Next and Mistral5. Prompt chunk size. Mistral5 takes `auto`, `auto:8192`, `auto:16384`, or 8 to 16,384 rows. |
-| `prefill-cpu-share` | engine | 0 to 1 | 0.6 | Flash-Next and Mistral5. Share of streamed prompt experts the CPU computes. Fixed, so output is the same run to run. |
+| `prefill-cpu-share` | engine | 0 to 1 | 0.6 | Flash-Next and Mistral5. Share of streamed prompt experts the CPU computes. Fixed, so output is the same run to run. When omitted, Mistral5 uses 1.0 for prompt blocks of at most 128 rows and 0.6 otherwise. |
 | `short-read` | engine | tokens | 64 (`0` = off) | Flash-Next and Mistral5. A fresh text part of at most N tokens is read through decode windows when the session has a window wider than one row. |
-On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 computes streamed (non-resident) grouped-MoE experts on a CPU worker pool sized by the shared `auto_pool_workers` topology layout while the GPU computes the resident experts. This covers prompt blocks and decode windows. Host outputs are copied back as partials and combined in selection order. Host math is FP32 with `1.0e-7` relative L2 against the GPU exact expert path; summation order differs. `HALO_MISTRAL_CPU=0` disables host experts, and `HALO_MISTRAL_CPU_MS` overrides the per-layer host work budget.
+On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 computes streamed (non-resident) grouped-MoE experts on a CPU worker pool sized by the shared `auto_pool_workers` topology layout while the GPU computes the resident experts. This covers prompt blocks and decode windows. Workers take ready tasks by expert instead of waiting at a global w1/w2 barrier, and the waiting caller executes tasks too. Host outputs are copied back as partials and combined in selection order. Host math uses FP32 with about `1.0e-7` relative L2 against the GPU exact expert path; summation order differs. On AVX-512BF16 hosts, single-row w2 uses the exact BF16 w1 output with an `8.50e-08` relative L2 in the n=1 parity test, and two-row through four-row groups use fused AVX-512 paths with w2 `vdpbf16ps` accumulation. `HALO_MISTRAL_CPU=0` disables host experts, and `HALO_MISTRAL_CPU_MS` overrides the per-layer host work budget.
 
 Mistral5 uses split-BF16 tensor-core prefill with automatic exact fallback on short blocks; no flag selects a separate long-prompt precision mode. The local 1M configuration uses `resident-experts`, `kv bf16`, and `kv-resident 5120` with its automatic prefill block and CPU worker count. Mistral5 also accepts the shared `no-pool`, `pool-workers`, `prefill`, `prefill-cpu-share`, `expert-cache`, `vram-reserve-mib`, `vram-elastic`, and `vram-segment-mib` options.
 

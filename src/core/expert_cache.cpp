@@ -514,6 +514,12 @@ bool ExpertCache::place(int64_t layer, int32_t slot, int64_t expert) {
     return true;
 }
 
+bool ExpertCache::place_global(int64_t layer, int32_t slot, int64_t expert) {
+    if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_ || slot < 0 || slot >= slots_) return false;
+    residency_[(size_t) (layer * n_expert_ + expert)] = slot;
+    return true;
+}
+
 uint8_t* ExpertCache::device_slot(int32_t slot) {
     if (slot < 0 || slot >= slots_) return nullptr;
     if (!off_.empty()) return base_ + off_[(size_t) slot];

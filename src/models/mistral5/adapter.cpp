@@ -125,6 +125,13 @@ public:
                              o.kv.c_str());
             return 2;
         }
+        if (o.adapt_every < 0 || o.adapt_swaps < 0 || !(o.adapt_decay > 0.0f && o.adapt_decay <= 1.0f)) {
+            halo::log::error("halo mistral5",
+                             "--adapt-every/--adapt-swaps must be >= 0 and --adapt-decay must be in (0, 1]");
+            return 2;
+        }
+        if (!o.adapt_every_given && o.serve) o.adapt_every = 1;
+        if (!o.adapt_decay_set) o.adapt_decay = o.serve ? 0.85f : 0.7f;
         if (o.suffix_draft > 0 && o.spec >= 2 && o.mtp_max_t == 0) {
             o.mtp_max_t = o.spec;
             o.spec = std::min(o.spec + 2, 8);
@@ -163,6 +170,44 @@ public:
             o.diag_no_gdp_graphs = true;
         } else if (a == "--diag-sparse-force") {
             o.diag_sparse_force = args.next("--diag-sparse-force");
+        } else if (a == "--adapt-every") {
+            const std::string text = args.next("--adapt-every");
+            char* end = nullptr;
+            errno = 0;
+            const long value = std::strtol(text.c_str(), &end, 10);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 ||
+                value > 1000000) {
+                halo::log::error("halo mistral5", "--adapt-every %s: expected a non-negative integer", text.c_str());
+                code = 2;
+                return true;
+            }
+            o.adapt_every = (int) value;
+            o.adapt_every_given = true;
+        } else if (a == "--adapt-swaps") {
+            const std::string text = args.next("--adapt-swaps");
+            char* end = nullptr;
+            errno = 0;
+            const long value = std::strtol(text.c_str(), &end, 10);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || value < 0 ||
+                value > 1000000) {
+                halo::log::error("halo mistral5", "--adapt-swaps %s: expected a non-negative integer", text.c_str());
+                code = 2;
+                return true;
+            }
+            o.adapt_swaps = (int) value;
+        } else if (a == "--adapt-decay") {
+            const std::string text = args.next("--adapt-decay");
+            char* end = nullptr;
+            errno = 0;
+            const float value = std::strtof(text.c_str(), &end);
+            if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE || !(value > 0.0f) ||
+                value > 1.0f) {
+                halo::log::error("halo mistral5", "--adapt-decay %s: expected a number in (0, 1]", text.c_str());
+                code = 2;
+                return true;
+            }
+            o.adapt_decay = value;
+            o.adapt_decay_set = true;
         } else {
             return false;
         }
@@ -190,6 +235,9 @@ public:
     void fill_load_request(const program::CommonOptions& common, model::LoadRequest& req) const override {
         const Options& o = static_cast<const Options&>(common);
         req.mtp_window = o.mtp_window;
+        req.adapt_every = o.adapt_every;
+        req.adapt_swaps = o.adapt_swaps;
+        req.adapt_decay = o.adapt_decay;
         req.cvec_files = o.cvec_files;
         req.cvec_first = o.cvec_first;
         req.cvec_last = o.cvec_last;

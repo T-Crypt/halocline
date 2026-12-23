@@ -25,6 +25,11 @@ void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const ui
                    float eps, float* out, void* stream);
 void wide_write(uint16_t* streams, const float* update, const uint16_t* write_logit, const uint16_t* retention_logit, int H,
                 int rows, float max_forget, const float* add, void* stream);
+/// Fused wide write followed by the next wide read and RMSNorm for 1..8 row windows, bitwise equal to the separate calls.
+void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
+                     const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
+                     const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
+                     void* stream);
 
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
@@ -42,6 +47,38 @@ inline int conv4_window_section_offset(int C) {
 // never written and row T-1 writes no slot. slot_stride == 0 selects no slot writes.
 void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, float* conv_slot,
                        size_t slot_stride, int gdp_index, int T, void* stream);
+// Q, K and V conv windows in one launch. Each section keeps the single-section arithmetic and slot layout.
+struct Conv4Qkv {
+    const float *qraw, *kraw, *vraw;
+    float *qhist, *khist, *vhist;
+    const uint16_t *qw, *kw, *vw;
+    float *qout, *kout, *vout;
+};
+void conv4_silu_qkv_window(const Conv4Qkv& p, float* conv_slot, size_t slot_stride, int gdp_index, int T,
+                           void* stream);
+struct GdpBatchSeg {
+    const float *qraw, *kraw, *vraw;
+    float *qhist, *khist, *vhist;
+    float *qconv, *kconv, *vconv;
+    float *conv_slot;
+    size_t conv_slot_stride;
+    const float *gate, *decay, *beta;
+    float *raw, *gated;
+    float *state;
+    float *gdp_slot;
+    size_t gdp_slot_stride;
+    int rows;
+};
+struct GdpBatch {
+    GdpBatchSeg seg[8];
+    int nseg;
+};
+void conv4_silu_qkv_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* qw, const uint16_t* kw,
+                          const uint16_t* vw, int gdp_index, void* stream);
+void gdp_recurrence_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* a_log, const uint16_t* dt_bias,
+                          int gdp_index, void* stream);
+void rmsnorm_gated_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* weight, int groups, int group_size,
+                         float eps, size_t row_stride, size_t out_stride, int max_rows, void* stream);
 // Covers 256-channel blocks (two 128-wide normalization groups) and writes normalized values.
 void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, int T,
                             bool scale_q, void* stream);
@@ -158,6 +195,10 @@ void gdp_project_window(GdpProjections matrices, const float* x, int rows, void*
 // BF16 projection over a large row block: eight output columns and eight token rows per block
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
+void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
+/// Same projection with clamped_relu2 and the BF16 rounding points applied to the output.
+void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok,
+                                void* stream);
 
 // BF16 tensor-core prefill helpers: round fp32 activations to BF16 (RNE), and dequantize
 // MXFP8 block-32 weights to BF16 exactly (E4M3 values have 4 significand bits, so scale * code fits BF16).
@@ -240,7 +281,7 @@ void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, in
 // Split-activation tensor prefill: w1 multiplies three BF16 activation terms and sums them in FP32
 // before the reference activation rounding; w2 takes the reference's already BF16-rounded activation.
 bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
-                           uint16_t* scratch, float* hidden, float* out, void* stream);
+                           uint16_t* scratch, float* hidden, int hidden_rows, float* out, void* stream);
 void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
 

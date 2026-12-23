@@ -50,6 +50,62 @@ __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8
     }
 }
 
+template <int NT>
+__global__ void __launch_bounds__(8 * 32)
+mxfp8_proj_split_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
+                        const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
+    constexpr int R = 8, SPLIT = 8;
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    const int r0 = (int) blockIdx.x * R;
+    if (r0 >= n_out) return;
+    const int rows = min(R, n_out - r0);
+    const int groups = n_in >> 5;
+    float acc[R][NT];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int t = 0; t < NT; ++t) acc[r][t] = 0.f;
+    for (int b = warp; b < groups; b += SPLIT) {
+        const int k = b * 32 + lane;
+        float xv[NT];
+#pragma unroll
+        for (int t = 0; t < NT; ++t) xv[t] = t < n_tok ? x[(size_t) t * n_in + k] : 0.f;
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            if (r < rows) {
+                const uint8_t sc = scales[(size_t) (r0 + r) * groups + b];
+                const float s = group_scale(sc);
+                const float w = s * e4m3_to_f32(codes[(size_t) (r0 + r) * n_in + k]);
+#pragma unroll
+                for (int t = 0; t < NT; ++t) acc[r][t] += w * xv[t];
+            }
+        }
+    }
+    __shared__ float part[SPLIT][R][NT];
+#pragma unroll
+    for (int r = 0; r < R; ++r) {
+        if (r >= rows) continue;
+#pragma unroll
+        for (int t = 0; t < NT; ++t) {
+            const float v = warp_sum(acc[r][t]);
+            if (lane == 0) part[warp][r][t] = v;
+        }
+    }
+    __syncthreads();
+    if (warp == 0) {
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            if (r >= rows) continue;
+#pragma unroll
+            for (int t = 0; t < NT; ++t) {
+                float v = 0.f;
+#pragma unroll
+                for (int w = 0; w < SPLIT; ++w) v += part[w][r][t];
+                if (lane == 0) y[(size_t) t * n_out + r0 + r] = v;
+            }
+        }
+    }
+}
 
 __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
                                        const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
@@ -131,6 +187,19 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
         mxfp8_proj_rows_kernel<<<(unsigned) n_out, threads, shmem, (cudaStream_t) stream>>>(codes, scales, x, y, n_in, n_out,
                                                                                          n_tok);
         check("mxfp8_proj_rows");
+        return;
+    }
+    if (n_tok <= 4 && n_out >= 128) {
+        const dim3 grid((unsigned) ((n_out + 7) / 8));
+        const dim3 block(8 * 32);
+        const cudaStream_t st = (cudaStream_t) stream;
+        if (n_tok == 1)
+            mxfp8_proj_split_kernel<1><<<grid, block, 0, st>>>(codes, scales, x, y, n_in, n_out, 1);
+        else if (n_tok == 2)
+            mxfp8_proj_split_kernel<2><<<grid, block, 0, st>>>(codes, scales, x, y, n_in, n_out, 2);
+        else
+            mxfp8_proj_split_kernel<4><<<grid, block, 0, st>>>(codes, scales, x, y, n_in, n_out, n_tok);
+        check("mxfp8_proj_split");
         return;
     }
     const unsigned grid = (unsigned) ((n_out + warps - 1) / warps);

@@ -95,6 +95,10 @@ struct LoadRequest {
     int64_t prefill_auto_max = 8192;  ///< automatic block ceiling
     bool prefill_auto_fit = false;    ///< bare --prefill auto
     double prefill_cpu_share = 0.6;   ///< --prefill-cpu-share
+    bool prefill_cpu_share_given = false;   ///< --prefill-cpu-share was given
+    int adapt_every = 4;              ///< adaptive expert tier: a round every N decode windows (0: off)
+    int adapt_swaps = 16;             ///< adaptive expert tier: most experts one round moves across layers (0: off)
+    float adapt_decay = 0.7f;         ///< adaptive expert tier: usage multiplier after each round
     int pool_workers = 0;             ///< CPU pool workers (0: the machine's physical cores)
     kernels::cpu::PoolAffinity pool_affinity = kernels::cpu::PoolAffinity::Auto;
     int vram_reserve_mib = 700;       ///< VRAM the main card leaves free beyond what the model needs (0: none)
@@ -241,6 +245,13 @@ public:
     virtual Result set_history(const int32_t* tokens, int64_t n) { (void) tokens; (void) n; return {}; }
     /// What `PROBE rates` measures this model's paths with (after prepare).
     virtual Result probe_env(program::ProbeEnv& env) { (void) env; return {Status::NotImplemented, "this model has no probe"}; }
+    /// `PROBE adapt ...`: reset the adaptive expert tier to its start placement and apply live settings. Returns the
+    /// `PROBE end adapt ...` reply line.
+    virtual Result probe_adapt(const std::string& cmd, std::string& reply) {
+        (void) cmd;
+        (void) reply;
+        return {Status::NotImplemented, "this model has no adaptive tier probe"};
+    }
     /// Conversations shorter than this are cheaper to read again than to keep on disk.
     virtual int64_t disk_min_tokens() const { return 8192; }
     /// The routed experts of decode so far: `lookups` the main card or the CPU served, `hits` the main card's share of

@@ -25,6 +25,13 @@ inline void check(const char* what) {
     }
 }
 
+inline GdpBatch make_gdp_batch(const GdpBatchSeg* segs, int nseg) {
+    GdpBatch batch{};
+    batch.nseg = nseg;
+    for (int i = 0; i < nseg; ++i) batch.seg[i] = segs[i];
+    return batch;
+}
+
 __device__ __forceinline__ float warp_sum(float v) {
     for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
     return v;
@@ -192,6 +199,79 @@ __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* _
     for (int s = 0; s < 3; ++s) {
         const float old = bf_to_f(streams[(size_t) s * H + i]);
         streams[(size_t) s * H + i] = f_to_bf(up * sw[s] + old * sr[s]);
+    }
+}
+
+template <int H>
+__global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
+                                             const uint16_t* __restrict__ write_logit,
+                                             const uint16_t* __restrict__ retention_logit, float max_forget,
+                                             const float* __restrict__ add,
+                                             const uint16_t* __restrict__ next_read_logit,
+                                             const uint16_t* __restrict__ next_norm_w, float eps,
+                                             float* __restrict__ next_out) {
+    static_assert(H % 256 == 0);
+    constexpr int kPer = H / 256;
+    const int row = (int) blockIdx.x;
+    const int tid = (int) threadIdx.x;
+    streams += (size_t) row * 3 * H;
+    update += (size_t) row * H;
+    if (add != nullptr) add += (size_t) row * H;
+    next_out += (size_t) row * H;
+    __shared__ float red[8];
+    __shared__ float sw[3], sr[3], sf[3];
+    if (tid == 0) {
+        for (int s = 0; s < 3; ++s) {
+            sw[s] = bf_round(2.f * silence_sigmoid(bf_to_f(write_logit[s])));
+            sr[s] = bf_round(1.f - max_forget * silence_sigmoid(-bf_to_f(retention_logit[s])));
+            sf[s] = bf_round(silence_sigmoid(bf_to_f(next_read_logit[s])));
+        }
+    }
+    __syncthreads();
+    float wfac[3], rfac[3];
+    for (int s = 0; s < 3; ++s) {
+        wfac[s] = sw[s];
+        rfac[s] = sr[s];
+    }
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+        const int i = tid + k * 256;
+        float up = update[i];
+        if (add != nullptr) up += add[i];
+        up = bf_round(up);
+        for (int s = 0; s < 3; ++s) {
+            const float old = bf_to_f(streams[(size_t) s * H + i]);
+            streams[(size_t) s * H + i] = f_to_bf(up * wfac[s] + old * rfac[s]);
+        }
+    }
+    __syncthreads();
+    float fac[3];
+    for (int s = 0; s < 3; ++s) fac[s] = sf[s];
+    float vals[kPer];
+    float sq = 0.f;
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+        const int i = tid + k * 256;
+        float v = 0.f;
+        for (int s = 0; s < 3; ++s) v += fac[s] * bf_to_f(streams[(size_t) s * H + i]);
+        vals[k] = v;
+        sq += v * v;
+    }
+    sq = warp_sum(sq);
+    const int warp = tid >> 5, lane = tid & 31;
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.f;
+        for (int w = 0; w < 8; ++w) total += red[w];
+        red[0] = rsqrtf(total / (float) H + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+#pragma unroll
+    for (int k = 0; k < kPer; ++k) {
+        const int i = tid + k * 256;
+        next_out[i] = vals[k] * inv * bf_to_f(next_norm_w[i]);
     }
 }
 
@@ -845,6 +925,21 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
     check("wide_write");
 }
 
+void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
+                     const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
+                     const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
+                     void* stream) {
+    if (H == 3072) {
+        wide_write_read_fixed_kernel<3072><<<rows, 256, 0, (cudaStream_t) stream>>>(
+            streams, update, write_logit, retention_logit, max_forget, add, next_read_logit, next_norm_w, eps,
+            next_out);
+        check("wide_write_read");
+        return;
+    }
+    wide_write(streams, update, write_logit, retention_logit, H, rows, max_forget, add, stream);
+    wide_read_rms(streams, next_read_logit, next_norm_w, H, rows, eps, next_out, stream);
+}
+
 void clamped_relu2(const float* in, int n, float* out, void* stream) {
     const int threads = 256, blocks = (n + threads - 1) / threads;
     clamped_relu2_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(in, n, out);
@@ -923,6 +1018,146 @@ void conv4_silu_window(const float* raw, float* hist, const uint16_t* conv_w, in
     conv4_window_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, conv_slot, slot_stride,
                                                                   layer_base, T);
     check("conv4_silu_window");
+}
+
+__global__ void conv4_qkv_window_kernel(Conv4Qkv p, float* conv_slot, size_t slot_stride, size_t gdp_base, int T) {
+    int section = 0, C = 3072, local = (int) blockIdx.x;
+    const float* raw = p.qraw;
+    float* hist = p.qhist;
+    const uint16_t* w = p.qw;
+    float* out = p.qout;
+    if (blockIdx.x >= 48) {
+        section = 3 * 3072 + 3 * 9216;
+        C = 4608;
+        local = (int) blockIdx.x - 48;
+        raw = p.vraw;
+        hist = p.vhist;
+        w = p.vw;
+        out = p.vout;
+    } else if (blockIdx.x >= 12) {
+        section = 3 * 3072;
+        C = 9216;
+        local = (int) blockIdx.x - 12;
+        raw = p.kraw;
+        hist = p.khist;
+        w = p.kw;
+        out = p.kout;
+    }
+    const int i = local * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= C) return;
+    const int first = (int) blockIdx.y * kConvTile;
+    const float* prev = first ? raw + (size_t) (first - 3) * C : hist;
+    float x0 = prev[i], x1 = prev[C + i], x2 = prev[2 * C + i];
+    const float c0 = bf_to_f(w[i * 4 + 0]), c1 = bf_to_f(w[i * 4 + 1]);
+    const float c2 = bf_to_f(w[i * 4 + 2]), c3 = bf_to_f(w[i * 4 + 3]);
+    for (int t = first; t < min(first + kConvTile, T); ++t) {
+        const float x3 = raw[(size_t) t * C + i];
+        const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
+        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        x0 = x1;
+        x1 = x2;
+        x2 = x3;
+        if (slot_stride > 0 && t < T - 1) {
+            float* dst = conv_slot + (size_t) (t + 1) * slot_stride + gdp_base + (size_t) section + i;
+            dst[0] = x0;
+            dst[C] = x1;
+            dst[2 * C] = x2;
+        }
+    }
+    if (first == 0) {
+        const float* last = T > kConvTile ? raw + (size_t) (T - 3) * C + i : nullptr;
+        hist[i] = last ? last[0] : x0;
+        hist[C + i] = last ? last[C] : x1;
+        hist[2 * C + i] = last ? last[2 * C] : x2;
+    }
+}
+
+void conv4_silu_qkv_window(const Conv4Qkv& p, float* conv_slot, size_t slot_stride, int gdp_index, int T,
+                           void* stream) {
+    if (T < 1 || (slot_stride && T > 8)) {
+        halo::log::error("halo mistral5", "conv4_window: bad rows T=%d", T);
+        std::abort();
+    }
+    if (slot_stride != 0 && conv_slot == nullptr) {
+        halo::log::error("halo mistral5", "gdp_window: missing slot buffer");
+        std::abort();
+    }
+    if (gdp_index < 0) {
+        halo::log::error("halo mistral5", "gdp_window: bad layer %d", gdp_index);
+        std::abort();
+    }
+    constexpr int blocks = (3072 + 9216 + 4608) / 256;
+    const dim3 grid(blocks, (T + kConvTile - 1) / kConvTile);
+    conv4_qkv_window_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(
+        p, conv_slot, slot_stride, (size_t) gdp_index * 3 * (3072 + 9216 + 4608), T);
+    check("conv4_silu_qkv_window");
+}
+
+__global__ void conv4_qkv_batch_kernel(const __grid_constant__ GdpBatch batch, const uint16_t* __restrict__ qw,
+                                       const uint16_t* __restrict__ kw, const uint16_t* __restrict__ vw,
+                                       size_t gdp_base) {
+    const GdpBatchSeg& s = batch.seg[blockIdx.z];
+    int section = 0, C = 3072, local = (int) blockIdx.x;
+    const float* raw = s.qraw;
+    float* hist = s.qhist;
+    const uint16_t* w = qw;
+    float* out = s.qconv;
+    if (blockIdx.x >= 48) {
+        section = 3 * 3072 + 3 * 9216;
+        C = 4608;
+        local = (int) blockIdx.x - 48;
+        raw = s.vraw;
+        hist = s.vhist;
+        w = vw;
+        out = s.vconv;
+    } else if (blockIdx.x >= 12) {
+        section = 3 * 3072;
+        C = 9216;
+        local = (int) blockIdx.x - 12;
+        raw = s.kraw;
+        hist = s.khist;
+        w = kw;
+        out = s.kconv;
+    }
+    const int i = local * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= C) return;
+    const int T = s.rows;
+    const float* prev = hist;
+    float x0 = prev[i], x1 = prev[C + i], x2 = prev[2 * C + i];
+    const float c0 = bf_to_f(w[i * 4 + 0]), c1 = bf_to_f(w[i * 4 + 1]);
+    const float c2 = bf_to_f(w[i * 4 + 2]), c3 = bf_to_f(w[i * 4 + 3]);
+    float* conv_slot = s.conv_slot;
+    const size_t slot_stride = s.conv_slot_stride;
+    for (int t = 0; t < T; ++t) {
+        const float x3 = raw[(size_t) t * C + i];
+        const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
+        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        x0 = x1;
+        x1 = x2;
+        x2 = x3;
+        if (slot_stride > 0 && t < T - 1) {
+            float* dst = conv_slot + (size_t) (t + 1) * slot_stride + gdp_base + (size_t) section + i;
+            dst[0] = x0;
+            dst[C] = x1;
+            dst[2 * C] = x2;
+        }
+    }
+    hist[i] = x0;
+    hist[C + i] = x1;
+    hist[2 * C + i] = x2;
+}
+
+void conv4_silu_qkv_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* qw, const uint16_t* kw,
+                          const uint16_t* vw, int gdp_index, void* stream) {
+    if (nseg < 1 || nseg > 8 || gdp_index < 0) {
+        halo::log::error("halo mistral5", "conv4_qkv_batch: bad batch n=%d layer=%d", nseg, gdp_index);
+        std::abort();
+    }
+    constexpr int blocks = (3072 + 9216 + 4608) / 256;
+    const GdpBatch batch = make_gdp_batch(segs, nseg);
+    conv4_qkv_batch_kernel<<<dim3(blocks, 1, nseg), 256, 0, (cudaStream_t) stream>>>(
+        batch, qw, kw, vw, (size_t) gdp_index * 3 * (3072 + 9216 + 4608));
+    check("conv4_silu_qkv_batch");
 }
 
 __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, float* __restrict__ hist,
@@ -1251,6 +1486,115 @@ void gdp_recurrence_window(const float* q, const float* k, const float* v, const
     check("gdp_recurrence_window");
 }
 
+__global__ void gdp_window_batch_kernel(const __grid_constant__ GdpBatch batch,
+                                        const uint16_t* __restrict__ a_log, const uint16_t* __restrict__ dt_bias,
+                                        int kdim, size_t layer_base) {
+    if (blockIdx.y >= (unsigned) batch.nseg) return;
+    const int h = (int) blockIdx.x, tid = (int) threadIdx.x;
+    const GdpBatchSeg& s = batch.seg[blockIdx.y];
+    const float* q = s.qconv;
+    const float* k = s.kconv;
+    const float* v = s.vconv;
+    const float* decay_logits = s.decay;
+    const float* beta_logits = s.beta;
+    float* state = s.state;
+    float* gdp_slot = s.gdp_slot;
+    const size_t slot_stride = s.gdp_slot_stride;
+    float* out = s.raw;
+    const int T = s.rows;
+    constexpr int vdim = 64, house = 3;
+    constexpr size_t q_stride = 3072, k_stride = 9216, v_stride = 4608, out_stride = 1536;
+    __shared__ float qn[128];
+    __shared__ float kn[3][128];
+    __shared__ float red[4][4];
+    __shared__ float gsh;
+    __shared__ float betash[3];
+    __shared__ float tile[128][65];
+    const int warp = tid >> 5, lane = tid & 31;
+    float values[128];
+    for (int i = 0; i < 64; ++i) tile[tid][i] = state[((size_t) h * 64 + i) * 128 + tid];
+    __syncthreads();
+    if (tid < 64) {
+#pragma unroll
+        for (int d = 0; d < 128; ++d) values[d] = tile[d][tid];
+    }
+    for (int t = 0; t < T; ++t) {
+        const float qv = q[(size_t) t * q_stride + (size_t) h * 128 + tid];
+        float kv[3];
+        const float qsq = warp_sum(qv * qv);
+        if (lane == 0) red[0][warp] = qsq;
+#pragma unroll
+        for (int j = 0; j < 3; ++j) {
+            kv[j] = k[(size_t) t * k_stride + (size_t) (h * 3 + j) * 128 + tid];
+            const float sq = warp_sum(kv[j] * kv[j]);
+            if (lane == 0) red[j + 1][warp] = sq;
+        }
+        __syncthreads();
+        if (tid < 4) {
+            float sum = 0.f;
+            for (int w = 0; w < 4; ++w) sum += red[tid][w];
+            red[tid][0] = rsqrtf(sum + 1e-6f);
+        }
+        if (tid == 0) {
+            const float dl = decay_logits[(size_t) t * 24 + h] + bf_to_f(dt_bias[h]);
+            const float sp = dl > 20.f ? dl : log1pf(expf(dl));
+            gsh = -expf(bf_to_f(a_log[h])) * sp;
+            for (int j = 0; j < house; ++j)
+                betash[j] = silence_sigmoid(beta_logits[(size_t) t * 24 * house + (size_t) h * house + j]);
+        }
+        __syncthreads();
+        qn[tid] = qv * (red[0][0] * rsqrtf((float) kdim));
+#pragma unroll
+        for (int j = 0; j < 3; ++j) kn[j][tid] = kv[j] * red[j + 1][0];
+        __syncthreads();
+        if (tid < vdim) {
+            const int vi = tid;
+            const float decay = expf(gsh);
+            float o = 0.f;
+#pragma unroll
+            for (int d = 0; d < 128; ++d) {
+                values[d] *= decay;
+                o += values[d] * kn[0][d];
+            }
+#pragma unroll 1
+            for (int j = 0; j < 3; ++j) {
+                const float vj = v[(size_t) t * v_stride + (size_t) (h * house + j) * vdim + vi];
+                const float delta = betash[j] * (vj - o);
+                const float* next = j == 2 ? qn : kn[j + 1];
+                o = 0.f;
+#pragma unroll
+                for (int d = 0; d < 128; ++d) {
+                    values[d] += delta * kn[j][d];
+                    o += values[d] * next[d];
+                }
+            }
+            out[(size_t) t * out_stride + (size_t) h * vdim + vi] = o;
+        }
+        if (tid < 64 && (gdp_slot || t == T - 1)) {
+#pragma unroll
+            for (int d = 0; d < 128; ++d) tile[d][tid] = values[d];
+        }
+        __syncthreads();
+        if (gdp_slot != nullptr && t < T - 1) {
+            float* base = gdp_slot + (size_t) (t + 1) * slot_stride + layer_base + (size_t) h * vdim * kdim;
+            for (int k = 0; k < vdim; ++k) base[(size_t) k * kdim + tid] = tile[tid][k];
+        }
+    }
+    for (int k = 0; k < vdim; ++k) state[((size_t) h * vdim + k) * kdim + tid] = tile[tid][k];
+}
+
+void gdp_recurrence_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* a_log, const uint16_t* dt_bias,
+                          int gdp_index, void* stream) {
+    if (nseg < 1 || nseg > 8 || gdp_index < 0) {
+        halo::log::error("halo mistral5", "gdp_window_batch: bad batch n=%d layer=%d", nseg, gdp_index);
+        std::abort();
+    }
+    const GdpBatch batch = make_gdp_batch(segs, nseg);
+    gdp_window_batch_kernel<<<dim3(24, (unsigned) nseg), 128, 0, (cudaStream_t) stream>>>(
+        batch, a_log, dt_bias, 128, (size_t) gdp_index * 24 * 64 * 128);
+    check("gdp_recurrence_batch");
+}
+
 void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
                           float* out, void* stream) {
     rmsnorm_gated_kernel<<<groups, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size, eps, out);
@@ -1300,6 +1644,52 @@ void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16
     rmsnorm_gated_window_kernel<<<groups * T, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size,
                                                                                       eps, out, row_stride, out_stride, T);
     check("rmsnorm_gated_groups_window");
+}
+
+__global__ void rmsnorm_gated_batch_kernel(const __grid_constant__ GdpBatch batch,
+                                           const uint16_t* __restrict__ w, int groups, int gs, float eps,
+                                           size_t row_stride, size_t out_stride) {
+    if (blockIdx.z >= (unsigned) batch.nseg) return;
+    const GdpBatchSeg& s = batch.seg[blockIdx.z];
+    const int t = (int) blockIdx.y, g = (int) blockIdx.x;
+    if (t >= s.rows) return;
+    const int th = (int) threadIdx.x;
+    __shared__ float red[8];
+    const int nt = (int) blockDim.x;
+    const int warp = th >> 5, lane = th & 31;
+    const size_t base = (size_t) t * row_stride + (size_t) g * gs;
+    float xv = 0.f;
+    if (th < gs) {
+        const int i = (int) base + th;
+        const float z = s.gate[i];
+        const float silu = z / (1.0f + expf(-z));
+        xv = s.raw[i] * silu;
+    }
+    float sq = warp_sum(xv * xv);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (th == 0) {
+        float sum = 0.f;
+        for (int i = 0; i < nt / 32; ++i) sum += red[i];
+        red[0] = rsqrtf(sum / (float) gs + eps);
+    }
+    __syncthreads();
+    if (th < gs)
+        s.gated[(size_t) t * out_stride + (size_t) g * gs + th] =
+            xv * red[0] * bf_to_f(w[(size_t) g * gs + th]);
+}
+
+void rmsnorm_gated_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* weight, int groups, int group_size,
+                         float eps, size_t row_stride, size_t out_stride, int max_rows, void* stream) {
+    if (nseg < 1 || nseg > 8 || groups <= 0 || group_size <= 0 || max_rows < 1) {
+        halo::log::error("halo mistral5", "rmsnorm_gated_batch: bad geometry");
+        std::abort();
+    }
+    const GdpBatch batch = make_gdp_batch(segs, nseg);
+    rmsnorm_gated_batch_kernel<<<dim3((unsigned) groups, (unsigned) max_rows, (unsigned) nseg), (unsigned) group_size,
+                                 0, (cudaStream_t) stream>>>(batch, weight, groups, group_size, eps, row_stride,
+                                                            out_stride);
+    check("rmsnorm_gated_batch");
 }
 
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream) {

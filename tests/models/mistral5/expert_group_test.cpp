@@ -98,15 +98,31 @@ int main() {
         const int32_t ids[] = {2, 2};
         const auto plan = build_expert_group_plan(ids, 2, 1, 3);
         uint64_t heat[] = {60, 10, 0};
-        unsigned windows = 0;
-        for (int i = 0; i < 15; ++i) update_expert_history(plan, heat, 3, windows);
-        check(heat[0] == 60 && heat[2] == 30, "heat persists through fifteen windows");
-        update_expert_history(plan, heat, 3, windows);
-        check(heat[0] == 30 && heat[2] == 17 && windows == 0, "age before adding the sixteenth window");
+        update_expert_history(plan, heat, 3);
+        check(heat[0] == 53 && heat[1] == 9 && heat[2] == 2, "age before adding the window's selections");
+        heat[2] = 5;
+        heat[1] = 5;
         const uint8_t cached[] = {1, 1, 0};
-        heat[1] = heat[2];
         const auto hot = select_resident_experts(plan, cached, heat, 3, 2);
-        check(hot[0] && !hot[1] && hot[2], "current use breaks a heat tie when the window fits");
+        check(hot[0] && hot[1] && !hot[2], "cached residents keep equal-heat ties");
+    }
+    {
+        const int32_t ids[] = {2, 1};
+        uint64_t heat[] = {8, 0, 0};
+        update_expert_row_history(ids, 2, heat, 3);
+        check(heat[0] == 7 && heat[1] == 1 && heat[2] == 1,
+              "row history ages before adding the row's selections");
+    }
+    {
+        float usage[] = {100.0f, 10.0f, 1.0f};
+        age_expert_usage(usage, 3, 0.85f);
+        check(std::fabs(usage[0] - 85.0f) < 1e-4f && std::fabs(usage[1] - 8.5f) < 1e-4f &&
+                  std::fabs(usage[2] - 0.85f) < 1e-4f,
+              "adaptive usage decays each round");
+        check(cross_layer_promote_eligible(1.5f, 0.0f), "cross-layer candidate reaches the minimum usage");
+        check(!cross_layer_promote_eligible(1.49f, 0.0f), "cross-layer candidate stays below the minimum usage");
+        check(cross_layer_promote_eligible(3.0f, 1.5f), "cross-layer promotion keeps the hotness margin");
+        check(!cross_layer_promote_eligible(2.99f, 1.5f), "cross-layer promotion refuses an equal hotness tie");
     }
     {
         const int32_t ids[] = {3, 2, 0, 1, 3, 2};

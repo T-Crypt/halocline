@@ -105,40 +105,123 @@ inline void add_expert_group_heat(const ExpertGroupPlan& plan, uint64_t* heat, i
     }
 }
 
-// Forget stale prompt traffic gradually, without changing the router's choices.
-inline void update_expert_history(const ExpertGroupPlan& plan, uint64_t* heat, int n_experts, unsigned& windows) {
-    if (++windows == 16) {
-        for (int e = 0; e < n_experts; ++e) heat[e] >>= 1;
-        windows = 0;
-    }
+constexpr uint64_t kPromoteMargin = 2;
+constexpr float kAdaptCandidateMin = 1.5f;
+constexpr float kAdaptMargin = 1.5f;
+
+// Forget stale traffic gradually, keeping positive counts at least 1 so a previously used expert does not
+// tie an unseen one after a few halvings. A new expert must beat a cached resident by kPromoteMargin to take its slot.
+inline void age_expert_heat(uint64_t* heat, int n_experts) {
+    for (int e = 0; e < n_experts; ++e)
+        if (heat[e] > 1) heat[e] -= std::max<uint64_t>(1, heat[e] >> 3);
+}
+
+inline void update_expert_history(const ExpertGroupPlan& plan, uint64_t* heat, int n_experts) {
+    age_expert_heat(heat, n_experts);
     add_expert_group_heat(plan, heat, n_experts);
 }
 
-// Rank the union of resident and requested experts. When the whole window fits, prefer its
-// current choices on equal heat. Otherwise avoid evicting an equally hot resident.
+inline void update_expert_row_history(const int32_t* ids, int topk, uint64_t* heat, int n_experts) {
+    age_expert_heat(heat, n_experts);
+    for (int i = 0; i < topk; ++i) heat[ids[i]] += 1;
+}
+
+inline void age_expert_usage(float* usage, int n_experts, float decay) {
+    for (int e = 0; e < n_experts; ++e) usage[e] *= decay;
+}
+
+inline bool cross_layer_promote_eligible(float candidate_usage, float victim_usage) {
+    return candidate_usage >= kAdaptCandidateMin && candidate_usage >= victim_usage + kAdaptMargin;
+}
+
+// Keep cached residents and fill free slots, then replace the coldest resident only when a requested
+// missing expert beats it clearly. Ties keep the cached expert, so equal use does not churn slots.
 inline std::vector<uint8_t> select_resident_experts(const ExpertGroupPlan& plan, const uint8_t* cached,
                                                     const uint64_t* heat, int n_experts, int slots) {
     if (n_experts <= 0 || slots < 0) throw std::invalid_argument("expert_group: bad cache geometry");
     std::vector<uint8_t> used((size_t) n_experts, 0);
+    std::vector<uint8_t> resident((size_t) n_experts, 0);
+    int cached_n = 0;
     for (int32_t e : plan.group_expert) {
         if (e < 0 || e >= n_experts) throw std::invalid_argument("expert_group: expert id outside range");
         used[(size_t) e] = 1;
     }
+    for (int e = 0; e < n_experts; ++e) {
+        if (!cached[e]) continue;
+        resident[(size_t) e] = 1;
+        if (cached_n < slots) ++cached_n;
+        else resident[(size_t) e] = 0;
+    }
     std::vector<int32_t> cand;
-    cand.reserve((size_t) n_experts);
-    for (int e = 0; e < n_experts; ++e)
-        if (cached[e] || used[(size_t) e]) cand.push_back(e);
-    const int n = std::min(slots, (int) cand.size());
-    if (n < (int) cand.size()) {
-        std::nth_element(cand.begin(), cand.begin() + n, cand.end(), [&](int32_t a, int32_t b) {
+    cand.reserve(plan.group_expert.size());
+    for (int32_t e : plan.group_expert) {
+        if (!cached[(size_t) e]) cand.push_back(e);
+    }
+    std::sort(cand.begin(), cand.end(), [&](int32_t a, int32_t b) {
+        if (heat[a] != heat[b]) return heat[a] > heat[b];
+        return a < b;
+    });
+    size_t ci = 0;
+    while (ci < cand.size() && cached_n < slots) {
+        resident[(size_t) cand[ci]] = 1;
+        ++cached_n;
+        ++ci;
+    }
+    while (ci < cand.size()) {
+        int victim = -1;
+        for (int e = 0; e < n_experts; ++e) {
+            if (!resident[(size_t) e]) continue;
+            if (victim < 0 || heat[e] < heat[victim] ||
+                (heat[e] == heat[victim] && (used[(size_t) e] < used[(size_t) victim] ||
+                                             (used[(size_t) e] == used[(size_t) victim] && e > victim))))
+                victim = e;
+        }
+        const int32_t e = cand[ci];
+        if (victim < 0 || heat[e] < heat[victim] + kPromoteMargin) break;
+        resident[(size_t) victim] = 0;
+        resident[(size_t) e] = 1;
+        ++ci;
+    }
+    return resident;
+}
+
+// Frozen placement: retain cached residents and fill only free slots. Used when the adaptive tier is off.
+inline std::vector<uint8_t> select_resident_experts_frozen(const ExpertGroupPlan& plan, const uint8_t* cached,
+                                                           const uint64_t* heat, int n_experts, int slots) {
+    if (n_experts <= 0 || slots < 0) throw std::invalid_argument("expert_group: bad cache geometry");
+    std::vector<uint8_t> resident((size_t) n_experts, 0);
+    int cached_n = 0;
+    for (int e = 0; e < n_experts; ++e) {
+        if (!cached[e]) continue;
+        resident[(size_t) e] = 1;
+        ++cached_n;
+    }
+    if (cached_n > slots) {
+        std::vector<int32_t> kept;
+        kept.reserve((size_t) cached_n);
+        for (int e = 0; e < n_experts; ++e)
+            if (cached[e]) kept.push_back(e);
+        std::partial_sort(kept.begin(), kept.begin() + slots, kept.end(), [&](int32_t a, int32_t b) {
             if (heat[a] != heat[b]) return heat[a] > heat[b];
-            if (plan.entries <= slots && used[a] != used[b]) return used[a] > used[b];
-            if (cached[a] != cached[b]) return cached[a] > cached[b];
             return a < b;
         });
+        std::fill(resident.begin(), resident.end(), 0);
+        for (int i = 0; i < slots; ++i) resident[(size_t) kept[(size_t) i]] = 1;
+        cached_n = slots;
     }
-    std::vector<uint8_t> resident((size_t) n_experts, 0);
-    for (int i = 0; i < n; ++i) resident[(size_t) cand[(size_t) i]] = 1;
+    std::vector<int32_t> cand;
+    cand.reserve(plan.group_expert.size());
+    for (int32_t e : plan.group_expert)
+        if (!cached[e]) cand.push_back(e);
+    std::sort(cand.begin(), cand.end(), [&](int32_t a, int32_t b) {
+        if (heat[a] != heat[b]) return heat[a] > heat[b];
+        return a < b;
+    });
+    for (int32_t e : cand) {
+        if (cached_n >= slots) break;
+        resident[(size_t) e] = 1;
+        ++cached_n;
+    }
     return resident;
 }
 

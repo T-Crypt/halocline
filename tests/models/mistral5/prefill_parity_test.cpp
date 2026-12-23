@@ -47,7 +47,7 @@ int main() {
         constexpr int width = 3072, cols[] = {3072, 9216, 4608, 1536, 24, 72};
         constexpr int total = 18528;
         std::vector<uint16_t> w(total * width);
-        std::vector<float> x(4 * width), ref(4 * total), got(4 * total);
+        std::vector<float> x(8 * width), ref(8 * total), got(8 * total);
         auto gen = rng;
         for (auto& v : w) v = halo::kernels::bf16_from_f32(dist(gen));
         for (auto& v : x) v = dist(gen);
@@ -61,11 +61,11 @@ int main() {
         GdpProjections m{};
         for (int i = 0, off = 0; i < 6; ++i) {
             m.weights[i] = dw + off * width;
-            m.outputs[i] = out + 4 * off;
+            m.outputs[i] = out + 8 * off;
             off += cols[i];
         }
         const size_t bytes = got.size() * sizeof(float);
-        for (int rows = 1; rows <= 4; ++rows) {
+        for (int rows = 1; rows <= 8; ++rows) {
             check(cudaMemset(out, 0, bytes) == cudaSuccess, "clear separate GDP outputs");
             for (int i = 0; i < 6; ++i)
                 halo::kernels::bf16_proj(m.weights[i], dx, m.outputs[i], width, cols[i], rows, nullptr);
@@ -76,6 +76,190 @@ int main() {
             check(std::memcmp(ref.data(), got.data(), bytes) == 0, "six GDP projections match bitwise including tails");
         }
         cudaFree(dw); cudaFree(dx); cudaFree(out);
+    }
+
+    {
+        constexpr int n_in = 1536, n_out = 2048, rows = 4;
+        std::vector<uint16_t> w((size_t) n_in * n_out);
+        std::vector<float> x((size_t) rows * n_in), got((size_t) rows * n_out), ref((size_t) rows * n_out);
+        auto gen = rng;
+        for (uint16_t& v : w) v = halo::kernels::bf16_from_f32(dist(gen));
+        for (float& v : x) v = dist(gen);
+        uint16_t* dw = nullptr;
+        float *dx = nullptr, *dy = nullptr, *dr = nullptr;
+        check(cudaMalloc((void**) &dw, w.size() * 2) == cudaSuccess && cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dy, got.size() * 4) == cudaSuccess && cudaMalloc((void**) &dr, ref.size() * 4) == cudaSuccess,
+              "alloc small-row BF16 projection");
+        cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        bf16_proj_small_rows(dw, dx, dy, n_in, n_out, rows, nullptr);
+        halo::kernels::bf16_proj(dw, dx, dr, n_in, n_out, rows, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got.data(), dy, got.size() * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(ref.data(), dr, ref.size() * 4, cudaMemcpyDeviceToHost);
+        double err2 = 0, ref2 = 0;
+        for (size_t i = 0; i < got.size(); ++i) {
+            const double diff = got[i] - ref[i];
+            err2 += diff * diff;
+            ref2 += (double) ref[i] * ref[i];
+        }
+        check(ref2 > 0 && err2 < 1e-10 * ref2, "small-row BF16 projection close to bf16_proj");
+        const std::vector<float> got3 = got;
+        bf16_proj_small_rows(dw, dx, dy, n_in, n_out, 1, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got.data(), dy, (size_t) n_out * 4, cudaMemcpyDeviceToHost);
+        check(std::memcmp(got.data(), got3.data(), (size_t) n_out * 4) == 0,
+              "small-row BF16 projection columns match a single call");
+        ::halo::kernels::bf16_proj(dw, dx, dr, n_in, n_out, rows, nullptr);
+        clamped_relu2(dr, rows * n_out, dr, nullptr);
+        bf16_proj_small_rows_relu2(dw, dx, dy, n_in, n_out, rows, nullptr);
+        cudaDeviceSynchronize();
+        cudaMemcpy(got.data(), dy, got.size() * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(ref.data(), dr, ref.size() * 4, cudaMemcpyDeviceToHost);
+        check(std::memcmp(got.data(), ref.data(), got.size() * 4) == 0,
+              "fused clamped_relu2 projection matches separate projection and activation bitwise");
+        cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+    }
+
+    {
+        for (const int n_out : {512, 4096, 8192}) {
+            const int n_in = 3072, rows = 3;
+            std::vector<uint8_t> codes((size_t) n_in * n_out), scales((size_t) (n_in / 32) * n_out);
+            std::vector<float> x((size_t) rows * n_in), y((size_t) rows * n_out), one((size_t) rows * n_out);
+            auto gen = rng;
+            for (uint8_t& v : codes) v = (uint8_t) (gen() & 0x7f);
+            for (uint8_t& v : scales) v = (uint8_t) (120 + (gen() % 8));
+            for (float& v : x) v = dist(gen);
+            uint8_t *dc = nullptr, *ds = nullptr;
+            float *dx = nullptr, *dy = nullptr, *d1 = nullptr;
+            check(cudaMalloc((void**) &dc, codes.size()) == cudaSuccess && cudaMalloc((void**) &ds, scales.size()) == cudaSuccess &&
+                      cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess && cudaMalloc((void**) &dy, y.size() * 4) == cudaSuccess &&
+                      cudaMalloc((void**) &d1, one.size() * 4) == cudaSuccess,
+                  "alloc MXFP8 multi-row projection");
+            cudaMemcpy(dc, codes.data(), codes.size(), cudaMemcpyHostToDevice);
+            cudaMemcpy(ds, scales.data(), scales.size(), cudaMemcpyHostToDevice);
+            cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+            mxfp8_proj(dc, ds, dx, dy, n_in, n_out, rows, nullptr);
+            for (int t = 0; t < rows; ++t)
+                mxfp8_proj(dc, ds, dx + (size_t) t * n_in, d1 + (size_t) t * n_out, n_in, n_out, 1, nullptr);
+            cudaDeviceSynchronize();
+            cudaMemcpy(y.data(), dy, y.size() * 4, cudaMemcpyDeviceToHost);
+            cudaMemcpy(one.data(), d1, one.size() * 4, cudaMemcpyDeviceToHost);
+            bool bits = true;
+            for (size_t i = 0; i < y.size(); ++i) bits = bits && same_bits(y[i], one[i]);
+            check(bits, "MXFP8 multi-row projection columns match single-row calls");
+            cudaFree(dc); cudaFree(ds); cudaFree(dx); cudaFree(dy); cudaFree(d1);
+        }
+    }
+
+    {
+        constexpr int qC = 3072, kC = 9216, vC = 4608;
+        constexpr int qH = 3 * qC, kH = 3 * kC, vH = 3 * vC;
+        constexpr int convLayer = qH + kH + vH;
+        constexpr int slotStride = 2 * convLayer;
+        constexpr int gdpIndex = 1;
+        auto gen = rng;
+        std::vector<uint16_t> qw((size_t) qC * 4), kw((size_t) kC * 4), vw((size_t) vC * 4);
+        for (uint16_t& v : qw) v = halo::kernels::bf16_from_f32(dist(gen));
+        for (uint16_t& v : kw) v = halo::kernels::bf16_from_f32(dist(gen));
+        for (uint16_t& v : vw) v = halo::kernels::bf16_from_f32(dist(gen));
+        std::vector<float> hist0(convLayer);
+        for (float& v : hist0) v = dist(gen);
+        std::vector<float> qraw(8 * qC), kraw(8 * kC), vraw(8 * vC);
+        for (float& v : qraw) v = dist(gen);
+        for (float& v : kraw) v = dist(gen);
+        for (float& v : vraw) v = dist(gen);
+        uint16_t *dqw = nullptr, *dkw = nullptr, *dvw = nullptr;
+        float *dhist = nullptr, *dqraw = nullptr, *dkraw = nullptr, *dvraw = nullptr;
+        float *dqout = nullptr, *dkout = nullptr, *dvout = nullptr;
+        float *dqoutRef = nullptr, *dkoutRef = nullptr, *dvoutRef = nullptr;
+        float *dslots = nullptr, *dslotsRef = nullptr;
+        const size_t histBytes = hist0.size() * sizeof(float);
+        const size_t slotBytes = (size_t) 8 * slotStride * sizeof(float);
+        check(cudaMalloc((void**) &dqw, qw.size() * 2) == cudaSuccess &&
+                  cudaMalloc((void**) &dkw, kw.size() * 2) == cudaSuccess &&
+                  cudaMalloc((void**) &dvw, vw.size() * 2) == cudaSuccess &&
+                  cudaMalloc((void**) &dhist, histBytes) == cudaSuccess &&
+                  cudaMalloc((void**) &dqraw, qraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dkraw, kraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dvraw, vraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dqout, qraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dkout, kraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dvout, vraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dqoutRef, qraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dkoutRef, kraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dvoutRef, vraw.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dslots, slotBytes) == cudaSuccess &&
+                  cudaMalloc((void**) &dslotsRef, slotBytes) == cudaSuccess,
+              "allocate fused QKV test buffers");
+        check(cudaMemcpy(dqw, qw.data(), qw.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(dkw, kw.data(), kw.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(dvw, vw.data(), vw.size() * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(dqraw, qraw.data(), qraw.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(dkraw, kraw.data(), kraw.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(dvraw, vraw.data(), vraw.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload fused QKV inputs");
+        std::vector<float> histGot((size_t) convLayer), outGot((size_t) 8 * convLayer);
+        for (int T : {1, 2, 4, 8}) {
+            const bool useSlots = T > 1;
+            const size_t stride = useSlots ? slotStride : 0;
+            check(cudaMemcpy(dhist, hist0.data(), histBytes, cudaMemcpyHostToDevice) == cudaSuccess,
+                  "restore QKV history");
+            cudaMemset(dqoutRef, 0, qraw.size() * 4);
+            cudaMemset(dkoutRef, 0, kraw.size() * 4);
+            cudaMemset(dvoutRef, 0, vraw.size() * 4);
+            cudaMemset(dslotsRef, 0, slotBytes);
+            if (T == 1) {
+                conv4_silu(dqraw, dhist, dqw, qC, dqoutRef, nullptr);
+                conv4_silu(dkraw, dhist + qH, dkw, kC, dkoutRef, nullptr);
+                conv4_silu(dvraw, dhist + qH + kH, dvw, vC, dvoutRef, nullptr);
+            } else {
+                conv4_silu_window(dqraw, dhist, dqw, qC, dqoutRef, dslotsRef, stride, gdpIndex, T, nullptr);
+                conv4_silu_window(dkraw, dhist + qH, dkw, kC, dkoutRef, dslotsRef, stride, gdpIndex, T, nullptr);
+                conv4_silu_window(dvraw, dhist + qH + kH, dvw, vC, dvoutRef, dslotsRef, stride, gdpIndex, T, nullptr);
+            }
+            std::vector<float> histRef((size_t) convLayer), outRef((size_t) T * convLayer);
+            std::vector<float> slotRef((size_t) T * slotStride);
+            check(cudaMemcpy(histRef.data(), dhist, histBytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outRef.data(), dqoutRef, (size_t) T * qC * 4, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outRef.data() + (size_t) T * qC, dkoutRef, (size_t) T * kC * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outRef.data() + (size_t) T * (qC + kC), dvoutRef, (size_t) T * vC * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(slotRef.data(), dslotsRef, (size_t) T * slotStride * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "read separate QKV outputs");
+            check(cudaMemcpy(dhist, hist0.data(), histBytes, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemset(dqout, 0, qraw.size() * 4) == cudaSuccess &&
+                      cudaMemset(dkout, 0, kraw.size() * 4) == cudaSuccess &&
+                      cudaMemset(dvout, 0, vraw.size() * 4) == cudaSuccess &&
+                      cudaMemset(dslots, 0, slotBytes) == cudaSuccess,
+                  "clear fused QKV outputs");
+            conv4_silu_qkv_window({dqraw, dkraw, dvraw, dhist, dhist + qH, dhist + qH + kH, dqw, dkw, dvw,
+                                   dqout, dkout, dvout}, useSlots ? dslots : nullptr, stride, gdpIndex, T, nullptr);
+            check(cudaMemcpy(histGot.data(), dhist, histBytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outGot.data(), dqout, (size_t) T * qC * 4, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outGot.data() + (size_t) T * qC, dkout, (size_t) T * kC * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(outGot.data() + (size_t) T * (qC + kC), dvout, (size_t) T * vC * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "read fused QKV outputs");
+            check(std::memcmp(histRef.data(), histGot.data(), histBytes) == 0 &&
+                      std::memcmp(outRef.data(), outGot.data(), (size_t) T * convLayer * 4) == 0,
+                  "fused QKV matches separate conv windows bitwise");
+            if (useSlots) {
+                std::vector<float> slotGot((size_t) T * slotStride);
+                check(cudaMemcpy(slotGot.data(), dslots, (size_t) T * slotStride * 4,
+                                 cudaMemcpyDeviceToHost) == cudaSuccess &&
+                          std::memcmp(slotRef.data(), slotGot.data(), (size_t) T * slotStride * 4) == 0,
+                      "fused QKV matches separate verification slots bitwise");
+            }
+        }
+        cudaFree(dqw); cudaFree(dkw); cudaFree(dvw); cudaFree(dhist);
+        cudaFree(dqraw); cudaFree(dkraw); cudaFree(dvraw);
+        cudaFree(dqout); cudaFree(dkout); cudaFree(dvout);
+        cudaFree(dqoutRef); cudaFree(dkoutRef); cudaFree(dvoutRef);
+        cudaFree(dslots); cudaFree(dslotsRef);
     }
 
     // BF16 large-block projection: each column bitwise equals bf16_proj on that row alone.
@@ -265,7 +449,7 @@ int main() {
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
             const int offset = plan.group_offset[g];
             check(mxfp4_prefill_precise(handle, (const uint8_t*) bp[offset], dx, drows + offset,
-                                         plan.group_count[g], scratch, dh, dpart + (size_t) offset * latent, nullptr),
+                                         plan.group_count[g], scratch, dh, 128, dpart + (size_t) offset * latent, nullptr),
                   "precise tensor expert products");
         }
         mxfp4_expert_combine(dent, dw, dpart, T, kTopk, latent, dnew, nullptr);
@@ -323,6 +507,76 @@ int main() {
         }
         std::printf("CPU expert relative L2: %.6g\n", std::sqrt(err2 / ref2));
         check(ref2 > 0 && err2 < 1e-10 * ref2, "CPU expert relative L2 below 1e-5");
+        std::vector<float> got1(latent);
+        cpu_mxfp4_expert_once(blob.data(), x.data(), rows, 1, got1.data());
+        double err1 = 0, ref1 = 0;
+        for (int i = 0; i < latent; ++i) {
+            const double diff = got1[(size_t) i] - ref[(size_t) i];
+            err1 += diff * diff;
+            ref1 += (double) ref[(size_t) i] * ref[(size_t) i];
+        }
+        std::printf("CPU expert n=1 relative L2: %.6g\n", std::sqrt(err1 / ref1));
+        check(ref1 > 0 && err1 < 1e-10 * ref1, "CPU expert n=1 relative L2 below 1e-5");
+        for (int tn : {2, 3}) {
+            std::vector<float> xn((size_t) tn * latent, 0.f), gotn((size_t) tn * latent, 0.f);
+            for (float& v : xn) v = dist(rng) * 0.1f;
+            std::vector<int32_t> rowsn((size_t) tn);
+            for (int t = 0; t < tn; ++t) rowsn[(size_t) t] = t;
+            cpu_mxfp4_expert_once(blob.data(), xn.data(), rowsn.data(), tn, gotn.data());
+            float *dxn = nullptr, *dwn = nullptr, *doutn = nullptr;
+            check(cudaMalloc((void**) &dxn, xn.size() * 4) == cudaSuccess &&
+                      cudaMalloc((void**) &dwn, (size_t) tn * 4) == cudaSuccess &&
+                      cudaMalloc((void**) &doutn, gotn.size() * 4) == cudaSuccess,
+                  "malloc CPU n parity reference");
+            const std::vector<float> wn((size_t) tn, 1.f);
+            cudaMemcpy(dxn, xn.data(), xn.size() * 4, cudaMemcpyHostToDevice);
+            cudaMemcpy(dwn, wn.data(), (size_t) tn * 4, cudaMemcpyHostToDevice);
+            for (int t = 0; t < tn; ++t)
+                mxfp4_expert_ffn(dptrs, 1, dxn + (size_t) rowsn[(size_t) t] * latent, dwn + t, latent, hidden, dh,
+                                 doutn + (size_t) rowsn[(size_t) t] * latent, nullptr);
+            cudaDeviceSynchronize();
+            std::vector<float> refn((size_t) tn * latent);
+            cudaMemcpy(refn.data(), doutn, refn.size() * 4, cudaMemcpyDeviceToHost);
+            double errn = 0, refnn = 0;
+            for (size_t i = 0; i < refn.size(); ++i) {
+                const double diff = gotn[i] - refn[i];
+                errn += diff * diff;
+                refnn += (double) refn[i] * refn[i];
+            }
+            std::printf("CPU expert n=%d relative L2: %.6g\n", tn, std::sqrt(errn / refnn));
+            check(refnn > 0 && errn < 1e-10 * refnn, "CPU expert n=2/3 relative L2 below 1e-5");
+            cudaFree(dxn); cudaFree(dwn); cudaFree(doutn);
+        }
+        {
+            constexpr int T4 = 4;
+            std::vector<float> x4((size_t) T4 * latent, 0.f), got4((size_t) T4 * latent, 0.f);
+            for (float& v : x4) v = dist(rng) * 0.1f;
+            const int32_t rows4[T4] = {0, 1, 2, 3};
+            cpu_mxfp4_expert_once(blob.data(), x4.data(), rows4, T4, got4.data());
+            float *dx4 = nullptr, *dw4 = nullptr, *dout4 = nullptr;
+            check(cudaMalloc((void**) &dx4, x4.size() * 4) == cudaSuccess &&
+                      cudaMalloc((void**) &dw4, T4 * 4) == cudaSuccess &&
+                      cudaMalloc((void**) &dout4, got4.size() * 4) == cudaSuccess,
+                  "malloc CPU n=4 reference");
+            const std::vector<float> w4(T4, 1.f);
+            cudaMemcpy(dx4, x4.data(), x4.size() * 4, cudaMemcpyHostToDevice);
+            cudaMemcpy(dw4, w4.data(), T4 * 4, cudaMemcpyHostToDevice);
+            for (int t = 0; t < T4; ++t)
+                mxfp4_expert_ffn(dptrs, 1, dx4 + (size_t) rows4[t] * latent, dw4 + t, latent, hidden, dh,
+                                 dout4 + (size_t) rows4[t] * latent, nullptr);
+            cudaDeviceSynchronize();
+            std::vector<float> ref4((size_t) T4 * latent);
+            cudaMemcpy(ref4.data(), dout4, ref4.size() * 4, cudaMemcpyDeviceToHost);
+            double err4 = 0, refn4 = 0;
+            for (size_t i = 0; i < ref4.size(); ++i) {
+                const double diff = got4[i] - ref4[i];
+                err4 += diff * diff;
+                refn4 += (double) ref4[i] * ref4[i];
+            }
+            std::printf("CPU expert n=4 relative L2: %.6g\n", std::sqrt(err4 / refn4));
+            check(refn4 > 0 && err4 < 1e-10 * refn4, "CPU expert n=4 relative L2 below 1e-5");
+            cudaFree(dx4); cudaFree(dw4); cudaFree(dout4);
+        }
         cudaFree(db); cudaFree(dptrs); cudaFree(dx); cudaFree(dw); cudaFree(dout); cudaFree(dh);
     }
     // MXFP4 decode and accumulation against the host model of mxfp4_host_model.hpp (the gate 3 of MXFP4-UNPACK.md).

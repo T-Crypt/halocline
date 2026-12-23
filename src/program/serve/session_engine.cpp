@@ -175,8 +175,25 @@ public:
             }
         } else if (line == "PROBE rates") {
             halo::program::probe_rates(env, stdout, e);
+        } else if (line == "PROBE adapt" || line.rfind("PROBE adapt ", 0) == 0) {
+            std::string reply;
+            const halo::model::Result r = session().probe_adapt(line, reply);
+            if (!r.ok()) {
+                e = r.message;
+            } else {
+                ckd_finish();
+                live.clear();
+                live_imgs.clear();
+                live_ok = false;
+                checks.clear();
+                cvec_cached = false;
+                if (conversations) {
+                    while (conversations->size() > 0) (void) conversations->take(0);
+                }
+                std::printf("%s\n", reply.c_str());
+            }
         } else {
-            e = "PROBE: expected PROBE rates or PROBE set";
+            e = "PROBE: expected PROBE rates, PROBE set or PROBE adapt";
         }
     }
     // VRAM <mib>: the session leaves that much free from now on; VRAM alone: the start's reserve.  One reply line.

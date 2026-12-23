@@ -30,17 +30,17 @@ Status terms:
 | Feature | QFN | NemoChonk 5 Nano | Missing or disposition |
 |---|---|---|---|
 | Common option parser and resource validation | Shared `kv`, `kv-resident`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`, `no-capture`, `vision-weights`, `prefill`, `prefill-cpu-share`, `suffix-draft`, `vram-elastic`, `vram-segment-mib`, pool options | Same parser and validator; Mistral-only options live in `models/mistral5/options.hpp` | Shared |
-| Expert VRAM cache | Shared `ExpertCache`, profile fill, per-layer sizing, elastic segments | Shared `ExpertCache`, `open_layered`, profile fill with slot verification, LFU placement | Shared |
-| Resident RAM expert complement | Shared `FileExpertSource`, budget and soft fallback, top-up and adaptive spares | Shared `FileExpertSource`, budget and soft fallback, profile-ranked complement | Partial: NemoChonk lacks top-up, adaptive spares and exchange buffers |
-| Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, profile save/load, `PROBE adapt` | Per-block LFU cache with profile save/load; no adaptive round controls or `PROBE adapt` | **Partial**: QFN-only adaptive controls |
+| Expert VRAM cache | Shared `ExpertCache`, profile fill, per-layer sizing, elastic segments | Shared `ExpertCache`, `open_layered`, profile fill with slot verification; initial per-layer quotas from `expert_slot_offsets`; adaptive rounds move slot ownership across layers | Shared behavior; model-specific initial placement |
+| Resident RAM expert complement | Shared `FileExpertSource`, budget and soft fallback, top-up and adaptive spares | Shared `FileExpertSource`, budget and soft fallback, profile-ranked complement, exchange pool sized from `adapt-swaps` (64 places by default); adaptive swaps copy evicted GPU-only experts to spare places and copy incoming experts on the adapt stream | **Partial**: NemoChonk lacks dynamic spare top-up and resize |
+| Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, profile save/load, `PROBE adapt`; decayed usage ranks across layers of one blob size and swaps hottest misses for coldest residents | Shared controls, profile save/load and `PROBE adapt`; decayed usage ranks all target MoE layers together, swaps top missing experts for coldest residents up to `adapt-swaps` per round on an async copy stream, and stops growing the GPU share at the row-count balance target. Default `adapt-swaps` 16 | Shared behavior; model-specific default and balance |
 | Resident budget controls | `resident-experts`, `resident-budget-gib`, `mmap-experts`, `resident-cpu-experts` | Same shared controls | Shared |
-| Expert profile save | `expert-profile-save`, `expert-profile-save-every` | Save the current LFU placement and heat; load on start | Shared |
+| Expert profile save | `expert-profile-save`, `expert-profile-save-every` | Save the current placement and heat; load on start | Shared |
 | Shared expert arena | `shared-expert-arena FILE` | Not accepted | **QFN only** |
 | Prompt-path cache loans | Last expert-cache slots lend prompt buffers; refilled after prompt; loan size sizes automatic chunks | Per-prompt row scratch, dynamic KV prefix stage and indexer growth borrow VRAM from the segmented expert cache. Evicted slots refill through a background worker while decoding starts; pending slots stay hidden from cache selection and CPU choice, and cache changes finish them first. Physical slot order interleaves layers so the shrink is distributed across every layer | **Shared behavior**; model-specific placement |
 | Elastic KV tail | `kv-resident` cells can borrow the elastic cache tail | Target sparse KV streams from a VRAM prefix and pinned tail; indexer pools are VMM-backed from a floor and grow and shrink with context; prompt staging lives in the borrowed scratch | **Shared behavior** |
 | VRAM reserve, `VRAM`, `SLEEP`, `WAKE` | Shared floor, segmented cache, resize and refill | Shared floor, segmented cache, 128-slot minimum, grow refill | Shared |
 | CPU expert pool sizing | Shared `auto_pool_workers`, `pool-workers`, `pool-affinity`, `no-pool` | Shared `auto_pool_workers`, `pool-workers`, `pool-affinity`, `no-pool` | Shared |
-| CPU expert assist | Native quantized expert pool; QFN `PROBE set workers` and `PROBE rates` live controls | AVX-512 MXFP4 assist for prompt and decode windows; `PROBE set workers` and native MXFP4 `PROBE rates` (facts, links, GPU memory, host memory, CPU expert); no `PROBE adapt` | Partial: no `PROBE adapt` |
+| CPU expert assist | Native quantized expert pool; QFN `PROBE set workers` and `PROBE rates` live controls | AVX-512 MXFP4 assist for prompt and decode windows, per-expert ready-task scheduling, waiting caller executes tasks, exact-BF16 single-row w2 and fused two-row through four-row w1/w2 paths on AVX-512BF16 hosts, short prompt blocks use all streamed CPU misses by default; `PROBE set workers`, native MXFP4 `PROBE rates` and `PROBE adapt` | Shared |
 | Prefill kernels | Native MMQ and dequant GEMM paths | Fixed split-BF16 tensor-core path with automatic exact fallback | Model-specific |
 | Prompt chunking | `--prefill auto`, `auto:N` up to 32768, cache-loan sizing | `--prefill auto`, `auto:8192`, `auto:16384`, or 8-16384; automatic block sized against borrowable cache after the indexer tail and cache floor, with a per-prompt layout, adaptive-width indexer score batches, and scratch tail aliasing | Shared behavior; model-specific bounds |
 | Short prompt read path | `--short-read N` reads short fresh prompts through verify windows | Shared `--short-read N` on text spans when the session window is wider than one row | Shared |
@@ -54,7 +54,7 @@ Status terms:
 | Conversation cache | RAM and disk checkpoints; periodic fresh-prompt checkpoints with `--prompt-cache-every`; cell parking | Shared checkpoint/restore, periodic checkpoints and conversation cache; cell parking covers BF16, FP8, kv-resident and drafter sessions; ring sessions read again | Shared |
 | Grammar and tool forms | `--grammar`; Qwen tool-form metadata supplied to the server | Shared `--grammar` path; `tool_form()` is empty and the Mistral dialect handles tool calls | Partial |
 | `--no-capture` | Disables captured graphs | Disables GDP graph capture | Shared |
-| `PROBE` live controls | `PROBE rates`, `PROBE set workers=K`, `PROBE adapt` | `PROBE set workers=K` and native MXFP4 `PROBE rates` work through the shared session runtime; no `PROBE adapt` | **Partial** |
+| `PROBE` live controls | `PROBE rates`, `PROBE set workers=K`, `PROBE adapt` | `PROBE set workers=K`, native MXFP4 `PROBE rates` and `PROBE adapt` work through the shared session runtime | Shared |
 | GPU selection and planning | Shared `--gpu`, `--gpu-plan`, one-card selection | Shared | Shared |
 
 ## Diagnostics and model-specific controls
@@ -70,8 +70,7 @@ Status terms:
 
 In priority order, the QFN capabilities still missing from NemoChonk 5 Nano are:
 
-1. **Adaptive expert tier**: `adapt-every`, `adapt-swaps`, `adapt-decay`, adaptive placement exchanges and `PROBE adapt`.
-2. **Shared expert arena**: `shared-expert-arena FILE` is not accepted; NemoChonk uses its own `FileExpertSource` resident complement.
-3. **Live adaptive probing**: `PROBE adapt` remains QFN-only.
+1. **Shared expert arena**: `shared-expert-arena FILE` is not accepted; NemoChonk uses its own `FileExpertSource` resident complement.
+2. **Dynamic resident spares**: NemoChonk sizes exchange places from `adapt-swaps` at startup; QFN tops up and resizes them.
 
 The QFN lossy controls (`--relaxed-drafting`, `--route-tail-skip`, `--route-prior`, `--bf16-tc`) are not included in that parity list because they trade output quality for speed. They need separate measurements and an explicit accuracy decision before adoption.

@@ -4,6 +4,7 @@
 // activations and eight weights across a tile, then reduces each output in the decode order.
 #include "halo/models/mistral5/kernels.hpp"
 
+#include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
 
@@ -185,6 +186,10 @@ void gdp_project_window(GdpProjections matrices, const float* x, int rows, void*
         case 2: gdp_project_kernel<2><<<outputs, 256, 0, st>>>(matrices, x); break;
         case 3: gdp_project_kernel<3><<<outputs, 256, 0, st>>>(matrices, x); break;
         case 4: gdp_project_kernel<4><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 5: gdp_project_kernel<5><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 6: gdp_project_kernel<6><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 7: gdp_project_kernel<7><<<outputs, 256, 0, st>>>(matrices, x); break;
+        case 8: gdp_project_kernel<8><<<outputs, 256, 0, st>>>(matrices, x); break;
         default:
             halo::log::error("halo mistral5", "gdp_project_window: bad rows T=%d", rows);
             std::abort();
@@ -223,6 +228,165 @@ void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n
     HALO_M5_PROJ_CASE(224);
     HALO_M5_PROJ_CASE(256);
 #undef HALO_M5_PROJ_CASE
+}
+
+template <int NT, int WARPS, bool Relu2 = false, bool Full = false, int OR = 1>
+__global__ void __launch_bounds__(WARPS * 32)
+bf16_warp_mmvf_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, float* __restrict__ y, int n_in,
+                      int n_out, int n_tok) {
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    const int row = ((int) blockIdx.x * WARPS + warp) * OR;
+    if (row >= n_out) return;
+    const uint32_t* w32[OR];
+#pragma unroll
+    for (int o = 0; o < OR; ++o)
+        w32[o] = reinterpret_cast<const uint32_t*>(w + (size_t) (row + o) * n_in);
+    const int pairs = n_in / 2;
+    float acc[OR][NT];
+#pragma unroll
+    for (int o = 0; o < OR; ++o)
+#pragma unroll
+        for (int k = 0; k < NT; ++k) acc[o][k] = 0.f;
+    for (int base = 0; base < pairs; base += 128) {
+        const int p = base + lane * 4;
+        if (p + 3 < pairs) {
+            uint4 wv[OR];
+#pragma unroll
+            for (int o = 0; o < OR; ++o) wv[o] = *reinterpret_cast<const uint4*>(w32[o] + p);
+            float xv[NT][8];
+#pragma unroll
+            for (int k = 0; k < NT; ++k) {
+                if (Full || k < n_tok) {
+                    const float4 xa = *reinterpret_cast<const float4*>(x + (size_t) k * n_in + p * 2);
+                    const float4 xb = *reinterpret_cast<const float4*>(x + (size_t) k * n_in + p * 2 + 4);
+                    xv[k][0] = xa.x; xv[k][1] = xa.y; xv[k][2] = xa.z; xv[k][3] = xa.w;
+                    xv[k][4] = xb.x; xv[k][5] = xb.y; xv[k][6] = xb.z; xv[k][7] = xb.w;
+                }
+            }
+#pragma unroll
+            for (int o = 0; o < OR; ++o) {
+                const uint32_t ww[4] = {wv[o].x, wv[o].y, wv[o].z, wv[o].w};
+#pragma unroll
+                for (int k = 0; k < NT; ++k) {
+                    if (Full || k < n_tok) {
+                        float a = acc[o][k];
+#pragma unroll
+                        for (int q = 0; q < 4; ++q) {
+                            a = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) ww[q]), xv[k][q * 2], a);
+                            a = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) (ww[q] >> 16)), xv[k][q * 2 + 1], a);
+                        }
+                        acc[o][k] = a;
+                    }
+                }
+            }
+        } else {
+            for (int q = 0; q < 4 && p + q < pairs; ++q) {
+                float xv[NT][2];
+#pragma unroll
+                for (int k = 0; k < NT; ++k) {
+                    if (Full || k < n_tok) {
+                        const float2 v = *reinterpret_cast<const float2*>(x + (size_t) k * n_in + (p + q) * 2);
+                        xv[k][0] = v.x; xv[k][1] = v.y;
+                    }
+                }
+#pragma unroll
+                for (int o = 0; o < OR; ++o) {
+                    const uint32_t ww = w32[o][p + q];
+#pragma unroll
+                    for (int k = 0; k < NT; ++k) {
+                        if (Full || k < n_tok) {
+                            acc[o][k] = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) ww), xv[k][0], acc[o][k]);
+                            acc[o][k] = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) (ww >> 16)), xv[k][1], acc[o][k]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+#pragma unroll
+    for (int o = 0; o < OR; ++o) {
+#pragma unroll
+        for (int k = 0; k < NT; ++k) {
+            if (Full || k < n_tok) {
+                float v = acc[o][k];
+#pragma unroll
+                for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
+                if (lane == 0) {
+                    if constexpr (Relu2) {
+                        const float cl = 16.f * tanhf(v / 16.f);
+                        const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(cl));
+                        const float r = cb > 0.f ? cb : 0.f;
+                        v = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(r * r));
+                    }
+                    y[(size_t) k * n_out + row + o] = v;
+                }
+            }
+        }
+    }
+}
+
+__global__ void relu2_inplace_kernel(float* y, int64_t n) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float cl = 16.f * tanhf(y[i] / 16.f);
+    const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(cl));
+    const float r = cb > 0.f ? cb : 0.f;
+    y[i] = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(r * r));
+}
+
+void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream) {
+    if (n_in <= 0 || (n_in & 7) != 0 || n_out < 1024 || n_tok < 1 || n_tok > 8 ||
+        (reinterpret_cast<uintptr_t>(x) & 15u) != 0 || (reinterpret_cast<uintptr_t>(w) & 15u) != 0) {
+        ::halo::kernels::bf16_proj(w, x, y, n_in, n_out, n_tok, stream);
+        return;
+    }
+    constexpr int kWarps = 4;
+    const bool or2 = n_tok == 4 && (n_out & 1) == 0;
+    const int rows_per_block = kWarps * (or2 ? 2 : 1);
+    const dim3 grid((unsigned) ((n_out + rows_per_block - 1) / rows_per_block));
+    const dim3 block(kWarps * 32);
+    const cudaStream_t st = (cudaStream_t) stream;
+    if (n_tok == 1)
+        bf16_warp_mmvf_kernel<1, kWarps, false, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 4 && or2)
+        bf16_warp_mmvf_kernel<4, kWarps, false, true, 2><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 4)
+        bf16_warp_mmvf_kernel<4, kWarps, false, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok <= 4)
+        bf16_warp_mmvf_kernel<4, kWarps><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 8)
+        bf16_warp_mmvf_kernel<8, kWarps, false, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else
+        bf16_warp_mmvf_kernel<8, kWarps><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+}
+
+void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok,
+                                void* stream) {
+    if (n_in <= 0 || (n_in & 7) != 0 || n_out < 1024 || n_tok < 1 || n_tok > 8 ||
+        (reinterpret_cast<uintptr_t>(x) & 15u) != 0 || (reinterpret_cast<uintptr_t>(w) & 15u) != 0) {
+        ::halo::kernels::bf16_proj(w, x, y, n_in, n_out, n_tok, stream);
+        const int64_t n = (int64_t) n_out * n_tok;
+        relu2_inplace_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(y, n);
+        return;
+    }
+    constexpr int kWarps = 4;
+    const bool or2 = n_tok == 4 && (n_out & 1) == 0;
+    const int rows_per_block = kWarps * (or2 ? 2 : 1);
+    const dim3 grid((unsigned) ((n_out + rows_per_block - 1) / rows_per_block));
+    const dim3 block(kWarps * 32);
+    const cudaStream_t st = (cudaStream_t) stream;
+    if (n_tok == 1)
+        bf16_warp_mmvf_kernel<1, kWarps, true, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 4 && or2)
+        bf16_warp_mmvf_kernel<4, kWarps, true, true, 2><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 4)
+        bf16_warp_mmvf_kernel<4, kWarps, true, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok <= 4)
+        bf16_warp_mmvf_kernel<4, kWarps, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else if (n_tok == 8)
+        bf16_warp_mmvf_kernel<8, kWarps, true, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+    else
+        bf16_warp_mmvf_kernel<8, kWarps, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
 }
 
 }  // namespace halo::models::mistral5::kernels

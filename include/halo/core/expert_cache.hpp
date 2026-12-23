@@ -135,6 +135,8 @@ public:
     void evict(int64_t layer, int64_t expert);
     /// Publishes `(layer, expert)` at a caller-chosen slot within that layer's slot range.
     bool place(int64_t layer, int32_t slot, int64_t expert);
+    /// Publishes `(layer, expert)` at any valid slot; the caller owns slot assignment across layers.
+    bool place_global(int64_t layer, int32_t slot, int64_t expert);
 
     /// Publish a same-layer replacement after its slot copy has completed.
     void replace(int64_t layer, int32_t old_expert, int32_t new_expert) {

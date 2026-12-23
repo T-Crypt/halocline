@@ -67,6 +67,7 @@ struct CommonOptions {
     bool prefill_auto_fit = false;
     /// --prefill-cpu-share: share of streamed prompt experts the CPU computes.
     double prefill_cpu_share = 0.6;
+    bool prefill_cpu_share_given = false;
     /// --short-read N: read a fresh prompt part of at most N tokens through decode windows.
     int64_t short_read = 64;
     /// --prompt-cache-every N: also checkpoint every N fresh prompt tokens (0 = only at part boundaries).
@@ -279,6 +280,7 @@ inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, Commo
     }
     else if (a == "--prefill-cpu-share") {
         o.prefill_cpu_share = std::atof(args.next("--prefill-cpu-share"));
+        o.prefill_cpu_share_given = true;
     }
     else if (a == "--short-read") o.short_read = std::max(0LL, std::atoll(args.next("--short-read")));
     else if (a == "--prompt-cache-every")

@@ -25,6 +25,7 @@ struct CpuTask {
     int row1 = 0;
     float* h = nullptr;
     float* out = nullptr;
+    int group = 0;
 };
 
 /// Persistent host workers for MXFP4 routed experts whose weights are missing from VRAM.

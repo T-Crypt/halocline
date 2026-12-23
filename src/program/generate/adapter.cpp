@@ -441,6 +441,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         lreq.prefill_auto_max = o.prefill_auto_max;
         lreq.prefill_auto_fit = o.prefill_auto_fit;
         lreq.prefill_cpu_share = o.prefill_cpu_share;
+        lreq.prefill_cpu_share_given = o.prefill_cpu_share_given;
         lreq.pool_workers = o.pool_workers;
         lreq.pool_affinity = o.pool_affinity;
         lreq.vision_weights = o.vision_weights;

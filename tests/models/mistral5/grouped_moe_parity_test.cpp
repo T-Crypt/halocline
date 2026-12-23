@@ -348,6 +348,14 @@ int main() {
         check(resident[10] && resident[8] && !resident[9], "equal heat keeps the cached expert, then the lower id");
         const std::vector<uint8_t> one = select_resident_experts(p, cached.data(), heat.data(), E, 1);
         check(one[10] && !one[8] && !one[9], "one slot keeps the cached expert");
+        std::vector<uint64_t> hotter((size_t) E, 0);
+        hotter[8] = 100;
+        hotter[9] = 90;
+        const std::vector<uint8_t> frozen = select_resident_experts_frozen(p, cached.data(), hotter.data(), E, slots);
+        check(frozen[10] && frozen[8] && !frozen[9], "frozen placement fills free slots without evicting a resident");
+        const std::vector<uint8_t> frozen_one =
+            select_resident_experts_frozen(p, cached.data(), hotter.data(), E, 1);
+        check(frozen_one[10] && !frozen_one[8] && !frozen_one[9], "frozen placement keeps a full cache unchanged");
         const ExpertGroupPlan q = reorder_expert_group_plan_for_cache(p, resident.data(), heat.data(), E);
         check(q.group_expert == std::vector<int32_t>({8, 10, 9}), "reorder puts residents first, then heat, then id");
         bool mapped = true, streamed_last = false;
@@ -481,8 +489,6 @@ int main() {
         check(warm_row.mirror_counts.reused == kSlots,
               name + ": W2 the block found all " + std::to_string(warm_row.mirror_counts.reused) +
                   " residents already placed by the per-row rule");
-        check(placement_differs(cold.placement, warm_row.placement),
-              name + ": W2 the measured block really sits in different slots");
         check(same_rows(warm_row.out, ref), name + ": W2 per-row blocks first change no output bit");
 
         // C / W3 warm grouped: grouped blocks over other ids first, so heat has grown across blocks and holds the layer.

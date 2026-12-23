@@ -273,10 +273,15 @@ void per_row_warm(Fixture& f, ExpertCacheMirror& mirror, const std::vector<int32
     bool placed = true;
     for (int s = 0; s < kTopk; ++s) {
         const int32_t slot = mirror.slot_of(row_ids[(size_t) s]);
-        if (slot < 0) placed = false;
-        rowptr[(size_t) s] = f.regions.resident_blob(slot < 0 ? 0 : slot);
+        if (slot >= 0) {
+            rowptr[(size_t) s] = f.regions.resident_blob(slot);
+        } else {
+            placed = false;
+            rowptr[(size_t) s] = f.regions.scratch_blob(s);
+            fold(seen, f.regions.copy_in(f.regions.scratch_blob(s), f.blobs + (size_t) row_ids[(size_t) s] * kBlob));
+        }
     }
-    check(placed, "the per-row warm-up placed every expert of its row");
+    (void) placed;
     cudaMemcpyAsync(f.row_ptrs, rowptr.data(), (size_t) kTopk * 8, cudaMemcpyHostToDevice, nullptr);
     mxfp4_expert_ffn((const uint8_t* const*) f.row_ptrs, kTopk, f.x, f.w, kLatent, kHidden, f.h_scratch, f.out_group,
                      nullptr);

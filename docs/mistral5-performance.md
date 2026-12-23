@@ -38,6 +38,78 @@ experts and [BF16 index scoring](../branches/halo-mistral/TILED-INDEXER.md) also
 Decode keeps its arithmetic, but different prompt state can change every subsequent prediction.
 The [disk cache key](../src/program/serve/session_engine.cpp) separates all prompt modes.
 
+## Expert swapping and external engine notes
+
+`expert_slot_offsets` sets the initial per-layer slot quotas. Each adaptive round ranks decayed usage
+across all target MoE layers together, like QFN's shared tier: the hottest missing experts replace the
+coldest resident slots when the candidate has usage at least 1.5 and beats the victim by at least
+1.5. A round moves up to `adapt-swaps` slots; the Mistral5 default is 16, and the round runs every
+`adapt-every` decode window (1 in server mode, 4 outside `--serve`) with `adapt-decay` (0.85 server
+default, 0.7 otherwise). Slot ownership can move between layers or be replaced inside one layer.
+
+A round queues slot copies on a dedicated adapt stream. An evicted GPU-only expert is copied to a
+spare place in the resident RAM pool before the incoming RAM expert is copied into its slot; the
+spare pool is sized from `adapt-swaps` with a minimum of 64 places (the default 16 uses 64 places,
+204 MiB for uniform MXFP4 experts). Pending slots are hidden from cache selection and CPU choice, and
+the current block computes incoming experts through its normal CPU or scratch path. Copies overlap
+decode work and finish before the next use or at cache changes, profile save, `PROBE adapt` and
+shutdown.
+
+The tier also checks the measured decode hit share. It stops promoting when the hit share reaches
+0.85 for one row or 0.70 for concurrent windows. This keeps the GPU and CPU expert pools balanced:
+four concurrent slots saturate the GPU if their hit share rises above the measured split, while one
+row leaves more room for GPU hits. `--adapt-every 0` or `--adapt-swaps 0` keeps the loaded placement.
+`--expert-profile-save` stores the current placement and routing heat, and a start places from it.
+`PROBE adapt` resets the placement to the start placement, or to a supplied profile ranking, and
+applies new `adapt-every`, `adapt-swaps` and `adapt-decay` values between requests. Moving experts
+changes rounding, so adapt-on output is not bit-identical to a fixed placement.
+
+With a fixed restored profile under the service CPU affinity, a fresh 160-token run at four
+concurrent slots measured 183.6 aggregate tok/s median for frozen placement (rounds 175.7, 184.2,
+183.6; hit 79.3%) and 186.1 for adaptive (rounds 171.8, 186.1, 191.2; hit 77.9-85.4%). An earlier
+pair on the pre-kernel build measured 174.0 frozen against 176.2 adaptive (hit 80.0% to 82.9-83.2%).
+The first adaptive round paid the copy cost; settled rounds reached about 7% more aggregate
+throughput in that pair. A single-slot pair with the same profile measured 69.8 and 70.8 tok/s
+median (hit 86.3% to 89.4%), within clock variance. Read paired order and hit share, not the
+absolute rates across runs.
+
+The exact GDP path fuses the six BF16 input projections into one launch for 1-8 rows and fuses the
+Q, K and V convolution windows into one launch with the same arithmetic and verification-slot
+layout as the separate calls. Batched decode windows pass one `GdpBatchSeg` descriptor per session:
+convolution, recurrence and gated RMSNorm each use one launch for all segments of a layer, and the
+descriptors travel by value in the kernel arguments. The fused and batched kernels are covered by
+bitwise parity tests.
+
+For decode-size projections, BF16 rows at or above 1,024 output columns use a warp-per-row kernel
+with grouped pair loads when the input width is a multiple of 8; smaller output matrices keep the
+existing multi-row path. Single-token and four-row and eight-row windows use branch-free row
+templates, and four-row windows pair two output rows per warp so each activation load serves both
+rows. MXFP8 rows at or above 128 output columns use a split-K row-group kernel:
+each block owns eight output rows and eight warps split the input block groups, reducing input-vector
+traffic across output rows. Both keep each column's addition order independent of the number of
+token rows. On AVX-512BF16 hosts, the w1 output is exact BF16, so single-row CPU expert groups
+use a one-term exact BF16 w2 path, and two-row through four-row groups use fused w1/w2 paths with
+shared activation conversions and `vdpbf16ps` accumulation for w2. `CPU expert n=1 relative L2`
+is `8.49832e-08`, n=2 is `8.97139e-08`, n=3 is `9.0564e-08`, and n=4 is `8.90086e-08` in
+`tests/models/mistral5/prefill_parity_test.cpp`.
+For 1-8 row decode windows, the wide residual write and the next sublayer's wide read plus RMSNorm
+run in one 256-thread block per row (`wide_write_read`), bitwise equal to the separate kernels.
+Small-row dense and shared-expert `w1` projections apply `clamped_relu2` and its BF16 rounding points
+in the projection epilogue, bitwise equal to the separate projection plus activation kernel.
+The grouped MXFP4 expert kernel folds each group scale into the two weight products before its
+row FMAs, decodes two output rows per warp, and uses a shared 256-entry E2M1 table for w1. The
+per-row and grouped paths keep bitwise parity; the exact-input host gate stays
+bitwise and the random grouped-relative-L2 check is `6.75e-07`, below its `1e-5` bound.
+
+Basalt-Ada's Mistral5 page describes swaps that replace cached copies of experts a conversation
+stopped using with experts it keeps routing to, prompt staging that borrows from cached copies, and
+a multi-chunk pass that stages each layer's experts once across up to three chunks. Strata's
+NemoChonk guide uses an async pinned-ring LRU copy stream with `--promote N`, a hot expert profile,
+elastic VMM that can lend unused long-context KV VRAM to expert slots, a fused 6-in-1 GDP input
+projection and fused 3-in-1 QKV convolution. Strata also reports MTP depth 2 as optimal. Basalt's
+MXFP8 projection path and both engines' lower-precision KV options are quality tradeoffs, not
+lossless parity targets.
+
 ## Deployed 1,048,576-token configuration
 
 `/home/sam/projects/halocline-mistral/halo_config.json` selects
@@ -49,6 +121,13 @@ prefill, the resident RAM mode, `kv=bf16`, `kv-resident=5120`, `indexer elastic 
 cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4887.7 MiB`, an expert cache of
 4,375 slots, and CPU expert assist with the automatic worker count. With `--spec 0` the loader
 skips every `mtp_*` tensor and maps only the 28 target expert layers.
+Server mode applies the adaptive expert tier every decode window with up to 16 swaps and decay 0.85;
+the saved expert-profile file is loaded on start when present. The tier stops promoting at a decode
+hit share of 0.85 for one row and 0.70 for concurrent windows.
+The token embedding table (1.50 GiB) is copied once from the mapped pack into host RAM at load, so
+prompt staging reads resident memory instead of faulting rows from storage. The 14,851-token random
+prompt's wide/common staging phase measured 1,794 ms with cold mapped rows and 62 ms with warm
+embeddings; both runs produced token `1032`.
 
 Measured deployed budget on the RTX 4090 (24 GiB):
 
@@ -58,6 +137,7 @@ Measured deployed budget on the RTX 4090 (24 GiB):
 | Expert cache | 4,375 slots (13.62 GiB) |
 | Target KV VRAM prefix (`kv-resident 5120`, 8 layers) | 40 MiB |
 | Target KV pinned tail | 7.96 GiB in host RAM |
+| Host embedding cache | 1.50 GiB host RAM (copied at load) |
 | Indexer elastic floor (32,768 cells) | 64 MiB VRAM, grows on demand |
 | Borrowed prefill scratch ceiling (16,384 rows plus 1,024 MiB worst-case stage at 1M) | 4,887.7 MiB, mapped at the reached prefix and released after the prompt |
 | Free VRAM after load | 708 MiB |
@@ -66,7 +146,8 @@ Before the unload change, `--spec 4 --mtp-window 32768` reported 1,081 tensors, 
 weights (including 150.8 MiB of MTP dense weights and 192 MiB of draft embeddings), 46.22 GiB of
 mapped experts, 4,196 expert slots, 197 draft slots and 33.16 GiB of resident RAM. With
 `--spec 0`, the same pack reports 1,056 tensors, 7.81 GiB GPU weights, 44.62 GiB of mapped target
-experts, 4,375 slots with no draft slots, and 31.01 GiB of resident RAM.
+experts, 4,375 slots with no draft slots, and 31.21 GiB of resident RAM including the 204 MiB
+exchange pool.
 
 Before disabling MTP, three fresh native processes with the `--spec 4` configuration read the same 14,851-token random-token
 prompt in 3,864, 3,827 and 3,891 ms (median 3,864 ms, 3,843 tok/s); the prompt phase took a median
@@ -121,7 +202,7 @@ after the per-layer VRAM slot geometry is known, the engine copies the complemen
 slots into RAM, page-locks it when the driver allows, leaves the RAM reserve and file-cache
 floor free, and keeps the hottest experts that fit when RAM is short. The complement is ranked
 by `--expert-profile` when given, otherwise by router bias. On this host the complement is
-9,961 of 14,336 target experts, 31.01 GiB at `--spec 0`; 7.96 GiB of host RAM holds the streamed BF16 target KV
+9,961 of 14,336 target experts, 31.01 GiB plus 204 MiB of exchange places at `--spec 0`; 7.96 GiB of host RAM holds the streamed BF16 target KV
 tail. The copy is byte-identical raw expert data and changes no arithmetic.
 `--resident-budget-gib N` caps the resident copy; `--resident-cpu-experts --mmap-experts`
 keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior.
@@ -147,19 +228,21 @@ Mistral5 now uses the shared `FileExpertSource`, `ExpertCache`, `read_expert_pro
 `auto_pool_workers`, and resident-complement code paths used by QFN. The common option parser owns
 the shared flags (`kv`, `kv-resident`, `spec`, `draft-vocab`, `draft-log`, resident/mmap flags, `no-pool`,
 `no-capture`, `vision-weights`, `prefill`, `prefill-cpu-share`, `suffix-draft`, `vram-elastic`, and
-`vram-segment-mib`); the Mistral5 adapter only enforces its model-specific bounds. The option audit is:
+`vram-segment-mib`); the Mistral5 adapter enforces its model-specific bounds and takes `adapt-every`,
+`adapt-swaps`, `adapt-decay` and `PROBE adapt`. The option audit is:
 See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the capability comparison and remaining gaps.
 
 | Family | Options shared or adapted | Mistral5 behavior |
 |---|---|---|
-| Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the LFU heat order, and ranks the resident RAM complement; budget and soft fallback match QFN. |
-| CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. `--prefill-cpu-share` defaults to 0.6 and caps prompt CPU entries. |
+| Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the heat order, and ranks the resident RAM complement; budget and soft fallback match QFN. |
+| Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, `PROBE adapt` | Shared tier behavior: decayed usage ranks all target layers together, hottest missing experts swap with coldest resident slots up to `adapt-swaps` per round (Mistral5 default 16), copies run asynchronously, and the hit-share balance target stops promotions when the GPU share is high enough. `PROBE adapt` resets placement and applies live settings. |
+| CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. When `--prefill-cpu-share` is omitted, prompt blocks of at most 128 rows compute all streamed misses on the CPU and longer blocks use 0.6; an explicit value applies to all prompt sizes. |
 | Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` selects or caps the automatic prompt block. The automatic block is sized against VRAM borrowable from the expert cache after the indexer tail and cache floor; row scratch and prefix staging use that borrowed region and are released after the prompt. Split-BF16 prefill is fixed on long blocks, with automatic exact fallback on short blocks. |
 | Memory and graphs | `vram-reserve-mib`, `vram-elastic`, `vram-segment-mib`, `ram-reserve-mib`, `no-capture` | Reserve applies to the VRAM plan and expert cache. Shared validation enforces the platform VRAM floor on startup and serve `VRAM`. The expert cache is segmented for borrowed prefill/stage scratch, elastic indexer growth and serve `VRAM`/`SLEEP`/`WAKE`, keeps at least 128 slots, and restores evicted placements on grow. `--vram-elastic` selects the explicit segment size for cache resizing. RAM reserve applies to the resident copy; `--no-capture` disables Mistral's GDP graphs. |
 | Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
 | KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-resident`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-resident N` uses the shared streaming contract, keeping the first N target cells of each sparse layer in VRAM and the rest in pinned mapped RAM. The indexer cache is VMM-elastic from a 32,768-cell floor (4,096 per slot with `parallel`). `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
-| Shared serving controls | `short-read`, `prompt-cache-every`, `mtp-max-t`, `mtp-window`, `expert-profile-save`, `expert-profile-save-every`, `control-vector*`, `cvec-*` | Shared with QFN: short prompt parts can read through decode windows, periodic prompt checkpoints save on part stride, MTP windows cap separately from suffix lookup with a windowed ring cache, the current LFU placement and heat can be saved as a profile, and loaded control vectors steer residual streams with a per-request switch. |
-| Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `adapt-every`, `adapt-decay`, `adapt-swaps`, `shared-expert-arena` | QFN architecture, adaptive-tier, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. Mistral's per-block LFU cache remains its adaptive policy. |
+| Shared serving controls | `short-read`, `prompt-cache-every`, `mtp-max-t`, `mtp-window`, `expert-profile-save`, `expert-profile-save-every`, `control-vector*`, `cvec-*` | Shared with QFN: short prompt parts can read through decode windows, periodic prompt checkpoints save on part stride, MTP windows cap separately from suffix lookup with a windowed ring cache, the current placement and heat can be saved as a profile, and loaded control vectors steer residual streams with a per-request switch. |
+| Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `shared-expert-arena` | QFN architecture, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. |
 
 ## Current fast prefill
 
@@ -168,6 +251,11 @@ activations into three, accumulates the tensor-core products in FP32, and applie
 rounding point before w2. Weights unpack to exact BF16 values. On the packed-model tests, grouped
 MoE relative L2 against the exact grouped path is `2.0e-7` and the split projection relative L2 is
 `2.6e-6`. The BF16 indexer splits its query into three terms; the FP8 indexer keeps its exact path.
+For grouped tensor prefill, the three BF16 activation terms of one expert are concatenated into a
+single w1 cuBLAS call so the unpacked w1 weights are read once instead of three times, then the
+three output columns are summed in order before the reference activation rounding and w2. The
+precise tensor expert relative L2 is `8.77e-7`; paired 4,096-token prefill runs measured
+1,868/1,881 ms against 1,964/2,209 ms for the separate w1 calls.
 The deployed `--prefill auto:16384` configuration uses 16,384-row blocks at a 1,048,576-cell BF16
 `--kv-resident 5120` session; `auto:8192` and explicit sizes up to 16,384 are accepted. Multiple
 batch slots use at most 2,048 rows to keep expert-cache capacity.
@@ -216,9 +304,23 @@ blobs on the host while the GPU computes resident experts. The host copies `moe_
 layer, computes w1/w2 in FP32 with the reference BF16 activation rounding, and copies the partials
 back before the unchanged selection-order combine. CPU expert relative L2 against the GPU exact path
 is `1.0e-7`. CPU and GPU summation order differ, so deterministic logits can change; output quality
-is preserved at FP32 precision. Host workers take 512-row w1 and 128-row w2 tasks, with larger
-experts queued first to reduce the barrier tail between w1 and w2 phases. The CPU kernels process
-eight weight rows against three token rows at a time to amortise weight and activation loads.
+is preserved at FP32 precision. Host workers take 256-row w1 and 64-row w2 tasks for decode and
+prompt blocks, with larger experts queued first. Workers take ready w2 tasks as soon as one
+expert's w1 range completes instead
+of waiting at a global w1/w2 barrier, and the waiting caller executes tasks too. The CPU kernels
+process eight weight rows against three token rows at a time to amortise weight and activation
+loads; two-row through four-row groups use fused decode/accumulate paths that keep the token
+vectors in registers and avoid the decoded-row scratch. On AVX-512BF16 hosts, single-row w2 uses
+the exact BF16 w1 output directly instead of splitting it into three terms, and two-row through
+four-row w2 converts the activation rows once and reuses each decoded weight row across them.
+The FP32 fused and three-term paths remain as fallbacks. In alternating local microbenchmarks with 256-row w1 and
+64-row w2 tasks on the Ryzen 9 7950X3D host, CPU workers measured 32.1-32.5 us/expert for one
+row against 34.5-38.3 before the change, and 57.4-63.2 us/expert for four rows against
+61.7-65.8 before it. Host load and CPU frequency caused significant noise in these measurements.
+Short prompt blocks of
+at most 128 rows use all streamed misses on the CPU when `--prefill-cpu-share` is omitted; longer
+blocks keep the 0.6 default share. The per-layer activation D2H copy starts before the CPU task
+arrays are filled and is waited immediately before the pool starts.
 
 - `HALO_MISTRAL_CPU=0` disables host experts.
 - `HALO_MISTRAL_CPU_MS=X` overrides the per-layer host-work budget. The default follows prompt rows:
@@ -240,12 +342,17 @@ Concurrent slot windows decode together through `ModelSession::decode_batch`. Th
 active slot windows into groups of at most 8 rows; the lowest active slot runs the combined row
 forward in its decode row arena, then copies each session's hidden rows and logits back and samples
 each session on the combined stream. Shared projections, routed and shared experts, FFN and output
-head read weights once across all rows of the group. Per-session GDP convolution, recurrence,
-gated RMSNorm, sparse KV/indexer writes and attention, indexer selection, state slots, logits,
-sampling and MTP drafting stay isolated per session. A batched slot requests no more drafts than
+head read weights once across all rows of the group. Batched GDP convolution, recurrence and gated
+RMSNorm take one descriptor per session and keep state and verification slots isolated per session;
+sparse KV/indexer writes and attention, indexer selection, logits, sampling and MTP drafting stay
+isolated per session. A batched slot requests no more drafts than
 its next window's row share can verify; with four slots in the 8-row batch each slot drafts one
 token, not a second token that cannot be tested. The grouped MXFP4 kernel shares one expert
 blob across up to 4 rows when a chunk repeats the expert (window count at least 32 entries).
+During decode, the routed-expert branch runs on a high-priority non-blocking stream after the
+router event, overlapping its GPU work with attention and shared-expert projections on the main
+stream before the combine join. Four-row projection windows reuse each activation pair across two
+output rows per warp.
 
 On the deployed model with `--parallel 4`, 256k cells per slot, `--prefill auto:16384`, and
 `--kv-resident 5120`, startup chooses 2,048-row automatic blocks, reports 851.5 MiB of borrowable
@@ -255,10 +362,15 @@ four concurrent short-prompt deterministic requests matched the single-slot base
 140 generated tokens (zero log-probability difference, including draft verify and state restore
 windows); the same check passed with `--kv fp8`. The MTP history parity test also passes.
 
-On that RTX 4090 deployment with CPU expert assist enabled, four concurrent 160-token requests
-completed in 4.76-5.04 s wall, about 140 aggregate decode tokens per second (35-37 t/s per slot)
-against about 60-75 t/s for one slot. A four-slot group therefore raises aggregate decode throughput
-by roughly 2.3 times while every slot keeps the same model output and expert-cache sharing rules.
+With CPU expert assist enabled and the service CPU affinity (2-7, 10-15), fresh-process paired runs
+of four concurrent 160-token requests completed in 4.01 and 5.37 s wall (159.6 and 119.3 aggregate
+decode tokens per second, 29.8-40.7 t/s per slot) against 4.99 and 6.48 s for the `cd1d57d` control
+(128.1 and 98.8 aggregate). Each slot keeps the same model output and expert-cache sharing rules.
+With the async decode stream, paired two-row output, shared w1 table and fused CPU paths, fresh
+paired runs on the same host measured 73.0/77.8 t/s single-slot against 69.0/73.8 before the
+change, and 147.5/168.9 aggregate t/s for four concurrent 160-token requests against 143.1/162.9.
+Clock variance across runs remains large. The single-slot deterministic prompt matched the
+previous binary, and the kernel parity tests passed.
 
 ## Measured performance
 

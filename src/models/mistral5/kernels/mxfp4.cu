@@ -42,8 +42,11 @@ __global__ void w1_kernel(const uint8_t* const* __restrict__ blobs, const float*
         const float sc = group_scale(scales[b >> 4]);
         float lo, hi;
         e2m1x2_f32(c, lo, hi);
+        const float slo = sc * lo;
+        const float shi = sc * hi;
         const float2 pair = reinterpret_cast<const float2*>(x)[b];
-        acc += sc * (lo * pair.x + hi * pair.y);
+        acc = __fmaf_rn(slo, pair.x, acc);
+        acc = __fmaf_rn(shi, pair.y, acc);
     }
     acc = warp_sum(acc);
     if (lane == 0) {
@@ -73,8 +76,11 @@ __global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float*
             const float sc = group_scale(scales[b >> 4]);
             float lo, hi;
             e2m1x2_f32(c, lo, hi);
+            const float slo = sc * lo;
+            const float shi = sc * hi;
             const float2 pair = reinterpret_cast<const float2*>(xe)[b];
-            acc += sc * (lo * pair.x + hi * pair.y);
+            acc = __fmaf_rn(slo, pair.x, acc);
+            acc = __fmaf_rn(shi, pair.y, acc);
         }
         acc = warp_sum(acc);
         if (lane == 0) partial[e] = acc;
