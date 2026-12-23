@@ -22,6 +22,7 @@ from typing import ClassVar
 from unittest import mock
 
 from console import fleet as fleet_mod
+from console import launch
 from console.server import Console, serve
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -292,6 +293,216 @@ class FleetFileCase(unittest.TestCase):
             with self.assertRaises(ValueError, msg=text) as cm:
                 self.parse(text)
             self.assertIn(word, str(cm.exception))
+
+
+class FakeBerth:
+    """Berth's gateway as the console uses it: switch runs the engine's fixed start command, stop ends it."""
+
+    def __init__(self, starts):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.starts, self.procs, berth = starts, {}, self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["engine"]
+                if self.path == "/v1/berth/switch":
+                    for other in list(berth.procs):
+                        berth.stop(other)
+                    berth.procs[name] = subprocess.Popen(berth.starts[name], cwd=ROOT, stdout=subprocess.DEVNULL,
+                                                         stderr=subprocess.DEVNULL)
+                else:
+                    berth.stop(name)
+                self.send_response(202)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_port
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self, name):
+        p = self.procs.pop(name, None)
+        if p:
+            p.terminate()
+            p.wait(20)
+
+    def close(self):
+        for name in list(self.procs):
+            self.stop(name)
+        self.httpd.shutdown()
+
+
+# an engine that only knows its own slots: the mock engine takes no --parallel (an engine flag needs a model file)
+SLOT_ENGINE = """
+import argparse, json, signal, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ap = argparse.ArgumentParser()
+ap.add_argument("--host"); ap.add_argument("--port", type=int); ap.add_argument("--alias")
+ap.add_argument("--parallel", type=int, default=1); ap.add_argument("--slot-full-context", action="store_true")
+a = ap.parse_args()
+share = 4096 if a.slot_full_context else 4096 // a.parallel
+GET = {"/health": {"status": "ok", "loaded": True},
+       "/slots": [{"id": i, "n_ctx": share, "is_processing": False} for i in range(a.parallel)]}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *x): pass
+    def say(self, doc):
+        body = json.dumps(doc).encode()
+        self.send_response(200 if doc is not None else 404)
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self): self.say(GET.get(self.path))
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"])); self.say({"choices": []})
+signal.signal(signal.SIGTERM, lambda *x: sys.exit(0))
+ThreadingHTTPServer((a.host, a.port), H).serve_forever()
+"""
+
+
+class ParallelCase(unittest.TestCase):
+    """Parallel is chosen on the page for one load: the engine starts again with it, and the next load is one at a time."""
+
+    def start(self, berth: bool, through_launcher: bool = True):
+        import threading
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        port, self.pa, self.pb = free_port(), free_port(), free_port()
+        fake = FakeBerth({}) if berth else None
+        gw = f'gateway = "http://127.0.0.1:{fake.port}"\n' if berth else ""
+        engine = Path(tmp.name) / "engine.py"
+        engine.write_text(SLOT_ENGINE)
+        args = f'"{engine}"'
+        path = Path(tmp.name) / "fleet.toml"
+        path.write_text(f'[console]\nport = {port}\ndata = "{tmp.name}/data"\n{gw}\n' + "".join(
+            f'[[model]]\nname = "{n}"\nrelease = "{ROOT}"\nexe = "{sys.executable}"\nport = {p}\nargs = [{args}]\n{x}\n'
+            for n, p, x in (("A", self.pa, "parallel = [3, 2]"), ("B", self.pb, ""))))
+        fleet = fleet_mod.load(str(path))
+        self.con = Console(fleet, telemetry=FakeTelemetry())
+        httpd = serve(self.con, "127.0.0.1", port)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{port}"
+        self.addCleanup(httpd.shutdown)
+        self.addCleanup(self.con.col.stopping.set)
+        self.addCleanup(self.con.sup.shutdown)
+        if berth:
+            for m in fleet.models:
+                argv = self.con.sup.argv(m)
+                fake.starts[m.name] = argv if through_launcher else m.engine_argv()
+            self.addCleanup(fake.close)
+
+    def post(self, path, body=None):
+        return ConsoleCase.post(self, path, body)
+
+    def ready(self, name, slots, port):
+        end = time.time() + 60
+        while time.time() < end:
+            if self.con.sup.state[name] == "ready" and not self.con.sup.switch.locked():
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/slots", timeout=5) as r:
+                    rows = json.loads(r.read())
+                if len(rows) == slots:
+                    return rows
+            time.sleep(0.1)
+        self.fail(f"{name} is not ready with {slots}: {self.con.sup.state} {self.con.sup.errors}")
+
+    def check_the_choice_holds_for_one_load(self):
+        code, body = self.post("/api/models/A/load")
+        self.assertEqual(code, 202, body)
+        self.ready("A", 1, self.pa)                              # a plain load serves one at a time
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 202)
+        rows = self.ready("A", 2, self.pa)                       # a running model starts again with the choice
+        self.assertEqual({r["n_ctx"] for r in rows}, {4096})     # each request keeps the whole context
+        self.assertEqual(self.con.sup.swaps, 0)                  # and that is no swap
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 202)
+        time.sleep(1)
+        starts = [e for e in self.con.history.events(0, 50) if e["kind"] == "start"]
+        self.assertEqual(len(starts), 2, "the same value again reloaded the model")
+        self.assertEqual(self.post("/api/models/A/load")[0], 202)
+        self.ready("A", 2, self.pa)                              # a plain load leaves a running model as it is
+        self.assertEqual(self.post("/api/models/B/load")[0], 202)
+        self.ready("B", 1, self.pb)
+        code, body = self.post("/v1/chat/completions", {"model": "A", "max_tokens": 4,
+                                                        "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(code, 200, body)
+        self.ready("A", 1, self.pa)                              # swapped back by a request: one at a time again
+        self.assertFalse(self.con.sup.errors)
+
+    def test_the_console_starts_the_engine(self):
+        self.start(berth=False)
+        self.check_the_choice_holds_for_one_load()
+
+    def test_berth_starts_the_engine(self):
+        self.start(berth=True)
+        self.check_the_choice_holds_for_one_load()
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())
+
+    def test_a_berth_start_without_the_launcher_says_so(self):
+        self.start(berth=True, through_launcher=False)
+        self.post("/api/models/A/load", {"parallel": 2})
+        self.ready("A", 1, self.pa)
+        self.assertIn("console/launch.py", self.con.sup.errors["A"])
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())     # nor does it wait for later
+
+    def test_a_berth_model_that_does_not_stop_is_not_reloaded(self):
+        self.start(berth=True)
+        self.post("/api/models/A/load")
+        self.ready("A", 1, self.pa)
+        with mock.patch.object(self.con.sup, "_unload_gw", return_value={"status": "ready"}):
+            res = self.con.sup.load("A", 2)
+        self.assertIn("still answering", res["error"])
+        self.assertFalse(self.con.fleet.choice_file(self.con.fleet.get("A")).exists())
+
+    def test_refused(self):
+        self.start(berth=False)
+        for name, n, word in (("A", 4, "offers 1, 2, 3"), ("A", "2", "offers"), ("A", True, "offers"), ("A", 2.0, "offers"),
+                              ("B", 2, "offers no other value")):
+            code, body = self.post(f"/api/models/{name}/load", {"parallel": n})
+            self.assertEqual(code, 400, body)
+            self.assertIn(word, body["error"]["message"])
+        self.con.sup.state["A"] = "loading"
+        self.assertEqual(self.post("/api/models/A/load", {"parallel": 2})[0], 409)
+        self.assertEqual(self.con.sup.runs, {})
+
+    def test_the_fleet_file(self):
+        def one(extra, args='"serve", "x-35B-A3B.halo", "--kv", "int8"'):
+            import tomllib
+            text = f'[[model]]\nname = "A"\nrelease = "r"\nport = 8001\nargs = [{args}]\n{extra}\n'
+            return fleet_mod.parse(tomllib.loads(text), Path("/srv")).models[0]
+        self.assertEqual(one("parallel = [3, 2]").parallel_view(), {"default": 1, "options": [1, 2, 3], "why": None})
+        self.assertEqual(one("").parallel_view()["options"], [])
+        view = one("parallel = [2]", '"serve", "x-35B-A3B.halo", "--kv", "k8v4"').parallel_view()
+        self.assertEqual((view["options"], view["why"]), ([], "its k8v4 KV serves one request at a time"))
+        self.assertEqual(one("", '"serve", "a.halo", "--parallel", "2"').parallel_view()["default"], 2)
+        for extra, args in (("parallel = 2", ""), ("parallel = [1]", ""), ("parallel = [9]", ""), ("parallel = [true]", ""),
+                            ("parallel = [2]", '"--parallel", "2"'), ("parallel = [2]", '"--parallel=2"')):
+            with self.assertRaises(ValueError, msg=extra + args):
+                one(extra, args)
+
+    def test_the_launcher_takes_a_choice_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "A"
+
+            def run():
+                out = subprocess.run([sys.executable, str(ROOT / "console" / "launch.py"), "--choice", str(f), "--",
+                                      sys.executable, "-c", "import sys; print(sys.argv[1:])", "serve"],
+                                     capture_output=True, text=True, timeout=20, cwd=tmp)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                return out.stdout.splitlines()[-1]
+            plain = "['serve']"
+            self.assertEqual(run(), plain)
+            f.write_text("2")
+            self.assertEqual(run(), "['serve', '--parallel', '2', '--slot-full-context']")
+            self.assertEqual(run(), plain)
+            for bad in ("1", "9", "-2", "two", "2; rm", ""):
+                f.write_text(bad)
+                self.assertEqual(run(), plain, bad)
+            f.write_text("2")
+            old = time.time() - launch.CHOICE_S - 5
+            os.utime(f, (old, old))
+            self.assertEqual(run(), plain)
+            self.assertFalse(f.exists())
 
 
 class KeyedEngineCase(unittest.TestCase):

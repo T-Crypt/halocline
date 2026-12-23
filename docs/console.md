@@ -23,6 +23,7 @@ TOML. `[console]` holds where it listens and keeps its history; each `[[model]]`
 | `args` | the engine's arguments after the binary (`serve`, the pack, flags) |
 | `label`, `branch`, `notes` | shown on the model's card |
 | `lease`, `min_turn`, `priority` | the Berth lease, when the console runs engines under `berth run` |
+| `parallel` | how many requests at once the page may load the model with, besides one, such as `[2]`. See [Parallel requests](#parallel-requests) |
 | `env` | extra environment for the engine |
 | `meta` | free-form, for tools that render client configs. The cards read `quant`, `params`, `arch`, `context`, `vision`, `tools` and `gated` from it |
 
@@ -39,6 +40,30 @@ Berth `[[engine]]` with `start` and `serves`. Load is `POST /v1/berth/switch`, U
 console only watches each model's port. Engines outlive a console restart. A request to a model that is down asks Berth
 to switch, waits for ready, then goes to the engine, which speaks every API Halocline has.
 
+## Parallel requests
+
+2026-12-23: a model whose fleet entry has `parallel = [2]` gets a **Parallel** list on its Fleet card. The engine sets up
+its slots when it starts, so a value for a running model shows **Reload with 2**, and the page asks before it reloads.
+Running requests finish first. The conversations the engine held are read again.
+
+- **One load only.** A load from anywhere else (Overview, a request, Berth, a restart) starts the model's own arguments, one
+  request at a time. Nothing keeps the choice.
+- **Each request keeps the whole context.** The engine starts with `--parallel N --slot-full-context`. The extra KV cache
+  comes out of the expert cache as the conversations grow, so list only values you tried on your card.
+- **What runs.** The card of the loaded model shows its slots and how many are in use, read from the engine.
+- **No list** on a sparse model with `k8v4` or `q4_0` KV, whose engine takes `fp16` or `int8` with slots, or on an entry
+  without `parallel`. The card says which. An entry with `--parallel` in its `args` always starts with it, and has no list.
+
+In Berth mode the start command is fixed in `berth.toml`, so it has to go through `console/launch.py`, which reads the
+choice, deletes it and becomes the engine. `python3 -m console --fleet FILE --check` prints that command for each model
+with `parallel`:
+
+```toml
+start = ["python3", "/path/to/console/launch.py", "--choice", "/path/to/data/parallel/NAME", "--", "/path/to/bin/halocline", "serve", "..."]
+```
+
+Without it the engine starts with one request at a time and the card says why.
+
 ## Endpoints
 
 | Path | What |
@@ -50,7 +75,7 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 | `GET /api/models/NAME` | one model: its setup, its flags with their meaning, what its engine says it offers, its figures |
 | `GET /api/about` | this console, the engine, this machine, first checks, endpoints and links |
 | `POST /api/report`, `/api/report.zip` | a problem report: Markdown, form fields and files; `{"id": ...}` gives a built one as a zip |
-| `POST /api/models/NAME/load`, `/unload` | from the page or a non-browser client; a form on another site is refused |
+| `POST /api/models/NAME/load`, `/unload` | from the page or a non-browser client; a form on another site is refused. A load takes `{"parallel": 2}` |
 | `GET /v1/models`, `POST /v1/...` | every model and alias; a request loads its model first |
 | `GET /health` | the console's own health; never loads a model |
 

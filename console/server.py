@@ -10,7 +10,8 @@
     GET  /api/about              this console, the engine, this machine and the report links (the Support view)
     POST /api/report             a problem report: Markdown, the bug form's fields and the files a bundle carries
     POST /api/report.zip         a report as a zip: {"id": ...} of one built before, or the same form
-    POST /api/models/NAME/load   make it the model on the card (swaps out the console's other engine)
+    POST /api/models/NAME/load   make it the model on the card (swaps out the console's other engine); {"parallel": 2}
+                                 starts it with that many requests at once, for this load only
     POST /api/models/NAME/unload drain it and stop it (berth's drain posts here too)
     GET  /v1/models              every model in the fleet, OpenAI-shaped
     POST /v1/...                 passed to the named model's engine, loading it first
@@ -32,7 +33,7 @@ from console.collector import Collector
 from console.fleet import mask_args
 from serve.security import key_matches, remote_reason
 from console.history import History
-from console.supervisor import EXTERNAL, READY, Supervisor
+from console.supervisor import EXTERNAL, LOADING, READY, STARTING, STOPPING, Supervisor
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "console" / "web"
@@ -57,7 +58,7 @@ ENDPOINTS = (
     ("GET", "/api/requests", "Stored request figures. No prompt or answer text"),
     ("GET", "/api/logs", "Engine log lines: ?model="),
     ("GET", "/api/about", "Versions, this machine, first checks and links"),
-    ("POST", "/api/models/NAME/load", "Load a model, swapping out the one on the card. /unload frees it"),
+    ("POST", "/api/models/NAME/load", "Load a model, swapping out the one on the card. {\"parallel\": 2} for this load only. /unload frees it"),
 )
 LOAD_WAIT_S = 900                      # how long a passed-through request waits for its model to load
 
@@ -359,14 +360,16 @@ def make_handler(con: Console):
                 if not self._control_ok():
                     return
                 n = int(self.headers.get("Content-Length") or 0)
-                if n:
-                    self.rfile.read(n)
+                body = self.rfile.read(n) if n > 0 else b""
                 name, verb = path[len("/api/models/"):].rsplit("/", 1)
                 if con.fleet.get(name) is None:
                     return self._json(404, {"error": {"message": f"no model {name!r} in the fleet"}})
                 if verb == "load":
+                    parallel, why = self._parallel(con.fleet.get(name), body)
+                    if why:
+                        return self._json(why[0], {"error": {"message": why[1]}})
                     # a swap drains the other engine first, which can take minutes: answer now, the page follows it
-                    threading.Thread(target=con.sup.load, args=(name,), daemon=True).start()
+                    threading.Thread(target=con.sup.load, args=(name, parallel), daemon=True).start()
                     return self._json(202, {"status": "loading", "model": name})
                 threading.Thread(target=con.sup.unload, args=(name,), daemon=True).start()
                 return self._json(202, {"status": "unloading", "model": name})
@@ -374,6 +377,26 @@ def make_handler(con: Console):
                 n = int(self.headers.get("Content-Length") or 0)
                 return self._proxy(self.rfile.read(n) if n else b"")
             self._json(404, {"error": {"message": "not found"}})
+
+        def _parallel(self, m, body: bytes) -> tuple[int | None, tuple[int, str] | None]:
+            """The load body's `parallel` (None when it names none), and the HTTP code and words that refuse it."""
+            try:
+                doc = json.loads(body or b"{}")
+            except ValueError:
+                return None, (400, "the body must be JSON, such as {\"parallel\": 2}")
+            n = doc.get("parallel") if isinstance(doc, dict) else None
+            if n is None:
+                return None, None
+            view = m.parallel_view()
+            if type(n) is not int or n not in view["options"]:
+                return None, (400, f"{m.name} cannot be loaded with parallel {n!r}: " +
+                              (view["why"] or f"its fleet entry offers {', '.join(map(str, view['options']))}"))
+            state = con.sup.state[m.name]
+            if state in (STARTING, LOADING, STOPPING):
+                return None, (409, f"{m.name} is {state}: choose again once that is done")
+            if state == EXTERNAL:
+                return None, (409, f"{m.name} was started outside the console, which does not stop it")
+            return n, None
 
         # -------------------------------------------------------------- pass-through
         def _proxy(self, body: bytes | None):

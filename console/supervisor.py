@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from console.fleet import Fleet, Model, mask_args
+from console.launch import with_parallel
 from serve.util.loglevel import LevelReader
 
 UNLOADED, STARTING, LOADING, READY, STOPPING, FAILED, EXTERNAL = (
@@ -255,6 +256,9 @@ class Supervisor:
                     if state != READY:
                         self.gw_ready[m.name] = now
                         self.errors.pop(m.name, None)
+                        if self._choose(m, None):               # nobody took the choice: berth started it another way
+                            self.errors[m.name] = "it started without the parallel value you chose: its start command in " \
+                                "berth.toml does not go through console/launch.py (docs/console.md)"
                         started = self.gw_started.get(m.name)
                         self._event(m.name, "ready", {"load_s": round(now - started, 1) if started else None})
                     self.state[m.name] = READY
@@ -262,6 +266,7 @@ class Supervisor:
             if m.name in self.pending:
                 if now - self.pending[m.name] > GATEWAY_LOAD_S:
                     self.pending.pop(m.name)
+                    self._choose(m, None)
                     self.state[m.name] = FAILED
                     self.errors[m.name] = f"no answer on :{m.port} {GATEWAY_LOAD_S // 60} min after berth was asked"
                     self._event(m.name, "failed", {"error": self.errors[m.name]})
@@ -293,10 +298,49 @@ class Supervisor:
         except ValueError:
             return code, {"message": raw[:300].decode("utf-8", "replace")}
 
-    def _load_gw(self, m: Model) -> dict:
+    def _choose(self, m: Model, n: int | None) -> bool:
+        """Berth mode: leave `n` requests at once for the model's next start (console/launch.py takes it), or take back
+        what waits there. True when something was waiting."""
+        f = self.fleet.choice_file(m)
+        if n is not None and n > 1:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + ".new")
+            tmp.write_text(str(n), encoding="ascii")
+            tmp.replace(f)
+            return False
+        try:
+            f.unlink()
+            return True
+        except OSError:
+            return False
+
+    def running_parallel(self, m: Model) -> int | None:
+        """How many requests at once the running engine serves, by its own slots; None when it does not say."""
+        rows = get_json(m.base + "/slots", key=m.engine_key())
+        return len(rows) if isinstance(rows, list) and rows else None
+
+    def _must_reload(self, m: Model, parallel: int | None) -> bool:
+        return parallel is not None and self.state[m.name] == READY and self.running_parallel(m) != parallel
+
+    def _load_gw(self, m: Model, parallel: int | None = None) -> dict:
+        reload = self._must_reload(m, parallel)
+        if reload:
+            with self.lock:
+                self.swap = {"from": m.name, "to": m.name, "phase": "draining", "since": time.time()}
+            try:
+                self._unload_gw(m)
+            finally:
+                with self.lock:
+                    self.swap = None
+            if self.state[m.name] != UNLOADED:
+                with self.lock:
+                    self.errors.setdefault(m.name, "it is still answering a request, so it was not reloaded. Berth stops it "
+                                                   "when that ends; load it again then")
+                return {"status": self.state[m.name], "error": self.errors[m.name]}
         with self.lock:
             if self.state[m.name] in (READY, LOADING, STARTING):
                 return {"status": self.state[m.name]}
+            self._choose(m, parallel)
             current = next((o.name for o in self.fleet.models if o.name != m.name and self.state[o.name] in (READY, LOADING)), None)
             now = time.time()
             self.pending[m.name] = now
@@ -307,7 +351,7 @@ class Supervisor:
             self.swap = {"from": current, "to": m.name, "phase": "draining" if current else "starting", "since": now}
             if current:
                 self.swaps += 1
-        self._event(m.name, "start", {"from": current, "via": "berth"})
+        self._event(m.name, "start", {"from": current, "via": "berth", **({"parallel": parallel} if parallel else {})})
         try:
             code, body = self._gateway("/v1/berth/switch", {"engine": m.engine or m.lease or m.name, "model": m.name},
                                        timeout=GATEWAY_LOAD_S)
@@ -319,6 +363,7 @@ class Supervisor:
                 body.get("error") or body.get("message") or f"HTTP {code}"
             with self.lock:
                 self.pending.pop(m.name, None)
+                self._choose(m, None)
                 self.state[m.name] = FAILED
                 self.errors[m.name] = f"berth refused the switch: {why}"
             self._event(m.name, "failed", {"error": self.errors[m.name]})
@@ -331,6 +376,8 @@ class Supervisor:
                 return {"status": "unloaded"}
             self.state[m.name] = STOPPING
             self.pending.pop(m.name, None)
+            self._choose(m, None)
+            self.errors.pop(m.name, None)
         self._event(m.name, "stop", {"via": "berth"})
         code, body = self._gateway("/v1/berth/stop", {"engine": m.engine or m.lease or m.name}, timeout=300)
         end = time.time() + 180
@@ -343,8 +390,11 @@ class Supervisor:
         return {"status": self.state[m.name]}
 
     # ------------------------------------------------------------------ control
-    def argv(self, m: Model) -> list[str]:
-        engine = m.engine_argv()
+    def argv(self, m: Model, parallel: int | None = None) -> list[str]:
+        engine = with_parallel(m.engine_argv(), parallel)
+        if self.fleet.gateway and m.parallel:       # what the model's `start` in berth.toml has to be
+            launcher = Path(__file__).resolve().with_name("launch.py")
+            return ["python3", str(launcher), "--choice", str(self.fleet.choice_file(m)), "--", *engine]
         if not (self.fleet.berth and m.lease):
             return engine
         own = f"http://{_loopback(self.fleet.host)}:{self.fleet.port}"
@@ -357,27 +407,32 @@ class Supervisor:
         argv += ["--drain-post", f"{own}/api/models/{m.name}/unload", "--drain-slots", m.base, "--"]
         return argv + engine
 
-    def load(self, name: str) -> dict:
+    def load(self, name: str, parallel: int | None = None) -> dict:
         """Make `name` the model on the card: stop the console's other engine first. Returns once it is started;
-        the watcher follows it to ready."""
+        the watcher follows it to ready. `parallel` is how many requests at once this one start serves; a running model
+        that serves another number is stopped and started again. Without it a load starts the model's own arguments and
+        leaves a running one as it is."""
         m = self.fleet.get(name)
         if m is None:
             raise KeyError(name)
         if self.fleet.gateway:
             with self.switch:
-                return self._load_gw(m)
+                return self._load_gw(m, parallel)
         with self.switch:
+            reload = self._must_reload(m, parallel)
             with self.lock:
-                if self.state[name] in (READY, LOADING, STARTING):
+                if self.state[name] in (READY, LOADING, STARTING) and not reload:
                     return {"status": self.state[name]}
                 if self.state[name] == EXTERNAL:
                     return {"status": "external"}
-                current = next((o for o in self.fleet.models if o.name != name and self.state[o.name] in LIVE), None)
+                current = m if reload else \
+                    next((o for o in self.fleet.models if o.name != name and self.state[o.name] in LIVE), None)
                 self.swap = {"from": current.name if current else None, "to": name,
                              "phase": "draining" if current else "starting", "since": time.time()}
             try:
                 if current is not None:
-                    self._event(current.name, "swap-out", {"to": name})
+                    if not reload:
+                        self._event(current.name, "swap-out", {"to": name})
                     self._stop(current, drain=True)
                 if not os.path.exists(m.binary()):
                     with self.lock:
@@ -388,13 +443,14 @@ class Supervisor:
                 with self.lock:
                     self.swap["phase"] = "starting"
                     self.output[name].clear()
-                    run = EngineRun(m, self.argv(m), self.fleet.data_dir / "logs" / f"{name}.log", self._line)
+                    run = EngineRun(m, self.argv(m, parallel), self.fleet.data_dir / "logs" / f"{name}.log", self._line)
                     self.runs[name] = run
                     self.state[name] = STARTING
                     self.errors.pop(name, None)
-                    if current is not None:
+                    if current is not None and not reload:
                         self.swaps += 1
-                self._event(name, "start", {"from": current.name if current else None, "argv": mask_args(run.argv)})
+                self._event(name, "start", {"from": current.name if current else None, "argv": mask_args(run.argv),
+                                            **({"parallel": parallel} if parallel else {})})
                 return {"status": STARTING}
             finally:
                 with self.lock:

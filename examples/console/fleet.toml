@@ -16,6 +16,7 @@ release = "~/halocline/releases/main"       # holds bin/halocline
 branch  = "main"
 port    = 8092
 args    = ["serve", "/models/sparse.halo", "--spec", "8", "--max-context", "262144", "--kv", "int8"]
+# parallel = [2]              # optional: the page may load it with two requests at once
 # lease = "halocline"
 
 [[model]]

@@ -16,6 +16,7 @@ A fleet is TOML:
     args    = ["serve", "/models/sparse.halo", "--spec", "8"]
     lease   = "halocline"       # optional: the berth engine name this model leases the card as
     branch  = "main"            # optional, shown on the card
+    parallel = [2]              # optional: how many requests at once the page may load it with, besides one
 
 The console adds --host 127.0.0.1 --port PORT --alias NAME to args when they are not already there. Each model can name
 its own release, so builds from different branches run side by side, one at a time.
@@ -28,9 +29,13 @@ import shlex
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
+
+from console.launch import MAX_PARALLEL
 
 DEFAULT_PORT = 9797
 HIDDEN = "[hidden]"
+ROTATED_KV = ("k8v4", "q4_0")       # the sparse engine's batch windows take only fp16 or int8 (verify: init_slots)
 _SECRET_FLAG = re.compile(r"--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|key|token|secret|password)", re.I)
 _SECRET_VALUE = re.compile(r"(?:sk-|hf_|gh[pousr]_|github_pat_)\w[\w-]{11,}")
 
@@ -67,6 +72,7 @@ class Model:
     exe: str | None = None                      # the engine binary; default RELEASE/bin/halocline
     aliases: list[str] = field(default_factory=list)   # other names clients may ask for (renamed to `name` upstream)
     engine: str | None = None                   # gateway mode: the berth engine that serves it (default: lease)
+    parallel: list[int] = field(default_factory=list)  # requests at once the page offers besides one, each tried here
     meta: dict = field(default_factory=dict)    # free-form, unread by the console: for tools that render client configs
 
     @property
@@ -116,6 +122,22 @@ class Model:
                 v = a.split("=", 1)[1]
         return v
 
+    def parallel_view(self) -> dict:
+        """How many requests at once the model serves: what a plain load starts (`default`), what the page may choose for
+        one load (`options`), and why there is no choice (`why`)."""
+        fixed = self.flag("--parallel")
+        default = int(fixed) if fixed and fixed.isdigit() else 1
+        sp = self.specs()
+        if fixed:
+            why = "set in its fleet entry"
+        elif sp["arch"] == "MoE" and sp["kv"] in ROTATED_KV:
+            why = f"its {sp['kv']} KV serves one request at a time"
+        elif not self.parallel:
+            why = "its fleet entry offers no other value"
+        else:
+            return {"default": 1, "options": [1, *self.parallel], "why": None}
+        return {"default": default, "options": [], "why": why}
+
     def specs(self) -> dict:
         """The setup every card shows in one order, read from the fleet entry so an unloaded model shows it too: quant
         and parameters from the pack's file name (meta.quant / meta.params win where the name does not say), context,
@@ -152,7 +174,7 @@ class Model:
         return {"name": self.name, "label": self.label or self.name, "release": Path(self.release).name,
                 "aliases": list(self.aliases),
                 "branch": self.branch, "port": self.port, "lease": self.lease, "notes": self.notes,
-                "args": shlex.join(mask_args(self.args)), "specs": self.specs()}
+                "args": shlex.join(mask_args(self.args)), "specs": self.specs(), "parallel": self.parallel_view()}
 
 
 @dataclass
@@ -193,6 +215,10 @@ class Fleet:
     def data_dir(self) -> Path:
         return Path(os.path.expanduser(self.data))
 
+    def choice_file(self, m: Model) -> Path:
+        """Berth mode: where the page's choice for the model's next start waits for console/launch.py."""
+        return self.data_dir / "parallel" / quote(m.name, safe="")
+
 
 def _expand(p: str, here: Path) -> str:
     p = os.path.expanduser(p)
@@ -200,7 +226,7 @@ def _expand(p: str, here: Path) -> str:
 
 
 MODEL_KEYS = {"name", "label", "release", "port", "args", "lease", "branch", "priority", "min_turn", "notes", "env",
-              "exe", "aliases", "engine", "meta"}
+              "exe", "aliases", "engine", "parallel", "meta"}
 CONSOLE_KEYS = {"host", "port", "data", "berth", "berth_config", "retention_days", "title", "gateway", "gateway_key_file"}
 
 
@@ -237,6 +263,11 @@ def parse(raw: dict, here: Path) -> Fleet:
             if n in names:
                 raise ValueError(f"{where}: {n!r} is named twice")
             names.add(n)
+        par = e.get("parallel", [])
+        if not isinstance(par, list) or not all(type(n) is int and 2 <= n <= MAX_PARALLEL for n in par):
+            raise ValueError(f"{where}.parallel: a list of numbers from 2 to {MAX_PARALLEL}")
+        if par and any(a.split("=", 1)[0] in ("--parallel", "--batch", "--slots") for a in e["args"]):
+            raise ValueError(f"{where}: parallel and a --parallel in args: choose one")
         if e["port"] in ports:
             raise ValueError(f"{where}: port {e['port']} is also {ports[e['port']]!r}'s")
         ports[e["port"]] = e["name"]
@@ -246,7 +277,7 @@ def parse(raw: dict, here: Path) -> Fleet:
                   priority=e.get("priority", "foreground"), min_turn=e.get("min_turn"), notes=e.get("notes", ""),
                   env={str(k): str(v) for k, v in e.get("env", {}).items()},
                   exe=_expand(e["exe"], here) if e.get("exe") else None, aliases=list(aliases),
-                  engine=e.get("engine"), meta=dict(e.get("meta", {})))
+                  engine=e.get("engine"), parallel=sorted(set(par)), meta=dict(e.get("meta", {})))
         models.append(m)
     f = Fleet(models=models, **{k: con[k] for k in con if k not in ("berth_config", "gateway_key_file")})
     if con.get("gateway_key_file"):

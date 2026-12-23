@@ -173,8 +173,13 @@ main { padding: 20px max(22px, env(safe-area-inset-right)) max(60px, env(safe-ar
 .spark { height: 30px; }
 .spark-empty { height: 30px; display: flex; align-items: center; color: var(--fg-3); font-size: 11.5px; border-top: 1px dashed var(--line); }
 .fleet .spark-empty { height: 46px; }
-.mact { display: flex; gap: 6px; align-items: center; }
+.mact { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .mact .grow { flex: 1; }
+.mact .grow + .btn { margin-left: auto; }
+.mpar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; color: var(--fg-2); }
+.mpar b { font: 500 12px var(--font-mono); color: var(--fg); }
+.mpar b.ok { color: var(--good); }
+.mpar select { padding: 3px 8px; }
 .mprog { height: 3px; border-radius: 2px; background: rgba(233, 195, 65, 0.15); overflow: hidden; }
 .mprog i { display: block; height: 100%; background: var(--warn); transition: width 0.4s; }
 .merr { font-size: 12px; color: #ffb3c2; overflow-wrap: anywhere; }

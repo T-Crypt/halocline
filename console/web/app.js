@@ -10,23 +10,25 @@
   const S = { state: null, live: [], view: "overview", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
               connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
-              reportBusy: false, reportTimer: null, reportAgain: false, reportFile: "report.md", setup: {}, lostAt: 0, retry: null };
+              reportBusy: false, reportTimer: null, reportAgain: false, reportFile: "report.md", setup: {}, lostAt: 0, retry: null,
+              par: {}, picking: null };      // par: the parallel value chosen on a card and not loaded yet
 
   // The page redraws once a second. A redraw keeps what the reader is doing: an unchanged block is left alone, and in
   // a changed one the focused control, the open <details> and a table's sideways scroll come back.
   const drawn = new WeakMap();
-  const nameOf = (x) => x && (x.dataset.term || (x.dataset.act && x.dataset.act + x.dataset.m) || x.dataset.report || x.dataset.copy || x.dataset.goto || x.dataset.logs || x.id);
+  const nameOf = (x) => x && (x.dataset.term || (x.dataset.par && "par" + x.dataset.par) || (x.dataset.act && x.dataset.act + x.dataset.m) || x.dataset.report || x.dataset.copy || x.dataset.goto || x.dataset.logs || x.id);
   function put(el, html) {
     if (drawn.get(el) === html) return false;
+    if (S.picking && Date.now() < S.picking.until && el.contains(S.picking.el)) return false;     // an open list would close
     drawn.set(el, html);
     const f = el.contains(document.activeElement) ? document.activeElement : null, key = nameOf(f);
-    const nth = key ? [...el.querySelectorAll("button, a, [tabindex]")].filter((x) => nameOf(x) === key).indexOf(f) : -1;
+    const nth = key ? [...el.querySelectorAll("button, a, select, [tabindex]")].filter((x) => nameOf(x) === key).indexOf(f) : -1;
     const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.k + (d.closest("[data-card]")?.dataset.card || "")));
     const left = [...el.querySelectorAll(".tscroll")].map((x) => x.scrollLeft);
     el.innerHTML = html;
     for (const d of el.querySelectorAll("details")) if (open.has(d.dataset.k + (d.closest("[data-card]")?.dataset.card || ""))) d.open = true;
     [...el.querySelectorAll(".tscroll")].forEach((x, i) => { if (left[i]) x.scrollLeft = left[i]; });
-    if (nth >= 0) [...el.querySelectorAll("button, a, [tabindex]")].filter((x) => nameOf(x) === key)[nth]?.focus({ preventScroll: true });
+    if (nth >= 0) [...el.querySelectorAll("button, a, select, [tabindex]")].filter((x) => nameOf(x) === key)[nth]?.focus({ preventScroll: true });
     return true;
   }
 
@@ -130,11 +132,12 @@
     loadAbout(true);
   });
 
-  async function control(name, verb) {
-    const r = await fetch(`api/models/${encodeURIComponent(name)}/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => null);
+  async function control(name, verb, parallel) {
+    const r = await fetch(`api/models/${encodeURIComponent(name)}/${verb}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parallel ? { parallel } : {}) }).catch(() => null);
     if (!r) { toast(`The console did not answer. ${label(name)} was not ${verb}ed.`); return; }
     const j = await r.json().catch(() => ({}));
-    toast(r.ok ? `${verb === "load" ? "Loading" : "Unloading"} ${label(name)}` : (j.error?.message || `${verb} failed`));
+    if (r.ok) delete S.par[name];
+    toast(r.ok ? `${verb === "load" ? "Loading" : "Unloading"} ${label(name)}${parallel > 1 ? ` with parallel ${parallel}` : ""}` : (j.error?.message || `${verb} failed`));
   }
   let toastTimer;
   function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 5000); }
@@ -192,7 +195,7 @@
     const live = st.metrics?.live || {};
     const bar = $("swapbar");
     if (st.swap) {
-      setOnAir("loading", `${label(st.swap.from) !== "-" ? label(st.swap.from) + " → " : ""}${label(st.swap.to)}`, st.swap.phase === "draining" ? "draining the card" : "starting");
+      setOnAir("loading", `${st.swap.from && st.swap.from !== st.swap.to ? label(st.swap.from) + " → " : ""}${label(st.swap.to)}`, st.swap.from === st.swap.to ? "unloading to reload" : st.swap.phase === "draining" ? "draining the card" : "starting");
       bar.hidden = false; bar.classList.add("indet"); bar.firstChild.style.width = "";
     } else if (a) {
       const rd = (st.slots || []).find((x) => x.state === "prefill");
@@ -311,6 +314,20 @@
       { k: "branch", t: "branch", v: m.branch || "-" },
     ];
   }
+  // the running model's own slots say how many requests it serves at once: a load the console did not start counts too
+  function slotUse(m, st) {
+    const rows = st.active === m.name && ["ready", "external"].includes(m.state) ? st.slots || [] : [];
+    return rows.length ? { n: rows.length, busy: rows.filter((x) => x.is_processing).length } : null;
+  }
+  // Parallel is chosen for one load, on the Fleet card only: a load from anywhere else starts the model's own arguments
+  function parallelRow(m, use, want, busy) {
+    const p = m.parallel || { default: 1, options: [], why: null };
+    const live = use ? `<b class="${use.busy ? "ok" : ""}">${use.busy} of ${use.n} in use</b>` : "";
+    const pick = p.options.length && m.state !== "external";
+    return `<div class="mpar"><span class="mpl">${T("slots", "Parallel")}</span>${pick
+      ? `<select data-par="${esc(m.name)}" aria-label="Requests at once for ${esc(m.label)}" ${busy ? "disabled" : ""}>${[...new Set([...p.options, ...(use ? [use.n] : [])])].sort((x, y) => x - y).map((n) => `<option value="${n}"${n === want ? " selected" : ""}>${n}</option>`).join("")}</select>`
+      : `<b>${use ? use.n : p.default}</b>`}${live}${!pick && !use && p.why ? `<span class="hint">${esc(p.why)}</span>` : ""}</div>`;
+  }
   function card(m, st, full) {
     const s = S.stats[m.name] || {};
     const on = st.active === m.name;
@@ -318,8 +335,12 @@
     const badges = specBadges(m, last);
     const busy = ["loading", "starting", "stopping"].includes(m.state);
     const canLoad = !busy && m.state !== "ready" && m.state !== "external";
-    const btn = m.state === "ready" ? `<button class="btn danger" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
-      : `<button class="btn primary" data-act="load" data-m="${esc(m.name)}" ${canLoad ? "" : "disabled"}>${st.active && st.active !== m.name && !busy ? "Swap to" : "Load"}</button>`;
+    const use = slotUse(m, st), opts = m.parallel?.options || [];
+    const now = use ? use.n : m.parallel?.default || 1, want = opts.includes(S.par[m.name]) ? S.par[m.name] : now;
+    const n = full && opts.length ? ` data-n="${want}"` : "";
+    const again = full && m.state === "ready" && use && want !== now ? `<button class="btn primary" data-act="load" data-m="${esc(m.name)}"${n}>Reload with ${want}</button>` : "";
+    const btn = m.state === "ready" ? `${again}<button class="btn danger" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
+      : `<button class="btn primary" data-act="load" data-m="${esc(m.name)}"${n} ${canLoad ? "" : "disabled"}>${st.active && st.active !== m.name && !busy ? "Swap to" : "Load"}</button>`;
     const prog = m.state === "loading" ? `<div class="mprog"><i style="width:${m.percent || 3}%"></i></div>` : "";
     return `<div class="mcard ${on ? "on" : ""}" data-card="${esc(m.name)}" style="--c:${color(m.name)}" aria-busy="${busy}">
       <div class="mh"><span class="mn">${esc(m.label)}</span><span class="pill"><i class="dot" data-s="${esc(m.state)}"></i>${esc(m.state === "loading" && m.percent != null ? `Loading ${Math.round(m.percent)}%` : m.state === "external" ? "External" : STATE_TEXT[m.state] || m.state)}</span></div>
@@ -331,7 +352,7 @@
         <span>tokens out<b>${tok(s.output_tokens)}</b></span><span>drafts kept<b>${s.drafts_offered ? pct(s.drafts_accepted / s.drafts_offered) : "-"}</b></span><span>first token<b>${secs(s.ttft_mean)}</b></span>` : ""}</div>
       ${prog}${m.error ? `<div class="merr"><span>${esc(m.error)}</span><span class="mlinks"><button class="link" type="button" data-logs="${esc(m.name)}">See its log</button><button class="link" type="button" data-report="${esc(m.name)}">Report this</button></span></div>` : ""}
       ${full ? `<details class="mcmdd" data-k="setup" data-setup="${esc(m.name)}"><summary>Setup and client settings</summary><div class="setup">${S.setup[m.name] ? setupHtml(S.setup[m.name]) : '<div class="empty">Reading its setup</div>'}</div></details><details class="mcmdd" data-k="cmd"><summary>Engine command</summary><div class="mcmd">${esc(m.args)}</div></details>${m.notes ? `<div class="hint">${esc(m.notes)}</div>` : ""}` : ""}
-      <div class="mact">${m.state === "external" ? '<span class="hint">started outside the console · watched, not controlled</span>' : ""}<span class="grow"></span>${m.state === "external" ? "" : btn}</div>
+      <div class="mact">${full ? parallelRow(m, use, want, busy) : use && use.n > 1 ? `<div class="mpar"><span class="mpl">Parallel</span><b>${use.n}</b><b class="${use.busy ? "ok" : ""}">${use.busy} of ${use.n} in use</b></div>` : ""}${m.state === "external" ? '<span class="hint">started outside the console · watched, not controlled</span>' : ""}<span class="grow"></span>${m.state === "external" ? "" : btn}</div>
     </div>`;
   }
   document.addEventListener("click", (e) => {
@@ -351,12 +372,28 @@
     const b = e.target.closest("button[data-act]");
     if (!b || b.disabled) return;
     const name = b.dataset.m, verb = b.dataset.act;
-    const st = S.state;
+    const st = S.state, n = Number(b.dataset.n) || null;
+    const at = n > 1 ? ` with parallel ${n}` : "";
+    if (verb === "load" && modelOf(name)?.state === "ready") {
+      if (!confirm(`Reload ${label(name)} with parallel ${n}? The engine stops and starts again. Running requests finish first, and the conversations it holds are read again.`)) return;
+    }
     if (verb === "load" && st.active && st.active !== name && modelOf(st.active)?.state === "ready") {
-      if (!confirm(`Swap ${label(st.active)} out for ${label(name)}? Running requests finish first.`)) return;
+      if (!confirm(`Swap ${label(st.active)} out for ${label(name)}${at}? Running requests finish first.`)) return;
     }
     if (verb === "unload" && !confirm(`Unload ${label(name)}? Running requests finish first.`)) return;
-    control(name, verb);
+    control(name, verb, verb === "load" ? n : null);
+  });
+  // a list that is open, or about to be: put() leaves its block alone until a value is chosen or the list is left
+  const picking = (e) => { const el = e.target.closest?.("select[data-par]"); if (el) S.picking = { el, until: Date.now() + 15000 }; };
+  document.addEventListener("pointerdown", picking);
+  document.addEventListener("keydown", (e) => { if ([" ", "Enter", "ArrowUp", "ArrowDown"].includes(e.key)) picking(e); });
+  document.addEventListener("focusout", (e) => { if (e.target === S.picking?.el) S.picking = null; });
+  document.addEventListener("change", (e) => {
+    const name = e.target.dataset?.par;
+    if (!name) return;
+    S.par[name] = Number(e.target.value);
+    S.picking = null;
+    render();
   });
 
   const goto = (view) => document.querySelector(`.views button[data-view="${view}"]`).click();
@@ -598,7 +635,7 @@
         html: `<div class="tt">${esc(label(r.model))} · ${esc(new Date(r.t * 1000).toLocaleString())}</div><div class="tr"><span>prompt</span><b>${tok(r.prompt_tokens)}</b></div><div class="tr"><span>decode</span><b>${n1(r.decode_tok_s)} t/s</b></div><div class="tr"><span>out</span><b>${tok(r.output_tokens)}</b></div>` })) });
     const evText = { start: "started", ready: "ready", stop: "unloading", stopped: "unloaded", failed: "failed to start", exited: "exited", "swap-out": "swapped out", external: "seen running outside the console", "external-gone": "outside run ended" };
     $("h-events").innerHTML = (h.events || []).length ? h.events.map((e) => `<div class="ev"><span class="et">${esc(new Date(e.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }))}</span>
-      <span><i class="swatch" style="--c:${color(e.model)}"></i>${esc(label(e.model))} ${esc(evText[e.kind] || e.kind)}${e.detail?.load_s ? ` in ${secs(e.detail.load_s)}` : ""}${e.detail?.to ? ` for ${esc(label(e.detail.to))}` : ""}${e.detail?.exit != null && e.kind !== "stopped" ? ` (exit ${esc(e.detail.exit)})` : ""}${e.kind === "failed" && e.detail?.error ? `<span class="hint"> ${esc(e.detail.error)}</span>` : ""}</span></div>`).join("") : '<div class="empty">No events in this range</div>';
+      <span><i class="swatch" style="--c:${color(e.model)}"></i>${esc(label(e.model))} ${esc(evText[e.kind] || e.kind)}${e.detail?.load_s ? ` in ${secs(e.detail.load_s)}` : ""}${e.kind === "start" && e.detail?.parallel > 1 ? ` with parallel ${esc(e.detail.parallel)}` : ""}${e.detail?.to ? ` for ${esc(label(e.detail.to))}` : ""}${e.detail?.exit != null && e.kind !== "stopped" ? ` (exit ${esc(e.detail.exit)})` : ""}${e.kind === "failed" && e.detail?.error ? `<span class="hint"> ${esc(e.detail.error)}</span>` : ""}</span></div>`).join("") : '<div class="empty">No events in this range</div>';
     const st = h.stats || {}, all = Object.values(st);
     $("h-stats-note").textContent = `${all.reduce((a, s) => a + (s.requests || 0), 0).toLocaleString()} requests in range`;
     put($("h-stats"), all.length ? statsTable(all, false) : '<div class="empty">No requests or loads stored for this range</div>');
