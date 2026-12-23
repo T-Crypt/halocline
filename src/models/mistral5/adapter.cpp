@@ -140,6 +140,7 @@ public:
             o.spec = 1;
             o.suffix_draft = 0;
         }
+        if (!o.mtp_window_given && o.spec >= 2) o.mtp_window = 4096;
         if (o.kv_resident < 0) {
             halo::log::error("halo mistral5", "--kv-resident must be >= 0");
             return 2;
@@ -208,6 +209,14 @@ public:
             }
             o.adapt_decay = value;
             o.adapt_decay_set = true;
+        } else if (a == "--trunk") {
+            const std::string value = args.next("--trunk");
+            if (value != "bf16" && value != "mxfp8") {
+                halo::log::error("halo mistral5", "--trunk %s: expected bf16 or mxfp8", value.c_str());
+                code = 2;
+                return true;
+            }
+            o.trunk = value;
         } else {
             return false;
         }
@@ -247,6 +256,7 @@ public:
         req.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
         req.diag_sparse_force = o.diag_sparse_force;
         req.diag_mistral_timing = o.diag_mistral_timing;
+        req.runtime_mxfp8 = o.trunk == "mxfp8";
     }
 
     std::unique_ptr<program::CommonOptions> make_options() const override {

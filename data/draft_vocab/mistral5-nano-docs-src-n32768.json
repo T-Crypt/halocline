@@ -1,0 +1,17 @@
+{
+ "format": "int32 little-endian, strictly ascending token ids",
+ "n": 32768,
+ "file_bytes": 131072,
+ "file_sha256": "b125ffb65bcdd556e2e1d12f2e910d5dbe3759eed5e0d301467b20d627187854",
+ "pack": "models/Mistral-5-Nano-MXFP4-mtp.halo",
+ "pack_sha256": "bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f",
+ "tokenizer": "tokenizer/tekken.json v15 from the pack",
+ "corpus": "concatenated Markdown, text, C/C++/CUDA and Python files under docs, branches/halo-mistral, evals, site, src, include, serve, tools and README.md",
+ "corpus_bytes": 14353912,
+ "corpus_sha256": "b3ee7242b8a3911d9e7b12d45968f6303d3c30d90cda29ddef09f8157b8886b3",
+ "corpus_tokens": 4468117,
+ "distinct_tokens": 27050,
+ "coverage_fraction": 1.0,
+ "ranking": "control token ids 0..n_special-1 forced; remaining ids by descending token count, ties lower id; output sorted ascending",
+ "note": "Draft-vocab selection affects draft proposal acceptance only; the target verifier scores the full vocabulary and output is unchanged."
+}

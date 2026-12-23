@@ -29,7 +29,7 @@ int main() {
         const auto offsets = expert_slot_offsets(layers * 129, 512, 10, draft);
         const int last = offsets[28] - offsets[27];
         check(offsets[1] > last && offsets[6] - offsets[5] > last, "front routers receive more slots");
-        if (draft) check(offsets[29] - offsets[28] > last, "repeated draft routing has extra capacity");
+        if (draft) check(offsets[29] - offsets[28] == 32, "the draft layer keeps a small hot quota");
         for (int budget = 0; budget <= layers * 512 + 1; ++budget) {
             const auto offsets = expert_slot_offsets(budget, 512, 10, draft);
             const int total = budget < layers * 10 ? 0 : std::min(budget, layers * 512);

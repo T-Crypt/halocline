@@ -19,6 +19,7 @@ from serve.util.console import tagged
 MIN_SLOT_CONTEXT = 256          # the least context a slot is given when --max-context is shared
 CONFIG_VERSION = 2                          # the config file's "version"; a file without one is this format's first
 PARALLEL_MAX = 8                            # the engine's batch slots
+PARALLEL_DEFAULT = 4                        # concurrent requests served by default
 CONFIG_PATHS = ("model", "tokenizer", "image-dir")       # relative to the config file
 # a model entry's own, and what it may also inherit from the top-level "engine"; other server options are the server's
 ENTRY_OPTIONS = frozenset({"model", "alias"})
@@ -266,11 +267,16 @@ def parse_settings(ap: argparse.ArgumentParser, cli: list[str], server_argv=(), 
     for act in ap._actions:                                # a repeatable command-line option replaces the file's
         if isinstance(act, argparse._AppendAction) and getattr(a_cli, act.dest) != act.default:
             setattr(a, act.dest, getattr(a_cli, act.dest))
+    explicit_parallel = a_cli.parallel is not None
+    if a.parallel is None:
+        engine_batch = any(w in ("--batch", "--slots") for w in (*file_words, *cli_words))
+        if not engine_batch:
+            a.parallel = PARALLEL_DEFAULT
     if a.parallel and a.parallel > 1:
         for flag in ("--batch", "--slots"):
             if flag in file_words or flag in cli_words:
                 raise ValueError(f"parallel and engine {flag} both set: use parallel")
-        (cli_words if a_cli.parallel else file_words).extend(["--batch", str(a.parallel)])
+        (cli_words if explicit_parallel else file_words).extend(["--batch", str(a.parallel)])
         if not a.slot_full_context:
             # --max-context is shared by the slots, as in llama.cpp: each holds an equal part (the solo path, used while
             # a request is alone, has the same length, so a request never outgrows its slot). Without the flag the
@@ -526,7 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--engine-bin", help=argparse.SUPPRESS)      # set by `halocline serve`
     ap.add_argument("--alias", help="the model name the API reports (default: the name stored in the model file)")
     ap.add_argument("--parallel", type=parallel_count, metavar="N",
-                    help=f"requests served at once, 1..{PARALLEL_MAX} (default 1: one at a time); more requests wait "
+                    help=f"requests served at once, 1..{PARALLEL_MAX} (default {PARALLEL_DEFAULT}); more requests wait "
                          "their turn. --max-context is shared: each slot holds that divided by N (so 4 slots of 262144 "
                          "need --max-context 1048576, or --slot-full-context). The slots' KV cache comes out of the "
                          "expert cache")

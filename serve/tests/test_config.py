@@ -118,7 +118,7 @@ class ConfigFile(unittest.TestCase):
         self.assertEqual((qwen.alias, qwen.parallel, qwen.gpu, qwen.vision, qwen.idle_sleep, qwen.host, qwen.port),
                          ("Qwen 3.8 FN", 4, "auto", "dynamic", 300, "0.0.0.0", 8080))
         self.assertEqual((ds.alias, ds.parallel, ds.gpu, ds.vision, ds.idle_sleep, ds.host, ds.port),
-                         ("DeepSeek V4.1 Flash", None, "auto", "dynamic", 300, "0.0.0.0", 8080))
+                         ("DeepSeek V4.1 Flash", 4, "auto", "dynamic", 300, "0.0.0.0", 8080))
         for words in (qfile, dfile):
             self.assertEqual(flag_value(words, "--pool-workers"), "8")
             self.assertEqual(flag_value(words, "--vram-reserve-mib"), "500")
@@ -127,7 +127,8 @@ class ConfigFile(unittest.TestCase):
         self.assertIsNone(flag_value(dfile, "--kv"))
         self.assertEqual(flag_value(qfile, "--batch"), "4")
         self.assertEqual(flag_value(qfile, "--max-context"), "262144")     # slot-full-context
-        self.assertEqual(flag_value(dfile, "--max-context"), "1048576")
+        self.assertEqual(flag_value(dfile, "--max-context"), "262144")
+        self.assertEqual(flag_value(dfile, "--batch"), "4")
 
     def test_the_ram_reserve(self):
         p = conf({"engine": {"ram-reserve-mib": 4096}, "models": [{"model": "a.halo"}, {"model": "b.halo"}]})
@@ -163,10 +164,10 @@ class ConfigFile(unittest.TestCase):
         def refused(path, group):
             return path.endswith("b.halo") and group[0] in ("--spec", "--route-prior")
         (a, _, afile, _), (b, _, bfile, _) = model_settings(build_parser(), ["--config", p], refused)
-        self.assertEqual(afile, ["--kv", "int8", "--spec", "7", "--pool-workers", "8"])
+        self.assertEqual(afile, ["--kv", "int8", "--spec", "7", "--pool-workers", "8", "--batch", "4"])
         self.assertEqual(a.skipped, [])
         # an entry's own flag is not asked here: the engine's check refuses it at start
-        self.assertEqual(bfile, ["--kv", "int8", "--pool-workers", "8", "--route-prior", "1"])
+        self.assertEqual(bfile, ["--kv", "int8", "--pool-workers", "8", "--route-prior", "1", "--batch", "4"])
         self.assertEqual(b.skipped, ["--spec"])
 
     def test_model_and_alias_do_not_go_with_a_config(self):
@@ -265,31 +266,31 @@ class Precedence(unittest.TestCase):
     def test_engine_flags(self):
         _, _, file_words, cli_words = parse(["--spec", "5", "--kv", "fp16", "--resident-experts"],
                                             {"engine": {"spec": 7, "max-context": 32768, "kv": "int8"}})
-        self.assertEqual(file_words, ["--spec", "7", "--max-context", "32768", "--kv", "int8"])
+        self.assertEqual(file_words, ["--spec", "7", "--max-context", "8192", "--kv", "int8", "--batch", "4"])
         self.assertEqual(cli_words, ["--spec", "5", "--kv", "fp16", "--resident-experts"])
 
     def test_route_tail_skip_config_words(self):
         # the optional-value flag: a number is its value, true is the bare flag, false leaves it off
         for value, words in ((7, ["--route-tail-skip", "7"]), (True, ["--route-tail-skip"]), (False, [])):
             _, _, file_words, _ = parse([], {"engine": {"route-tail-skip": value}})
-            self.assertEqual(file_words, words)
+            self.assertEqual(file_words, words + ["--batch", "4"])
         _, _, _, cli_words = parse(["--route-tail-skip", "--resident-experts"])
         self.assertEqual(cli_words, ["--route-tail-skip", "--resident-experts"])
 
     def test_route_prior_config_words(self):
         _, _, file_words, _ = parse([], {"engine": {"route-prior": 1.5}})
-        self.assertEqual(file_words, ["--route-prior", "1.5"])
+        self.assertEqual(file_words, ["--route-prior", "1.5", "--batch", "4"])
 
     def test_the_command_line_wins_over_the_file(self):
         # the engine reads its words in order and a later flag wins
         _, _, file_words, cli_words = parse(["--kv", "fp16"], {"engine": {"kv": "int8"}})
         words = file_words + cli_words
-        self.assertEqual(words, ["--kv", "int8", "--kv", "fp16"])
+        self.assertEqual(words, ["--kv", "int8", "--batch", "4", "--kv", "fp16"])
         self.assertEqual(flag_value(words, "--kv"), "fp16")
 
     def test_switches(self):
         _, _, file_words, cli_words = parse(["--resident-experts"], {"engine": {"on": True, "off": False}})
-        self.assertEqual(file_words, ["--on"])
+        self.assertEqual(file_words, ["--on", "--batch", "4"])
         self.assertEqual(cli_words, ["--resident-experts"])
 
     def test_cli_passes_a_two_value_flag_as_typed(self):
@@ -297,7 +298,7 @@ class Precedence(unittest.TestCase):
         self.assertEqual(cli_words, ["--control-vector-layer-range", "4", "44", "--resident-experts"])
         _, _, file_words, cli_words = parse(["--control-vector-layer-range", "1", "2"],
                                             {"engine": {"control-vector-layer-range": [4, 44]}})
-        self.assertEqual(file_words + cli_words, ["--control-vector-layer-range", "4", "44",
+        self.assertEqual(file_words + cli_words, ["--control-vector-layer-range", "4", "44", "--batch", "4",
                                                   "--control-vector-layer-range", "1", "2"])
 
     def test_negative_value_words(self):
@@ -323,7 +324,7 @@ class Precedence(unittest.TestCase):
         for name in ("spec", "mtp-max-t", "max-context", "resident-experts"):
             self.assertNotIn(name, server_options(build_parser()))
         _, _, _, cli_words = parse(["--spec", "5", "--resident-experts", "--max-context=8192"])
-        self.assertEqual(cli_words, ["--spec", "5", "--resident-experts", "--max-context", "8192"])
+        self.assertEqual(cli_words, ["--spec", "5", "--resident-experts", "--max-context", "2048"])
 
     def test_server_read_flags_are_found_last_wins(self):
         self.assertEqual(flag_value(["--spec", "3", "--kv", "x", "--spec", "5"], "--spec"), "5")
@@ -367,7 +368,7 @@ class SamplingOptions(unittest.TestCase):
         cfg = {"server": {"temperature": 0.3, "top-k": 10, "min_p": 0.1}}
         a, _, file_words, cli_words = parse([], cfg)
         self.assertEqual(a.sampling_launch, {"temperature": 0.3, "top_k": 10, "min_p": 0.1})
-        self.assertEqual((file_words, cli_words), ([], []))
+        self.assertEqual((file_words, cli_words), (["--batch", "4"], []))
         a = parse(["--temperature", "0.9"], cfg)[0]
         self.assertEqual(a.sampling_launch, {"temperature": 0.9, "top_k": 10, "min_p": 0.1})
         self.assertEqual(a.sampling_cli, {"temperature"})
@@ -428,7 +429,8 @@ class SlotContext(unittest.TestCase):
     def test_each_slot_gets_an_equal_part(self):
         self.assertEqual(self.context(["--parallel", "4", "--max-context", "262144"]), 65536)
         self.assertEqual(self.context(["--parallel", "2", "--max-context", "262144"]), 131072)
-        self.assertEqual(self.context(["--max-context", "262144"]), 262144)                  # solo: whole
+        self.assertEqual(self.context(["--max-context", "262144"]), 65536)                   # default 4 slots
+        self.assertEqual(self.context(["--parallel", "1", "--max-context", "262144"]), 262144)
         self.assertEqual(self.context(["--parallel", "4"], {"engine": {"max-context": 8192}}), 2048)
         self.assertEqual(self.context(["--parallel", "2", "--max-context", "65536"],
                                       {"engine": {"max-context": 8192}}), 32768)
@@ -546,8 +548,12 @@ class EveryOption(unittest.TestCase):
             _, _, _, cli_words = parse(cli)
             _, _, file_words, _ = parse([], {"engine": {flag: cfgv}})
             self.assertEqual(cli_words[:1], [flag], flag)
-            self.assertEqual(cli_words[1:], ["5"] * takes_value, flag)
-            self.assertEqual(file_words, [flag, "5"] if takes_value else [flag], flag)
+            want_cli = ["256"] if flag == "--max-context" else (["5"] * takes_value)
+            self.assertEqual(cli_words[1:], want_cli, flag)
+            want = [flag, "256"] if flag == "--max-context" else ([flag, "5"] if takes_value else [flag])
+            if flag not in ("--batch", "--slots"):
+                want = want + ["--batch", "4"]
+            self.assertEqual(file_words, want, flag)
             check_engine_flags(cli_words, known, "cli")
             check_engine_flags(file_words, known, "config")
 

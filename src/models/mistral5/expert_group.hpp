@@ -22,17 +22,21 @@ inline constexpr int kMoeLayers = 28;
 inline constexpr int kGroupEntries = 2048;
 inline constexpr int kGroupScratchBlobs = 32;
 
-// The first six Nano routers spread traffic across more experts. The drafter visits its
-// layer repeatedly. Give these layers more of the surplus, preserving one full top-k per layer.
-inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft) {
+// The first six Nano routers spread traffic across more experts. The drafter visits its layer repeatedly,
+// so keep a small hot set there and let the adaptive tier move more slots when they pay.
+inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft, int draft_quota = 32) {
     constexpr int broad = 6;
     const int layers = kMoeLayers + (draft ? 1 : 0);
     std::vector<int> offsets((size_t) layers + 1);
     if (total < layers * topk) return offsets;
     total = std::min(total, layers * experts);
-    const int mean = total / layers;
+    const int draft_slots = draft ? std::clamp(std::max(draft_quota, total - kMoeLayers * experts),
+                                               std::min(topk, draft_quota),
+                                               total - kMoeLayers * topk)
+                                  : 0;
+    int remaining = total - draft_slots;
+    const int mean = remaining / kMoeLayers;
     const int bonus = std::min((mean - topk) * 3 / 5, experts - mean);
-    int remaining = total - (draft ? mean + 2 * bonus / 3 : 0);
     for (int l = 0; l < kMoeLayers; ++l) {
         const int n = l < broad ? mean + bonus : remaining / (kMoeLayers - l);
         offsets[l + 1] = offsets[l] + n;

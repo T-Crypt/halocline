@@ -12,6 +12,7 @@ void embed_row(const uint16_t* table, int32_t token, int n_embd, float* out, voi
 void embed_row_dev(const uint16_t* table, const int32_t* token, int n_embd, float* out, void* stream);
 // out[i] = a[i] + b[i].
 void residual_add(const float* a, const float* b, int n, float* out, void* stream);
+void round_bf16_inplace(float* x, int64_t n, void* stream);
 
 // Initial wide residual streams: all three streams copy the embedding row as BF16.
 void wide_init(const float* embed, int H, int rows, uint16_t* streams, void* stream);
@@ -142,6 +143,8 @@ void store_sparse_kv(uint16_t* k_cache, uint16_t* v_cache, int pos, const float*
 // positions p0, p0+1, ... The projections run through bf16_proj_rows in the caller, not proj().
 void embed_rmsnorm2_rows(const uint16_t* table, const float* hidden, int H, int rows, float eps,
                          const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
+void embed_rmsnorm2_f32_rows(const float* embed, const float* hidden, int H, int rows, float eps,
+                             const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
 void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream);
 void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
                     void* stream);
@@ -196,10 +199,11 @@ void gdp_project_window(GdpProjections matrices, const float* x, int rows, void*
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
 void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
+void bf16_proj_map_rows(const uint16_t* w, const int32_t* map, const float* x, float* y, int n_in, int n_out,
+                        int n_tok, void* stream);
 /// Same projection with clamped_relu2 and the BF16 rounding points applied to the output.
 void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok,
                                 void* stream);
-
 // BF16 tensor-core prefill helpers: round fp32 activations to BF16 (RNE), and dequantize
 // MXFP8 block-32 weights to BF16 exactly (E4M3 values have 4 significand bits, so scale * code fits BF16).
 // Three-term split of an fp32 vector: hi = bf16(x), mid = bf16(x - hi), lo = bf16(x - hi - mid).
@@ -207,6 +211,8 @@ void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int
 void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream);
 void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream);
 void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
+void mxfp8_quantize_bf16(const uint16_t* weight_bf16, const uint32_t* qscale_f32, uint8_t* codes,
+                         uint8_t* scales, int n_in, int n_out, void* stream);
 
 // Reference FP8 cache paths (selectable --kv fp8):
 // 528-byte sparse MQA KV row: [K e4m3(256) | V e4m3(256) | 4 fp32 power-of-two scales]; 132-byte

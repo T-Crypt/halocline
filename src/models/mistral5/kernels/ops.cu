@@ -430,6 +430,43 @@ __global__ void embed_rmsnorm2_kernel(const uint16_t* __restrict__ table,
     }
 }
 
+__global__ void embed_rmsnorm2_f32_kernel(const float* __restrict__ embed, const float* __restrict__ hidden, int H,
+                                          float eps, const uint16_t* __restrict__ w_e,
+                                          const uint16_t* __restrict__ w_h, float* __restrict__ cat) {
+    const int row = (int) blockIdx.x;
+    __shared__ float red_e[8], red_h[8];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const float* erow = embed + (size_t) row * H;
+    const float* hrow = hidden + (size_t) row * H;
+    float* cat_e = cat + (size_t) row * 2 * H;
+    float* cat_h = cat_e + H;
+    float se = 0.f, sh = 0.f;
+    for (int i = tid; i < H; i += nt) {
+        const float ev = erow[i], hv = hrow[i];
+        cat_e[i] = ev;
+        cat_h[i] = hv;
+        se += ev * ev;
+        sh += hv * hv;
+    }
+    se = warp_sum(se);
+    sh = warp_sum(sh);
+    if (lane == 0) { red_e[warp] = se; red_h[warp] = sh; }
+    __syncthreads();
+    if (tid == 0) {
+        float a = 0.f, b = 0.f;
+        for (int j = 0; j < nt / 32; ++j) { a += red_e[j]; b += red_h[j]; }
+        red_e[0] = rsqrtf(a / (float) H + eps);
+        red_h[0] = rsqrtf(b / (float) H + eps);
+    }
+    __syncthreads();
+    const float ie = red_e[0], ih = red_h[0];
+    for (int i = tid; i < H; i += nt) {
+        cat_e[i] = cat_e[i] * ie * bf_to_f(w_e[i]);
+        cat_h[i] = cat_h[i] * ih * bf_to_f(w_h[i]);
+    }
+}
+
 // One block per row: RMSNorm over one row of an n-row input into the matching output row.
 __global__ void rmsnorm_rows_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, int n, float eps,
                                     float* __restrict__ out) {
@@ -890,6 +927,19 @@ void residual_add(const float* a, const float* b, int n, float* out, void* strea
     const int threads = 256, blocks = (n + threads - 1) / threads;
     residual_add_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(a, b, n, out);
     check("residual_add");
+}
+
+__global__ void round_bf16_inplace_kernel(float* x, int64_t n) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) x[i] = bf_round(x[i]);
+}
+
+void round_bf16_inplace(float* x, int64_t n, void* stream) {
+    if (n <= 0) return;
+    const int threads = 256;
+    const int blocks = (int) ((n + threads - 1) / threads);
+    round_bf16_inplace_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(x, n);
+    check("round_bf16_inplace");
 }
 
 void wide_init(const float* embed, int H, int rows, uint16_t* streams, void* stream) {
@@ -1713,6 +1763,13 @@ void embed_rmsnorm2_rows(const uint16_t* table, const float* hidden, int H, int 
     const int threads = 256;
     embed_rmsnorm2_kernel<<<(unsigned) rows, threads, 0, (cudaStream_t) stream>>>(table, hidden, H, eps, w_e, w_h, cat);
     check("embed_rmsnorm2_rows");
+}
+
+void embed_rmsnorm2_f32_rows(const float* embed, const float* hidden, int H, int rows, float eps,
+                             const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream) {
+    embed_rmsnorm2_f32_kernel<<<(unsigned) rows, 256, 0, (cudaStream_t) stream>>>(embed, hidden, H, eps, w_e, w_h,
+                                                                                   cat);
+    check("embed_rmsnorm2_f32_rows");
 }
 
 void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream) {

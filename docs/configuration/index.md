@@ -149,7 +149,7 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `expert-profile` | engine | file | `data/profiles/<arch>-<layers>x<experts>.prof` | Which experts start in VRAM; on Mistral5 it ranks the planned GPU set and the resident complement. |
 | `expert-profile-save` | engine | file | off | Flash-Next and Mistral5. Save the learned placement on exit and periodically; a start places from it. On Mistral5 it saves the current placement and routing heat. |
 | `expert-profile-save-every` | engine | minutes | 10 (`0` = on exit only) | Flash-Next and Mistral5. Save period. |
-| `resident-cpu-experts` | engine | switch | off (implied by `resident-experts`) | Flash-Next and Mistral5. With `mmap-experts`: keep the non-cached experts in ordinary RAM. |
+| `resident-cpu-experts` | engine | switch | off (implied by `resident-experts`) | Flash-Next and Mistral5. With `mmap-experts`: keep the non-cached experts in ordinary pageable RAM. Without `resident-experts` it has no soft fallback and refuses startup when the full complement does not fit. |
 | `vram-elastic` | engine | switch | off | Flash-Next and Mistral5. Hold the expert cache in segments so the serve `VRAM [mib]`, `SLEEP`, and `WAKE` commands can lend VRAM between requests. |
 | `vram-segment-mib` | engine | MiB, at least 64 | 512 | Flash-Next and Mistral5. Segment size for `vram-elastic`. |
 | `expert-cache` | engine | `auto` or a count | `auto` with an expert profile | Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. |
@@ -157,6 +157,7 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `adapt-every` | engine | windows | 1 on a server, 4 outside `--serve` (`0` = off) | Flash-Next and Mistral5. An adaptive round every N windows. [adaptive](adaptive.md) |
 | `adapt-swaps` | engine | integer | 96 (`16` for Mistral5, `0` = off) | Flash-Next and Mistral5. Most experts one round swaps into the VRAM cache. [adaptive](adaptive.md) |
 | `adapt-decay` | engine | number | 0.85 with the resident RAM copy (a server's default), 0.7 otherwise | Flash-Next and Mistral5. Factor applied to routing counts after each round. [adaptive](adaptive.md) |
+| `trunk` | engine | `bf16` or `mxfp8` | `bf16` | Mistral5. `bf16` keeps the stored BF16 weights. `mxfp8` quantizes BF16 trunk matrices that carry `qscale_weight` companions to reference MXFP8 block-32 codes and UE8M0 scales at load. This is lossy and opt-in. The pack file is not changed. |
 
 ## Prompt processing
 
@@ -167,7 +168,7 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `short-read` | engine | tokens | 64 (`0` = off) | Flash-Next and Mistral5. A fresh text part of at most N tokens is read through decode windows when the session has a window wider than one row. |
 On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 computes streamed (non-resident) grouped-MoE experts on a CPU worker pool sized by the shared `auto_pool_workers` topology layout while the GPU computes the resident experts. This covers prompt blocks and decode windows. Workers take ready tasks by expert instead of waiting at a global w1/w2 barrier, and the waiting caller executes tasks too. Host outputs are copied back as partials and combined in selection order. Host math uses FP32 with about `1.0e-7` relative L2 against the GPU exact expert path; summation order differs. On AVX-512BF16 hosts, single-row w2 uses the exact BF16 w1 output with an `8.50e-08` relative L2 in the n=1 parity test, and two-row through four-row groups use fused AVX-512 paths with w2 `vdpbf16ps` accumulation. `HALO_MISTRAL_CPU=0` disables host experts, and `HALO_MISTRAL_CPU_MS` overrides the per-layer host work budget.
 
-Mistral5 uses split-BF16 tensor-core prefill with automatic exact fallback on short blocks; no flag selects a separate long-prompt precision mode. The local 1M configuration uses `resident-experts`, `kv bf16`, and `kv-resident 5120` with its automatic prefill block and CPU worker count. Mistral5 also accepts the shared `no-pool`, `pool-workers`, `prefill`, `prefill-cpu-share`, `expert-cache`, `vram-reserve-mib`, `vram-elastic`, and `vram-segment-mib` options.
+Mistral5 uses split-BF16 tensor-core prefill with automatic exact fallback on short blocks; no flag selects a separate long-prompt precision mode. The local 500,000-token configuration uses `trunk bf16`, `resident-experts`, `kv fp8`, `kv-resident 5120`, and `max-context 500000` with its automatic prefill block and CPU worker count. Mistral5 also accepts the shared `no-pool`, `pool-workers`, `prefill`, `prefill-cpu-share`, `expert-cache`, `vram-reserve-mib`, `vram-elastic`, and `vram-segment-mib` options.
 
 ## Drafting
 
@@ -178,16 +179,21 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | `spec` | engine | integer; Flash-Next and Mistral5: 0 to 8; Qwen3.8-27B: 0 to 16 | 8 with a drafter on Flash-Next and Qwen3.8-27B; 4 with a drafter on Mistral5; 0 without one | Verify windows of at most N tokens. `0` or `1` turns it off. On Flash-Next and Mistral5 the prompt lookup may widen a window by up to 2 tokens (at most 8); `mtp-max-t` caps the drafter's own windows. |
 | `suffix-draft` | engine | tokens | 3 (`0` = the drafter only) | Flash-Next, Qwen3.8-27B, and Mistral5. Prompt lookup: fill a window from an earlier repeat of at least N tokens. |
 | `mtp-max-t` | engine | integer | 0 (= `spec`) | Flash-Next and Mistral5. Caps the drafter's own windows; prompt lookup may still widen up to the model's window ceiling. |
-| `mtp-window` | engine | cells | Flash-Next: 32768 (`0` = all); Mistral5 and Qwen3.8-27B: 0 (`0` = every cell) | The drafter attends to the last N cells. A nonzero N below the context keeps a ring of N + 15 cells (at least 32), so a conversation from such a run is read again rather than parked. On Mistral5 it needs `--spec` 2..8. |
+| `draft-vocab` | engine | file | off | Flash-Next, Qwen3.8-27B and Mistral5. Token subset for the drafter head, as little-endian ascending int32 IDs. The target verifier still scores the full vocabulary. On Mistral5 the draft projection reads selected rows from the main output head through a device map, without a VRAM copy. |
+| `mtp-window` | engine | cells | Flash-Next: 32768 (`0` = all); Mistral5: 4096 (`0` = every cell); Qwen3.8-27B: 0 | The drafter attends to the last N cells. A nonzero N below the context keeps a ring of N + 15 cells (at least 32), so a conversation from such a run is read again rather than parked. On Mistral5 it needs `--spec` 2..8. |
 | `relaxed-drafting` | engine (`[P]`) | `true` or 0 to 1 | off | Flash-Next only. **Changes output.** Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. |
 | `route-tail-skip` | engine (`[R]`) | `true` or 1 to 9 | off | Flash-Next only. **Changes output.** Skips experts no GPU holds when they rank R or lower in every window entry. Needs the device MoE tail. |
 | `route-prior` | engine (`[LAMBDA]`) | `true` or 0 to 16 | off | Flash-Next only. **Changes output.** Adds LAMBDA to held experts' router logits. Needs the device MoE tail. |
+
+Mistral5 drafts with MTP when one slot is active and the policy predicts a gain. With two or more active slots,
+verification rows compete with fresh batch rows for MoE misses, so the batch path leaves MTP idle and keeps the
+non-drafting rate. Output is unchanged either way.
 
 ## Parallel slots
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `parallel` | entry | 1..8 | 1 | Serve N requests at once. Sets the engine's `batch`. Models with slot capacities give each slot `max-context / N` (`slot-full-context` gives every slot the whole context). Mistral5 gives each slot `max-context / N`, shares one VRAM expert cache and the model-wide scratch across slots, borrows prompt scratch and KV staging per active request, and packs slot windows into batches of up to 8 rows. With `kv-resident`, each slot keeps only its N target cells in VRAM, pins its tail, and maps its indexer from a 4,096-cell floor. |
+| `parallel` | entry | 1..8 | 4 | Serve N requests at once. Sets the engine's `batch`. Models with slot capacities give each slot `max-context / N` (`slot-full-context` gives every slot the whole context). Mistral5 gives each slot `max-context / N`, shares one VRAM expert cache and the model-wide scratch across slots, borrows prompt scratch and KV staging per active request, and packs slot windows into batches of up to 8 rows. With `kv-resident`, each slot keeps only its N target cells in VRAM, pins its tail, and maps its indexer from a 4,096-cell floor. |
 | `slot-full-context` | entry | switch | off | Give every slot the whole `max-context`, at N times the KV. |
 
 ## Conversation cache

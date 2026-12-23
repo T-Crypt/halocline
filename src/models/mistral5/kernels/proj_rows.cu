@@ -325,6 +325,72 @@ bf16_warp_mmvf_kernel(const float* __restrict__ x, const uint16_t* __restrict__ 
     }
 }
 
+template <int NT>
+__global__ void __launch_bounds__(128)
+bf16_map_mmvf_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, const int32_t* __restrict__ map,
+                     float* __restrict__ y, int n_in, int n_out, int n_tok) {
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    const int row = (int) blockIdx.x * 4 + warp;
+    if (row >= n_out) return;
+    const int src = map[row];
+    if (src < 0) return;
+    const uint32_t* w32 = reinterpret_cast<const uint32_t*>(w + (size_t) src * (size_t) n_in);
+    const int pairs = n_in / 2;
+    float acc[NT];
+#pragma unroll
+    for (int k = 0; k < NT; ++k) acc[k] = 0.f;
+    for (int base = 0; base < pairs; base += 128) {
+        const int p = base + lane * 4;
+        if (p + 3 < pairs) {
+            const uint4 wv = *reinterpret_cast<const uint4*>(w32 + p);
+            const uint32_t ww[4] = {wv.x, wv.y, wv.z, wv.w};
+            float xv[NT][8];
+#pragma unroll
+            for (int k = 0; k < NT; ++k) {
+                if (k < n_tok) {
+                    const float4 xa = *reinterpret_cast<const float4*>(x + (size_t) k * n_in + p * 2);
+                    const float4 xb = *reinterpret_cast<const float4*>(x + (size_t) k * n_in + p * 2 + 4);
+                    xv[k][0] = xa.x; xv[k][1] = xa.y; xv[k][2] = xa.z; xv[k][3] = xa.w;
+                    xv[k][4] = xb.x; xv[k][5] = xb.y; xv[k][6] = xb.z; xv[k][7] = xb.w;
+                }
+            }
+#pragma unroll
+            for (int k = 0; k < NT; ++k) {
+                if (k < n_tok) {
+                    float a = acc[k];
+#pragma unroll
+                    for (int q = 0; q < 4; ++q) {
+                        a = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) ww[q]), xv[k][q * 2], a);
+                        a = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) (ww[q] >> 16)), xv[k][q * 2 + 1], a);
+                    }
+                    acc[k] = a;
+                }
+            }
+        } else {
+            for (int q = 0; q < 4 && p + q < pairs; ++q) {
+                const uint32_t ww = w32[p + q];
+#pragma unroll
+                for (int k = 0; k < NT; ++k) {
+                    if (k < n_tok) {
+                        const float2 v = *reinterpret_cast<const float2*>(x + (size_t) k * n_in + (p + q) * 2);
+                        acc[k] = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) ww), v.x, acc[k]);
+                        acc[k] = __fmaf_rn(::halo::kernels::f32_from_bf16((uint16_t) (ww >> 16)), v.y, acc[k]);
+                    }
+                }
+            }
+        }
+    }
+#pragma unroll
+    for (int k = 0; k < NT; ++k) {
+        if (k < n_tok) {
+            float v = acc[k];
+#pragma unroll
+            for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
+            if (lane == 0) y[(size_t) k * n_out + row] = v;
+        }
+    }
+}
+
 __global__ void relu2_inplace_kernel(float* y, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
@@ -358,6 +424,18 @@ void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in,
         bf16_warp_mmvf_kernel<8, kWarps, false, true><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
     else
         bf16_warp_mmvf_kernel<8, kWarps><<<grid, block, 0, st>>>(x, w, y, n_in, n_out, n_tok);
+}
+
+void bf16_proj_map_rows(const uint16_t* w, const int32_t* map, const float* x, float* y, int n_in, int n_out,
+                        int n_tok, void* stream) {
+    if (n_in <= 0 || (n_in & 7) != 0 || n_out <= 0 || n_tok < 1 || n_tok > 8 || map == nullptr) {
+        halo::log::error("halo mistral5", "bf16_proj_map_rows: bad shape %d x %d x %d", n_tok, n_in, n_out);
+        std::abort();
+    }
+    const dim3 grid((unsigned) ((n_out + 3) / 4));
+    const dim3 block(128);
+    if (n_tok <= 4) bf16_map_mmvf_kernel<4><<<grid, block, 0, (cudaStream_t) stream>>>(x, w, map, y, n_in, n_out, n_tok);
+    else bf16_map_mmvf_kernel<8><<<grid, block, 0, (cudaStream_t) stream>>>(x, w, map, y, n_in, n_out, n_tok);
 }
 
 void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok,

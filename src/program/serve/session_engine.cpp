@@ -150,7 +150,7 @@ public:
                     (long long) n_vocab, (long long) o.max_context, o.spec, o.mtp_max_t, lookup, slots.c_str());
     }
     bool next_batch_window() override;
-    void slot_window_begin(int b, SlotWin& w, int limit);
+    void slot_window_begin(int b, SlotWin& w, int limit, int cap_t = 0);
     bool slot_window_finish(int b, SlotWin& w);
     bool slot_window_accept(int b, SlotWin& w);
     bool slot_window_end(int b, SlotWin& w);
@@ -734,13 +734,15 @@ struct SlotWin {
     const char* fin = nullptr;
     int want = 0;
     bool drafting = false;
+    int batch_rows = 0;
 };
 
 // The slot's next window: its anchor and the drafts its drafter left (as many as the draft policy takes).
-void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit) {
+void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit, int cap_t) {
     BSlot& sl = bs[(size_t) b];
     const int most = (int) std::min<int64_t>({(int64_t) sessions_[(size_t) b]->max_window(), o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1, (int64_t) limit});
-    w.T = std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr), most));
+    w.T = cap_t > 0 ? std::max(1, std::min(cap_t, most))
+                    : std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr), most));
     w.from_sfx = false;
     w.match = 0;
     if (sl.sfx && most >= 2) {   // a lookup proposal, as in the solo loop
@@ -754,6 +756,8 @@ void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit) {
             }
         }
     }
+    if (cap_t > 0) w.T = std::min(w.T, cap_t);
+    if (w.T <= 1) w.from_sfx = false;
     const int T = w.T;
     std::copy(sl.dprob, sl.dprob + (T - 1), w.chance);
     w.win.assign((size_t) T, 0);
@@ -848,6 +852,9 @@ bool SessionRuntime::slot_window_accept(int b, SlotWin& w) {
     w.a = a;
     w.line = line;
     w.fin = fin;
+    if (session().batch_cumulative_drafts() && T > 1) {
+        sl.acc = 0.8 * sl.acc + 0.2 * ((double) a / (double) (T - 1));
+    }
     w.want = fin == nullptr && session().max_window() > 1 ? drafts_ahead(T, session().max_window()) : 0;
     w.drafting = false;
     return true;
@@ -869,9 +876,14 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
     if (w.drafting) {
         const int max_n = std::min(session().max_window() - 1, (int) std::size(sl.dr));
         if (const halo::model::Result r = session().draft_end(sl.dr, sl.dprob, max_n, sl.n_dr); !r.ok()) return failed(r.message);
-        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - w.round0).count();
+        double ms = std::chrono::duration<double, std::milli>(Clock::now() - w.round0).count();
+        if (w.batch_rows > 0) ms *= (double) T / (double) w.batch_rows;
         if (w.from_sfx) bpolicy->observe(true, T, a, w.match, ms);
         else bpolicy->observe_window(w.chance, T, a, ms);
+    } else if (T == 1 && session().batch_cumulative_drafts()) {
+        double ms = std::chrono::duration<double, std::milli>(Clock::now() - w.round0).count();
+        if (w.batch_rows > 0) ms *= (double) T / (double) w.batch_rows;
+        bpolicy->observe(false, 1, 0, 0, ms);
     }
     if (fin != nullptr) {
         std::printf("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced, fin,
@@ -915,10 +927,76 @@ bool SessionRuntime::next_batch_window() {
     }
     // the windows of a round share the batch's rows: with no more slots than rows each takes its share, so one pass serves all
     const int n_act = (int) act.size();
+    const bool cumulative = sessions_[(size_t) act[0]]->batch_cumulative_drafts();
     std::vector<SlotWin> wins(act.size());
     std::vector<int> rows(act.size());
+    // A verify row competes with a fresh batch row for MoE misses: at more than one active
+    // slot the measured break-even acceptance exceeds what the drafter reaches, so the batch
+    // path does not draft. A lone active slot runs the drafter and pays.
+    const bool allow_mtp = n_act <= 1;
+    for (const int b : act) sessions_[(size_t) b]->set_mtp_enabled(allow_mtp);
+    std::vector<int> cap_t(n_act, 0);
+    if (cumulative) {
+        std::vector<int> want_t((size_t) n_act, 1);
+        for (int i = 0; i < n_act; ++i) {
+            BSlot& sl = bs[(size_t) act[(size_t) i]];
+            const int max_window = sessions_[(size_t) act[(size_t) i]]->max_window();
+            const int max_mtp = o.mtp_max_t > 0 ? std::min(max_window, o.mtp_max_t) : max_window;
+            const int most = (int) std::min<int64_t>(
+                {(int64_t) max_mtp, o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1});
+            int T = allow_mtp && most > 1 && sl.n_dr > 0
+                        ? std::min(most, bpolicy->window(sl.dprob, std::min(sl.n_dr, most - 1)))
+                        : 1;
+            if (allow_mtp && sl.sfx && most >= 2) {
+                const int k = sl.sfx->propose(most - 1, sl.sbuf);
+                const int match = sl.sfx->last_match();
+                if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
+                    const halo::spec::DraftPolicy::Pick pk =
+                        bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, match);
+                    if (pk.lookup) T = std::min(pk.t, most);
+                }
+            }
+            want_t[(size_t) i] = std::max(1, T);
+        }
+        int sum = 0;
+        for (int t : want_t) sum += t;
+        if (sum > cap) {
+            std::vector<int> ord((size_t) n_act);
+            std::iota(ord.begin(), ord.end(), 0);
+            std::stable_sort(ord.begin(), ord.end(),
+                             [&](int a, int b) { return want_t[(size_t) a] < want_t[(size_t) b]; });
+            int left = cap;
+            for (int r = 0; r < n_act; ++r) {
+                const int idx = ord[(size_t) r];
+                const int share = (left + (n_act - r) - 1) / (n_act - r);
+                want_t[(size_t) idx] = std::max(1, std::min(want_t[(size_t) idx], share));
+                left -= want_t[(size_t) idx];
+            }
+        }
+        const int state_cap = sessions_[(size_t) act[0]]->batch_state_slots();
+        if (state_cap > 0) {
+            std::vector<int> ord((size_t) n_act);
+            std::iota(ord.begin(), ord.end(), 0);
+            std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) {
+                const BSlot& sa = bs[(size_t) act[(size_t) a]];
+                const BSlot& sb = bs[(size_t) act[(size_t) b]];
+                const float pa = sa.n_dr > 0 ? sa.dprob[0] : 0.0f;
+                const float pb = sb.n_dr > 0 ? sb.dprob[0] : 0.0f;
+                return pa > pb;
+            });
+            int used = 0;
+            for (const int idx : ord) {
+                if (want_t[(size_t) idx] <= 1) continue;
+                const int take = std::min(want_t[(size_t) idx], state_cap - used);
+                want_t[(size_t) idx] = std::max(1, take);
+                if (want_t[(size_t) idx] > 1) used += want_t[(size_t) idx];
+            }
+        }
+        cap_t = std::move(want_t);
+    }
     for (int i = 0; i < n_act; ++i) {
-        slot_window_begin(act[(size_t) i], wins[(size_t) i], batch_share(i, n_act, cap));
+        slot_window_begin(act[(size_t) i], wins[(size_t) i],
+                          cumulative ? (1 << 20) : batch_share(i, n_act, cap), cap_t[(size_t) i]);
         rows[(size_t) i] = wins[(size_t) i].T;
     }
     for (const std::vector<size_t>& group : batch_groups(rows, cap)) {
@@ -934,6 +1012,9 @@ bool SessionRuntime::next_batch_window() {
             }
             if (const halo::model::Result r = ss[0]->decode_batch(ss.data(), rq.data(), (int) group.size()); !r.ok()) return failed(r.message);
         }
+        int group_rows = 0;
+        for (const size_t i : group) group_rows += wins[i].T;
+        for (const size_t i : group) wins[i].batch_rows = group_rows;
         // every slot's tokens, then the group's drafts as one pass, then each slot's tokens out and drafts read
         std::vector<halo::model::ModelSession*> ds;
         std::vector<int32_t> anchors;
@@ -942,7 +1023,40 @@ bool SessionRuntime::next_batch_window() {
         for (const size_t i : group) {
             wins[i].round0 = t0;
             if (!slot_window_accept(act[i], wins[i])) return false;
-            wins[i].want = std::min(wins[i].want, batch_draft_allowance((int) i, n_act, cap));
+        }
+        if (cumulative) {
+            struct Cont {
+                size_t i;
+                double score;
+            };
+            std::vector<Cont> cont;
+            for (const size_t i : group) {
+                wins[i].want = 0;
+                BSlot& sl = bs[(size_t) act[i]];
+                if (wins[i].fin == nullptr && sessions_[(size_t) act[i]]->max_window() > 1)
+                    cont.push_back({i, sl.acc + 0.05 * (double) sl.since_draft});
+            }
+            std::stable_sort(cont.begin(), cont.end(), [](const Cont& a, const Cont& b) { return a.score > b.score; });
+            const int nc = (int) cont.size();
+            const int active_cont = (int) std::count_if(group.begin(), group.end(), [&](size_t i) {
+                return wins[i].fin == nullptr && sessions_[(size_t) act[i]]->max_window() > 1;
+            });
+            const int nfull = allow_mtp ? std::min(nc, std::max(0, cap - active_cont)) : 0;
+            for (int ci = 0; ci < nfull; ++ci) {
+                const size_t i = cont[(size_t) ci].i;
+                BSlot& sl = bs[(size_t) act[i]];
+                const int max_window = sessions_[(size_t) act[i]]->max_window();
+                const int max_mtp = o.mtp_max_t > 0 ? std::min(max_window, o.mtp_max_t) : max_window;
+                wins[i].want = max_mtp > 1 ? 1 : 0;
+                sl.since_draft = 0;
+            }
+            for (size_t ci = (size_t) nfull; ci < cont.size(); ++ci)
+                ++bs[(size_t) act[cont[ci].i]].since_draft;
+        } else {
+            for (const size_t i : group)
+                wins[i].want = std::min(wins[i].want, batch_draft_allowance((int) i, n_act, cap));
+        }
+        for (const size_t i : group) {
             if (wins[i].want > 0) {
                 const BSlot& sl = bs[(size_t) act[i]];
                 ds.push_back(sessions_[(size_t) act[i]].get());

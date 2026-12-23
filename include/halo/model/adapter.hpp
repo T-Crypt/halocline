@@ -110,6 +110,7 @@ struct LoadRequest {
     bool diag_no_gdp_graphs = false;  ///< --diag-no-gdp-graphs: the mistral5 session runs the GDP mixer direct (eval control arm)
     std::string diag_sparse_force;    ///< --diag-sparse-force: "full" or "bypass"; empty: the model's shipped default
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
+    bool runtime_mxfp8 = false;       ///< opt-in: quantize BF16 trunk pairs with qscale companions to MXFP8 at load
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)
@@ -183,6 +184,11 @@ public:
     virtual Result resample_row(int row, const float* bias, int32_t& token) { (void) row; (void) bias; (void) token; return {Status::NotImplemented, "this model cannot draw again"}; }
     /// The rows a decode window may hold; 1 when the session drafts nothing.
     virtual int max_window() const { return 1; }
+    virtual void set_mtp_enabled(bool) {}
+    /// Batch windows cap their drafts with each slot's cumulative acceptance threshold and row budget.
+    virtual bool batch_cumulative_drafts() const { return false; }
+    /// Shared verify-state slots available to one batch window (0: no shared state capture).
+    virtual int batch_state_slots() const { return 0; }
     /// Whether the engine may fill a window with prompt-lookup drafts (CommonOptions::suffix_draft) in place of the
     /// drafter's: any window's rows are verified the same way, so only speed changes.
     virtual bool copy_drafts() const { return false; }

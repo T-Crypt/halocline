@@ -256,7 +256,7 @@ inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, Commo
     else if (a == "--draft-vocab") o.draft_vocab = args.next("--draft-vocab");
     else if (a == "--draft-log") halo::core::diagnostics().draft_log = args.next("--draft-log");
     else if (a == "--mmap-experts") o.mmap_experts = true;
-    else if (a == "--resident-cpu-experts") o.resident_cpu_experts = true;
+    else if (a == "--resident-cpu-experts") { o.resident_cpu_experts = true; o.resident_headroom = 0; }
     else if (a == "--resident-experts") {
         o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
         o.resident_headroom = 0;
