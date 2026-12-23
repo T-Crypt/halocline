@@ -12,7 +12,8 @@ import subprocess
 import threading
 import time
 
-from console.supervisor import Supervisor, get_json
+from console.fleet import mask_args
+from console.supervisor import Supervisor, fetch_json, get_json
 from serve.util.telemetry import Telemetry
 
 LIVE_POINTS = 300            # 5 minutes of one-second points for the live charts
@@ -34,6 +35,9 @@ class Collector:
         self.lock = threading.Lock()
         self.metrics: dict[str, dict] = {}        # the last /metrics each model answered, kept after it unloads
         self.metrics_at: dict[str, float] = {}
+        self.facts: dict[str, dict] = {}          # what each engine says it offers (read_facts), kept after it unloads
+        self.facts_for: dict[str, object] = {}    # the start those facts belong to
+        self.refused: dict[str, bool] = {}        # models whose engine answered 401 to the console's key
         self.slots: dict[str, list] = {}
         self.engine_logs: dict[str, collections.deque] = collections.defaultdict(lambda: collections.deque(maxlen=3000))
         self.log_after: dict[str, int] = {}
@@ -64,10 +68,17 @@ class Collector:
         m = self.sup.fleet.get(name) if name else None
         metrics = slots = None
         if m is not None and self.sup.state[name] in ("ready", "loading", "external", "stopping"):
-            metrics = get_json(m.base + "/metrics", timeout=2.0)
-            slots = get_json(m.base + "/slots", timeout=2.0)
+            key = m.engine_key()
+            status, metrics = fetch_json(m.base + "/metrics", timeout=2.0, key=key)
+            self.refused[name] = status in (401, 403)
+            slots = get_json(m.base + "/slots", timeout=2.0, key=key)
             if self.viewers:
-                self._pull_logs(m)
+                self._pull_logs(m, key)
+            start = self._start_of(metrics)
+            if start is not None and self.facts_for.get(name) != start and \
+                    ((metrics or {}).get("live") or {}).get("state") not in (None, "loading"):
+                self.facts_for[name] = start
+                self.facts[name] = {**read_facts(m.base, key), "at": now}
         with self.lock:
             if isinstance(metrics, dict) and "engine" in metrics:
                 self.metrics[name] = metrics
@@ -86,7 +97,7 @@ class Collector:
                 pass
             host = self.host
         else:
-            host = self.tel.snapshot()["now"]
+            host = self.host = self.tel.snapshot()["now"]
         live = (metrics or {}).get("live") or {}
         gpu = (host.get("gpus") or [{}])[0]
         slot_rows = slots if isinstance(slots, list) else []
@@ -98,7 +109,8 @@ class Collector:
                              or (max(finished) if finished else 0.0),
             "active": (live.get("slots") or {}).get("active"), "queued": live.get("queued"),
             "ctx_used": max((s.get("ctx_used") or 0 for s in slot_rows), default=None),
-            "gpu_util": gpu.get("util"), "gpu_power": gpu.get("power"), "gpu_temp": gpu.get("temp"),
+            "gpu_util": gpu.get("util"), "gpu_power": gpu.get("power"),
+            "power_limit": gpu.get("power_limit"), "gpu_temp": gpu.get("temp"),
             "vram_used": gpu.get("mem_used"), "vram_total": gpu.get("mem_total"), "clock_sm": gpu.get("clock_sm_mhz"),
             "pcie_rx": gpu.get("pcie_rx_mb"), "pcie_tx": gpu.get("pcie_tx_mb"), "cpu": host.get("cpu"),
             "ram_used": host.get("ram_used"), "ram_total": host.get("ram_total"), "disk_read": host.get("disk_read_mb"),
@@ -120,6 +132,11 @@ class Collector:
         if now - self.apps_at >= (APPS_EVERY if self.viewers else APPS_IDLE):
             self.apps_at = now
             self.apps = gpu_apps()
+
+    @staticmethod
+    def _start_of(metrics) -> object:
+        """What tells one start of an engine from the next: when its server began counting."""
+        return ((metrics or {}).get("totals") or {}).get("since") if isinstance(metrics, dict) else None
 
     def _read_rate(self, name: str, slots: list, now: float) -> float | None:
         """Live prefill t/s from the slots' read progress: a long prompt shows its rate while it reads, not only at the
@@ -158,10 +175,10 @@ class Collector:
         self.prefill_done += [(time.time(), v) for v in out]
         return out
 
-    def _pull_logs(self, m) -> None:
+    def _pull_logs(self, m, key: str | None = None) -> None:
         after = self.log_after.get(m.name)
         url = m.base + "/api/logs" + (f"?after={after}" if after is not None else "?limit=400")
-        got = get_json(url, timeout=2.0)
+        got = get_json(url, timeout=2.0, key=key)
         if not isinstance(got, dict):
             return
         lines = got.get("lines") or []
@@ -183,8 +200,10 @@ class Collector:
             name = self.sup.active()
             metrics = self.metrics.get(name) if name else None
             return {"live": live, "metrics": metrics, "metrics_model": name if metrics else None,
+                    "metrics_at": self.metrics_at.get(name) if name else None,
+                    "metrics_refused": bool(name and self.refused.get(name)),
                     "slots": self.slots.get(name, []) if name else [], "apps": self.apps,
-                    "static": self.tel.static}
+                    "static": self.tel.static, "hw": self.host}
 
     def model_metrics(self, name: str) -> dict | None:
         with self.lock:
@@ -195,6 +214,31 @@ class Collector:
         with self.lock:
             rows = [r for r in self.engine_logs.get(name, ()) if (r.get("id") or 0) > after]
         return rows[-limit:]
+
+    def last_log(self, name: str) -> int:
+        """The newest engine line's id. It goes back to small numbers when the engine starts again."""
+        with self.lock:
+            buf = self.engine_logs.get(name)
+            return (buf[-1].get("id") or 0) if buf else 0
+
+
+def read_facts(base: str, key: str | None = None) -> dict:
+    """What an engine says it offers, from its own /props, /v1/status and /v1/models. A field an older release does not
+    send is None, never a guess."""
+    props = get_json(base + "/props", timeout=3.0, key=key)
+    status = get_json(base + "/v1/status", timeout=3.0, key=key)
+    models = get_json(base + "/v1/models", timeout=3.0, key=key)
+    props, status, models = (x if isinstance(x, dict) else {} for x in (props, status, models))
+    sampling = {k: v for k, v in ((props.get("default_generation_settings") or {}).get("params") or {}).items()
+                if k != "n_predict"} if props else None
+    caps = props.get("chat_template_caps")
+    row = next((m for m in models.get("data") or [] if isinstance(m, dict)), {})
+    return {"apis": status.get("dialects"), "structured": status.get("structured_output"),
+            "slots": props.get("total_slots"), "sampling": sampling,
+            "template": caps if isinstance(caps, dict) else None,
+            "capabilities": (props.get("halo") or {}).get("capabilities"),
+            "inputs": (row.get("architecture") or {}).get("input_modalities"),
+            "context": (props.get("default_generation_settings") or {}).get("n_ctx")}
 
 
 def gpu_apps() -> list[dict]:
@@ -226,5 +270,5 @@ def _cmdline(pid: int) -> str:
             words = f.read().split(b"\0")
     except OSError:
         return ""
-    words = [w.decode("utf-8", "replace") for w in words if w]
+    words = mask_args([w.decode("utf-8", "replace") for w in words if w])
     return " ".join(w.rsplit("/", 1)[-1] if i == 0 else w for i, w in enumerate(words[:4]))

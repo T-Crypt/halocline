@@ -107,15 +107,9 @@ The server takes the first of these that is set:
 Clients send the key as `Authorization: Bearer <key>` or `x-api-key: <key>`. `/health` and the page's own files need
 no key, and the page asks for the key when the server requires one.
 
-**This release lets old clients through.** A key from the default file is in grace: a request without a key still gets
-its answer, and the log warns once for each client address. A wrong key gets a 401. The next release refuses a request
-without the key. While the key is in grace, the Host and Origin checks for an open server stay on.
-
-**Update 2026-12-20:** the grace stays for all of 0.5.x, including 0.5.3. A request without the key still passes with
-a warning through 0.5.x (`serve/server.py:346`).
-
-**Update 2026-12-22 (0.5.4):** a request from the network needs the key, also when it comes from the default file.
-Only a program on the same machine still passes without it, with a warning, through 0.5.x.
+**A request from the network needs the key** (since 0.5.4), also when it comes from the default file. A program on the
+same machine still passes without that key through 0.5.x, and the log warns once for each client address. A wrong key
+gets a 401. While local programs pass without the key, the Host and Origin checks for an open server stay on.
 
 - A request counts as from the network when its peer is not a loopback address, when it carries a proxy's forwarding
   headers, or when its `Host` is not a loopback name. So a client behind `tailscale serve`, nginx or a container's
@@ -187,6 +181,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | --- | --- | --- | --- | --- |
 | `spec` | engine | integer; 0 to 16 on Qwen3.8-27B | 8 with a drafter on either path, 0 without one | Verify windows of at most N tokens. `0` or `1` turns it off. On Flash-Next the prompt lookup may widen a window by up to 2 tokens (at most 8); `mtp-max-t` caps the drafter's own windows. |
 | `suffix-draft` | engine | tokens | 3 (`0` = the drafter only) | Flash-Next and Qwen3.8-27B. Prompt lookup: fill a window from an earlier repeat of at least N tokens. |
+| `draft-costs` | engine | `measured` or `fixed` | `measured` | Both paths. Window costs the draft policy uses. `measured` learns each size's round time; `fixed` uses a constant cost table for the path and ignores round times, resetting the policy's learned counts at each request start so greedy windows do not move with round times. |
 | `mtp-max-t` | engine | integer | 0 (= `spec`) | Flash-Next only. Caps the MTP's own windows. |
 | `mtp-window` | engine | cells | Flash-Next: 32768 (`0` = all); Qwen3.8-27B: 0 (`0` = every cell) | The drafter attends to the last N cells. On Qwen3.8-27B a nonzero N keeps a ring of N + 15 cells (at least 32), so a conversation from such a run is read again rather than parked. |
 | `relaxed-drafting` | engine (`[P]`) | `true` or 0 to 1 | off | Flash-Next only. **Changes output.** Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. |

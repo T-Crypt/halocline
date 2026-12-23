@@ -54,6 +54,7 @@ void QfnRequest::decode_state_begin() {
     sfx_ok = 0;
     cv = &runtime_.ver;
     n_chain = 0;                       // drafts the last chain produced
+    if (runtime_.o.draft_costs == "fixed" && runtime_.policy) runtime_.policy->reset();
 }
 
 void QfnRequest::decode_stats_begin() {

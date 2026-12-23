@@ -60,3 +60,17 @@ starts before that is fixed or bounded.
 3. **#43:** a layer-by-layer FP64 reference on the pack's own weights.
 4. **#231** into the release checks.
 5. Kernel speed work, chosen from a profile, and `k8v5`.
+
+## Status, 2026-12-22 afternoon
+
+| Point of review C | State |
+|---|---|
+| Expert placement changes the logits (#214) | **Open.** The rounding suspect above is real but is not the main cause: with matched rounding, 4.7% of the A3B's top tokens still change ([follow-up](../../../evals/2026-12-22/expert-split-kld/README.md)). Next is a layer-by-layer run |
+| Drafting changes greedy output (#204) | #238 adds `--draft-costs fixed`. Its repeat runs on the card are not done |
+| Separate gates for correctness and speed | Merged (#231). #228 was the first change to pass the ABBA gate. The two self-checks are now rows in [testing](../../testing.md) |
+| FP64 reference (#43) | One-layer reference and engine dump written, no card run yet |
+| Correlated rows (#42) | Merged (#240): the longctx metrics use per-window errors, and `--diff` reports changed top tokens |
+| API key | Merged (#237): a request from the network needs the key |
+| Dense decode against NInfer | Unchanged |
+| 1M context (#79) | Unchanged |
+| A GPU runner | Unchanged: needs a machine and an owner decision |

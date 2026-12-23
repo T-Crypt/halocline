@@ -22,6 +22,9 @@
 
   // A canvas sized to its box at the device's pixel ratio. draw(ctx, w, h) paints; the spec is kept for resizes.
   const boxes = new WeakMap();
+  let active = null;                          // the chart whose tooltip is open: a tap elsewhere or a scroll closes it
+  document.addEventListener("pointerdown", (ev) => { if (active && ev.target !== active.c) active.leave(); });
+  addEventListener("scroll", () => { if (active) active.leave(); }, { passive: true });
   const ro = new ResizeObserver((entries) => { for (const e of entries) { const b = boxes.get(e.target); if (b) b.paint(); } });
   function box(el) {
     let b = boxes.get(el);
@@ -38,11 +41,35 @@
       b.ctx.clearRect(0, 0, w, h);
       b.draw(b.ctx, w, h, b.hoverAt);
     };
-    c.addEventListener("mousemove", (ev) => { const r = c.getBoundingClientRect(); b.hoverAt = { x: ev.clientX - r.left, y: ev.clientY - r.top, cx: ev.clientX, cy: ev.clientY }; b.paint(); });
-    c.addEventListener("mouseleave", () => { b.hoverAt = null; hideTip(); b.paint(); });
+    // the chart's name is its panel's heading; describe() adds the newest figures
+    const h = el.closest(".panel, .tile")?.querySelector("h2, h3, .tile-h");
+    b.name = h ? (h.querySelector(".term")?.textContent || h.firstChild?.textContent || h.textContent).trim() : "Chart";
+    c.setAttribute("role", "img"); c.setAttribute("aria-label", b.name); c.tabIndex = 0;
+    const look = (cx, cy) => { active = b; const r = c.getBoundingClientRect(); b.hoverAt = { x: cx - r.left, y: cy - r.top, cx, cy }; b.paint(); };
+    const leave = () => { if (b.hoverAt) { b.hoverAt = null; hideTip(); b.paint(); } };
+    b.leave = leave;
+    // a mouse shows a point's figures by hovering, a finger by a tap or a sideways drag, the keyboard by arrow keys
+    c.addEventListener("pointermove", (ev) => look(ev.clientX, ev.clientY));
+    c.addEventListener("pointerdown", (ev) => look(ev.clientX, ev.clientY));
+    c.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") leave(); });
+    c.addEventListener("blur", leave);
+    c.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") return leave();
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const r = c.getBoundingClientRect(), step = Math.max(6, r.width / 60) * (ev.key === "ArrowLeft" ? -1 : 1);
+      const x = Math.max(0, Math.min(r.width - 11, (b.hoverAt ? b.hoverAt.x : r.width) + step));
+      look(r.left + x, r.top + r.height / 2);
+      c.setAttribute("aria-label", `${b.name}: ${tip().hidden ? "no point here" : [...tip().querySelectorAll(".tt, .tr")].map((e) => [...(e.children.length ? e.children : [e])].map((k) => k.textContent).join(" ")).join(", ")}`);
+    });
     boxes.set(el, b);
     ro.observe(el);
     return b;
+  }
+
+  function describe(b, text) {
+    const label = text ? `${b.name}: ${text}` : b.name;
+    if (!b.hoverAt && b.c.getAttribute("aria-label") !== label) b.c.setAttribute("aria-label", label);
   }
 
   // the smallest round number >= v that splits into four round ticks (4, 8, 20, 40, 100, 200, 400 ...)
@@ -163,6 +190,9 @@
       }
     };
     b.paint();
+    const fmt = spec.fmt || fmtDefault, last = (v) => { for (let i = v.length - 1; i >= 0; i--) if (v[i] != null) return v[i]; return null; };
+    const now = spec.series.map((x) => [x.name, last(x.values), Math.max(...x.values.filter((v) => v != null))]).filter((x) => x[1] != null);
+    describe(b, now.length ? now.map(([n, v, m]) => `${n || "newest"} ${fmt(v)}${spec.unit ? " " + spec.unit : ""}, highest ${fmt(m)}`).join("; ") : spec.empty || "no data yet");
   }
 
   // ------------------------------------------------------------------------------------------------ bars
@@ -202,6 +232,7 @@
       else if (hov) hideTip();
     };
     b.paint();
+    describe(b, spec.labels.map((l, i) => `${l} ${spec.values[i] ? (spec.fmt || fmtDefault)(spec.values[i]) + (spec.unit ? " " + spec.unit : "") : "none"}`).join("; "));
   }
   function roundTop(ctx, x, y, w, h, r) {
     r = Math.min(r, h, w / 2);
@@ -240,7 +271,7 @@
       }
       ctx.textBaseline = "top";
       if (s.xLog) {
-        for (let v = xmin; v <= xmax; v *= 10) { const x = X(v); ctx.textAlign = "center"; ctx.fillText(xf(v), x, pad.t + ph + 5);
+        for (let v = xmin; v <= xmax; v *= 10) { const x = X(v); ctx.textAlign = v * 10 > xmax ? "right" : "center"; ctx.fillText(xf(v), x, pad.t + ph + 5);
           ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, pad.t); ctx.lineTo(Math.round(x) + 0.5, pad.t + ph); ctx.stroke(); }
       } else for (let i = 0; i <= 4; i++) { ctx.textAlign = "center"; ctx.fillText(xf(xmax * i / 4), pad.l + pw * i / 4, pad.t + ph + 5); }
       ctx.fillStyle = css("--fg-3"); ctx.textAlign = "right"; ctx.font = '11px "Geist", sans-serif';
@@ -297,21 +328,29 @@
     line(el, { xs: values.map((_, i) => i), series: [{ name: "", color, values }], compact: true, yMin: 0 });
     const b = boxes.get(el);
     b.c.style.pointerEvents = "none";
+    b.c.tabIndex = -1;
+    b.c.setAttribute("aria-label", `Decode speed of the last ${values.length} requests`);
   }
 
   // ------------------------------------------------------------------------------------------------ gauge (SVG arc)
   // {value 0..1 or null, label, text, color}
+  const gauges = new WeakMap();
   function gauge(el, g) {
     const r = 40, cx = 50, cy = 50, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
     const pt = (a) => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
     const arc = (from, to) => { const [x0, y0] = pt(from), [x1, y1] = pt(to); return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
     const v = g.value == null ? null : Math.max(0, Math.min(1, g.value));
     const fill = v == null || v === 0 ? "" : `<path d="${arc(a0, a0 + (a1 - a0) * Math.max(v, 0.005))}" stroke="${g.color}" stroke-width="7" fill="none" stroke-linecap="round"/>`;
-    el.innerHTML = `<svg viewBox="0 0 100 84" role="img" aria-label="${esc(g.label)} ${esc(g.text)}">
+    const html = `<svg viewBox="0 0 100 84" role="img" aria-label="${esc(g.label)} ${esc(g.text)}">
       <path d="${arc(a0, a1)}" stroke="rgba(127,247,232,0.08)" stroke-width="7" fill="none" stroke-linecap="round"/>${fill}
       <text x="50" y="54" text-anchor="middle" fill="${css("--fg")}" font-family="Geist Mono, monospace" font-size="17" font-weight="500">${esc(g.text)}</text>
       ${g.sub ? `<text x="50" y="68" text-anchor="middle" fill="${css("--fg-3")}" font-family="Geist, sans-serif" font-size="10">${esc(g.sub)}</text>` : ""}
-    </svg><div class="gl">${esc(g.label)}</div>`;
+    </svg><div class="gl">${window.TERMS && g.term ? TERMS.term(g.term, g.label) : esc(g.label)}</div>`;
+    if (gauges.get(el) === html) return;
+    const focused = el.contains(document.activeElement);        // the redraw replaces the label button
+    gauges.set(el, html);
+    el.innerHTML = html;
+    if (focused) el.querySelector(".term")?.focus({ preventScroll: true });
   }
 
   window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip };

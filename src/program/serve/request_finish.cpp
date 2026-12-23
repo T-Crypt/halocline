@@ -21,7 +21,13 @@ void Request::report_expert_counts(const DoneCounts& dc) const {
 Flow Request::complete() {
     decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
     if (const Flow flow = complete_begin(); flow != Flow::proceed) return flow;
-    if (!cancelled) {
+    if (req_score) {
+        // teacher-forced scoring never publishes its prompt or continuation to the conversation cache
+        runtime_.live.clear();
+        runtime_.live_imgs.clear();
+        runtime_.checks.clear();
+        runtime_.live_ok = false;
+    } else if (!cancelled) {
         // a prompt stopped halfway leaves the session somewhere between two chunks: nothing to continue from
         // (the checkpoints taken while reading it are still good)
         runtime_.live.swap(consumed);

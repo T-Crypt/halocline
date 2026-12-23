@@ -86,6 +86,8 @@ bool QfnRuntime::batch_step() {
         float val[MR][8] = {};
         for (int sg = 0; sg < S; ++sg) {
             BSlot& sl = bs[(size_t) rows[sg]];
+            if (o.draft_costs == "fixed" && !sl.policy) sl.policy.emplace(S, 0.03, halo::spec::DraftCosts::SparseFixed);
+            halo::spec::DraftPolicy& bp = sl.policy ? *sl.policy : *bpolicy;
             int T = 1;
             while (T < S_mtp && T - 1 < sl.n_dr && halo::core::draft_keep(sl.dprob, T - 1, sl.cum.th())) ++T;
             sl.from_sfx = false;
@@ -94,7 +96,7 @@ bool QfnRuntime::batch_step() {
                 sl.sk = sl.sfx->propose(S_all - 1, sl.sbuf);
                 sl.smatch = sl.sfx->last_match();
                 if (sl.sk > 0 && sl.sbuf[0] == sl.dr[0]) {
-                    const halo::spec::DraftPolicy::Pick pk = bpolicy->choose(T, sl.sk, sl.smatch);
+                    const halo::spec::DraftPolicy::Pick pk = bp.choose(T, sl.sk, sl.smatch);
                     if (pk.lookup) { T = pk.t; sl.from_sfx = true; }
                 }
             }
@@ -102,7 +104,7 @@ bool QfnRuntime::batch_step() {
             T = (int) std::max<int64_t>(1, std::min<int64_t>(T, room));
             Tw[sg] = T;
             float c = 1.0f;
-            const double q = sl.from_sfx ? bpolicy->lookup_rate(sl.smatch) : 0.0;
+            const double q = sl.from_sfx ? bp.lookup_rate(sl.smatch) : 0.0;
             for (int j = 0; j + 1 < 8; ++j) {   // val[j]: the chance drafts 0..j are all accepted
                 c *= sl.from_sfx ? (float) q : halo::core::draft_cum_acc(sl.dprob[j]);
                 val[sg][j] = c;
@@ -325,8 +327,10 @@ bool QfnRuntime::batch_step() {
             sl.drafts_offered += Tw - 1;
             sl.drafts_accepted += a;
             if (sl.sfx) for (int e = 0; e < k; ++e) sl.sfx->append(outb[r0s[sg] + e]);
-            if (sl.windows > 0 && fin_of[sg] == nullptr)
-                bpolicy->observe(sl.from_sfx, Tw, a, sl.smatch, (msd(w0, w2) + bt_draft_last) * (double) Tw / (double) R);
+            if (sl.windows > 0 && fin_of[sg] == nullptr) {
+                halo::spec::DraftPolicy& bp = sl.policy ? *sl.policy : *bpolicy;
+                bp.observe(sl.from_sfx, Tw, a, sl.smatch, (msd(w0, w2) + bt_draft_last) * (double) Tw / (double) R);
+            }
             ++sl.windows;
             bt_slotwin += 1;
             bt_tokens += k;
@@ -456,7 +460,8 @@ int QfnRuntime::init_batch() {
     // the real MTP drafts in the batch windows (a draft K/V per slot); the scripted test drive keeps its own
     batch_spec = mtp_on && mtp.main_store() > 0 && o.batch > 0;
     S_all = S;
-    bpolicy.emplace(S);   // the lookup-or-MTP choice, costs per row
+    bpolicy.emplace(S, 0.03, o.draft_costs == "fixed" ? halo::spec::DraftCosts::SparseFixed
+                                                      : halo::spec::DraftCosts::Measured);   // the lookup-or-MTP choice, costs per row
     bt_draft = 0;
     bt_draft_last = 0;
     bt_slotwin = 0;

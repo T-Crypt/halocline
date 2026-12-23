@@ -70,6 +70,7 @@ bool QfnRequest::slot_draft_keep(int slot) {
 void QfnRequest::slot_set_sampling(int slot) { runtime_.ver.set_slot_sampling(slot, req_sp); }
 
 void QfnRequest::slot_init(BSlot& sl) {
+    if (runtime_.o.draft_costs == "fixed") sl.policy.emplace(runtime_.S, 0.03, halo::spec::DraftCosts::SparseFixed);
     sl.script = std::move(runtime_.bscript[(size_t) runtime_.admit_slot].first);
     sl.rng.seed(runtime_.bscript[(size_t) runtime_.admit_slot].second);
     runtime_.bscript[(size_t) runtime_.admit_slot].first.clear();

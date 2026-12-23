@@ -52,6 +52,29 @@ without them.
 - 2026-12-06: every close the server writes is also named in the usage (`thinking_closed`, below), so a client need not
   infer it from a missing logprobs entry.
 
+## Score a given text: `POST /v1/score`
+
+Since 0.5.4. The server reads a prompt and returns the log-probability of each token of a `continuation` you supply. It
+generates nothing, and it does not store the text in the conversation cache.
+
+```json
+{"apply_chat_template": true, "prompt": "What is the capital of France?", "enable_thinking": false,
+ "continuation": "Paris", "top_k": 5}
+```
+
+| Field | Value |
+| --- | --- |
+| `apply_chat_template` | Required. `true` renders the prompt with the model's chat template; `false` reads `prompt` as raw text. |
+| `prompt` or `messages` | Exactly one. `messages` needs `apply_chat_template: true` and holds text only. |
+| `continuation` | Required. The text to score. |
+| `top_k` | 0 to 256 likeliest tokens for each position. Default 0. |
+| `enable_thinking`, `reasoning_effort`, `preserve_thinking`, `chat_template_kwargs`, `tools` | As in Chat Completions. Only with `apply_chat_template: true`. |
+
+An unknown field gets a 400. The answer has one entry in `positions` for each continuation token, `{token_id, token,
+logprob, top_logprobs}`, and `usage` with `prompt_tokens` and `continuation_tokens`. On Flash-Next and the A3B the values
+match the quality gate's to its last printed digit
+([score-parity](../../evals/2026-12-22/score-parity/)). The 27B was not checked.
+
 ## Thinking
 
 - **Budget:** `answer-room` keeps output tokens for the close and the answer by limiting the thinking to the cap minus the reserve. A smaller

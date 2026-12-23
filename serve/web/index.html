@@ -8,6 +8,7 @@
 <link rel="preload" href="fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/geist-mono-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="web/app.css">
+<script defer src="web/terms.js"></script>
 <script defer src="web/app.js"></script>
 </head>
 <body>
@@ -33,7 +34,9 @@
   <label for="key">API key</label>
   <input id="key" type="password" autocomplete="off" placeholder="Required by this server">
   <button>Connect</button>
+  <span class="why" id="auth-why" role="alert"></span>
 </form>
+<div class="notice" id="notice" role="status" hidden></div>
 
 <main class="lay">
   <aside class="a-side sb" aria-label="Hardware">
@@ -44,7 +47,7 @@
       <div class="sb-body" id="sys"></div>
     </div>
     <div class="sb-exp">
-      <div class="sb-h"><b id="exp-h">Experts</b><span id="exp-note">Last request</span></div>
+      <div class="sb-h"><b id="exp-h"><button type="button" class="term" data-term="experts">Experts</button></b><span id="exp-note">Last request</span></div>
       <div class="sb-body" id="experts"></div>
     </div>
   </aside>
@@ -53,18 +56,18 @@
     <div class="hd"><b>Speed</b><span>Last 60 s</span></div>
     <div class="trio">
       <div class="dec">
-        <div class="k" id="dec-k">Decode</div>
+        <div class="k"><button type="button" class="term" data-term="decode">Decode</button><span id="dec-k"></span></div>
         <div class="v big" id="dec-v">-</div>
         <div class="ch" id="chips" hidden></div>
         <div class="cw" id="dec-chart"></div>
       </div>
       <div class="pre">
-        <div class="k" id="pre-k">Prefill</div>
+        <div class="k"><button type="button" class="term" data-term="prefill">Prefill</button><span id="pre-k"></span></div>
         <div class="v mid" id="pre-v">-</div>
         <div class="pcw" id="pre-chart"></div>
         <div class="pst">
           <div><span>Last prompt</span><span id="pre-last">-</span></div>
-          <div><span>Prefix cache hit</span><b id="pre-hit">-</b></div>
+          <div><span><button type="button" class="term" data-term="reuse">Prefix cache hit</button></span><b id="pre-hit">-</b></div>
         </div>
       </div>
     </div>
@@ -72,14 +75,14 @@
   </section>
 
   <section class="a-main card" aria-label="Slots and requests">
-    <div class="tabs" role="tablist" id="tabs"></div>
-    <div class="pane" id="pane" role="tabpanel"></div>
+    <div class="tabs" role="tablist" id="tabs" aria-label="Details"></div>
+    <div class="pane" id="pane" role="tabpanel" aria-label="Details" tabindex="0"></div>
     <div class="tot" id="totals"></div>
   </section>
 
   <section class="a-logs card" aria-label="Logs">
     <div class="hd lh"><b>Logs</b><span id="log-count"></span></div>
-    <div class="logs" id="log" role="log" aria-live="off" tabindex="0"></div>
+    <div class="logs" id="log" role="log" aria-live="off" aria-label="Log lines" tabindex="0"></div>
   </section>
 </main>
 

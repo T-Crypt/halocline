@@ -1,0 +1,6 @@
+chunks 100  rows 25500
+PPL 7.5210 +/- 0.1269   base PPL 7.5257   ln(PPL/base) -0.00062
+KLD mean 0.02684  median 0.00896  p99 0.3056  max 3.7284
+  per window (100): mean 0.02684  SE 0.00091  95% [0.02506, 0.02862]   (row-iid SE 0.00047, too narrow: rows inside a window are correlated)
+same top-1 93.09%   per window: 93.09%  95% [92.71, 93.47]   mean |dlogp| of the base top-1 0.08042
+T 3  load s 19  run s 239.7  prompt ms/chunk 268  decode ms/chunk 2129  decode routed experts 8160000: VRAM hits 39.1%, PCIe 0.0%, CPU 60.9%

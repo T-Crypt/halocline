@@ -723,6 +723,7 @@ public:
         else if (a == "--long-context") o.long_context = true;
         else if (a == "--draft-vocab") o.draft_vocab = args.next("--draft-vocab");
         else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
+        else if (a == "--draft-costs") o.draft_costs = args.next("--draft-costs");
         else if (a == "--draft-log") halo::core::diagnostics().draft_log = args.next("--draft-log");
         else if (a == "--profile") halo::core::diagnostics().profile = true;
         else return false;
@@ -737,6 +738,10 @@ public:
     }
 
     std::optional<int> finish_flags(program::CommonOptions& o) const override {
+        if (o.draft_costs != "measured" && o.draft_costs != "fixed") {
+            halo::log::error("halo qwen35", "%s", halo::core::refuse_settings("--draft-costs must be measured or fixed").c_str());
+            return 2;
+        }
         // --long-context: the 262K profile. The cache is the one choice it makes outright (a different --kv is refused,
         // not silently replaced); the context and the drafter's ring are defaults that a given flag keeps.
         if (o.long_context) {

@@ -16,7 +16,11 @@ def main(argv=None) -> int:
     ap.add_argument("--fleet", required=True, metavar="FILE", help="the fleet file (TOML): see console/fleet.py")
     ap.add_argument("--host", help="listen address (default: the fleet's, else 127.0.0.1)")
     ap.add_argument("--port", type=int, help="listen port (default: the fleet's, else 9797)")
-    ap.add_argument("--api-key-env", metavar="VAR", help="environment variable holding a key the page and API require")
+    ap.add_argument("--api-key-env", metavar="VAR", help="environment variable holding a key that every request must carry. "
+                    "Without it: $HALOCLINE_API_KEY, then the engines' key file, ~/.config/halo/api.key (made on the first "
+                    "start), which only requests from the network need")
+    ap.add_argument("--no-api-key", action="store_true",
+                    help="ask for no key: whoever reaches the address can load models and send requests")
     ap.add_argument("--check", action="store_true", help="read the fleet, print each model's command and exit")
     a = ap.parse_args(argv)
 
@@ -40,15 +44,31 @@ def main(argv=None) -> int:
             print(f"{m.name} [{ok}] :{m.port}\n  {' '.join(Supervisor.argv(probe, m))}")
         return 0
 
-    key = os.environ.get(a.api_key_env) if a.api_key_env else None
+    from serve.security import KEY_ENV, resolve_api_key
+    if a.api_key_env and a.no_api_key:
+        print("halocline-console: --no-api-key and --api-key-env were both given", file=sys.stderr)
+        return 2
+    key = (os.environ.get(a.api_key_env) or "").strip() if a.api_key_env else ""
     if a.api_key_env and not key:
         print(f"halocline-console: ${a.api_key_env} is empty", file=sys.stderr)
         return 2
-    if fleet.host not in ("127.0.0.1", "localhost", "::1") and not key:
-        print("halocline-console: note: listening beyond loopback with no API key", file=sys.stderr)
+    if not a.api_key_env:
+        try:
+            key, _, _ = resolve_api_key(no_api_key=a.no_api_key)
+        except (OSError, ValueError) as e:
+            print(f"halocline-console: API key: {e} (or start with --no-api-key)", file=sys.stderr)
+            return 2
+    # as in the engine: with the default key file, programs and browsers on this machine pass without the key
+    local = bool(key) and not a.api_key_env and KEY_ENV not in os.environ
+    if not key:
+        print("halocline-console: API key: off (--no-api-key): whoever reaches the address can load models and send requests",
+              file=sys.stderr)
+    else:
+        print("halocline-console: API key: on; " + ("requests from the network need it, from ~/.config/halo/api.key"
+              if local else "every request needs the one given in the environment"), flush=True)
 
     from console.server import Console, serve
-    con = Console(fleet, api_key=key)
+    con = Console(fleet, api_key=key or None, local_without_key=local)
     httpd = serve(con, fleet.host, fleet.port)
     print(f"halocline-console: {len(fleet.models)} models, http://{fleet.host}:{fleet.port}/", flush=True)
 

@@ -9,7 +9,7 @@
     GET  /api/models/NAME        one model's setup, its last metrics and its stored stats
     GET  /api/about              this console, the engine, this machine and the report links (the Support view)
     POST /api/report             a problem report: Markdown, the bug form's fields and the files a bundle carries
-    POST /api/report.zip         the same report as a zip (report, engine log tail, events)
+    POST /api/report.zip         a report as a zip: {"id": ...} of one built before, or the same form
     POST /api/models/NAME/load   make it the model on the card (swaps out the console's other engine)
     POST /api/models/NAME/unload drain it and stop it (berth's drain posts here too)
     GET  /v1/models              every model in the fleet, OpenAI-shaped
@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import collections
 import hmac
 import http.client
 import json
@@ -28,28 +29,52 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from console import support
 from console.collector import Collector
+from console.fleet import mask_args
+from serve.security import key_matches, remote_reason
 from console.history import History
 from console.supervisor import EXTERNAL, READY, Supervisor
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "console" / "web"
-FONTS = ROOT / "serve" / "web" / "fonts"
+ENGINE_WEB = ROOT / "serve" / "web"
+FONTS = ENGINE_WEB / "fonts"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png",
          ".webmanifest": "application/manifest+json"}
 RANGES = {"15m": 900, "1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+# the addresses clients and scripts use, as the page lists them (console/tests asks the server for each GET)
+ENDPOINTS = (
+    ("GET", "/v1/models", "Every model and alias of the fleet, with its state"),
+    ("POST", "/v1/chat/completions", "OpenAI chat. A request loads its model first"),
+    ("POST", "/v1/responses", "OpenAI Responses"),
+    ("POST", "/v1/messages", "Anthropic Messages"),
+    ("POST", "/v1/chat/completions/count_tokens", "Prompt tokens of a chat request, without running it"),
+    ("POST", "/v1/messages/count_tokens", "The same for an Anthropic request"),
+    ("POST", "/tokenize", "Text to token ids. /detokenize goes back"),
+    ("GET", "/health", "The console's own health. Never loads a model"),
+    ("GET", "/api/state", "The fleet, the model on the card, its metrics and the host"),
+    ("GET", "/api/history", "Samples, per-model figures and events: ?range=15m to 30d, &model="),
+    ("GET", "/api/requests", "Stored request figures. No prompt or answer text"),
+    ("GET", "/api/logs", "Engine log lines: ?model="),
+    ("GET", "/api/about", "Versions, this machine, first checks and links"),
+    ("POST", "/api/models/NAME/load", "Load a model, swapping out the one on the card. /unload frees it"),
+)
 LOAD_WAIT_S = 900                      # how long a passed-through request waits for its model to load
 
 
 class Console:
-    def __init__(self, fleet, api_key: str | None = None, history: History | None = None, telemetry=None):
+    def __init__(self, fleet, api_key: str | None = None, history: History | None = None, telemetry=None,
+                 local_without_key: bool = False):
         self.fleet = fleet
         self.api_key = api_key
+        self.local_without_key = local_without_key      # requests from this machine pass without the key
         self.history = history if history is not None else History(fleet.data_dir / "history.sqlite3",
                                                                      fleet.retention_days)
         self.sup = Supervisor(fleet, self.history)
         self.col = Collector(self.sup, self.history, telemetry)
         self.started = time.time()
+        self.reports: collections.OrderedDict = collections.OrderedDict()   # built reports' files, for their bundles
+        self.reports_lock = threading.Lock()
         self.inflight = 0                   # passed-through requests still answering: a stop waits for them
         self.inflight_lock = threading.Lock()
 
@@ -71,12 +96,26 @@ class Console:
     def history_view(self, rng: str, model: str | None) -> dict:
         span = RANGES.get(rng, 6 * 3600)
         since = time.time() - span
+        events = self.history.events(since, 300)
+        for e in events:                            # rows stored before the console masked them
+            if isinstance(e.get("detail"), dict) and isinstance(e["detail"].get("argv"), list):
+                e["detail"]["argv"] = mask_args([str(a) for a in e["detail"]["argv"]])
         return {"range": rng, "series": self.history.series(since, 240, model),
                 "stats": self.history.model_stats(since), "stats_all": self.history.model_stats(0),
-                "events": self.history.events(since, 300)}
+                "events": events}
 
     def about(self) -> dict:
-        return support.about(self)
+        return {**support.about(self), "checks": support.checks(self), "endpoints": [list(e) for e in ENDPOINTS]}
+
+    def model_view(self, name: str) -> dict:
+        """One model's setup: the fleet entry, its flags in the reference's words, what its engine said it offers when
+        it last ran under this console (None before), its last metrics and its stored figures."""
+        m = self.fleet.get(name)
+        snap = next(x for x in self.sup.snapshot()["models"] if x["name"] == name)
+        return {**snap, "settings": support.settings(m.args), "facts": self.col.facts.get(name),
+                "asks_for_key": bool(self.api_key), "local_without_key": self.local_without_key,
+                "settings_doc": support.LINKS["settings"],
+                "last": self.col.model_metrics(name), "stats": self.history.model_stats(0).get(name)}
 
     def report(self, form: dict) -> dict:
         return support.report(self, form)
@@ -123,14 +162,31 @@ def make_handler(con: Console):
             if not con.api_key:
                 return True
             got = self.headers.get("Authorization", "")
-            token = got[7:] if got.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-            if not token:
+            given = got[7:].strip() if got.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
+            if given:
+                ok = key_matches(given, con.api_key)
+            else:
                 cookie = self.headers.get("Cookie", "")
-                token = next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), "")
-            if hmac.compare_digest(token.encode(), con.api_key.encode()):
+                # the page writes the cookie with encodeURIComponent
+                token = unquote(next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("hc_key=")), ""))
+                ok = hmac.compare_digest(token.encode("utf-8", "replace"), con.api_key.encode())
+            if ok or self._local():                     # many clients here must send some key, and send "none"
                 return True
-            self._json(401, {"error": {"message": "this console needs its API key"}})
+            self.close_connection = True                # a refused POST's body is not read
+            self._json(401, {"error": {"type": "authentication_error", "message": "this console needs its API key"}})
             return False
+
+        def _local(self) -> bool:
+            """Whether this request may pass without the key: it comes from this machine (serve/security.py), from a program
+            or from this console's own page. Another site's page in a browser here is refused."""
+            if not con.local_without_key:
+                return False
+            why = remote_reason(self.client_address, self.headers)
+            if why != "origin":
+                return not why
+            origin, site = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+            return site in (None, "same-origin", "none") and \
+                (origin is None or urlsplit(origin).netloc == self.headers.get("Host"))
 
         def _control_ok(self) -> bool:
             """A control POST comes from this page (same origin) or a non-browser client (berth, curl): a form on another
@@ -169,6 +225,8 @@ def make_handler(con: Console):
                 return self._static(WEB, "index.html")
             if path in ("/manifest.webmanifest", "/sw.js"):
                 return self._static(WEB, path[1:])
+            if path == "/web/terms.js":                 # one glossary for this page and the engine's own
+                return self._static(ENGINE_WEB, "terms.js")
             if path.startswith("/web/"):
                 return self._static(WEB, path[5:])
             if path.startswith("/fonts/"):
@@ -193,17 +251,14 @@ def make_handler(con: Console):
                 name = q.get("model") or con.sup.active()
                 if not name or con.fleet.get(name) is None:
                     return self._json(200, {"model": name, "engine": [], "output": []})
-                return self._json(200, {"model": name,
+                return self._json(200, {"model": name, "engine_last": con.col.last_log(name),
                                         "engine": con.col.logs(name, int(q.get("after", 0))),
                                         "output": con.sup.output_since(name, int(q.get("out_after", 0)))})
             if path.startswith("/api/models/"):
                 name = path[len("/api/models/"):]
-                m = con.fleet.get(name)
-                if m is None:
+                if con.fleet.get(name) is None:
                     return self._json(404, {"error": {"message": f"no model {name!r} in the fleet"}})
-                snap = next(x for x in con.sup.snapshot()["models"] if x["name"] == name)
-                return self._json(200, {**snap, "last": con.col.model_metrics(name),
-                                        "stats": con.history.model_stats(0).get(name)})
+                return self._json(200, con.model_view(name))
             if path in ("/v1/models", "/models"):
                 data = [{"id": n, "object": "model", "owned_by": "halocline", "status": {"value": x["state"]},
                          **({"alias_of": x["name"]} if n != x["name"] else {})}
@@ -279,7 +334,14 @@ def make_handler(con: Console):
                     return self._json(413, {"error": {"message": "the report is larger than 512 KB"}})
                 try:
                     form = json.loads(self.rfile.read(n) if n else b"{}")
-                    rep = con.report(form)
+                    if path.endswith(".zip") and isinstance(form, dict) and form.get("id"):
+                        with con.reports_lock:          # the bundle of a report the page already showed
+                            files = con.reports.get(str(form["id"]))
+                        if files is None:
+                            return self._json(410, {"error": {"message": "this preview is too old; build the report again"}})
+                        rep = {"files": files}
+                    else:
+                        rep = con.report(form)
                 except (ValueError, TypeError) as e:
                     return self._json(400, {"error": {"message": str(e)}})
                 if path.endswith(".zip"):
