@@ -542,6 +542,17 @@ __global__ void store_sparse_kv_rows_kernel(uint16_t* __restrict__ kc, uint16_t*
     kc[pos * head_dim + i] = f_to_bf(k[(size_t) row * head_dim + i]);
     vc[pos * head_dim + i] = f_to_bf(v[(size_t) row * head_dim + i]);
 }
+__global__ void store_sparse_kv_cell_mod_kernel(uint16_t* __restrict__ kc, uint16_t* __restrict__ vc,
+                                                const int32_t* __restrict__ cell_dev, int add, int mod,
+                                                const float* __restrict__ k, const float* __restrict__ v,
+                                                int head_dim) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= head_dim) return;
+    const int cell = *cell_dev + add;
+    const size_t slot = mod > 0 ? (size_t) (cell % mod) : (size_t) cell;
+    kc[slot * (size_t) head_dim + i] = f_to_bf(k[i]);
+    vc[slot * (size_t) head_dim + i] = f_to_bf(v[i]);
+}
 __global__ void store_ik_rows_kernel(uint16_t* __restrict__ kc, int p0, const float* __restrict__ k, int head_dim) {
     const int row = (int) blockIdx.y;
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
@@ -1789,6 +1800,14 @@ void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const fl
     dim3 grid((unsigned) bx, (unsigned) rows);
     store_sparse_kv_rows_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(k_cache, v_cache, p0, k, v, head_dim);
     check("store_sparse_kv_rows");
+}
+
+void store_sparse_kv_cell_mod(uint16_t* k_cache, uint16_t* v_cache, const int32_t* cell_dev, int add, int mod,
+                              const float* k, const float* v, int head_dim, void* stream) {
+    const int threads = 256, bx = (head_dim + threads - 1) / threads;
+    store_sparse_kv_cell_mod_kernel<<<bx, threads, 0, (cudaStream_t) stream>>>(k_cache, v_cache, cell_dev, add, mod,
+                                                                               k, v, head_dim);
+    check("store_sparse_kv_cell_mod");
 }
 
 void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_dim, int rows, void* stream) {

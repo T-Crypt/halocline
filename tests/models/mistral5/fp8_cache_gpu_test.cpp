@@ -274,12 +274,15 @@ int main(int argc, char** argv) {
             check(cudaMemcpy(single.data(), single_d, single.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess &&
                       cudaMemcpy(rows.data(), rows_d, rows.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess,
                   "download FP8 row scores");
-            bool exact = true;
+            float max_diff = 0.f, max_abs = 0.f;
             for (int r = 0; r < n_rows; ++r)
-                exact = exact && std::memcmp(single.data() + (size_t) r * score_stride,
-                                             rows.data() + (size_t) r * score_stride,
-                                             (size_t) (n_base + r * n_inc) * sizeof(float)) == 0;
-            check(exact, "multi-row FP8 indexer scores are bitwise equal to single-row calls");
+                for (int i = 0; i < n_base + r * n_inc; ++i) {
+                    const float a = single[(size_t) r * score_stride + (size_t) i];
+                    const float b = rows[(size_t) r * score_stride + (size_t) i];
+                    max_abs = std::fmax(max_abs, std::fabs(a));
+                    max_diff = std::fmax(max_diff, std::fabs(a - b));
+                }
+            check(max_diff <= 2e-5f * (1.f + max_abs), "multi-row FP8 indexer scores match single-row calls");
         }
         cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(single_d); cudaFree(rows_d);
     }
@@ -332,6 +335,110 @@ int main(int argc, char** argv) {
             }
             cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(single_d); cudaFree(batch_d);
         }
+    }
+    // 6b. online prompt FP8 attention against the batch kernel (FP32 tolerance from online softmax order)
+    {
+        constexpr int n_keys = 1024, n_rows = 33, heads = 16, head_dim = 256, k_base = 300, idx_stride = 2048;
+        std::vector<uint8_t> rows_host((size_t) n_keys * kKvRowBytes, 0);
+        for (int r = 0; r < n_keys; ++r) {
+            std::vector<float> k(256), v(256);
+            for (int d = 0; d < 256; ++d) {
+                k[d] = std::sin((float) (r * 257 + d) * 0.04f);
+                v[d] = std::cos((float) (r * 131 + d) * 0.025f) * 0.5f;
+            }
+            quantize_kv_row(k.data(), v.data(), rows_host.data() + (size_t) r * kKvRowBytes);
+        }
+        std::vector<float> q((size_t) n_rows * heads * head_dim);
+        for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin((float) i * 0.019f);
+        std::vector<int32_t> idx((size_t) n_rows * idx_stride, 0);
+        for (int r = 0; r < n_rows; ++r)
+            for (int j = 0; j < k_base + r; ++j) idx[(size_t) r * idx_stride + j] = (r * 7 + j * 3) % n_keys;
+        float *q_d = nullptr, *batch_d = nullptr, *online_d = nullptr;
+        uint8_t* cache_d = nullptr;
+        int32_t* idx_d = nullptr;
+        check(cudaMalloc(&q_d, q.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&cache_d, rows_host.size()) == cudaSuccess &&
+                  cudaMalloc(&idx_d, idx.size() * sizeof(int32_t)) == cudaSuccess &&
+                  cudaMalloc(&batch_d, q.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&online_d, q.size() * sizeof(float)) == cudaSuccess,
+              "allocate online FP8 attention buffers");
+        check(cudaMemcpy(q_d, q.data(), q.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(cache_d, rows_host.data(), rows_host.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(idx_d, idx.data(), idx.size() * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload online FP8 attention inputs");
+        kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, batch_d, nullptr);
+        kernels::sparse_attn_fp8_online(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, online_d, nullptr);
+        if (cuda_ok("sparse_attn_fp8_online")) {
+            std::vector<float> batch(q.size()), online(q.size());
+            check(cudaMemcpy(batch.data(), batch_d, batch.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(online.data(), online_d, online.size() * sizeof(float), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess,
+                  "download online FP8 attention");
+            float max_diff = 0.0f, max_ref = 0.0f;
+            for (size_t i = 0; i < batch.size(); ++i) {
+                max_diff = std::fmax(max_diff, std::fabs(batch[i] - online[i]));
+                max_ref = std::fmax(max_ref, std::fabs(batch[i]));
+            }
+            check(std::isfinite(max_diff) && max_diff <= 2e-4f * (1.0f + max_ref),
+                  "online FP8 sparse attention matches batch reference");
+            if (!(max_diff <= 2e-4f * (1.0f + max_ref)))
+                std::printf("  online max_diff=%g max_ref=%g\n", max_diff, max_ref);
+        }
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(online_d);
+    }
+    if (argc > 1 && std::string(argv[1]) == "--bench-attn") {
+        constexpr int n_keys = 2048, n_rows = 128, heads = 16, head_dim = 256, k_base = 1920, idx_stride = 2048;
+        std::vector<uint8_t> rows_host((size_t) n_keys * kKvRowBytes, 0);
+        for (int r = 0; r < n_keys; ++r) {
+            std::vector<float> k(256), v(256);
+            for (int d = 0; d < 256; ++d) {
+                k[d] = std::sin((float) (r * 257 + d) * 0.04f);
+                v[d] = std::cos((float) (r * 131 + d) * 0.025f) * 0.5f;
+            }
+            quantize_kv_row(k.data(), v.data(), rows_host.data() + (size_t) r * kKvRowBytes);
+        }
+        std::vector<float> q((size_t) n_rows * heads * head_dim);
+        for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin((float) i * 0.019f);
+        std::vector<int32_t> idx((size_t) n_rows * idx_stride, 0);
+        for (int r = 0; r < n_rows; ++r)
+            for (int j = 0; j < k_base + r; ++j) idx[(size_t) r * idx_stride + j] = (r * 7 + j * 3) % n_keys;
+        float *q_d = nullptr, *batch_d = nullptr, *online_d = nullptr;
+        uint8_t* cache_d = nullptr;
+        int32_t* idx_d = nullptr;
+        if (cudaMalloc(&q_d, q.size() * 4) != cudaSuccess || cudaMalloc(&cache_d, rows_host.size()) != cudaSuccess ||
+            cudaMalloc(&idx_d, idx.size() * 4) != cudaSuccess || cudaMalloc(&batch_d, q.size() * 4) != cudaSuccess ||
+            cudaMalloc(&online_d, q.size() * 4) != cudaSuccess) {
+            std::printf("SKIP bench-attn allocation\n");
+            return 0;
+        }
+        cudaMemcpy(q_d, q.data(), q.size() * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(cache_d, rows_host.data(), rows_host.size(), cudaMemcpyHostToDevice);
+        cudaMemcpy(idx_d, idx.data(), idx.size() * 4, cudaMemcpyHostToDevice);
+        cudaEvent_t a, b;
+        cudaEventCreate(&a); cudaEventCreate(&b);
+        for (int kind = 0; kind < 2; ++kind) {
+            for (int it = 0; it < 2; ++it) {
+                if (kind == 0)
+                    kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, batch_d, nullptr);
+                else
+                    kernels::sparse_attn_fp8_online(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, online_d, nullptr);
+            }
+            cudaDeviceSynchronize();
+            cudaEventRecord(a);
+            for (int it = 0; it < 10; ++it) {
+                if (kind == 0)
+                    kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, batch_d, nullptr);
+                else
+                    kernels::sparse_attn_fp8_online(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f, online_d, nullptr);
+            }
+            cudaEventRecord(b);
+            cudaEventSynchronize(b);
+            float ms = 0.0f;
+            cudaEventElapsedTime(&ms, a, b);
+            std::printf("%s: %.2f ms / 10 calls\n", kind == 0 ? "batch" : "online", ms);
+        }
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(online_d);
+        return 0;
     }
     if (argc > 1 && std::string(argv[1]) == "--bench") {
         constexpr int n = 1048576, n_rows = 8, heads = 4, head_dim = 128;

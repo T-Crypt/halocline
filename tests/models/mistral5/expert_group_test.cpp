@@ -162,6 +162,25 @@ int main() {
         }
         check(copied == experts - 1, "a group split across chunks uploads once");
     }
+    {
+        const int32_t ids[] = {0, 1, 2, 3, 4, 5};
+        auto plan = build_expert_group_plan(ids, 6, 1, 6);
+        const uint8_t cached[] = {0, 0, 0, 0, 0, 0};
+        const uint8_t staged[] = {0, 0, 0, 0, 1, 1};
+        const uint64_t heat[] = {1, 1, 1, 1, 1, 1};
+        const auto s = schedule_experts(plan, cached, staged, heat, 6, false, nullptr, 2);
+        int covered = 0;
+        bool ok = !s.chunks.empty();
+        for (const auto& c : s.chunks) {
+            int bypass = 0;
+            for (int i = c.start; i < c.start + c.count; ++i) {
+                ++covered;
+                if (!staged[plan.uses[i].expert]) ++bypass;
+            }
+            ok = ok && bypass <= 2;
+        }
+        check(ok && covered == 6, "staged PCIe experts do not consume the remaining scratch capacity");
+    }
     // combine order: top-k order, fused multiply-add
     {
         const int rows = 3, topk = 10, latent = 5;

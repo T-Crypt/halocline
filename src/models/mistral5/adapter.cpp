@@ -145,6 +145,8 @@ public:
             halo::log::error("halo mistral5", "--kv-resident must be >= 0");
             return 2;
         }
+        if (o.prefill_tc)
+            o.lossy.push_back({"--prefill-tc", "--prefill-tc rounds prompt activations to BF16 once and changes reduction order"});
         return std::nullopt;
     }
 
@@ -218,6 +220,8 @@ public:
                 return true;
             }
             o.trunk = value;
+        } else if (a == "--prefill-tc") {
+            o.prefill_tc = true;
         } else {
             return false;
         }
@@ -259,6 +263,7 @@ public:
         req.diag_mistral_timing = o.diag_mistral_timing;
         req.runtime_mxfp8 = o.trunk == "mxfp8";
         req.runtime_bf16x = o.trunk == "bf16" ? 0 : o.trunk == "bf16x-lossless" ? 2 : 1;
+        req.prefill_tc = o.prefill_tc;
     }
 
     std::unique_ptr<program::CommonOptions> make_options() const override {

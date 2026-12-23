@@ -52,9 +52,17 @@ int main() {
             return fail("fill slot");
     }
     const int64_t full_bytes = c.full_bytes();
+    const int64_t half_live = c.slots_after_shrink(full_bytes / 2);
+    int backed_in_half = 0;
+    for (int i = 0; i < total; ++i)
+        if (c.slot_backed_within(i, half_live)) ++backed_in_half;
+    if (backed_in_half != half_live) return fail("slot_backed_within counts the physical live prefixes");
     if (!c.shrink(full_bytes / 2, err)) return fail("shrink half", err);
     const int64_t live = c.slots();
     if (live != total / 2) return fail("shrink slot count");
+    for (int i = 0; i < total; ++i)
+        if (c.slot_backed_within(i, live) != c.slot_backed(i))
+            return fail("slot_backed_within matches the live slot set");
     for (size_t l = 0; l < layer_slots.size(); ++l) {
         int64_t lo = 0, hi = 0;
         c.layer_slot_range((int64_t) l, lo, hi);

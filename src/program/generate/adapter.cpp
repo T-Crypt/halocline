@@ -194,6 +194,10 @@ int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t
         halo::log::error("halo generate", "%s", mr.message.c_str());
         return 1;
     }
+    if (const halo::model::Result pr = sess->prepare(); !pr.ok()) {
+        halo::log::error("halo generate", "prepare: %s", pr.message.c_str());
+        return 1;
+    }
     if (images.size() != image_at.size()) {
         halo::log::error("halo generate", "every --image needs an --image-at");
         return 2;

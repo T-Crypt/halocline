@@ -96,6 +96,7 @@ struct LoadRequest {
     bool prefill_auto_fit = false;    ///< bare --prefill auto
     double prefill_cpu_share = 0.6;   ///< --prefill-cpu-share
     bool prefill_cpu_share_given = false;   ///< --prefill-cpu-share was given
+    bool prefill_tc = false;         ///< --prefill-tc: single-term BF16 prefill (lossy, opt-in)
     int adapt_every = 4;              ///< adaptive expert tier: a round every N decode windows (0: off)
     int adapt_swaps = 16;             ///< adaptive expert tier: most experts one round moves across layers (0: off)
     float adapt_decay = 0.7f;         ///< adaptive expert tier: usage multiplier after each round
@@ -214,6 +215,8 @@ public:
     virtual bool supports_short_read() const { return false; }
     /// The engine may checkpoint every N fresh prompt tokens (`--prompt-cache-every`).
     virtual bool supports_periodic_checkpoints() const { return false; }
+    /// Largest prompt chunk the model handles as one prefill span (0: no span preference).
+    virtual int64_t prefill_span_tokens() const { return 0; }
     /// Saves the learned expert placement as an expert profile (`--expert-profile-save`).
     virtual Result save_expert_profile(const std::string& path) {
         (void) path;

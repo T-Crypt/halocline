@@ -102,15 +102,18 @@ __device__ void bitonic_sort_desc(uint64_t* keys, int n) {
 constexpr int kTopkMax = 2048;
 
 __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t row_stride, int n_base, int n_inc, int k,
-                                    int32_t* __restrict__ out_idx) {
+                                    int32_t* __restrict__ out_idx, const int32_t* __restrict__ pos_dev, int base_off,
+                                    int stride_off) {
     __shared__ uint64_t s_keys[kTopkMax];
     __shared__ unsigned int s_hist[256];
     __shared__ uint64_t s_prefix;
     __shared__ int s_remaining;
     __shared__ int s_count;
     const int row = (int) blockIdx.x;
-    const int n = n_base + row * n_inc;
-    const float* sc = scores + (size_t) row * (size_t) row_stride;
+    const int n_base_eff = pos_dev != nullptr ? *pos_dev + base_off : n_base;
+    const int64_t stride_eff = pos_dev != nullptr ? (int64_t) (*pos_dev + stride_off) : row_stride;
+    const int n = n_base_eff + row * n_inc;
+    const float* sc = scores + (size_t) row * (size_t) stride_eff;
     int32_t* out = out_idx + (size_t) row * (size_t) k;
     const int kk = n < k ? n : k;
     const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
@@ -294,8 +297,178 @@ void indexer_topk(const float* scores, int n_rows, int64_t row_stride, int n_bas
         halo::log::error("halo mistral5", "indexer_topk: bad geometry rows=%d k=%d n_base=%d", n_rows, k, n_base);
         std::abort();
     }
-    indexer_topk_kernel<<<(unsigned) n_rows, 512, 0, (cudaStream_t) stream>>>(scores, row_stride, n_base, n_inc, k, out_idx);
+    indexer_topk_kernel<<<(unsigned) n_rows, 512, 0, (cudaStream_t) stream>>>(scores, row_stride, n_base, n_inc, k,
+                                                                           out_idx, nullptr, 0, 0);
     check("indexer_topk");
+}
+
+void indexer_topk_dyn(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
+                      int n_inc, int k, int32_t* out_idx, void* stream) {
+    if (n_rows <= 0 || k <= 0 || k > kTopkMax || (k & (k - 1)) != 0 || pos_dev == nullptr || base_off <= 0) {
+        halo::log::error("halo mistral5", "indexer_topk_dyn: bad geometry rows=%d k=%d base_off=%d", n_rows, k,
+                         base_off);
+        std::abort();
+    }
+    indexer_topk_kernel<<<(unsigned) n_rows, 512, 0, (cudaStream_t) stream>>>(scores, 0, 0, n_inc, k, out_idx, pos_dev,
+                                                                           base_off, stride_off);
+    check("indexer_topk_dyn");
+}
+
+namespace {
+
+constexpr int kTopkWsRows = 8;
+constexpr int kTopkHistWords = kTopkWsRows * 256;
+constexpr size_t kTopkHistBytes = (size_t) kTopkHistWords * sizeof(uint32_t);
+constexpr size_t kTopkPrefixOff = kTopkHistBytes;
+constexpr size_t kTopkRemainingOff = kTopkPrefixOff + (size_t) kTopkWsRows * sizeof(uint64_t);
+constexpr size_t kTopkCountOff = kTopkRemainingOff + (size_t) kTopkWsRows * sizeof(int32_t);
+constexpr size_t kTopkKeysOff = kTopkCountOff + (size_t) kTopkWsRows * sizeof(uint32_t);
+constexpr size_t kTopkWsBytes = kTopkKeysOff + (size_t) kTopkWsRows * (size_t) kTopkMax * sizeof(uint64_t);
+constexpr int kTopkBlocks = 128;
+
+__global__ void topk_ws_init_kernel(uint32_t* hist, uint64_t* prefix, int32_t* remaining, uint32_t* count, int rows,
+                                    int k) {
+    const int row = (int) blockIdx.x;
+    if (row >= rows) return;
+    if (threadIdx.x == 0) {
+        prefix[row] = 0;
+        remaining[row] = k;
+        count[row] = 0;
+    }
+    if (threadIdx.x < 256) hist[(size_t) row * 256 + threadIdx.x] = 0;
+}
+
+__global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int32_t* __restrict__ pos_dev,
+                                    int base_off, int stride_off, int n_inc, int shift, uint32_t* hist,
+                                    const uint64_t* prefix, const int32_t* remaining) {
+    const int row = (int) blockIdx.y;
+    if (remaining[row] == 0) return;
+    const int pos = *pos_dev;
+    const int n = pos + base_off + row * n_inc;
+    const int64_t stride = (int64_t) (pos + stride_off);
+    const float* sc = scores + (size_t) row * (size_t) stride;
+    const uint64_t pref = prefix[row];
+    __shared__ uint32_t sh[256];
+    const int tid = (int) threadIdx.x;
+    if (tid < 256) sh[tid] = 0;
+    __syncthreads();
+    const int step = (int) gridDim.x * (int) blockDim.x;
+    for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
+        const uint64_t key = halo::models::mistral5::topk_order_key(sc[i], i);
+        if (shift != 56 && (key >> (shift + 8)) != (pref >> (shift + 8))) continue;
+        atomicAdd(&sh[(key >> shift) & 255u], 1u);
+    }
+    __syncthreads();
+    if (tid < 256 && sh[tid] != 0) atomicAdd(&hist[(size_t) row * 256 + tid], sh[tid]);
+}
+
+__global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t* remaining, int shift) {
+    const int row = (int) blockIdx.x;
+    const int tid = (int) threadIdx.x;
+    __shared__ uint64_t sp;
+    __shared__ int srem;
+    if (tid == 0) {
+        sp = prefix[row];
+        srem = remaining[row];
+    }
+    __syncthreads();
+    if (srem > 0 && tid < 32) {
+        const int hi = 255 - tid * 8;
+        int count = 0;
+#pragma unroll
+        for (int i = 0; i < 8; ++i) count += (int) hist[(size_t) row * 256 + (hi - i)];
+        int end = count;
+#pragma unroll
+        for (int d = 1; d < 32; d <<= 1) {
+            const int prev = __shfl_up_sync(0xffffffffu, end, d);
+            if (tid >= d) end += prev;
+        }
+        int before = end - count;
+        if (before < srem && end >= srem) {
+            int b = hi;
+            while (before + (int) hist[(size_t) row * 256 + b] < srem) {
+                before += (int) hist[(size_t) row * 256 + b];
+                --b;
+            }
+            sp |= (uint64_t) (uint32_t) b << shift;
+            srem = before + (int) hist[(size_t) row * 256 + b] == srem ? 0 : srem - before;
+        }
+    }
+    __syncthreads();
+    if (tid == 0) {
+        prefix[row] = sp;
+        remaining[row] = srem;
+    }
+    if (tid < 256) hist[(size_t) row * 256 + tid] = 0;
+}
+
+__global__ void topk_ws_collect_kernel(const float* __restrict__ scores, const int32_t* __restrict__ pos_dev,
+                                       int base_off, int stride_off, int n_inc, int k, const uint64_t* prefix,
+                                       uint32_t* count, uint64_t* keys) {
+    const int row = (int) blockIdx.y;
+    const int pos = *pos_dev;
+    const int n = pos + base_off + row * n_inc;
+    const int64_t stride = (int64_t) (pos + stride_off);
+    const float* sc = scores + (size_t) row * (size_t) stride;
+    const uint64_t pref = prefix[row];
+    const int step = (int) gridDim.x * (int) blockDim.x;
+    for (int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x; i < n; i += step) {
+        const uint64_t key = halo::models::mistral5::topk_order_key(sc[i], i);
+        if (key >= pref) {
+            const uint32_t at = atomicAdd(&count[row], 1u);
+            if (at < (uint32_t) k) keys[(size_t) row * (size_t) k + at] = key;
+        }
+    }
+}
+
+__global__ void topk_ws_sort_kernel(const uint64_t* keys, int rows, int k, int32_t* out_idx) {
+    __shared__ uint64_t s[kTopkMax];
+    const int row = (int) blockIdx.x;
+    if (row >= rows) return;
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    for (int i = tid; i < k; i += nt) s[i] = keys[(size_t) row * (size_t) k + i];
+    __syncthreads();
+    bitonic_sort_desc(s, k);
+    for (int i = tid; i < k; i += nt)
+        out_idx[(size_t) row * (size_t) k + i] =
+            (int32_t) (0xFFFFFFFFu - (uint32_t) (s[i] & 0xFFFFFFFFu));
+}
+
+}  // namespace
+
+size_t indexer_topk_workspace_bytes() { return kTopkWsBytes; }
+
+void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
+                         int n_inc, int k, int32_t* out_idx, void* workspace, void* stream) {
+    if (n_rows <= 0 || n_rows > kTopkWsRows || k <= 0 || k > kTopkMax || (k & (k - 1)) != 0 ||
+        pos_dev == nullptr || base_off <= 0 || workspace == nullptr) {
+        halo::log::error("halo mistral5",
+                         "indexer_topk_dyn_ws: bad geometry rows=%d k=%d base_off=%d", n_rows, k, base_off);
+        std::abort();
+    }
+    uint8_t* ws = static_cast<uint8_t*>(workspace);
+    uint32_t* hist = reinterpret_cast<uint32_t*>(ws);
+    uint64_t* prefix = reinterpret_cast<uint64_t*>(ws + kTopkPrefixOff);
+    int32_t* remaining = reinterpret_cast<int32_t*>(ws + kTopkRemainingOff);
+    uint32_t* count = reinterpret_cast<uint32_t*>(ws + kTopkCountOff);
+    uint64_t* keys = reinterpret_cast<uint64_t*>(ws + kTopkKeysOff);
+    const cudaStream_t st = (cudaStream_t) stream;
+    topk_ws_init_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, count, n_rows, k);
+    check("indexer_topk_dyn_ws init");
+    const dim3 hist_grid(kTopkBlocks, (unsigned) n_rows);
+    for (int pass = 0; pass < 8; ++pass) {
+        const int shift = 56 - 8 * pass;
+        topk_ws_hist_kernel<<<hist_grid, 256, 0, st>>>(scores, pos_dev, base_off, stride_off, n_inc, shift, hist,
+                                                      prefix, remaining);
+        check("indexer_topk_dyn_ws hist");
+        topk_ws_select_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, shift);
+        check("indexer_topk_dyn_ws select");
+    }
+    topk_ws_collect_kernel<<<hist_grid, 256, 0, st>>>(scores, pos_dev, base_off, stride_off, n_inc, k, prefix, count,
+                                                      keys);
+    check("indexer_topk_dyn_ws collect");
+    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, n_rows, k, out_idx);
+    check("indexer_topk_dyn_ws sort");
 }
 
 __global__ void indexer_add_mod_kernel(int32_t* idx, int n, int add, int mod) {

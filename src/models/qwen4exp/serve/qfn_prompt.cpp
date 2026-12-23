@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/qfn_prompt.cpp - how Flash-Next reads a prompt's parts: sampling setup, windows, loans, the split.
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "halo/core/pcie_probe.hpp"
 #include "qfn_request.hpp"
 
 namespace halo::models::qwen4exp::serve {
@@ -33,7 +34,7 @@ Flow QfnRequest::set_sampling() {
     for (size_t i = ids.size(); i-- > 0;)
         if (ids[i] == runtime_.o.relax_call_open || ids[i] == runtime_.o.relax_call_close) { in_call = ids[i] == runtime_.o.relax_call_open; break; }
     relaxed_kept = 0;
-    runtime_.drive.d.pcie_num = std::max(0, std::min(256, (int) (runtime_.o.pcie_frac * 256.0 + 0.5)));
+    runtime_.drive.d.pcie_num = halo::core::pcie_num_for_frac(runtime_.o.pcie_frac);
     hist_n = req_sp.penalty_last_n;
     runtime_.ver.set_history(hist_n > 0 ? runtime_.d_hist : nullptr, hist_n);
     return Flow::proceed;

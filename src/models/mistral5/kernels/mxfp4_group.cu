@@ -105,7 +105,10 @@ __device__ __forceinline__ void expert_tile(const uint8_t* blob, const int32_t* 
 
 template <bool Down, int Rows>
 __global__ void group_kernel(const uint64_t* __restrict__ blobs, const int32_t* __restrict__ ids, int count,
-                             const float* __restrict__ input, float* __restrict__ output) {
+                             const int32_t* __restrict__ count_dev, const float* __restrict__ input,
+                             float* __restrict__ output) {
+    if (count_dev != nullptr) count = *count_dev;
+    if (count <= 0) return;
     __shared__ float2 lut[256];
     if constexpr (!Down) {
         float a, b;
@@ -163,14 +166,46 @@ template <bool Down>
 void launch_group(const uint64_t* blobs, const int32_t* ids, int count, const float* input, float* output, void* stream) {
     constexpr int blocks = (Down ? 768 : 4096) / 16;
     if (count >= 12)
-        group_kernel<Down, 4><<<dim3(blocks, (count + 3) / 4), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
+        group_kernel<Down, 4><<<dim3(blocks, (count + 3) / 4), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count,
+                                                                                              nullptr, input, output);
     else
-        group_kernel<Down, 1><<<dim3(blocks, count), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
+        group_kernel<Down, 1><<<dim3(blocks, count), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, nullptr,
+                                                                                     input, output);
+}
+
+template <bool Down>
+void launch_group_dev(const uint64_t* blobs, const int32_t* ids, const int32_t* count_dev, const float* input,
+                      float* output, int max_entries, void* stream) {
+    constexpr int blocks = (Down ? 768 : 4096) / 16;
+    const int chunks = (std::min(max_entries, kDevMoeMaxEntries) + 3) / 4;
+    group_kernel<Down, 4><<<dim3(blocks, (unsigned) chunks), 256, 0, (cudaStream_t) stream>>>(blobs, ids, 0, count_dev,
+                                                                                              input, output);
 }
 
 constexpr int kLatent = 768;
 constexpr int kHidden = 4096;
 constexpr int kElements = kLatent * kHidden;
+
+__device__ __forceinline__ void unpack_expert_weight_group(const uint8_t* __restrict__ blob, int i,
+                                                             uint16_t* __restrict__ w) {
+    constexpr int groups_per_matrix = kElements / 32;
+    const bool down = i >= groups_per_matrix;
+    const int group = i % groups_per_matrix;
+    const uint4 codes = reinterpret_cast<const uint4*>(blob + (down ? kW2Off : 0))[group];
+    const unsigned exp = blob[(down ? kW2ScalesOff : kW1Bytes) + group];
+    const unsigned scale = exp ? exp << 7 : 0x40u;
+    const uint32_t s2 = scale | (scale << 16);
+    unsigned p0[4], p1[4], p2[4], p3[4];
+    ::halo::kernels::e2m1x8_bf16x2_scaled(codes.x, s2, p0);
+    ::halo::kernels::e2m1x8_bf16x2_scaled(codes.y, s2, p1);
+    ::halo::kernels::e2m1x8_bf16x2_scaled(codes.z, s2, p2);
+    ::halo::kernels::e2m1x8_bf16x2_scaled(codes.w, s2, p3);
+    uint4* dst = reinterpret_cast<uint4*>(w) + (down ? kElements / 8 : 0) + group * 4;
+    dst[0] = make_uint4(p0[0], p0[1], p0[2], p0[3]);
+    dst[1] = make_uint4(p1[0], p1[1], p1[2], p1[3]);
+    dst[2] = make_uint4(p2[0], p2[1], p2[2], p2[3]);
+    dst[3] = make_uint4(p3[0], p3[1], p3[2], p3[3]);
+}
 
 __global__ void unpack_expert_precise(const uint8_t* __restrict__ blob, const float* __restrict__ x,
                                       const int32_t* __restrict__ rows, uint16_t* __restrict__ w,
@@ -180,22 +215,7 @@ __global__ void unpack_expert_precise(const uint8_t* __restrict__ blob, const fl
     constexpr int weight_groups = 2 * groups_per_matrix;
     const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
     if (i < weight_groups) {
-        const bool down = i >= groups_per_matrix;
-        const int group = i % groups_per_matrix;
-        const uint4 codes = reinterpret_cast<const uint4*>(blob + (down ? kW2Off : 0))[group];
-        const unsigned exp = blob[(down ? kW2ScalesOff : kW1Bytes) + group];
-        const unsigned scale = exp ? exp << 7 : 0x40u;
-        const uint32_t s2 = scale | (scale << 16);
-        unsigned p0[4], p1[4], p2[4], p3[4];
-        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.x, s2, p0);
-        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.y, s2, p1);
-        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.z, s2, p2);
-        ::halo::kernels::e2m1x8_bf16x2_scaled(codes.w, s2, p3);
-        uint4* dst = reinterpret_cast<uint4*>(w) + (down ? kElements / 8 : 0) + group * 4;
-        dst[0] = make_uint4(p0[0], p0[1], p0[2], p0[3]);
-        dst[1] = make_uint4(p1[0], p1[1], p1[2], p1[3]);
-        dst[2] = make_uint4(p2[0], p2[1], p2[2], p2[3]);
-        dst[3] = make_uint4(p3[0], p3[1], p3[2], p3[3]);
+        unpack_expert_weight_group(blob, i, w);
     } else {
         const int j = i - weight_groups;
         const float v = x[(size_t) rows[j / kLatent] * kLatent + j % kLatent];
@@ -206,6 +226,21 @@ __global__ void unpack_expert_precise(const uint8_t* __restrict__ blob, const fl
         hi[j] = h;
         mid[j] = m;
         lo[j] = bf16_from_f32(r2);
+    }
+}
+
+__global__ void unpack_expert_fast(const uint8_t* __restrict__ blob, const float* __restrict__ x,
+                                   const int32_t* __restrict__ rows, uint16_t* __restrict__ w,
+                                   uint16_t* __restrict__ act) {
+    constexpr int groups_per_matrix = kElements / 32;
+    constexpr int weight_groups = 2 * groups_per_matrix;
+    const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
+    if (i < weight_groups) {
+        unpack_expert_weight_group(blob, i, w);
+    } else {
+        const int j = i - weight_groups;
+        const float v = x[(size_t) rows[j / kLatent] * kLatent + j % kLatent];
+        act[j] = bf16_from_f32(v);
     }
 }
 
@@ -240,6 +275,138 @@ __global__ void combine_kernel(const int32_t* __restrict__ order, const float* _
     }
 }
 
+__global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entries, int topk, int n_experts, int seq,
+                                   const int32_t* __restrict__ res_layer, const uint64_t* __restrict__ slot_ptrs,
+                                   int n_slots, DeviceMoeLayerPlan* plan, MoeLayerMailbox* mb,
+                                   const float* __restrict__ x, int rows, int latent) {
+    __shared__ int32_t s_ids[kDevMoeMaxEntries], s_slot[kDevMoeMaxEntries], s_kind[kDevMoeMaxEntries];
+    const int tid = (int) threadIdx.x;
+    if (tid < n_entries) {
+        const int e = ids[tid];
+        s_ids[tid] = e;
+        const int slot = (e >= 0 && e < n_experts) ? res_layer[e] : -1;
+        s_slot[tid] = slot;
+        s_kind[tid] = (slot >= 0 && slot < n_slots && slot_ptrs[slot] != 0) ? 0 : 1;
+    }
+    __syncthreads();
+    if (tid < n_entries) {
+        const int e = s_ids[tid];
+        const int kd = s_kind[tid];
+        int pos = 0;
+        int count = 0;
+        bool first = true;
+        for (int j = 0; j < n_entries; ++j) {
+            if (s_kind[j] != kd) continue;
+            const int ej = s_ids[j];
+            if (ej < e || (ej == e && j < tid)) ++pos;
+            if (kd == 1 && ej == e) {
+                ++count;
+                if (j < tid) first = false;
+            }
+        }
+        plan->kind[tid] = kd;
+        plan->order[tid] = pos;
+        mb->ids[tid] = e;
+        mb->kind[tid] = kd;
+        if (kd == 0) {
+            plan->vram_rows[pos] = tid / topk;
+            plan->vram_out[pos] = pos;
+            plan->vram_blobs[pos] = slot_ptrs[s_slot[tid]];
+        } else {
+            mb->cpu_rows[pos] = tid / topk;
+            mb->cpu_selection[pos] = tid;
+            if (first) {
+                int g = 0;
+                for (int j = 0; j < n_entries; ++j) {
+                    if (s_kind[j] != 1 || s_ids[j] >= e) continue;
+                    bool first_j = true;
+                    for (int q = 0; q < j; ++q)
+                        if (s_kind[q] == 1 && s_ids[q] == s_ids[j]) {
+                            first_j = false;
+                            break;
+                        }
+                    if (first_j) ++g;
+                }
+                mb->cpu_group_expert[g] = e;
+                mb->cpu_group_offset[g] = pos;
+                mb->cpu_group_count[g] = count;
+            }
+        }
+    }
+    __syncthreads();
+    if (tid == 0) {
+        int nv = 0, nc = 0, ng = 0;
+        for (int j = 0; j < n_entries; ++j) {
+            if (s_kind[j] == 0) {
+                ++nv;
+                continue;
+            }
+            ++nc;
+            bool first_j = true;
+            for (int q = 0; q < j; ++q)
+                if (s_kind[q] == 1 && s_ids[q] == s_ids[j]) {
+                    first_j = false;
+                    break;
+                }
+            if (first_j) ++ng;
+        }
+        plan->n_entries = n_entries;
+        plan->n_vram = nv;
+        plan->n_cpu = nc;
+        plan->n_cpu_groups = ng;
+        mb->n_entries = n_entries;
+        mb->n_cpu = nc;
+        mb->n_cpu_groups = ng;
+    }
+    __syncthreads();
+    if (mb->n_cpu > 0) {
+        const int total4 = rows * latent / 4;
+        for (int i = tid; i < total4; i += (int) blockDim.x)
+            reinterpret_cast<float4*>(mb->x)[i] = reinterpret_cast<const float4*>(x)[i];
+    }
+    __threadfence_system();
+    __syncthreads();
+    if (tid == 0) {
+        *(volatile uint32_t*) &mb->ready = (uint32_t) seq;
+        __threadfence_system();
+    }
+}
+
+__global__ void device_wait_kernel(const int32_t* __restrict__ n_cpu, const volatile uint32_t* __restrict__ ack,
+                                   uint32_t seq) {
+    if ((int) threadIdx.x == 0) {
+        if (*n_cpu > 0) {
+            while (*ack < seq) __nanosleep(64);
+            __threadfence_system();
+        }
+    }
+}
+
+__global__ void combine_dev_kernel(const int32_t* __restrict__ order, const int32_t* __restrict__ kind,
+                                   const float* __restrict__ weights, const float* __restrict__ partials,
+                                   const float* __restrict__ cpu_partials_m, int rows, int topk, int latent,
+                                   float* __restrict__ out) {
+    const int cols4 = latent / 4;
+    const size_t total4 = (size_t) rows * (size_t) cols4;
+    for (size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x; i < total4; i += (size_t) gridDim.x * blockDim.x) {
+        const int r = (int) (i / (size_t) cols4);
+        const int c = (int) (i % (size_t) cols4) * 4;
+        float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);
+        for (int s = 0; s < topk; ++s) {
+            const int e = r * topk + s;
+            const int p = order[e];
+            const float4 v = kind[e] == 0
+                                 ? *reinterpret_cast<const float4*>(partials + (size_t) p * latent + c)
+                                 : __ldcv(reinterpret_cast<const float4*>(cpu_partials_m + (size_t) p * latent + c));
+            acc.x = __fmaf_rn(weights[e], v.x, acc.x);
+            acc.y = __fmaf_rn(weights[e], v.y, acc.y);
+            acc.z = __fmaf_rn(weights[e], v.z, acc.z);
+            acc.w = __fmaf_rn(weights[e], v.w, acc.w);
+        }
+        *reinterpret_cast<float4*>(out + (size_t) r * latent + c) = acc;
+    }
+}
+
 }  // namespace
 
 void mxfp4_expert_w1_group(const uint64_t* blob_ptrs, const int32_t* rows, int start, int count, const float* x_rows,
@@ -254,6 +421,25 @@ void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, in
     if (count <= 0 || latent != 768 || hidden != 4096) return;
     launch_group<true>(blob_ptrs + start, entries + start, count, h_group, partials, stream);
     check("mxfp4 w2 group");
+}
+
+bool mxfp4_prefill_fast(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
+                        uint16_t* scratch, float* hidden, int hidden_rows, float* out, void* stream) {
+    if (n <= 0 || n > hidden_rows) return false;
+    uint16_t* act = scratch + 2 * kElements;
+    const int threads = 2 * kElements / 32 + n * kLatent;
+    unpack_expert_fast<<<(threads + 255) / 256, 256, 0, (cudaStream_t) stream>>>(blob, x, rows, scratch, act);
+    check("unpack_expert_fast");
+    const float alpha = 1.f;
+    auto gemm = [&](const uint16_t* w, int k, int m, const uint16_t* a, float beta, float* y, int cols) {
+        return cublasGemmEx((cublasHandle_t) handle, CUBLAS_OP_T, CUBLAS_OP_N, m, cols, k, &alpha, w, CUDA_R_16BF, k,
+                            a, CUDA_R_16BF, k, &beta, y, CUDA_R_32F, m, CUBLAS_COMPUTE_32F,
+                            CUBLAS_GEMM_DEFAULT) == CUBLAS_STATUS_SUCCESS;
+    };
+    if (!gemm(scratch, kLatent, kHidden, act, 0.f, hidden, n)) return false;
+    activation_bf16<<<n * kHidden / 256, 256, 0, (cudaStream_t) stream>>>(hidden, act);
+    check("activation_bf16");
+    return gemm(scratch + kElements, kHidden, kLatent, act, 0.f, out, n);
 }
 
 bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
@@ -295,6 +481,47 @@ void mxfp4_expert_combine(const int32_t* order, const float* weights, const floa
     const unsigned blocks = (unsigned) std::min<size_t>(65535, (total + 255) / 256);
     combine_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(order, weights, partials, rows, topk, latent, out);
     check("mxfp4 combine");
+}
+
+void mxfp4_device_plan(const int32_t* ids, int rows, int topk, int n_experts, int seq, const int32_t* res_layer,
+                       const uint64_t* slot_ptrs, int n_slots, DeviceMoeLayerPlan* plan, MoeLayerMailbox* mailbox_m,
+                       const float* x, int latent, void* stream) {
+    const int entries = rows * topk;
+    if (entries <= 0 || entries > kDevMoeMaxEntries || latent != kDevMoeLatent) return;
+    device_plan_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(ids, entries, topk, n_experts, seq, res_layer, slot_ptrs,
+                                                             n_slots, plan, mailbox_m, x, rows, latent);
+    check("mxfp4 device plan");
+}
+
+void mxfp4_expert_w1_group_dev(const uint64_t* blob_ptrs, const int32_t* rows, const int32_t* count_dev,
+                               const float* x_rows, float* h_group, int latent, int hidden, int max_entries,
+                               void* stream) {
+    if (latent != 768 || hidden != 4096 || max_entries <= 0) return;
+    launch_group_dev<false>(blob_ptrs, rows, count_dev, x_rows, h_group, max_entries, stream);
+    check("mxfp4 w1 group dev");
+}
+
+void mxfp4_expert_w2_group_dev(const uint64_t* blob_ptrs, const int32_t* entries, const int32_t* count_dev,
+                               const float* h_group, float* partials, int latent, int hidden, int max_entries,
+                               void* stream) {
+    if (latent != 768 || hidden != 4096 || max_entries <= 0) return;
+    launch_group_dev<true>(blob_ptrs, entries, count_dev, h_group, partials, max_entries, stream);
+    check("mxfp4 w2 group dev");
+}
+
+void mxfp4_device_wait(const int32_t* count_cpu_dev, const uint32_t* ack_dev, uint32_t seq, void* stream) {
+    device_wait_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(count_cpu_dev, ack_dev, seq);
+    check("mxfp4 device wait");
+}
+
+void mxfp4_expert_combine_dev(const int32_t* order, const int32_t* kind, const float* weights, const float* partials,
+                              const float* cpu_partials_m, int rows, int topk, int latent, float* out, void* stream) {
+    if (rows <= 0 || topk <= 0 || latent <= 0) return;
+    const size_t total4 = (size_t) rows * (size_t) (latent / 4);
+    const unsigned blocks = (unsigned) std::min<size_t>(65535, (total4 + 255) / 256);
+    combine_dev_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(order, kind, weights, partials, cpu_partials_m, rows,
+                                                                 topk, latent, out);
+    check("mxfp4 combine dev");
 }
 
 }  // namespace halo::models::mistral5::kernels

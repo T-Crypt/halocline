@@ -1,6 +1,8 @@
 // include/halo/models/mistral5/kernels.hpp - device kernels of the Mistral 5 Nano (mistral5) model.
 #pragma once
 
+#include "halo/models/mistral5/device_moe.hpp"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -150,6 +152,8 @@ void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n,
                     void* stream);
 void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
                           int rows, void* stream);
+void store_sparse_kv_cell_mod(uint16_t* k_cache, uint16_t* v_cache, const int32_t* cell_dev, int add, int mod,
+                              const float* k, const float* v, int head_dim, void* stream);
 void store_indexer_k_rows(uint16_t* k_cache, int p0, const float* k, int head_dim, int rows, void* stream);
 void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, void* stream);
 
@@ -210,6 +214,7 @@ void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int
 // f32_to_bf16_split writes hi and mid; f32_to_bf16_residual rewrites the mid buffer in place with lo.
 void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream);
 void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream);
+void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream);
 void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
 void mxfp8_quantize_bf16(const uint16_t* weight_bf16, const uint32_t* qscale_f32, uint8_t* codes,
                          uint8_t* scales, int n_in, int n_out, void* stream);
@@ -225,6 +230,9 @@ void sparse_attn_fp8(const float* q, const uint8_t* cache_rows, const int32_t* i
 // Output is [n_rows][heads][256]. Per-row arithmetic matches sparse_attn_fp8 bit for bit.
 void sparse_attn_fp8_batch(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                            int k, int n_rows, int heads, float scale, float* out, void* stream);
+// Prompt-oriented FP8 attention: eight heads per block, 256-key online-softmax tiles, 16 KiB shared memory.
+void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
+                            int k, int n_rows, int heads, float scale, float* out, void* stream);
 // Gather selected sparse KV rows, in ids order, from a host-backed (mapped) cache into a VRAM scratch.
 // ids == nullptr selects the contiguous prefix [0, n).  n must be in [1, 2048].
 void gather_kv_rows_bf16(const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* ids, int n,
@@ -266,6 +274,41 @@ void indexer_scores_fp8(const uint8_t* q_codes, const float* weights_out, const 
 void indexer_scores_fp8_rows(const uint8_t* q_codes, const float* weights_out, int64_t q_row_stride,
                              int64_t w_row_stride, const uint8_t* cache_rows, int n_base, int n_inc, int n_rows,
                              int heads, int head_dim, float* scores, int64_t score_stride, void* stream);
+// Prompt-tile FP8 indexer scores on the f16 tensor cores (E4M3 is exact in f16; FP32 accumulation), for
+// four heads of 128 values. The head dots are combined in head order.
+void indexer_scores_fp8_rows_tc(const uint8_t* q_codes, const float* weights_out, int64_t q_row_stride,
+                                int64_t w_row_stride, const uint8_t* rows, int n_base, int n_inc, int n_rows,
+                                float* scores, int64_t score_stride, void* stream);
+void indexer_scores_fp8_rows_tc_dyn(const uint8_t* q_codes, const float* weights_out, int64_t q_row_stride,
+                                    int64_t w_row_stride, const uint8_t* rows, const int32_t* pos_dev, int base_off,
+                                    int n_rows, int stride_off, float* scores, void* stream);
+// CUDA-graph-safe variants whose causal position is read from a device word (updated before a graph launch).
+void store_sparse_kv_fp8_dyn(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident,
+                             const int32_t* cell_dev, int add, const float* k, const float* v, void* stream);
+void store_sparse_kv_fp8_rows(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells, int64_t pos,
+                              int rows, const float* k, const float* v, void* stream);
+void store_indexer_k_norm_fp8_dyn(uint8_t* base, const int32_t* cell_dev, int add, const float* raw,
+                                  const uint16_t* norm_w, const uint16_t* norm_b, float eps, float amax_floor,
+                                  void* stream);
+void store_indexer_k_norm_fp8_cell_mod(uint8_t* base, const int32_t* cell_dev, int add, int mod, const float* raw,
+                                       const uint16_t* norm_w, const uint16_t* norm_b, float eps, float amax_floor,
+                                       void* stream);
+void store_indexer_k_norm_fp8_rows(uint8_t* base, int64_t pos, int rows, const float* raw, const uint16_t* norm_w,
+                                   const uint16_t* norm_b, float eps, float amax_floor, void* stream);
+void indexer_scores_fp8_dyn(const uint8_t* q_codes, const float* weights_out, const uint8_t* cache_rows,
+                            const int32_t* pos_dev, int base_off, int heads, int head_dim, float* scores, void* stream);
+void indexer_scores_fp8_rows_dyn(const uint8_t* q_codes, const float* weights_out, int64_t q_row_stride,
+                                 int64_t w_row_stride, const uint8_t* cache_rows, const int32_t* pos_dev,
+                                 int base_off, int n_rows, int stride_off, int heads, int head_dim, float* scores,
+                                 void* stream);
+void mtp_indexer_scores_fp8_ring_dyn(const uint8_t* q_codes, const float* weights_out, const uint8_t* rows,
+                                     const int32_t* cell_dev, int add, int window, int cells, float* scores,
+                                     void* stream);
+void indexer_topk_dyn(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
+                      int n_inc, int k, int32_t* out_idx, void* stream);
+size_t indexer_topk_workspace_bytes();
+void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
+                         int n_inc, int k, int32_t* out_idx, void* workspace, void* stream);
 
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
@@ -288,7 +331,40 @@ void mxfp4_expert_w2_group(const uint64_t* blob_ptrs, const int32_t* entries, in
 // before the reference activation rounding; w2 takes the reference's already BF16-rounded activation.
 bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
                            uint16_t* scratch, float* hidden, int hidden_rows, float* out, void* stream);
+bool mxfp4_prefill_fast(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
+                        uint16_t* scratch, float* hidden, int hidden_rows, float* out, void* stream);
+// Grouped MXFP4 prefill: task_blob/start/rows describe expert tiles of up to 96 routed rows. w1 reads
+// FP32 x through the BF16 activation split (1 or 3 terms) into BF16 h_act; w2 multiplies BF16 h_act into
+// FP32 partials. Both decode weights in shared memory and use BF16 tensor cores.
+bool mxfp4_prefill_grouped_w1(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                              int n_tasks, const int32_t* token_rows, const float* x, uint16_t* h_act, int terms,
+                              void* stream);
+bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                              int n_tasks, const uint16_t* h_act, float* partials, void* stream);
+// Device-plan decode form: task i is the resident entry i, with one token row from token_rows[i].  The active
+// task count is read from count_dev so the same kernels run inside a captured decode graph.
+bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* token_rows, const int32_t* count_dev,
+                                  const float* x, uint16_t* h_act, int terms, int max_tasks, void* stream);
+bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* count_dev, const uint16_t* h_act,
+                                  float* partials, int max_tasks, void* stream);
 void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
+
+// Device-planned decode MoE tail: the plan kernel classifies this layer's entries against the device residency
+// table, builds grouped resident pointers/rows and publishes the CPU job list in the mapped mailbox.  The CPU
+// service writes its partials into the mapped mailbox and raises `ack`; the wait kernel holds combine until then.
+void mxfp4_device_plan(const int32_t* ids, int rows, int topk, int n_experts, int seq,
+                       const int32_t* res_layer, const uint64_t* slot_ptrs, int n_slots, DeviceMoeLayerPlan* plan,
+                       MoeLayerMailbox* mailbox_m, const float* x, int latent, void* stream);
+void mxfp4_expert_w1_group_dev(const uint64_t* blob_ptrs, const int32_t* rows, const int32_t* count_dev,
+                               const float* x_rows, float* h_group, int latent, int hidden, int max_entries,
+                               void* stream);
+void mxfp4_expert_w2_group_dev(const uint64_t* blob_ptrs, const int32_t* entries, const int32_t* count_dev,
+                               const float* h_group, float* partials, int latent, int hidden, int max_entries,
+                               void* stream);
+void mxfp4_device_wait(const int32_t* count_cpu_dev, const uint32_t* ack_dev, uint32_t seq, void* stream);
+void mxfp4_expert_combine_dev(const int32_t* order, const int32_t* kind, const float* weights,
+                              const float* partials, const float* cpu_partials_m, int rows, int topk, int latent,
+                              float* out, void* stream);
 
 }  // namespace halo::models::mistral5::kernels

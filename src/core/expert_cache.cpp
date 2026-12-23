@@ -535,9 +535,13 @@ const uint8_t* ExpertCache::device_slot(int32_t slot) const {
 }
 
 bool ExpertCache::slot_backed(int32_t slot) const {
-    if (base_ == nullptr || slot < 0 || slot >= slots_) return false;
-    if (!phys_of_.empty()) return (int64_t) phys_of_[(size_t) slot] < live_slots_;
-    return (int64_t) slot < live_slots_;
+    return slot_backed_within(slot, live_slots_);
+}
+
+bool ExpertCache::slot_backed_within(int32_t slot, int64_t live) const {
+    if (base_ == nullptr || slot < 0 || slot >= slots_ || live < 0) return false;
+    if (!phys_of_.empty()) return (int64_t) phys_of_[(size_t) slot] < live;
+    return (int64_t) slot < live;
 }
 
 bool ExpertCache::fill_slot(int32_t slot, const uint8_t* host_blob, void* stream, std::string& err, int64_t bytes) {

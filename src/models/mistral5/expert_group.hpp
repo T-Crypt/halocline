@@ -309,17 +309,18 @@ struct ExpertSchedule {
 
 inline ExpertSchedule schedule_experts(ExpertGroupPlan& plan, const uint8_t* cached, const uint8_t* resident,
                                        const uint64_t* heat, int n_experts, bool pipeline,
-                                       const uint8_t* skip = nullptr) {
+                                       const uint8_t* skip = nullptr, int max_bypass = kGroupScratchBlobs) {
+    if (max_bypass <= 0) throw std::invalid_argument("expert_group: bad scratch capacity");
     // Two adjacent prompt chunks must fit together. Count new admissions against the upload limit too.
     if (pipeline)
-        return {chunk_expert_group_plan(plan, cached, n_experts, kGroupEntries, kGroupScratchBlobs / 2, skip), 0};
+        return {chunk_expert_group_plan(plan, cached, n_experts, kGroupEntries, max_bypass / 2, skip), 0};
 
     // Launch verification hits before staging any misses. Only retained residents are ready.
     plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts);
     int ready = 0;
     for (size_t g = 0; g < plan.group_expert.size() && cached[plan.group_expert[g]]; ++g)
         ready += plan.group_count[g];
-    auto chunks = chunk_expert_group_plan(plan, resident, n_experts, kGroupEntries, kGroupScratchBlobs, skip);
+    auto chunks = chunk_expert_group_plan(plan, resident, n_experts, kGroupEntries, max_bypass, skip);
     if (ready && ready < plan.entries) {
         chunks.front().start += ready;
         chunks.front().count -= ready;

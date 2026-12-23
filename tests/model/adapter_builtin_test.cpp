@@ -71,9 +71,9 @@ int main() {
     };
     if (const auto* m = model::find_adapter("mistral5")) {
         check(lossy_of(*m, {}).empty(), "Mistral prefill is not reported lossy");
-        const auto retired = lossy_of(*m, {"--prefill-tc", "--spec", "0"});
-        check(retired.size() == 1 && retired[0].flag == "?" && retired[0].effect == "--prefill-tc",
-              "Mistral rejects the retired --prefill-tc flag");
+        const auto lossy_tc = lossy_of(*m, {"--prefill-tc", "--spec", "0"});
+        check(lossy_tc.size() == 1 && lossy_tc[0].flag == "--prefill-tc",
+              "Mistral reports --prefill-tc as the lossy opt-in");
         const auto retired_fast = lossy_of(*m, {"--prefill-fast", "--spec", "0"});
         check(retired_fast.size() == 1 && retired_fast[0].flag == "?" && retired_fast[0].effect == "--prefill-fast",
               "Mistral rejects the retired --prefill-fast flag");

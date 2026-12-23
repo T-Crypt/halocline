@@ -152,6 +152,12 @@ __global__ void f32_to_bf16_split_kernel(const float* __restrict__ x, uint16_t* 
     }
 }
 
+__global__ void f32_to_bf16_kernel(const float* __restrict__ x, uint16_t* __restrict__ out, int64_t n) {
+    const int64_t step = (int64_t) gridDim.x * blockDim.x;
+    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step)
+        out[i] = ::halo::kernels::bf16_from_f32(x[i]);
+}
+
 __global__ void f32_to_bf16_residual_kernel(const float* __restrict__ x, const uint16_t* __restrict__ hi,
                                             uint16_t* __restrict__ mid_lo, int64_t n) {
     const int64_t step = (int64_t) gridDim.x * blockDim.x;
@@ -194,6 +200,13 @@ void gdp_project_window(GdpProjections matrices, const float* x, int rows, void*
             halo::log::error("halo mistral5", "gdp_project_window: bad rows T=%d", rows);
             std::abort();
     }
+}
+
+void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream) {
+    if (n <= 0) return;
+    const int64_t blocks64 = (n + 255) / 256;
+    const unsigned blocks = (unsigned) (blocks64 > 65535 ? 65535 : blocks64);
+    f32_to_bf16_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(x, out, n);
 }
 
 void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream) {

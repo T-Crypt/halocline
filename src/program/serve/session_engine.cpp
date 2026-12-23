@@ -566,7 +566,7 @@ public:
     void count_round() {}
     // The next window's drafts start before this window's tokens go out, which run in their shadow.
     template <class After>
-    bool draft_next(int T, int a, int, bool, bool will_draft, After& after_launch) {
+    bool draft_next(int, int a, int, bool, bool will_draft, After& after_launch) {
         last_dms_ = dms_;
         last_requested_drafts_ = requested_drafts_;
         last_drawn_drafts_ = n_draft_;
@@ -576,7 +576,9 @@ public:
         draft_restore_ms_ = 0;
         if (!will_draft || max_window() < 2) return true;
         const int forced = halo::core::diagnostics().draft_window;
-        int n = forced > 0 ? forced - 1 : drafts_ahead(T, max_window());
+        // Request no more drafts than the last window's accepted count plus one (at least two), so a
+        // window that rejected most of its chain does not keep paying for an unused tail.
+        int n = forced > 0 ? forced - 1 : drafts_ahead(a + 1, max_window());
         if (runtime_.o.mtp_max_t > 0) n = std::min(n, std::max(0, runtime_.o.mtp_max_t - 1));
         if (n < 1) return true;
         requested_drafts_ = n;
@@ -1140,8 +1142,11 @@ Flow SessionRequest::read_to(int64_t to) {
     auto text_span = [&](int64_t end) -> halo::model::Result {
         while (at < end) {
             int64_t step_end = end;
-            if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
-                rt_.session().supports_periodic_checkpoints()) {
+            const int64_t span_hint = rt_.session().prefill_span_tokens();
+            if (span_hint > 0) {
+                step_end = std::min(end, at + span_hint);
+            } else if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
+                       rt_.session().supports_periodic_checkpoints()) {
                 const int64_t next = runtime_.pp_next_check > at ? runtime_.pp_next_check
                                                                  : at + runtime_.o.prompt_cache_every;
                 step_end = std::min(end, next);

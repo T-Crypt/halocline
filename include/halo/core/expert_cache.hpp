@@ -127,6 +127,9 @@ public:
     /// `(layer, expert)` -> slot index, or `kNotResident`.  Bounds-checked: a bad layer or expert returns
     /// `kNotResident` rather than reading whatever is adjacent in the table.
     int32_t slot_of(int64_t layer, int64_t expert) const;
+    /// Host residency table snapshot for windows that classify experts on the GPU.
+    const int32_t* residency_table() const { return residency_.data(); }
+    size_t residency_table_size() const { return residency_.size(); }
     /// Claims the next free slot for `(layer, expert)`.  Returns the slot, or `kNotResident` when the cache is
     /// full - **it never evicts**, because an eviction policy has to be chosen from measurements, and a placeholder policy would set the hit
     /// rate that everything downstream is then sized against.
@@ -169,6 +172,8 @@ public:
     const uint8_t* device_slot(int32_t slot) const;
     /// Whether `slot` lies in the VRAM backed after a segmented shrink.
     bool slot_backed(int32_t slot) const;
+    /// Whether `slot` lies in the first `live` physical slots (the count slots_after_shrink returns).
+    bool slot_backed_within(int32_t slot, int64_t live) const;
 
     /// Copies `(layer, expert)`'s blob from `host_blob` into `slot` on `stream`.  Asynchronous: the caller orders it.
     /// Returns false if the indices are out of range rather than reading past the arena.

@@ -14,6 +14,7 @@ struct Options : program::CommonOptions {
     float adapt_decay = 0.7f;           ///< --adapt-decay: usage multiplier after each round
     bool adapt_decay_set = false;
     std::string trunk;                  ///< --trunk bf16|mxfp8|bf16x|bf16x-lossless: BF16 pack trunk format at load (empty: bf16x)
+    bool prefill_tc = false;            ///< --prefill-tc: single-term BF16 prefill (lossy, opt-in)
 };
 
 }  // namespace halo::models::mistral5

@@ -153,11 +153,11 @@ add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mis
   src/models/mistral5/vision.cpp src/models/mistral5/vision_cuda.cu
   src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/mxfp8.cu
   src/models/mistral5/kernels/bf16x.cu
-  src/models/mistral5/kernels/mxfp4_group.cu src/models/mistral5/kernels/proj_rows.cu
-  src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/router.cu src/models/mistral5/kernels/fp8_cache.cu
+  src/models/mistral5/kernels/mxfp4_group.cu src/models/mistral5/kernels/mxfp4_prefill.cu src/models/mistral5/kernels/proj_rows.cu
+  src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/indexer_tc.cu src/models/mistral5/kernels/router.cu src/models/mistral5/kernels/fp8_cache.cu
   src/models/mistral5/kernels/kv_gather.cu)
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
-target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core platform tiers Threads::Threads ${_gpu_runtime_target} ${_gpu_blas_target})
+target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core platform tiers engine_session Threads::Threads ${_gpu_runtime_target} ${_gpu_blas_target})
 if(BUILD_TESTING)
   add_executable(mistral5_vision_decode_test tests/models/mistral5/vision_decode_test.cpp)
   target_include_directories(mistral5_vision_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -331,6 +331,12 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_grouped_moe_parity_gpu_test PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_grouped_moe_parity_gpu_test COMMAND mistral5_grouped_moe_parity_gpu_test)
   set_tests_properties(mistral5_grouped_moe_parity_gpu_test PROPERTIES TIMEOUT 180)
+  # device-planned decode MoE tail: plan, grouped resident kernels, mapped CPU mailbox, wait and combine
+  add_executable(mistral5_device_moe_gpu_test tests/models/mistral5/device_moe_gpu_test.cpp)
+  target_include_directories(mistral5_device_moe_gpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+  target_link_libraries(mistral5_device_moe_gpu_test PRIVATE model_mistral5 ${_gpu_runtime_target})
+  halo_gpu_test(NAME mistral5_device_moe_gpu_test COMMAND mistral5_device_moe_gpu_test)
+  set_tests_properties(mistral5_device_moe_gpu_test PROPERTIES TIMEOUT 180)
   # the short-prefix bypass: the sparse attention kernel's contiguous mode against the identity index table
   # (bitwise) and a double CPU reference, plus one fixed 12-token prompt through the engine in both forced
   # modes (needs a GPU; the engine part also needs a pack as argument or HALO_MISTRAL5_PACK, exit 77 without a GPU)
@@ -462,7 +468,7 @@ endif()
 
 # ---- core (GPU runtime) ---------------------------------------------
 add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/elastic_arena.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
-                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp)
+                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp src/core/pcie_probe.cpp)
 target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
 # cudaEventQuery: the .cu sources get cudart through the CUDA language rules, a .cpp does not, and the
@@ -482,6 +488,7 @@ endif()
 # kernels link `artifact` for the scalar dequantizers, because using the VALIDATED scalar path as the
 # reference is the whole point - a kernel checked against another copy of itself proves nothing.
 add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
+                        src/kernels/cuda/expert_fetch.cu
                         src/kernels/cuda/sampler.cu
                         src/kernels/cuda/logprobs.cu
                         src/kernels/cuda/elementwise.cu
