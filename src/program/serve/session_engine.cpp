@@ -925,6 +925,7 @@ bool SessionRuntime::next_batch_window() {
         for (const size_t i : group) {
             wins[i].round0 = t0;
             if (!slot_window_accept(act[i], wins[i])) return false;
+            wins[i].want = std::min(wins[i].want, batch_draft_allowance((int) i, n_act, cap));
             if (wins[i].want > 0) {
                 const BSlot& sl = bs[(size_t) act[i]];
                 ds.push_back(sessions_[(size_t) act[i]].get());

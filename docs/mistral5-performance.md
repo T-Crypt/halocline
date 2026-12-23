@@ -42,28 +42,33 @@ The [disk cache key](../src/program/serve/session_engine.cpp) separates all prom
 
 `/home/sam/projects/halocline-mistral/halo_config.json` selects
 `--resident-experts`, `--kv bf16`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1048576`,
-`--spec 4`, `--mtp-window 32768`, `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`,
-and `--gpu 0`. The shared suffix widening makes the effective verification ceiling 6 rows with the
-drafter capped at 4; the ring limits MTP attention and cache to the last 32,783 cells. It does not
-select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 tensor
+`--spec 0`, `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
+`--gpu 0`. MTP is disabled for the deployed single-slot service; concurrent-slot experiments also
+use `--spec 0`. It does not select `vision-weights`, `prefill-cpu-share` or `mtp-window`. At startup the engine reports split-BF16 tensor
 prefill, the resident RAM mode, `kv=bf16`, `kv-resident=5120`, `indexer elastic floor 32768
-cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 5079.7 MiB`, an expert cache of
-4,196 slots, and CPU expert assist with the automatic worker count.
+cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4887.7 MiB`, an expert cache of
+4,375 slots, and CPU expert assist with the automatic worker count. With `--spec 0` the loader
+skips every `mtp_*` tensor and maps only the 28 target expert layers.
 
 Measured deployed budget on the RTX 4090 (24 GiB):
 
 | Consumer | Size |
 |---|---:|
-| GPU trunk and MTP weights | 8.14 GiB |
-| Expert cache | 4,196 slots (13.06 GiB) |
+| GPU trunk weights | 7.81 GiB |
+| Expert cache | 4,375 slots (13.62 GiB) |
 | Target KV VRAM prefix (`kv-resident 5120`, 8 layers) | 40 MiB |
 | Target KV pinned tail | 7.96 GiB in host RAM |
-| MTP KV ring (32,783 cells, VRAM) and MTP indexer | 32 MiB + 8 MiB |
 | Indexer elastic floor (32,768 cells) | 64 MiB VRAM, grows on demand |
-| Borrowed prefill scratch ceiling (16,384 rows plus 1,024 MiB worst-case stage at 1M) | 5,079.7 MiB, mapped at the reached prefix and released after the prompt |
-| Free VRAM after load | 633 MiB |
+| Borrowed prefill scratch ceiling (16,384 rows plus 1,024 MiB worst-case stage at 1M) | 4,887.7 MiB, mapped at the reached prefix and released after the prompt |
+| Free VRAM after load | 708 MiB |
 
-Three fresh native processes with this configuration read the same 14,851-token random-token
+Before the unload change, `--spec 4 --mtp-window 32768` reported 1,081 tensors, 8.14 GiB GPU
+weights (including 150.8 MiB of MTP dense weights and 192 MiB of draft embeddings), 46.22 GiB of
+mapped experts, 4,196 expert slots, 197 draft slots and 33.16 GiB of resident RAM. With
+`--spec 0`, the same pack reports 1,056 tensors, 7.81 GiB GPU weights, 44.62 GiB of mapped target
+experts, 4,375 slots with no draft slots, and 31.01 GiB of resident RAM.
+
+Before disabling MTP, three fresh native processes with the `--spec 4` configuration read the same 14,851-token random-token
 prompt in 3,864, 3,827 and 3,891 ms (median 3,864 ms, 3,843 tok/s); the prompt phase took a median
 of 3,952 ms. An 8,192-row build with adaptive score batching and scratch aliasing but synchronous
 refill measured 4,058 ms prefill and 4,318 ms prompt; the earlier deployed build took 7,636 ms
@@ -116,7 +121,7 @@ after the per-layer VRAM slot geometry is known, the engine copies the complemen
 slots into RAM, page-locks it when the driver allows, leaves the RAM reserve and file-cache
 floor free, and keeps the hottest experts that fit when RAM is short. The complement is ranked
 by `--expert-profile` when given, otherwise by router bias. On this host the complement is
-10,652 of 14,848 experts, 33.16 GiB; 7.96 GiB of host RAM holds the streamed BF16 target KV
+9,961 of 14,336 target experts, 31.01 GiB at `--spec 0`; 7.96 GiB of host RAM holds the streamed BF16 target KV
 tail. The copy is byte-identical raw expert data and changes no arithmetic.
 `--resident-budget-gib N` caps the resident copy; `--resident-cpu-experts --mmap-experts`
 keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior.
@@ -229,16 +234,31 @@ tensor weight scratch and CPU staging. Startup plans those shared bytes once. Wi
 `--kv-resident`, each slot keeps its first N target cells in VRAM, pins the rest in host RAM and
 maps its indexer cache from a 4,096-cell floor. Prompt row scratch and prefix staging borrow VRAM
 from the shared cache for the active request and refill through the background worker while
-decoding starts. Slot windows still decode one
-session at a time, so concurrent slots isolate requests and preserve cache heat without
-multiplying compute throughput.
+decoding starts.
+
+Concurrent slot windows decode together through `ModelSession::decode_batch`. The server packs
+active slot windows into groups of at most 8 rows; the lowest active slot runs the combined row
+forward in its decode row arena, then copies each session's hidden rows and logits back and samples
+each session on the combined stream. Shared projections, routed and shared experts, FFN and output
+head read weights once across all rows of the group. Per-session GDP convolution, recurrence,
+gated RMSNorm, sparse KV/indexer writes and attention, indexer selection, state slots, logits,
+sampling and MTP drafting stay isolated per session. A batched slot requests no more drafts than
+its next window's row share can verify; with four slots in the 8-row batch each slot drafts one
+token, not a second token that cannot be tested. The grouped MXFP4 kernel shares one expert
+blob across up to 4 rows when a chunk repeats the expert (window count at least 32 entries).
 
 On the deployed model with `--parallel 4`, 256k cells per slot, `--prefill auto:16384`, and
 `--kv-resident 5120`, startup chooses 2,048-row automatic blocks, reports 851.5 MiB of borrowable
 prefill scratch per slot, 3,761 shared expert-cache slots (11.71 GiB), 1.96 GiB of pinned target KV
-tail per slot, and 821 MiB of free VRAM. Four concurrent deterministic requests returned the same
-content and reasoning tokens as a single-slot request. Four concurrent 26-token prompts completed
-in 1.84 s wall against 0.52 s for one prompt; four 267-token prompts completed in 3.26 s wall.
+tail per slot, and 823 MiB of free VRAM. With `--kv bf16 --no-pool --prompt-cache 0 --spec 4`,
+four concurrent short-prompt deterministic requests matched the single-slot baseline exactly over
+140 generated tokens (zero log-probability difference, including draft verify and state restore
+windows); the same check passed with `--kv fp8`. The MTP history parity test also passes.
+
+On that RTX 4090 deployment with CPU expert assist enabled, four concurrent 160-token requests
+completed in 4.76-5.04 s wall, about 140 aggregate decode tokens per second (35-37 t/s per slot)
+against about 60-75 t/s for one slot. A four-slot group therefore raises aggregate decode throughput
+by roughly 2.3 times while every slot keeps the same model output and expert-cache sharing rules.
 
 ## Measured performance
 

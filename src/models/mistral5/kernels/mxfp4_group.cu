@@ -101,7 +101,7 @@ __global__ void group_kernel(const uint64_t* __restrict__ blobs, const int32_t* 
 template <bool Down>
 void launch_group(const uint64_t* blobs, const int32_t* ids, int count, const float* input, float* output, void* stream) {
     constexpr int blocks = (Down ? 768 : 4096) / 8;
-    if (count >= 64)
+    if (count >= 32)
         group_kernel<Down, 4><<<dim3(blocks, (count + 3) / 4), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
     else
         group_kernel<Down, 1><<<dim3(blocks, count), 256, 0, (cudaStream_t) stream>>>(blobs, ids, count, input, output);
