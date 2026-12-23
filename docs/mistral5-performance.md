@@ -1,7 +1,8 @@
 # Mistral 5 Nano on the RTX 4090: performance and roadmap
 
 **Current prefill: fixed split-BF16 tensor-core path with automatic exact fallback.**
-**Decode and projection weights: BF16 by default. `--trunk mxfp8` opts into runtime MXFP8 block-32 quantization of the 112 `qscale_weight` matrices.** The opt-in path is lossy: a 16-token prompt diagnostic kept top-1 agreement at 100% with first-row KL 0.02518; an earlier 20-chunk MXFP8 pack gate measured KLD 0.00372 and top-1 97.27%.
+**Decode and projection weights: BF16X near-lossless by default. `--trunk bf16` keeps the stored BF16 trunk, `--trunk bf16x-lossless` adds sparse overflow tables for exact BF16 weights, and `--trunk mxfp8` selects runtime MXFP8 block-32 quantization of the 112 `qscale_weight` matrices.** The opt-in MXFP8 path is lossy: a 16-token prompt diagnostic kept top-1 agreement at 100% with first-row KL 0.02518; an earlier 20-chunk MXFP8 pack gate measured KLD 0.00372 and top-1 97.27%.
+On the 59,995,682,610-byte Mistral5 pack, BF16X covers all 443 block-aligned BF16 tensors (9.452 GiB, 99.95% of BF16 bytes); `bf16x` stores 6.794 GiB at 11.500 bpw with 2.087% clamped elements and 99.437% exact bits. `bf16x-lossless` stores 7.195 GiB at 12.179 bpw including 411 MiB of CSR overflow tables and reconstructs every BF16 bit. On the 4x500k server, `bf16x` reduced GPU weights 7.96 to 5.72 GiB and grew the expert cache from 4,037 to 4,733 slots; lossless reduced GPU weights to 6.07 GiB and grew it to 4,622 slots. Both modes loaded and served requests; the first 96-token check measured 82.2 tok/s (near-lossless) and 74.1 to 75.3 tok/s (lossless) against 68.1 tok/s for the initial BF16 check. Lossless weights restored all four greedy tokens and all four top-1 logits on the fixed-cache 16-token diagnostic; logits still differed by up to 0.58 from the different decode-kernel summation order and expert placement. On four natural wikitext test chunks (1,020 scored rows, rows 256..510), near-lossless against lossless with the same compressed decode kernels and fixed placement measured KLD mean 0.00115, median 0.00024, p99 0.01365, max 0.05487, and top-1 agreement 99.80%; this isolates weight compression from kernel summation order.
 The split-BF16 path splits each projection activation into two BF16 terms and each grouped-expert
 activation into three, runs tensor-core GEMMs with FP32 sums, and uses exact weights and FP32
 recurrences. It is not reported as lossy. Different summation order can still change deterministic
@@ -112,22 +113,22 @@ lossless parity targets.
 ## Deployed 500,000-token configuration
 
 `/home/sam/projects/halocline-mistral/halo_config.json` selects
-`--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 500000`,
+`--trunk bf16x`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 500000`,
 `--slot-full-context`, `--spec 4`, `--parallel 4`,
 `--draft-vocab data/draft_vocab/mistral5-nano-docs-src-n32768.bin`,
 `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
-`--gpu 0`. The `--trunk bf16` setting keeps the stored BF16 trunk; `--trunk mxfp8` is an opt-in lossy runtime quantization path.
+`--gpu 0`. The default `--trunk bf16x` keeps near-lossless 11.5 bpw blocks of the stored BF16 trunk; `--trunk bf16` keeps the stored weights unchanged and `--trunk mxfp8` is an opt-in lossy runtime quantization path.
 MTP drafts when one slot is active; with two or more active slots verification rows compete with fresh batch rows,
 so the server leaves MTP idle and preserves the non-drafting rate. It does not select `vision-weights`, `prefill-cpu-share` or `mtp-window`. At startup the engine reports split-BF16 tensor
 prefill, the resident RAM mode, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096
 cells`, `prefill block: 2048 rows (auto)`, `borrowed prefill scratch 848.3 MiB`, an expert cache of
-4,037 slots, and CPU expert assist with the automatic worker count. With `--spec 0` the loader
+4,733 slots (14.73 GiB), and CPU expert assist with the automatic worker count. With `--spec 0` the loader
 skips every `mtp_*` tensor and maps only the 28 target expert layers. With `--spec 4` it maps the
 MTP layer and its 32 draft expert slots.
 Server mode applies the adaptive expert tier every decode window with up to 16 swaps and decay 0.85;
 the saved expert-profile file is loaded on start when present. The tier stops promoting at a decode
 hit share of 0.85 for one row and 0.90 for concurrent windows.
-The token embedding table (1.50 GiB) is copied once from the mapped pack into host RAM at load, so
+The token embedding table is stored as BF16X on the host (1.08 GiB instead of 1.50 GiB) and rows are decoded when staged, so
 prompt staging reads resident memory instead of faulting rows from storage. The 14,851-token random
 prompt's wide/common staging phase measured 1,794 ms with cold mapped rows and 62 ms with warm
 embeddings; both runs produced token `1032`.
@@ -137,18 +138,19 @@ pinned 7.96 GiB of target KV per slot, 31.84 GiB total, so the resident expert c
 misses fell back to the mapped file. In a fresh four-slot 80-token test that BF16 configuration managed only 16.1 aggregate tok/s
 (12.65 GiB expert RAM). With FP8 KV the four tails pinned 4.10 GiB each, 16.40 GiB total, `resident-experts` kept the full
 33.87 GiB expert copy, and the same test measured 109.5 to 115.7 aggregate tok/s. The deployed config now uses `kv fp8`,
-`--trunk bf16` and 500,000 cells per slot. FP8 KV quality: the earlier 20-chunk gate measured KLD mean 0.00140 (SE 0.00022), top-1 agreement
+`--trunk bf16x` and 500,000 cells per slot. Near-lossless BF16X measured KLD mean 0.00115, top-1 agreement
+99.80% across four natural wikitext test chunks (1,020 scored rows) against lossless BF16X under the same compressed kernels and fixed placement. FP8 KV quality: the earlier 20-chunk gate measured KLD mean 0.00140 (SE 0.00022), top-1 agreement
 98.65% and PPL 6.9281 against the 6.9246 BF16 control; a 16-token prompt diagnostic measured first-row KL 0.00205 with the
 same top-1, and a 64-token greedy continuation shared its first 18 tokens before diverging. BF16 KV remains the lossless
 choice when 262,144 cells per slot are enough.
 
 `--resident-experts` is set in the deployed config. It copies every expert the VRAM cache does not hold into page-locked RAM;
 experts already in the VRAM cache stay in VRAM. `resident-cpu-experts` is the pageable variant and can swap under memory pressure.
-The live 500,000-token load copies the full 33.65 GiB complement through layer 29/29 and reports 33.85 GiB page-locked resident
-RAM, 4,037 VRAM cache slots, 1.95 GiB pinned FP8 KV per slot (7.80 GiB total across four slots), and 824 MiB free VRAM. The
+The live 500,000-token load copies the full 31.49 GiB complement through layer 29/29 and reports 31.69 GiB page-locked resident
+RAM, 4,733 VRAM cache slots, 1.95 GiB pinned FP8 KV per slot (7.80 GiB total across four slots), and 827 MiB free VRAM. The
 expert mapping reports zero swap. Live request metrics report `ssd_share: null` and `pcie_share: 0.0`, so expert misses are
-served from the pinned RAM copy through the CPU pool, not from the SSD. The first 96-token live check reported a 72.8% expert
-cache hit rate and 68.1 tok/s decode.
+served from the pinned RAM copy through the CPU pool, not from the SSD. The first 96-token live check reported an 82.9% expert
+cache hit rate and 82.2 tok/s decode.
 
 `--draft-vocab FILE` now maps selected token rows from the main output head instead of copying them into VRAM. The shipped
 `data/draft_vocab/mistral5-nano-docs-src-n32768.bin` is frequency-ranked over the repository prose and source corpus
@@ -161,21 +163,21 @@ Measured deployed budget on the RTX 4090 (24 GiB):
 
 | Consumer | Size |
 |---|---:|
-| GPU trunk weights | 7.96 GiB (BF16) |
-| Expert cache | 4,037 slots (12.57 GiB; 32 draft slots with `--spec 4`) |
+| GPU trunk weights | 5.72 GiB (BF16X near-lossless; 7.96 GiB with `--trunk bf16`) |
+| Expert cache | 4,733 slots (14.73 GiB; 32 draft slots with `--spec 4`) |
 | Target KV VRAM prefix (`kv-resident 5120`, 8 layers) | 40 MiB |
 | Target KV pinned tail (4 slots × 500,000 cells, FP8) | 7.80 GiB in host RAM (1.95 GiB per slot) |
-| Host embedding cache | 1.50 GiB host RAM (copied at load) |
+| Host embedding cache | 1.08 GiB host RAM (BF16X, decoded per row) |
 | Indexer elastic floor (4,096 cells per slot) | 16 MiB VRAM at load, grows on demand |
 | Borrowed prefill scratch (2,048-row automatic block) | 848.3 MiB reported at load, mapped at the reached prefix and released after the prompt |
-| Free VRAM after load | 824 MiB |
+| Free VRAM after load | 827 MiB |
 
 Before runtime MXFP8 trunk quantization, `--spec 4 --mtp-window 32768` reported 1,081 tensors,
 8.14 GiB GPU weights (including 150.8 MiB of MTP dense weights and 192 MiB of draft embeddings),
 46.22 GiB of mapped experts, 4,196 expert slots, 197 draft slots and 33.16 GiB of resident RAM.
 With `--trunk mxfp8`, the same load reports 1,081 tensors, 6.78 GiB GPU weights, 46.22 GiB of mapped
 experts, 4,373 shared slots including 32 draft slots, 32.81 GiB of resident RAM and 824 MiB free
-VRAM at four slots. The default BF16 load uses 7.96 GiB GPU weights, 4,016 shared slots including
+VRAM at four slots. The `--trunk bf16` load uses 7.96 GiB GPU weights, 4,016 shared slots including
 32 draft slots, 33.92 GiB resident RAM and 824 MiB free VRAM.
 
 Before disabling MTP, three fresh native processes with the `--spec 4` configuration read the same 14,851-token random-token
@@ -234,7 +236,10 @@ by `--expert-profile` when given, otherwise by router bias. On this host the com
 9,961 of 14,336 target experts, 31.01 GiB plus 204 MiB of exchange places at `--spec 0`; 7.96 GiB of host RAM holds the streamed BF16 target KV
 tail. The copy is byte-identical raw expert data and changes no arithmetic.
 `--resident-budget-gib N` caps the resident copy; `--resident-cpu-experts --mmap-experts`
-keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior.
+keeps it pageable; `--mmap-experts` alone leaves the mapped-file behavior. When a segmented VRAM shrink
+removes expert slots, Mistral5 copies every GPU-only expert into the shared `FileExpertSource` RAM homes
+before shrinking and releases those homes as slots return; a shrink that cannot fit the homes is refused
+instead of falling back to the file mapping.
 
 When RAM is short, the resident mode keeps the hottest experts that fit and leaves the rest in
 the file.
@@ -263,7 +268,7 @@ See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the
 
 | Family | Options shared or adapted | Mistral5 behavior |
 |---|---|---|
-| Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the heat order, and ranks the resident RAM complement; budget and soft fallback match QFN. |
+| Expert storage and residency | `resident-experts`, `resident-budget-gib`, `resident-cpu-experts`, `mmap-experts`, `expert-profile`, `expert-cache` | Shared `FileExpertSource` and `ExpertCache`; per-layer cache geometry is opened with `ExpertCache::open_layered`. `--expert-profile` fills the layered VRAM slots at prepare, verifies one slot, seeds the heat order, and ranks the resident RAM complement; budget, soft fallback and VRAM-shrink RAM homes match QFN. |
 | Adaptive expert tier | `adapt-every`, `adapt-swaps`, `adapt-decay`, `PROBE adapt` | Shared tier behavior: decayed usage ranks all target layers together, hottest missing experts swap with coldest resident slots up to `adapt-swaps` per round (Mistral5 default 16), copies run asynchronously, and the hit-share balance target stops promotions when the GPU share is high enough. `PROBE adapt` resets placement and applies live settings. |
 | CPU pool and prompt work | `pool-workers`, `pool-affinity`, `no-pool`, `prefill-cpu-share` | Applied to Mistral's MXFP4 CPU pool. Explicit worker count wins; otherwise the shared `auto_pool_workers` sizing is used. `--no-pool` disables host experts. When `--prefill-cpu-share` is omitted, prompt blocks of at most 128 rows compute all streamed misses on the CPU and longer blocks use 0.6; an explicit value applies to all prompt sizes. |
 | Prefill | `prefill` (`auto`, `auto:8192`, `auto:16384`, or 8–16,384 rows) | `--prefill` selects or caps the automatic prompt block. The automatic block is sized against VRAM borrowable from the expert cache after the indexer tail and cache floor; row scratch and prefix staging use that borrowed region and are released after the prompt. Split-BF16 prefill is fixed on long blocks, with automatic exact fallback on short blocks. |

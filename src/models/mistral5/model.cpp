@@ -21,6 +21,7 @@
 #include "halo/kernels/logprobs.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/log.hpp"
+#include "halo/models/mistral5/bf16x.hpp"
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/models/mistral5/host_kv.hpp"
@@ -775,6 +776,12 @@ struct Model {
     std::vector<int32_t> draft_ids;
     int64_t draft_rows = 0;
     std::unique_ptr<vision::Encoder> vision;
+    // Runtime BF16X trunk weights keyed by their opaque weight pointer (the packed block array).
+    std::unordered_map<const uint16_t*, kernels::Bf16xWeight> bf16x;
+    int runtime_bf16x = 0;
+    uint64_t bf16x_source_bytes = 0, bf16x_packed_bytes = 0, bf16x_table_bytes = 0;
+    bool host_embedding_compressed = false;
+    bf16x::HostTensor host_embedding_bf16x;
     // MXFP8 trunk matrices: the handle returned by mat() is the E4M3 code pointer, mapped to its UE8M0 scales.
     mutable std::unordered_map<const uint16_t*, const uint8_t*> mx_scales;
     // BF16+BF16-scale pack matrices quantized to MXFP8 at load: name -> UE8M0 scale bytes in VRAM.
@@ -784,6 +791,8 @@ struct Model {
     bool load_expert_profile(std::string& err);
     bool prefill_profile_cache(std::string& err);
     bool lease_expert_vram(int64_t bytes, std::string& err);
+    bool shrink_expert_cache(int64_t keep_bytes, std::string& err);
+    size_t release_resident_homes();
     bool grow_expert_cache_to_free(std::string& err, bool async_refill = false);
     bool admit_exchanged_slot(int64_t new_layer, int32_t slot, int64_t new_expert, int64_t old_layer,
                               int64_t old_expert, bool& copied, cudaStream_t stream, cudaStream_t copy_stream,
@@ -907,6 +916,14 @@ struct Model {
         auto it = ptrs.find(name);
         if (it == ptrs.end()) throw std::runtime_error("mistral5: the pack has no " + name);
         return it->second;
+    }
+
+    void copy_embedding(int32_t token, uint16_t* dst) const {
+        if (host_embedding_compressed) {
+            bf16x::decode_row_host(host_embedding_bf16x, token, dst);
+            return;
+        }
+        std::memcpy(dst, host_embeddings + (size_t) token * (size_t) kH, (size_t) kH * sizeof(uint16_t));
     }
 
     const uint16_t* bf16(const std::string& name, int64_t elements = 0) const {
@@ -1245,6 +1262,7 @@ bool Model::prepare_resident_experts(int planned_layers, std::string& err) {
         err = "mistral5: " + err;
         return false;
     }
+    expert_source.set_homes_reserve(256ull << 20);
     platform::watch_resident_ram(true, expert_source.resident_bytes());
     halo::log::info("halo mistral5", "resident RAM mode: %.2f GiB of experts in RAM (%s), %lld in the GPU cache",
                     (double) expert_source.resident_bytes() / 1073741824.0,
@@ -1258,6 +1276,55 @@ bool Model::prepare_resident_experts(int planned_layers, std::string& err) {
 
 // Give back tail segments of the segmented expert cache until `bytes` more VRAM is free above the reserve.
 // Evicted experts stay in vram_evicted and are refilled when the cache grows again.
+bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
+    const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
+    std::vector<core::ExpertHomePlace> places;
+    for (int l = 0; l < planned_cache_layers; ++l)
+        for (int e = 0; e < kExperts; ++e) {
+            const int32_t slot = expert_cache.slot_of(l, e);
+            if (slot >= live) places.push_back({l, e, slot});
+        }
+    size_t moved = 0;
+    const auto bytes = [](int32_t) { return (uint64_t) kBlobBytes; };
+    if (!core::home_experts(expert_source, expert_cache, places, bytes, &moved, err)) {
+        err = "mistral5: " + err;
+        return false;
+    }
+    if (moved > 0)
+        halo::log::info("halo mistral5", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", moved,
+                        (double) expert_source.homes_bytes() / 1048576.0);
+    if (!expert_cache.shrink(keep_bytes, err)) {
+        for (const auto& p : places) expert_source.home_release(p.layer, p.expert);
+        (void) expert_source.homes_reclaim();
+        err = "mistral5: " + err;
+        return false;
+    }
+    for (const auto& p : places) {
+        const int32_t slot = expert_cache.slot_of(p.layer, p.expert);
+        if (slot < 0) continue;
+        vram_evicted.push_back({p.layer, p.expert, slot});
+        expert_cache.evict(p.layer, p.expert);
+        if ((size_t) slot < slot_expert.size()) {
+            slot_expert[(size_t) slot] = -1;
+            slot_layer[(size_t) slot] = -1;
+        }
+    }
+    return true;
+}
+
+size_t Model::release_resident_homes() {
+    if (!expert_source.complement_ready() || expert_source.homes_bytes() == 0) return 0;
+    size_t released = 0;
+    for (int l = 0; l < planned_cache_layers; ++l)
+        for (int e = 0; e < kExperts; ++e)
+            if (expert_cache.slot_of(l, e) >= 0 && expert_source.home_release(l, e)) ++released;
+    const uint64_t freed = expert_source.homes_reclaim() + expert_source.homes_compact();
+    if (released > 0)
+        halo::log::info("halo mistral5", "VRAM: %zu RAM homes released, %.0f MiB freed, %.0f MiB kept", released,
+                        (double) freed / 1048576.0, (double) expert_source.homes_bytes() / 1048576.0);
+    return released;
+}
+
 bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
     if (bytes <= 0) return true;
     if (!finish_pending_refills(err)) return false;
@@ -1288,23 +1355,7 @@ bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
             err = "mistral5: the expert cache floor leaves too little VRAM for borrowed buffers";
             return false;
         }
-        if (!expert_cache.shrink(keep, err)) {
-            err = "mistral5: " + err;
-            return false;
-        }
-        for (int l = 0; l < planned_cache_layers; ++l) {
-            for (int e = 0; e < kExperts; ++e) {
-                const int32_t slot = expert_cache.slot_of(l, e);
-                if (slot >= 0 && !expert_cache.slot_backed(slot)) {
-                    vram_evicted.push_back({l, e, slot});
-                    expert_cache.evict(l, e);
-                    if ((size_t) slot < slot_expert.size()) {
-                        slot_expert[(size_t) slot] = -1;
-                        slot_layer[(size_t) slot] = -1;
-                    }
-                }
-            }
-        }
+        if (!shrink_expert_cache(keep, err)) return false;
     }
     size_t free_b = 0, total_b = 0;
     if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) (void) cudaGetLastError();
@@ -1542,6 +1593,7 @@ bool Model::finish_pending_refills(std::string& err) {
     }
     vrefill_pending.clear();
     refill_error_.clear();
+    release_resident_homes();
     if (!refill_err.empty()) {
         err = "mistral5: refilling the expert cache failed: " + refill_err;
         return false;
@@ -1847,6 +1899,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
     auto m = std::make_shared<Model>();
     m->path = path;
     m->sessions = std::max(req.sessions, 1);
+    m->runtime_bf16x = req.runtime_bf16x;
     m->resident_requested = req.resident_cpu_experts;
     m->resident_pin = req.resident_pin;
     m->resident_soft = req.resident_soft;
@@ -1981,6 +2034,52 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             runtime_mx_src.emplace(name, src);
         }
     }
+    if (req.runtime_mxfp8 && req.runtime_bf16x != 0) {
+        err = "mistral5: --trunk selects one runtime trunk format";
+        return nullptr;
+    }
+    const bool want_bf16x = req.runtime_bf16x != 0;
+    const bool bf16x_lossless = req.runtime_bf16x == 2;
+    std::map<std::string, bf16x::HostTensor> bf16x_built;
+    if (want_bf16x) {
+        for (const auto& [name, t] : m->infos) {
+            if (t.type != 30 || t.shape.size() != 2 || t.shape[0] <= 0 || (t.shape[0] % 32) != 0) continue;
+            if (name == "tok_embeddings.weight") continue;
+            bf16x::HostTensor ht;
+            std::string e;
+            bf16x::encode_host(reinterpret_cast<const uint16_t*>(gg.tensor_data(t)), (int64_t) t.shape[0],
+                               (int64_t) t.shape[1], bf16x_lossless, ht, e);
+            if (!e.empty()) {
+                err = "mistral5: " + e;
+                return nullptr;
+            }
+            m->bf16x_source_bytes += (uint64_t) t.elements() * 2;
+            m->bf16x_packed_bytes += ht.blocks.size();
+            m->bf16x_table_bytes += ht.row_off.size() * sizeof(uint32_t) + ht.entries.size() * sizeof(uint16_t);
+            bf16x_built.emplace(name, std::move(ht));
+        }
+        auto emb = m->infos.find("tok_embeddings.weight");
+        if (emb != m->infos.end() && emb->second.type == 30 && emb->second.shape.size() == 2 &&
+            emb->second.shape[0] > 0 && (emb->second.shape[0] % 32) == 0) {
+            std::string e;
+            bf16x::encode_host(reinterpret_cast<const uint16_t*>(gg.tensor_data(emb->second)),
+                               (int64_t) emb->second.shape[0], (int64_t) emb->second.shape[1], bf16x_lossless,
+                               m->host_embedding_bf16x, e);
+            if (!e.empty()) {
+                err = "mistral5: " + e;
+                return nullptr;
+            }
+            m->host_embedding_compressed = true;
+            m->bf16x_source_bytes += (uint64_t) emb->second.elements() * 2;
+            m->bf16x_packed_bytes += m->host_embedding_bf16x.blocks.size();
+            m->bf16x_table_bytes += m->host_embedding_bf16x.row_off.size() * sizeof(uint32_t) +
+                                    m->host_embedding_bf16x.entries.size() * sizeof(uint16_t);
+        }
+    }
+    struct Bf16xPlacement {
+        uint64_t packed_off = 0, row_off_off = 0, entries_off = 0;
+    };
+    std::map<std::string, Bf16xPlacement> bf16x_place;
     uint64_t total = 0;
     for (const auto& [name, t] : m->infos) {
         const bool mx_pair = t.type == 44 || (t.type == 24 && name.size() >= 14 &&
@@ -1995,11 +2094,33 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             return nullptr;
         }
         if (name == "tok_embeddings.weight") {
+            if (m->host_embedding_compressed) {
+                m->ptrs[name] = nullptr;
+                continue;
+            }
             if (t.offset > gg.file_size() - gg.data_start() || bytes > gg.file_size() - gg.data_start() - t.offset) {
                 err = "mistral5: input embeddings extend past the pack";
                 return nullptr;
             }
             m->ptrs[name] = gg.tensor_data(t);
+            continue;
+        }
+        auto bx = bf16x_built.find(name);
+        if (bx != bf16x_built.end()) {
+            total = (total + 255) & ~uint64_t(255);
+            Bf16xPlacement place;
+            place.packed_off = total;
+            total += bx->second.blocks.size();
+            if (bf16x_lossless) {
+                total = (total + 255) & ~uint64_t(255);
+                place.row_off_off = total;
+                total += bx->second.row_off.size() * sizeof(uint32_t);
+                total = (total + 255) & ~uint64_t(255);
+                place.entries_off = total;
+                total += bx->second.entries.size() * sizeof(uint16_t);
+            }
+            bf16x_place.emplace(name, place);
+            m->ptrs[name] = nullptr;
             continue;
         }
         auto rx = runtime_mx_src.find(name);
@@ -2021,6 +2142,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         err = "mistral5: no weights in the pack";
         return nullptr;
     }
+    total += 256;   // tail padding for unaligned 4-byte BF16X block loads
     if (cudaMalloc((void**) &m->weights_base, total) != cudaSuccess) {
         err = std::string("mistral5: out of device memory for ") + std::to_string(total >> 20) + " MiB of weights: " +
               cudaGetErrorString(cudaGetLastError());
@@ -2052,6 +2174,43 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         at = (at + 255) & ~uint64_t(255);
         m->ptrs[name] = m->weights_base + at;
         const uint64_t bytes = tensor_payload_bytes(t);
+        auto bx = bf16x_built.find(name);
+        if (bx != bf16x_built.end()) {
+            const Bf16xPlacement& place = bf16x_place.at(name);
+            const bf16x::HostTensor& ht = bx->second;
+            uint8_t* packed = m->weights_base + place.packed_off;
+            if (cudaMemcpy(packed, ht.blocks.data(), ht.blocks.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
+                free_mx_stage();
+                err = "mistral5: uploading " + name + " BF16X blocks failed: " + cudaGetErrorString(cudaGetLastError());
+                return nullptr;
+            }
+            kernels::Bf16xWeight view;
+            view.blocks = packed;
+            view.row_blocks = (int) ht.row_blocks;
+            view.lossless = ht.lossless;
+            if (ht.lossless) {
+                auto* row_off = reinterpret_cast<uint32_t*>(m->weights_base + place.row_off_off);
+                auto* entries = reinterpret_cast<uint16_t*>(m->weights_base + place.entries_off);
+                if (cudaMemcpy(row_off, ht.row_off.data(), ht.row_off.size() * sizeof(uint32_t),
+                               cudaMemcpyHostToDevice) != cudaSuccess ||
+                    (!ht.entries.empty() &&
+                     cudaMemcpy(entries, ht.entries.data(), ht.entries.size() * sizeof(uint16_t),
+                                cudaMemcpyHostToDevice) != cudaSuccess)) {
+                    free_mx_stage();
+                    err = "mistral5: uploading " + name + " BF16X overflow table failed: " +
+                          cudaGetErrorString(cudaGetLastError());
+                    return nullptr;
+                }
+                view.row_off = row_off;
+                view.entries = entries;
+            }
+            const uint16_t* key = reinterpret_cast<const uint16_t*>(packed);
+            m->bf16x.emplace(key, view);
+            m->ptrs[name] = packed;
+            at = place.packed_off + ht.blocks.size();
+            if (ht.lossless) at = place.entries_off + ht.entries.size() * sizeof(uint16_t);
+            continue;
+        }
         auto rx = runtime_mx_src.find(name);
         if (rx != runtime_mx_src.end()) {
             uint8_t* codes = m->weights_base + rx->second.codes_off;
@@ -2095,21 +2254,26 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         at += bytes;
     }
     free_mx_stage();
+    bf16x_built.clear();
     if (cudaDeviceSynchronize() != cudaSuccess) {
         err = std::string("mistral5: weight upload failed: ") + cudaGetErrorString(cudaGetLastError());
         return nullptr;
     }
     try {
         {
-            const uint16_t* mapped_embeddings = m->bf16("tok_embeddings.weight", (int64_t) kVocab * kH);
-            const size_t embedding_values = (size_t) kVocab * (size_t) kH;
-            try {
-                m->host_embedding_copy.assign(mapped_embeddings, mapped_embeddings + embedding_values);
-            } catch (const std::exception& e) {
-                err = std::string("mistral5: caching host embeddings failed: ") + e.what();
-                return nullptr;
+            if (m->host_embedding_compressed) {
+                m->host_embeddings = nullptr;
+            } else {
+                const uint16_t* mapped_embeddings = m->bf16("tok_embeddings.weight", (int64_t) kVocab * kH);
+                const size_t embedding_values = (size_t) kVocab * (size_t) kH;
+                try {
+                    m->host_embedding_copy.assign(mapped_embeddings, mapped_embeddings + embedding_values);
+                } catch (const std::exception& e) {
+                    err = std::string("mistral5: caching host embeddings failed: ") + e.what();
+                    return nullptr;
+                }
+                m->host_embeddings = m->host_embedding_copy.data();
             }
-            m->host_embeddings = m->host_embedding_copy.data();
         }
         m->out_head = m->bf16("output.weight", (int64_t) kVocab * kH);
         m->final_norm = m->bf16("norm.weight", kH);
@@ -2136,6 +2300,16 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
     } catch (const std::exception& e) {
         err = e.what();
         return nullptr;
+    }
+    if (m->runtime_bf16x != 0) {
+        const uint64_t out_bytes = m->bf16x_packed_bytes + m->bf16x_table_bytes;
+        halo::log::info("halo mistral5",
+                        "BF16X%s: %.2f GiB source -> %.2f GiB blocks + %.2f GiB tables = %.2f GiB (%.2f bpw)",
+                        m->runtime_bf16x == 2 ? " lossless" : " near-lossless",
+                        (double) m->bf16x_source_bytes / 1073741824.0,
+                        (double) m->bf16x_packed_bytes / 1073741824.0,
+                        (double) m->bf16x_table_bytes / 1073741824.0, (double) out_bytes / 1073741824.0,
+                        m->bf16x_source_bytes ? 8.0 * (double) out_bytes / (double) (m->bf16x_source_bytes / 2) : 0.0);
     }
     return m;
 }
@@ -2575,8 +2749,7 @@ public:
             if (sg.row0 < 0 || sg.rows < 1 || sg.row0 + sg.rows > total) return false;
             for (int t = 0; t < sg.rows; ++t) {
                 if ((unsigned) sg.tokens[t] >= kVocab) return false;
-                std::memcpy(host_rows_ + (size_t) (sg.row0 + t) * kH,
-                            m_->host_embeddings + (size_t) sg.tokens[t] * kH, kH * sizeof(uint16_t));
+                m_->copy_embedding(sg.tokens[t], host_rows_ + (size_t) (sg.row0 + t) * kH);
             }
             sg.skip = !sg.s->kv_fp8_ &&
                       (sg.s->sparse_force_ == SparseForceMode::Bypass ||
@@ -2624,8 +2797,9 @@ public:
             if (b.mixer_kind == 0) {
                 pbegin(kProfProj, kProfBucketGdp);
                 if (total <= 8 && !hk::bf16_tc_on()) {
-                    gdp_project_window({{b.gdp_wq, b.gdp_wk, b.gdp_wv, b.gdp_wo_gate, b.gdp_wdecay, b.gdp_wbeta},
-                                        {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, norm_, total, stream_);
+                    if (!gdp_window({{b.gdp_wq, b.gdp_wk, b.gdp_wv, b.gdp_wo_gate, b.gdp_wdecay, b.gdp_wbeta},
+                                     {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, norm_, total))
+                        return false;
                 } else {
                     if (!proj(b.gdp_wq, norm_, qraw_, kH, 3072, total)) return false;
                     if (!proj(b.gdp_wk, norm_, kraw_, kH, 9216, total)) return false;
@@ -2732,7 +2906,7 @@ public:
                 if (b.ffn_kind == 1) {
                     pbegin(kProfProj, kProfBucketDense);
                     if (m_->mx_scales.find(b.dense_w1) == m_->mx_scales.end()) {
-                        bf16_proj_small_rows_relu2(b.dense_w1, norm_, b_, kH, kDenseHidden, total, stream_);
+                        dec_proj_relu2(b.dense_w1, norm_, b_, kH, kDenseHidden, total, stream_);
                         invalidate_tc_split(b_);
                     } else {
                         if (!proj(b.dense_w1, norm_, a_, kH, kDenseHidden, total)) return false;
@@ -2756,7 +2930,7 @@ public:
                 } else {
                     pbegin(kProfProj, kProfBucketMoe);
                     if (m_->mx_scales.find(b.moe_shared_w1) == m_->mx_scales.end()) {
-                        bf16_proj_small_rows_relu2(b.moe_shared_w1, norm_, b_, kH, kMoeHidden, total, stream_);
+                        dec_proj_relu2(b.moe_shared_w1, norm_, b_, kH, kMoeHidden, total, stream_);
                         invalidate_tc_split(b_);
                     } else {
                         if (!proj(b.moe_shared_w1, norm_, a_, kH, kMoeHidden, total)) return false;
@@ -2815,7 +2989,7 @@ public:
             round_bf16_inplace(hid_, (int64_t) total * kH, stream_);
             pend();
             pbegin(kProfHead, kProfBucketHead);
-            if (need_logits) hk::bf16_proj(m.out_head, hid_, logits_, kH, kVocab, total, stream_);
+            if (need_logits) dec_proj(m.out_head, hid_, logits_, kH, kVocab, total, stream_);
             pend();
         }
         if (profile_) {
@@ -3038,6 +3212,7 @@ public:
         batch_history_ = draft_ && !kv_fp8_ && !hk::bf16_tc_on();
         const bool streamed = kv_streamed();
         const bool mx_trunk = !m_->mx_scales.empty();
+        const bool trunk_scratch = mx_trunk || !m_->bf16x.empty();
         std::string rows_source = "auto";
         if (!m_->plan_ready) {
             size_t free_at_start = 0, total_at_start = 0;
@@ -3050,14 +3225,14 @@ public:
             const int64_t floor_cells = std::min<int64_t>(max_ctx_, ns > 1 ? 4096 : 32768);
             m_->indexer_floor_cells = floor_cells;
             const size_t session_fixed = session_fixed_vram_bytes(
-                max_ctx_, draft_, kv_fp8_, kv_resident_, mtp_window_, floor_cells, gran, mx_trunk);
+                max_ctx_, draft_, kv_fp8_, kv_resident_, mtp_window_, floor_cells, gran, trunk_scratch);
             const size_t reserve = m_->reserve_bytes(ns);
             const uint64_t max_slots = (uint64_t) cache_layers_ * kExperts;
             const bool cache_given = m_->requested_expert_cache > 0;
             const size_t idx_floor = indexer_floor_bytes(max_ctx_, floor_cells, kv_fp8_, gran);
             const size_t idx_total = indexer_max_bytes(max_ctx_, kv_fp8_, gran);
             const size_t idx_tail = idx_total > idx_floor ? idx_total - idx_floor : 0;
-            const size_t shared_vram = shared_scratch_vram_bytes(max_ctx_, kv_fp8_, draft_, streamed, mx_trunk);
+            const size_t shared_vram = shared_scratch_vram_bytes(max_ctx_, kv_fp8_, draft_, streamed, trunk_scratch);
             const size_t state_vram = draft_ ? verify_state_bytes(verify_state_slots_for(spec_, ns)) : 0;
             const size_t fixed_total =
                 (size_t) ns * session_fixed - (ns > 1 ? (size_t) (ns - 1) * shared_vram : 0) + state_vram;
@@ -3237,7 +3412,7 @@ public:
                     ok = ok && SA((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, sh.kv_scratch_k) &&
                          SA((size_t) kMaxWindow * kSparseTopK * kSparseHeadDim, 2, sh.kv_scratch_v);
             }
-            if (ok && mx_trunk) ok = ok && SA((size_t) kDenseHidden * kH, 2, sh.tc_weight16);
+            if (ok && trunk_scratch) ok = ok && SA((size_t) kDenseHidden * kH, 2, sh.tc_weight16);
             ok = ok && spin_shared(R * kH * sizeof(uint16_t), (void**) &sh.host_rows) &&
                  spin_shared((size_t) m_->expert_layers * R * kTopK * sizeof(uint64_t), (void**) &sh.host_ptrs) &&
                  spin_shared(R * kTopK * sizeof(int32_t), (void**) &sh.router_ids_host) &&
@@ -3831,7 +4006,7 @@ public:
                     if (row < 0 || row >= m.draft_rows) return fail("mistral5: draft row out of range");
                     const int32_t tok = m.draft_ids.empty() ? row : m.draft_ids[(size_t) row];
                     if ((unsigned) tok >= (unsigned) kVocab) return fail("mistral5: draft token out of range");
-                    std::memcpy(host_rows_ + (size_t) j * kH, m.host_embeddings + (size_t) tok * kH, kH * sizeof(uint16_t));
+                    m.copy_embedding(tok, host_rows_ + (size_t) j * kH);
                 }
                 if (cudaMemcpyAsync(input_rows_, host_rows_, (size_t) S * kH * sizeof(uint16_t),
                                     cudaMemcpyHostToDevice, work) != cudaSuccess)
@@ -3843,7 +4018,7 @@ public:
             embed_rmsnorm2_f32_rows(b.embed, b.h_in, kH, S, kEps, d.norm_e, d.norm_h, b.cat, work);
             if (!proj(d.linear, b.cat, b.x, 2 * kH, kH, S)) return fail("mistral5: the drafter linear failed");
             rmsnorm_rows(b.x, d.shortcut_norm, kH, S, kEps, b.routed_in, work);
-            hk::bf16_proj(d.gate, b.routed_in, router_logits_, kH, kExperts, S, work);
+            dec_proj(d.gate, b.routed_in, router_logits_, kH, kExperts, S, work);
             router_topk(router_logits_, d.router_bias, S, kExperts, kTopK, router_ids_dev_, expert_w_dev_, work);
             if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) S * kTopK * sizeof(int32_t),
                                 cudaMemcpyDeviceToHost, work) != cudaSuccess ||
@@ -3856,8 +4031,8 @@ public:
             layernorm_rows(b.normed, d.idx_qin_w, d.idx_qin_b, kH, S, kIdxEps, b.idx_qin, work);
             if (!proj(d.idx_wqb, b.idx_qin, b.idx_q, kH, 512, S))
                 return fail("mistral5: the drafter indexer q failed");
-            hk::bf16_proj(d.idx_wk, b.normed, b.idx_kraw, kH, kIdxDim, S, work);
-            hk::bf16_proj(d.idx_wproj, b.normed, b.idx_w, kH, kIdxHeads, S, work);
+            dec_proj(d.idx_wk, b.normed, b.idx_kraw, kH, kIdxDim, S, work);
+            dec_proj(d.idx_wproj, b.normed, b.idx_w, kH, kIdxHeads, S, work);
             for (int j = 0; j < S; ++j) {
                 Session& peer = *ss[(size_t) active[(size_t) j]];
                 const int64_t cell = pos[active[(size_t) j]] - 1 + step;
@@ -3937,14 +4112,14 @@ public:
             clamped_relu2(b.a, S * kMoeHidden, b.b, work);
             if (!proj(d.shared_w2, b.b, b.shared, kMoeHidden, kH, S))
                 return fail("mistral5: the drafter shared w2 failed");
-            hk::bf16_proj(d.down, b.routed_in, moe_latent_in_, kH, kMoeLatent, S, work);
+            dec_proj(d.down, b.routed_in, moe_latent_in_, kH, kMoeLatent, S, work);
             if (cudaEventSynchronize(router_event_) != cudaSuccess)
                 return fail("mistral5: the drafter router wait failed");
             const int mtp_capacity = layer_slots(kMtpLayer);
             if (!run_grouped_moe(kMtpLayer, S, mtp_capacity))
                 return fail("mistral5: the drafter routed experts failed");
             rmsnorm_rows(moe_latent_out_, d.rnorm, kMoeLatent, S, kEps, latent_, work);
-            hk::bf16_proj(d.up, latent_, b.attn_out, kMoeLatent, kH, S, work);
+            dec_proj(d.up, latent_, b.attn_out, kMoeLatent, kH, S, work);
             hk::add_inplace(b.shared, b.attn_out, S * kH, work);
             residual_add(b.res, b.shared, S * kH, b.final_pre, work);
             rmsnorm_rows(b.final_pre, d.norm, kH, S, kEps, b.hid_tmp, work);
@@ -4363,7 +4538,12 @@ public:
     }
     std::string info_words() const override {
         return std::string("kv=") + (kv_fp8_ ? "fp8" : "bf16") + " gpu_weight_bytes=" + std::to_string(m_->weights_bytes) +
-               " host_weight_bytes=0 host_embedding_bytes=" + std::to_string((size_t) kVocab * kH * 2) +
+               " host_weight_bytes=0 host_embedding_bytes=" +
+               std::to_string(m_->host_embedding_compressed
+                                  ? m_->host_embedding_bf16x.blocks.size() +
+                                        m_->host_embedding_bf16x.row_off.size() * sizeof(uint32_t) +
+                                        m_->host_embedding_bf16x.entries.size() * sizeof(uint16_t)
+                                  : (size_t) kVocab * kH * 2) +
                (draft_ ? " drafter=mtp" : "") +
                (mtp_window_ > 0 ? " mtp_window=" + std::to_string((long long) mtp_window_) : "") +
                (mtp_ringed() ? " mtp_ring=" + std::to_string((long long) mtp_cells_) : "") +
@@ -4417,19 +4597,7 @@ private:
             const int64_t floor_slots = std::min<int64_t>(m_->expert_cache.full_slots(), 128);
             const int64_t floor_bytes = m_->expert_cache.bytes_of(floor_slots);
             if (keep < floor_bytes) keep = floor_bytes;
-            if (!m_->expert_cache.shrink(keep, err)) return fail("mistral5: VRAM: " + err);
-            for (int l = 0; l < m_->planned_cache_layers; ++l)
-                for (int e = 0; e < kExperts; ++e) {
-                    const int32_t slot = m_->expert_cache.slot_of(l, e);
-                    if (slot >= 0 && !m_->expert_cache.slot_backed(slot)) {
-                        m_->vram_evicted.push_back({l, e, slot});
-                        m_->expert_cache.evict(l, e);
-                        if ((size_t) slot < m_->slot_expert.size()) {
-                            m_->slot_expert[(size_t) slot] = -1;
-                            m_->slot_layer[(size_t) slot] = -1;
-                        }
-                    }
-                }
+            if (!m_->shrink_expert_cache(keep, err)) return fail("mistral5: VRAM: " + err);
         } else if (mapped < full) {
             const int64_t want = mapped + ((int64_t) free_b - want_free);
             std::string grow_note;
@@ -4807,7 +4975,7 @@ private:
         const int slot = mtp_slot(cell);
         dirty_drafter_.raise((int64_t) slot + 1);
         store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
-        hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
+        dec_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
         mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
     }
@@ -4842,10 +5010,17 @@ private:
         if (x_elems > (size_t) prefill_rows_ * kDenseHidden || w_elems > (size_t) kDenseHidden * kH) return false;
         tc_split_valid_ = false;
         const void* a = (const void*) w;
-        const auto it = m_->mx_scales.find(w);
-        if (it != m_->mx_scales.end()) {
-            kernels::mxfp8_to_bf16(reinterpret_cast<const uint8_t*>(w), it->second, tc_weight16_, n_in, n_out, stream_);
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end()) {
+            kernels::bf16x_to_bf16(bx->second, tc_weight16_, n_in, n_out, stream_);
             a = (const void*) tc_weight16_;
+        } else {
+            const auto it = m_->mx_scales.find(w);
+            if (it != m_->mx_scales.end()) {
+                kernels::mxfp8_to_bf16(reinterpret_cast<const uint8_t*>(w), it->second, tc_weight16_, n_in, n_out,
+                                       stream_);
+                a = (const void*) tc_weight16_;
+            }
         }
         const float alpha = 1.0f, beta = 0.0f;
         const cublasStatus_t st = cublasGemmEx(
@@ -4866,10 +5041,17 @@ private:
         const size_t w_elems = (size_t) n_in * (size_t) n_out;
         if (x_elems > (size_t) prefill_rows_ * 4096 || w_elems > (size_t) kDenseHidden * kH) return false;
         const void* a = (const void*) w;
-        const auto it = m_->mx_scales.find(w);
-        if (it != m_->mx_scales.end()) {
-            kernels::mxfp8_to_bf16(reinterpret_cast<const uint8_t*>(w), it->second, tc_weight16_, n_in, n_out, stream_);
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end()) {
+            kernels::bf16x_to_bf16(bx->second, tc_weight16_, n_in, n_out, stream_);
             a = (const void*) tc_weight16_;
+        } else {
+            const auto it = m_->mx_scales.find(w);
+            if (it != m_->mx_scales.end()) {
+                kernels::mxfp8_to_bf16(reinterpret_cast<const uint8_t*>(w), it->second, tc_weight16_, n_in, n_out,
+                                       stream_);
+                a = (const void*) tc_weight16_;
+            }
         }
         const float alpha = 1.f;
         auto gemm = [&](const uint16_t* x16, float beta) {
@@ -4895,13 +5077,63 @@ private:
     // One trunk projection over n_tok rows: BF16 as stored, or MXFP8 block-32 dequantized in the matvec kernel.
     bool proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
         if (n_tok > 8) return tc_proj_precise(w, x, y, n_in, n_out, n_tok);
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end()) {
+            kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, false, stream_);
+            return true;
+        }
         const auto it = m_->mx_scales.find(w);
         if (it != m_->mx_scales.end())
             kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), it->second, x, y, n_in, n_out, n_tok, stream_);
-        else if (n_tok > 8)
-            kernels::bf16_proj_rows(w, x, y, n_in, n_out, n_tok, stream_);
         else
             kernels::bf16_proj_small_rows(w, x, y, n_in, n_out, n_tok, stream_);
+        return true;
+    }
+
+    void dec_proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* st) {
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end())
+            kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, false, st);
+        else
+            hk::bf16_proj(w, x, y, n_in, n_out, n_tok, st);
+    }
+
+    void dec_proj_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* st) {
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end())
+            kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, true, st);
+        else
+            kernels::bf16_proj_small_rows_relu2(w, x, y, n_in, n_out, n_tok, st);
+    }
+
+    void dec_proj_map_rows(const uint16_t* w, const int32_t* map, const float* x, float* y, int n_in, int n_out,
+                           int n_tok, void* st) {
+        auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end())
+            kernels::bf16x_proj_map_rows(bx->second, map, x, y, n_in, n_out, n_tok, st);
+        else
+            kernels::bf16_proj_map_rows(w, map, x, y, n_in, n_out, n_tok, st);
+    }
+
+    bool gdp_window(const kernels::GdpProjections& raw, const float* x, int rows) {
+        kernels::Bf16xGdp bx{};
+        bool any = false, all = true;
+        for (int i = 0; i < 6; ++i) {
+            auto it = m_->bf16x.find(raw.weights[i]);
+            if (it != m_->bf16x.end()) {
+                bx.weights[i] = it->second;
+                any = true;
+            } else {
+                all = false;
+            }
+            bx.outputs[i] = raw.outputs[i];
+        }
+        if (!any) {
+            kernels::gdp_project_window(raw, x, rows, stream_);
+            return true;
+        }
+        if (!all) return false;
+        kernels::bf16x_gdp_project_window(bx, x, rows, stream_);
         return true;
     }
 
@@ -5423,16 +5655,16 @@ private:
         const int slot = mtp_slot(cell);
         dirty_drafter_.raise((int64_t) slot + 1);  // this cell's drafter KV and indexer rows, as above
         store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
-        hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
+        dec_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
         mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         return true;
     }
 
     void draft_head_proj(const float* x, float* y, int n_tok) {
         if (m_->draft_map != nullptr)
-            kernels::bf16_proj_map_rows(m_->out_head, m_->draft_map, x, y, kH, (int) m_->draft_rows, n_tok, stream_);
+            dec_proj_map_rows(m_->out_head, m_->draft_map, x, y, kH, (int) m_->draft_rows, n_tok, stream_);
         else
-            hk::bf16_proj(m_->out_head, x, y, kH, (int) m_->draft_rows, n_tok, stream_);
+            dec_proj(m_->out_head, x, y, kH, (int) m_->draft_rows, n_tok, stream_);
     }
 
     bool mtp_step(int32_t token_host, const float* hidden, int64_t cell,
@@ -5447,7 +5679,7 @@ private:
         rmsnorm_vec(hidden, d.norm_h, kH, kEps, mtp_cat_ + kH, stream_);
         if (!proj(d.linear, mtp_cat_, mtp_x_, 2 * kH, kH, 1)) return false;
         rmsnorm_vec(mtp_x_, d.shortcut_norm, kH, kEps, mtp_routed_in_, stream_);
-        hk::bf16_proj(d.gate, mtp_routed_in_, mtp_router_, kH, kExperts, 1, stream_);
+        dec_proj(d.gate, mtp_routed_in_, mtp_router_, kH, kExperts, 1, stream_);
         router_topk(mtp_router_, d.router_bias, 1, kExperts, kTopK, router_ids_dev_, expert_w_dev_, stream_);
         if (cudaMemcpyAsync(router_ids_host_, router_ids_dev_, (size_t) kTopK * sizeof(int32_t), cudaMemcpyDeviceToHost,
                             stream_) != cudaSuccess ||
@@ -5462,8 +5694,8 @@ private:
         store_mtp_kv_cell(cell, mtp_k_, mtp_v_);
         layernorm_vec(mtp_normed_, d.idx_qin_w, d.idx_qin_b, kH, kIdxEps, mtp_idx_qin_, stream_);
         if (!proj(d.idx_wqb, mtp_idx_qin_, mtp_idx_q_, kH, 512, 1)) return false;
-        hk::bf16_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
-        hk::bf16_proj(d.idx_wproj, mtp_normed_, mtp_idx_w_, kH, kIdxHeads, 1, stream_);
+        dec_proj(d.idx_wk, mtp_normed_, mtp_idx_kraw_, kH, kIdxDim, 1, stream_);
+        dec_proj(d.idx_wproj, mtp_normed_, mtp_idx_w_, kH, kIdxHeads, 1, stream_);
         mtp_indexer_write(d, (int) cell, mtp_idx_kraw_);
         const int n_pos_all = (int) cell + 1;
         const int start = mtp_window_ > 0 && n_pos_all > (int) mtp_window_ ? n_pos_all - (int) mtp_window_ : 0;
@@ -5491,12 +5723,12 @@ private:
         if (!proj(d.shared_w1, mtp_normed_ffn_, mtp_a_, kH, kMoeHidden, 1)) return false;
         clamped_relu2(mtp_a_, kMoeHidden, mtp_b_, stream_);
         if (!proj(d.shared_w2, mtp_b_, mtp_shared_, kMoeHidden, kH, 1)) return false;
-        hk::bf16_proj(d.down, mtp_routed_in_, mtp_latent_in_, kH, kMoeLatent, 1, stream_);
+        dec_proj(d.down, mtp_routed_in_, mtp_latent_in_, kH, kMoeLatent, 1, stream_);
         if (cudaEventSynchronize(router_event_) != cudaSuccess) return false;
         if (!prepare_experts(kMtpLayer, router_ids_host_, 0)) return false;
         if (!run_routed_ffn(kMtpLayer, 0, mtp_latent_in_, mtp_expert_h_, mtp_expert_out_)) return false;
         rmsnorm_vec(mtp_expert_out_, d.rnorm, kMoeLatent, kEps, mtp_latent_, stream_);
-        hk::bf16_proj(d.up, mtp_latent_, mtp_routed_up_, kMoeLatent, kH, 1, stream_);
+        dec_proj(d.up, mtp_latent_, mtp_routed_up_, kMoeLatent, kH, 1, stream_);
         hk::add_inplace(mtp_shared_, mtp_routed_up_, kH, stream_);
         residual_add(mtp_res_, mtp_shared_, kH, mtp_final_pre_, stream_);
         rmsnorm_vec(mtp_final_pre_, d.norm, kH, kEps, hid_out, stream_);
@@ -5519,8 +5751,9 @@ private:
         float* vhist = hist_base + 3 * 3072 + 3 * 9216;
         pbegin(kProfProj, kProfBucketGdp);
         if (T <= 8 && !hk::bf16_tc_on()) {
-            gdp_project_window({{b.gdp_wq, b.gdp_wk, b.gdp_wv, b.gdp_wo_gate, b.gdp_wdecay, b.gdp_wbeta},
-                                {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, norm_, T, stream_);
+            if (!gdp_window({{b.gdp_wq, b.gdp_wk, b.gdp_wv, b.gdp_wo_gate, b.gdp_wdecay, b.gdp_wbeta},
+                             {qraw_, kraw_, vraw_, gdp_gate_, decay_, beta_}}, norm_, T))
+                return false;
         } else {
             if (!proj(b.gdp_wq, norm_, qraw_, kH, 3072, T)) return false;
             if (!proj(b.gdp_wk, norm_, kraw_, kH, 9216, T)) return false;
@@ -5618,7 +5851,7 @@ private:
     bool stage_embeddings(const int32_t* tokens, int count) {
         for (int i = 0; i < count; ++i) {
             if ((unsigned) tokens[i] >= kVocab) return false;
-            std::memcpy(host_rows_ + (size_t) i * kH, m_->host_embeddings + (size_t) tokens[i] * kH, kH * sizeof(uint16_t));
+            m_->copy_embedding(tokens[i], host_rows_ + (size_t) i * kH);
         }
         return cudaMemcpyAsync(input_rows_, host_rows_, (size_t) count * kH * sizeof(uint16_t),
                                cudaMemcpyHostToDevice, stream_) == cudaSuccess;
@@ -5986,7 +6219,7 @@ private:
                         if (!tc_proj_bf16(b.dense_w2, tc_x16_, update_, kDenseHidden, kH, T)) return false;
                     } else {
                         if (m_->mx_scales.find(b.dense_w1) == m_->mx_scales.end()) {
-                            bf16_proj_small_rows_relu2(b.dense_w1, norm_, b_, kH, kDenseHidden, T, stream_);
+                            dec_proj_relu2(b.dense_w1, norm_, b_, kH, kDenseHidden, T, stream_);
                         } else {
                             if (!proj(b.dense_w1, norm_, a_, kH, kDenseHidden, T)) return false;
                             clamped_relu2(a_, T * kDenseHidden, b_, stream_);
@@ -6014,7 +6247,7 @@ private:
                         if (!tc_proj_bf16(b.moe_shared_w2, tc_x16_, update_, kMoeHidden, kH, T)) return false;
                     } else {
                         if (m_->mx_scales.find(b.moe_shared_w1) == m_->mx_scales.end()) {
-                            bf16_proj_small_rows_relu2(b.moe_shared_w1, norm_, b_, kH, kMoeHidden, T, stream_);
+                            dec_proj_relu2(b.moe_shared_w1, norm_, b_, kH, kMoeHidden, T, stream_);
                         } else {
                             if (!proj(b.moe_shared_w1, norm_, a_, kH, kMoeHidden, T)) return false;
                             clamped_relu2(a_, T * kMoeHidden, b_, stream_);
@@ -6072,7 +6305,7 @@ private:
             round_bf16_inplace(hid_, (int64_t) T * kH, stream_);
             pend();
             pbegin(kProfHead, kProfBucketHead);
-            if (need_logits) hk::bf16_proj(m.out_head, hid_, logits_, kH, kVocab, T, stream_);
+            if (need_logits) dec_proj(m.out_head, hid_, logits_, kH, kVocab, T, stream_);
             pend();
         }
         if (profile_) {

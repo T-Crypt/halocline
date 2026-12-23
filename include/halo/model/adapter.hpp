@@ -111,6 +111,7 @@ struct LoadRequest {
     std::string diag_sparse_force;    ///< --diag-sparse-force: "full" or "bypass"; empty: the model's shipped default
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
     bool runtime_mxfp8 = false;       ///< opt-in: quantize BF16 trunk pairs with qscale companions to MXFP8 at load
+    int runtime_bf16x = 0;            ///< Mistral5 trunk: 0 off, 1 BF16X 11.5 bpw, 2 BF16X + lossless overflow table
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)

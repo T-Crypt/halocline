@@ -220,8 +220,21 @@ int main() {
                 }
                 model::LoadRequest lr;
                 m->fill_load_request(*mistral_only, lr);
-                check(lr.kv_resident == 5120 && lr.diag_no_gdp_graphs && lr.diag_mistral_timing,
+                check(lr.kv_resident == 5120 && lr.diag_no_gdp_graphs && lr.diag_mistral_timing &&
+                          lr.runtime_bf16x == 1 && !lr.runtime_mxfp8,
                       "Mistral copies its model-only options into the load request");
+                {
+                    auto plain = m->make_options();
+                    char flag[] = "--trunk", value[] = "bf16";
+                    char* argv[] = {program_name, flag, value};
+                    int ai = 1, ac = 0;
+                    model::FlagArgs fa(3, argv, ai);
+                    check(m->parse_flag(flag, fa, *plain, ac) && ac == 0, "Mistral accepts --trunk bf16");
+                    model::LoadRequest plr;
+                    m->fill_load_request(*plain, plr);
+                    check(plr.runtime_bf16x == 0 && !plr.runtime_mxfp8,
+                          "Mistral --trunk bf16 selects the stored BF16 trunk");
+                }
                 {
                     auto ao = m->make_options();
                     std::vector<std::string> words = {"--adapt-every", "2", "--adapt-swaps", "8",

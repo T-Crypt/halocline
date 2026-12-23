@@ -1,0 +1,65 @@
+// include/halo/models/mistral5/bf16x.hpp - fixed-rate BF16 recompression (BF16X) and its lossless overflow table.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace halo::models::mistral5::bf16x {
+
+constexpr int64_t kBlock = 32;
+constexpr int64_t kBlockBytes = 46;
+
+struct HostTensor {
+    int64_t rows = 0;
+    int64_t cols = 0;
+    int64_t row_blocks = 0;
+    bool lossless = false;
+    std::vector<uint8_t> blocks;
+    std::vector<uint32_t> row_off;
+    std::vector<uint16_t> entries;
+
+    uint64_t entry_count() const { return entries.size() / 2; }
+};
+
+/// Pack rows x cols BF16 bits into 46-byte blocks. When `lossless` is true, build the CSR overflow table
+/// (col, original BF16 bits) for every element the 3-bit exponent delta cannot represent.
+uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
+                     std::string& err);
+
+/// Decode one BF16 bit pattern from `block` at `lane` (0..31).
+uint16_t decode_bits_host(const uint8_t* block, int lane);
+
+/// Decode one row of a host BF16X tensor into `dst[cols]`, applying the overflow table when present.
+void decode_row_host(const HostTensor& table, int64_t row, uint16_t* dst);
+
+}  // namespace halo::models::mistral5::bf16x
+
+namespace halo::models::mistral5::kernels {
+
+struct Bf16xWeight {
+    const uint8_t* blocks = nullptr;
+    const uint32_t* row_off = nullptr;
+    const uint16_t* entries = nullptr;
+    int row_blocks = 0;
+    bool lossless = false;
+};
+
+struct Bf16xGdp {
+    Bf16xWeight weights[6];
+    float* outputs[6] = {};
+};
+
+/// y[t][o] = sum_k x[t][k] * bf16x(o,k), optionally with the clamped_relu2 epilogue on each output.
+void bf16x_proj(const Bf16xWeight& w, const float* x, float* y, int n_in, int n_out, int n_tok, bool relu2,
+                void* stream);
+/// As bf16x_proj, but output row o reads source weight row map[o].
+void bf16x_proj_map_rows(const Bf16xWeight& w, const int32_t* map, const float* x, float* y, int n_in, int n_out,
+                         int n_tok, void* stream);
+/// Six GDP input projections (fixed kH = 3072 input width) with compressed weights.
+void bf16x_gdp_project_window(const Bf16xGdp& m, const float* x, int rows, void* stream);
+/// Dequantize a compressed weight matrix into BF16 scratch, then apply its lossless overflow table when present.
+void bf16x_to_bf16(const Bf16xWeight& w, uint16_t* out, int n_in, int n_out, void* stream);
+
+}  // namespace halo::models::mistral5::kernels

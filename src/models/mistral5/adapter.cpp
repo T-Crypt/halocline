@@ -211,8 +211,9 @@ public:
             o.adapt_decay_set = true;
         } else if (a == "--trunk") {
             const std::string value = args.next("--trunk");
-            if (value != "bf16" && value != "mxfp8") {
-                halo::log::error("halo mistral5", "--trunk %s: expected bf16 or mxfp8", value.c_str());
+            if (value != "bf16" && value != "mxfp8" && value != "bf16x" && value != "bf16x-lossless") {
+                halo::log::error("halo mistral5", "--trunk %s: expected bf16, mxfp8, bf16x or bf16x-lossless",
+                                  value.c_str());
                 code = 2;
                 return true;
             }
@@ -257,6 +258,7 @@ public:
         req.diag_sparse_force = o.diag_sparse_force;
         req.diag_mistral_timing = o.diag_mistral_timing;
         req.runtime_mxfp8 = o.trunk == "mxfp8";
+        req.runtime_bf16x = o.trunk == "bf16" ? 0 : o.trunk == "bf16x-lossless" ? 2 : 1;
     }
 
     std::unique_ptr<program::CommonOptions> make_options() const override {

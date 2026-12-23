@@ -1264,6 +1264,51 @@ uint64_t FileExpertSource::homes_bytes() const {
     return n;
 }
 
+bool home_experts(FileExpertSource& source, const ExpertCache& cache,
+                  const std::vector<ExpertHomePlace>& places,
+                  const std::function<uint64_t(int32_t)>& blob_bytes, size_t* moved, std::string& err) {
+    if (moved != nullptr) *moved = 0;
+    err.clear();
+    if (!source.complement_ready()) return true;
+    std::vector<std::pair<int32_t, int32_t>> pairs;
+    std::vector<const uint8_t*> src;
+    std::vector<uint64_t> sizes;
+    pairs.reserve(places.size());
+    for (const ExpertHomePlace& p : places) {
+        if (source.has_resident(p.layer, p.expert)) continue;
+        const uint8_t* slot = cache.device_slot(p.slot);
+        if (slot == nullptr) {
+            err = "an evicted expert slot is not backed by VRAM";
+            return false;
+        }
+        pairs.emplace_back(p.layer, p.expert);
+        src.push_back(slot);
+        sizes.push_back(blob_bytes(p.layer));
+    }
+    if (pairs.empty()) return true;
+    std::vector<uint8_t*> dst;
+    if (!source.homes_take(pairs, err, dst)) return false;
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        if (cudaMemcpyAsync(dst[i], src[i], (size_t) sizes[i], cudaMemcpyDeviceToHost, 0) != cudaSuccess) {
+            err = std::string("copying an expert to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
+            (void) cudaDeviceSynchronize();
+            (void) cudaGetLastError();
+            source.homes_abort();
+            return false;
+        }
+    }
+    if (cudaDeviceSynchronize() != cudaSuccess) {
+        err = std::string("copying the experts to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
+        (void) cudaDeviceSynchronize();
+        (void) cudaGetLastError();
+        source.homes_abort();
+        return false;
+    }
+    source.homes_commit();
+    if (moved != nullptr) *moved = pairs.size();
+    return true;
+}
+
 uint64_t FileExpertSource::top_up(const std::vector<std::pair<int32_t, int32_t>>& rank,
                                   const std::function<bool(int32_t, int32_t)>& skip, bool pin, int64_t& count) {
     count = 0;

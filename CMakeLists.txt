@@ -148,9 +148,11 @@ endif()
 
 if(HALO_MODEL_MISTRAL5)
 add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mistral5/model.cpp
+  src/models/mistral5/bf16x.cpp
   src/models/mistral5/cpu_expert.cpp
   src/models/mistral5/vision.cpp src/models/mistral5/vision_cuda.cu
   src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/mxfp8.cu
+  src/models/mistral5/kernels/bf16x.cu
   src/models/mistral5/kernels/mxfp4_group.cu src/models/mistral5/kernels/proj_rows.cu
   src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/router.cu src/models/mistral5/kernels/fp8_cache.cu
   src/models/mistral5/kernels/kv_gather.cu)
@@ -271,6 +273,11 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_host_kv_gpu_test PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_host_kv_gpu_test COMMAND mistral5_host_kv_gpu_test)
   set_tests_properties(mistral5_host_kv_gpu_test PROPERTIES TIMEOUT 60)
+  add_executable(mistral5_bf16x_test tests/models/mistral5/bf16x_test.cpp)
+  target_include_directories(mistral5_bf16x_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
+  target_link_libraries(mistral5_bf16x_test PRIVATE model_mistral5 ${_gpu_runtime_target})
+  halo_gpu_test(NAME mistral5_bf16x_test COMMAND mistral5_bf16x_test)
+  set_tests_properties(mistral5_bf16x_test PROPERTIES TIMEOUT 60)
   # a session reset's bounded cache clear: the dirty interval zeroed, the guard rows outside it intact (card)
   add_executable(mistral5_reset_extents_gpu_test tests/models/mistral5/reset_extents_gpu_test.cpp)
   target_include_directories(mistral5_reset_extents_gpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})

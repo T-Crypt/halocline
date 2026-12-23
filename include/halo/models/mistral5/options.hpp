@@ -13,7 +13,7 @@ struct Options : program::CommonOptions {
     int adapt_swaps = 16;               ///< --adapt-swaps: most experts one round moves across layers (0: off)
     float adapt_decay = 0.7f;           ///< --adapt-decay: usage multiplier after each round
     bool adapt_decay_set = false;
-    std::string trunk;                  ///< --trunk bf16|mxfp8: BF16 pack trunk format at load (empty: bf16)
+    std::string trunk;                  ///< --trunk bf16|mxfp8|bf16x|bf16x-lossless: BF16 pack trunk format at load (empty: bf16x)
 };
 
 }  // namespace halo::models::mistral5

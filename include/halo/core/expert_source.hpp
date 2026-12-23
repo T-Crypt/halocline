@@ -195,6 +195,23 @@ public:
     virtual bool read_blobs(const std::pair<int32_t, int32_t>* pairs, int64_t n, const BlobSink& sink, std::string& err);
 };
 
+class FileExpertSource;
+
+/// One expert slot a VRAM shrink is about to remove.  The slot is copied to a RAM home when it has no resident
+/// copy already; the caller shrinks the cache after this succeeds.
+struct ExpertHomePlace {
+    int32_t layer = 0;
+    int32_t expert = 0;
+    int32_t slot = 0;
+};
+
+/// Copies the listed cache slots that have no resident copy into `source`'s RAM homes and commits them.  Slots
+/// already resident in RAM are skipped.  `blob_bytes(layer)` gives each expert's byte count.  Returns true with
+/// `moved` when every required copy landed; on failure no pending homes remain.
+bool home_experts(FileExpertSource& source, const ExpertCache& cache,
+                  const std::vector<ExpertHomePlace>& places,
+                  const std::function<uint64_t(int32_t)>& blob_bytes, size_t* moved, std::string& err);
+
 /// Copies the pairs' blobs into the cache's slots (`slots[i]` for `pairs[i]`) on `device`, reading through
 /// `src.read_blobs` and overlapping the reads with the host-to-device copies.  `on_bytes` is told each blob's size as
 /// it lands (from several threads).  The copies are complete when this returns.
