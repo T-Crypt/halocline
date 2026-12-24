@@ -246,7 +246,11 @@ void layout_row_arena(RowBump& b, int rows, bool kv_fp8, int64_t stage_cells, Ro
     }
     tmp.expert_partials = b.take<float>(R * kTopK * kMoeLatent);
     if (with_tensor_scratch)
-        tmp.moe_scratch = b.take<uint16_t>((kExpertWorkspace + sizeof(uint16_t) - 1) / sizeof(uint16_t));
+        tmp.moe_scratch = b.take<uint16_t>(
+            std::max((kExpertWorkspace + sizeof(uint16_t) - 1) / sizeof(uint16_t),
+                     (size_t) R * 3 * (size_t) kMoeLatent));
+    else
+        tmp.moe_scratch = b.take<uint16_t>((size_t) R * 3 * (size_t) kMoeLatent);
     if (stage_cells > 0) {
         if (kv_fp8) {
             tmp.kv_stage_fp8 = b.take<uint8_t>((size_t) stage_cells * f8::kKvRowBytes);
@@ -636,7 +640,7 @@ struct Model {
     int64_t vram_segment_mib = 512;
     int64_t prefill_rows_requested = 0;
     int64_t prefill_auto_max = 16384;
-    double prefill_cpu_share = 0.6;
+    double prefill_cpu_share = 0.45;
     bool prefill_cpu_share_given = false;
     bool prefill_tc = false;
     bool prefill_auto_rows = false;
@@ -2003,7 +2007,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         req.prefill_given && !req.prefill_auto ? std::clamp<int64_t>(req.prefill_chunk, 8, 16384) : 0;
     m->prefill_auto_max =
         req.prefill_given && req.prefill_auto ? std::clamp<int64_t>(req.prefill_auto_max, 8, 16384) : 16384;
-    m->prefill_cpu_share = req.prefill_cpu_share;
+    m->prefill_cpu_share = req.prefill_cpu_share_given ? req.prefill_cpu_share : 0.45;
     m->prefill_cpu_share_given = req.prefill_cpu_share_given;
     m->prefill_tc = req.prefill_tc;
     m->adapt_every = std::max(0, req.adapt_every);
@@ -5743,9 +5747,14 @@ private:
         DeviceMoeLayerPlan* plan = dev_plans_ + layer;
         MoeLayerMailbox* mb_d = dev_mailboxes_d_ + layer;
         uint16_t* h_act = reinterpret_cast<uint16_t*>(group_h_);
+        const uint16_t* split_x = nullptr;
+        if (T > 0 && moe_scratch_ != nullptr) {
+            kernels::mxfp4_prefill_split3(x_in, moe_scratch_, T, stream_);
+            split_x = moe_scratch_;
+        }
         if (!kernels::mxfp4_prefill_grouped_w1_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
                                                    plan->vram_rows, &plan->n_vram_tasks, x_in, h_act, 3,
-                                                   kDevMoeMaxEntries, stream_) ||
+                                                   kDevMoeMaxEntries, stream_, split_x) ||
             !kernels::mxfp4_prefill_grouped_w2_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
                                                    &plan->n_vram_tasks, h_act, expert_partials_,
                                                    kDevMoeMaxEntries, stream_))
@@ -5911,7 +5920,8 @@ private:
 
     bool launch_grouped_task_chunk(const uint64_t* task_blob_h, const int32_t* task_start_h,
                                    const int32_t* task_rows_h, int ntasks, int chunk_start,
-                                   const int32_t* token_rows_dev, cudaStream_t work) {
+                                   const int32_t* token_rows_dev, cudaStream_t work,
+                                   const uint16_t* split_x) {
         if (ntasks <= 0) return true;
         uint8_t* task_base = reinterpret_cast<uint8_t*>(group_blob_dev_);
         uint64_t* task_blob_dev = reinterpret_cast<uint64_t*>(task_base);
@@ -5928,7 +5938,7 @@ private:
         return kernels::mxfp4_prefill_grouped_w1(task_blob_dev, task_start_dev, task_rows_dev, ntasks,
                                                 token_rows_dev + chunk_start, moe_latent_in_,
                                                 reinterpret_cast<uint16_t*>(group_h_),
-                                                m_->prefill_tc ? 1 : 3, work) &&
+                                                m_->prefill_tc ? 1 : 3, work, split_x) &&
                kernels::mxfp4_prefill_grouped_w2(
                    task_blob_dev, task_start_dev, task_rows_dev, ntasks,
                    reinterpret_cast<const uint16_t*>(group_h_),
@@ -6012,7 +6022,7 @@ private:
             }
             ++chunk_index;
             if (!launch_grouped_task_chunk(task_blob_h, task_start_h, task_rows_h, ntasks, ch.start,
-                                           group_rows_dev_, work)) {
+                                           group_rows_dev_, work, nullptr)) {
                 halo::log::error("halo mistral5", "layer-major grouped chunk failed: %s",
                                  cudaGetErrorString(cudaGetLastError()));
                 return false;
@@ -6211,8 +6221,9 @@ private:
             std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) {
                 return a.count != b.count ? a.count < b.count : a.e < b.e;
             });
-            const double share =
-                !m_->prefill_cpu_share_given && T <= 128 ? 1.0 : m_->prefill_cpu_share;
+            double share = m_->prefill_cpu_share;
+            if (!m_->prefill_cpu_share_given)
+                share = T <= 128 ? 1.0 : (T < 256 ? 0.6 : share);
             const int share_take = T > kMaxWindow
                                        ? (int) std::lround((double) n_stream * share)
                                        : std::numeric_limits<int>::max();
@@ -6334,6 +6345,11 @@ private:
             sh.pcie_used[(size_t) slot] = 1;
         }
 
+        const uint16_t* split_x = nullptr;
+        if (tensor && T > 8 && moe_scratch_ != nullptr) {
+            kernels::mxfp4_prefill_split3(moe_latent_in_, moe_scratch_, T, work);
+            split_x = moe_scratch_;
+        }
         std::optional<ExpertSlotCache> scratch_cache;
         for (const ExpertGroupChunk& ch : schedule.chunks) {
             const int start = ch.start, count = ch.count;
@@ -6392,7 +6408,7 @@ private:
                     i = end;
                 }
                 if (!launch_grouped_task_chunk(task_blob_h, task_start_h, task_rows_h, ntasks, start,
-                                               group_rows_dev_, work))
+                                               group_rows_dev_, work, split_x))
                     return false;
             } else {
                 if (cudaMemcpyAsync(group_blob_dev_ + start, hb + start, (size_t) count * sizeof(uint64_t),

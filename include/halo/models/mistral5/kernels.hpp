@@ -359,7 +359,8 @@ bool mxfp4_prefill_fast(void* handle, const uint8_t* blob, const float* x, const
 // FP32 partials. Both decode weights in shared memory and use BF16 tensor cores.
 bool mxfp4_prefill_grouped_w1(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                               int n_tasks, const int32_t* token_rows, const float* x, uint16_t* h_act, int terms,
-                              void* stream);
+                              void* stream, const uint16_t* split_x = nullptr);
+void mxfp4_prefill_split3(const float* x, uint16_t* out, int64_t rows, void* stream);
 bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                               int n_tasks, const uint16_t* h_act, float* partials, void* stream);
 // Device-plan decode form: each task is one unique resident expert, with task_rows[i] token rows starting at
@@ -367,7 +368,8 @@ bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_sta
 // captured decode graph.
 bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                                   const int32_t* token_rows, const int32_t* count_dev, const float* x,
-                                  uint16_t* h_act, int terms, int max_tasks, void* stream);
+                                  uint16_t* h_act, int terms, int max_tasks, void* stream,
+                                  const uint16_t* split_x = nullptr);
 bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                                   const int32_t* count_dev, const uint16_t* h_act, float* partials, int max_tasks,
                                   void* stream);

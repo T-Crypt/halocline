@@ -22,11 +22,11 @@ __device__ __forceinline__ size_t packed_row_bytes_dev(int row_blocks) {
 }
 
 __device__ __forceinline__ float bf16x_value_packed_at(const uint8_t* row, int row_blocks, int b, int lane) {
-    const uint32_t emax = __ldg(row + 2 * (size_t) b + (size_t) (lane >> 4));
+    const uint32_t emax = __ldcs(row + 2 * (size_t) b + (size_t) (lane >> 4));
     const int bit = 11 * b, w = bit >> 5, off = bit & 31;
     const uint32_t* bits = reinterpret_cast<const uint32_t*>(row + packed_emax_bytes_dev(row_blocks));
-    uint64_t win = __ldg(bits + (size_t) w * 32 + lane);
-    if (off + 11 > 32) win |= (uint64_t) __ldg(bits + (size_t) (w + 1) * 32 + lane) << 32;
+    uint64_t win = __ldcs(bits + (size_t) w * 32 + lane);
+    if (off + 11 > 32) win |= (uint64_t) __ldcs(bits + (size_t) (w + 1) * 32 + lane) << 32;
     const uint32_t code = (uint32_t) (win >> off) & 0x7FFu;
     const uint32_t sign = (code >> 10) & 1u, mant = (code >> 3) & 0x7Fu, delta = code & 7u;
     const uint32_t expo = delta < 7u ? emax - delta : 0u;
@@ -63,8 +63,8 @@ __global__ void bf16x_proj_kernel(Bf16xWeight w, const int32_t* map, const float
     const int B = w.row_blocks, W = packed_words_dev(B);
     const uint8_t* row = w.blocks + (size_t) src_row * packed_row_bytes_dev(B);
     const uint32_t* bits = reinterpret_cast<const uint32_t*>(row + packed_emax_bytes_dev(B));
-    uint32_t cur = W > 0 ? __ldg(bits + lane) : 0u;
-    uint32_t nxt = W > 1 ? __ldg(bits + 32 + lane) : 0u;
+    uint32_t cur = W > 0 ? __ldcs(bits + lane) : 0u;
+    uint32_t nxt = W > 1 ? __ldcs(bits + 32 + lane) : 0u;
     int plane = 0, shift = 0;
     uint32_t ew = 0u;
     float acc[NT];
@@ -77,10 +77,10 @@ __global__ void bf16x_proj_kernel(Bf16xWeight w, const int32_t* map, const float
         if (shift >= 32) {
             ++plane;
             cur = nxt;
-            nxt = (plane + 1 < W) ? __ldg(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
+            nxt = (plane + 1 < W) ? __ldcs(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
             shift -= 32;
         }
-        if ((b & 1) == 0) ew = __ldg(reinterpret_cast<const uint32_t*>(row + 2 * (size_t) b));
+        if ((b & 1) == 0) ew = __ldcs(reinterpret_cast<const uint32_t*>(row + 2 * (size_t) b));
         const uint32_t emax = (ew >> (((b & 1) << 4) + ((lane >> 4) << 3))) & 0xFFu;
         const uint32_t sign = (code >> 10) & 1u, mant = (code >> 3) & 0x7Fu, delta = code & 7u;
         const uint32_t expo = delta < 7u ? emax - delta : 0u;
@@ -88,7 +88,7 @@ __global__ void bf16x_proj_kernel(Bf16xWeight w, const int32_t* map, const float
         const int k = b * kBlock + lane;
 #pragma unroll
         for (int t = 0; t < NT; ++t)
-            if (t < n_tok) acc[t] = fmaf(wt, x[(size_t) t * (size_t) n_in + k], acc[t]);
+            if (t < n_tok) acc[t] = fmaf(wt, __ldg(x + (size_t) t * (size_t) n_in + k), acc[t]);
     }
     if (w.lossless) {
         const uint32_t* pairs = reinterpret_cast<const uint32_t*>(w.entries);
@@ -131,14 +131,14 @@ __global__ void bf16x_proj_split_kernel(Bf16xWeight w, const int32_t* map, const
         const int k = b * kBlock + lane;
 #pragma unroll
         for (int t = 0; t < NT; ++t)
-            if (t < n_tok) acc[t] = fmaf(wt, x[(size_t) t * (size_t) n_in + k], acc[t]);
+            if (t < n_tok) acc[t] = fmaf(wt, __ldg(x + (size_t) t * (size_t) n_in + k), acc[t]);
     }
     if (w.lossless) {
         const uint32_t* pairs = reinterpret_cast<const uint32_t*>(w.entries);
         const uint32_t begin = w.row_off[src_row], end = w.row_off[src_row + 1];
         const uint32_t first = (uint32_t) (warp * 32 + lane);
         for (uint32_t e = begin + first; e < end; e += 32u * (uint32_t) NW) {
-            const uint32_t pair = pairs[e];
+            const uint32_t pair = __ldcs(pairs + e);
             const int col = (int) (pair & 0xFFFFu);
             const float wrong = bf16x_value_packed_col(row, B, col);
             const float diff = __uint_as_float((uint32_t) (pair >> 16) << 16) - wrong;
@@ -185,8 +185,8 @@ __global__ void bf16x_gdp_project_kernel(Bf16xGdp m, const float* __restrict__ x
     const int stride = widths[which], B = w.row_blocks, W = packed_words_dev(B);
     const uint8_t* row = w.blocks + (size_t) col * packed_row_bytes_dev(B);
     const uint32_t* bits = reinterpret_cast<const uint32_t*>(row + packed_emax_bytes_dev(B));
-    uint32_t cur = W > 0 ? __ldg(bits + lane) : 0u;
-    uint32_t nxt = W > 1 ? __ldg(bits + 32 + lane) : 0u, ew = 0u;
+    uint32_t cur = W > 0 ? __ldcs(bits + lane) : 0u;
+    uint32_t nxt = W > 1 ? __ldcs(bits + 32 + lane) : 0u, ew = 0u;
     int plane = 0, shift = 0;
     float acc[Rows];
 #pragma unroll
@@ -198,17 +198,17 @@ __global__ void bf16x_gdp_project_kernel(Bf16xGdp m, const float* __restrict__ x
         if (shift >= 32) {
             ++plane;
             cur = nxt;
-            nxt = (plane + 1 < W) ? __ldg(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
+            nxt = (plane + 1 < W) ? __ldcs(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
             shift -= 32;
         }
-        if ((b & 1) == 0) ew = __ldg(reinterpret_cast<const uint32_t*>(row + 2 * (size_t) b));
+        if ((b & 1) == 0) ew = __ldcs(reinterpret_cast<const uint32_t*>(row + 2 * (size_t) b));
         const uint32_t emax = (ew >> (((b & 1) << 4) + ((lane >> 4) << 3))) & 0xFFu;
         const uint32_t sign = (code >> 10) & 1u, mant = (code >> 3) & 0x7Fu, delta = code & 7u;
         const uint32_t expo = delta < 7u ? emax - delta : 0u;
         const float wt = __uint_as_float((uint32_t) ((uint16_t) ((sign << 15) | (expo << 7) | mant)) << 16);
         const int k = b * kBlock + lane;
 #pragma unroll
-        for (int r = 0; r < Rows; ++r) acc[r] = fmaf(wt, x[(size_t) r * 3072 + k], acc[r]);
+        for (int r = 0; r < Rows; ++r) acc[r] = fmaf(wt, __ldg(x + (size_t) r * 3072 + k), acc[r]);
     }
     if (w.lossless) {
         const uint32_t* pairs = reinterpret_cast<const uint32_t*>(w.entries);
@@ -236,8 +236,8 @@ __global__ void bf16x_dequant_kernel(Bf16xWeight w, uint16_t* __restrict__ out, 
     const int B = w.row_blocks, W = packed_words_dev(B);
     const uint8_t* rp = w.blocks + (size_t) row * packed_row_bytes_dev(B);
     const uint32_t* bits = reinterpret_cast<const uint32_t*>(rp + packed_emax_bytes_dev(B));
-    uint32_t cur = W > 0 ? __ldg(bits + lane) : 0u;
-    uint32_t nxt = W > 1 ? __ldg(bits + 32 + lane) : 0u;
+    uint32_t cur = W > 0 ? __ldcs(bits + lane) : 0u;
+    uint32_t nxt = W > 1 ? __ldcs(bits + 32 + lane) : 0u;
     int plane = 0, shift = 0;
     uint32_t ew = 0u;
     uint16_t* dst = out + (size_t) row * (size_t) n_in;
@@ -248,10 +248,10 @@ __global__ void bf16x_dequant_kernel(Bf16xWeight w, uint16_t* __restrict__ out, 
         if (shift >= 32) {
             ++plane;
             cur = nxt;
-            nxt = (plane + 1 < W) ? __ldg(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
+            nxt = (plane + 1 < W) ? __ldcs(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
             shift -= 32;
         }
-        if ((b & 1) == 0) ew = __ldg(reinterpret_cast<const uint32_t*>(rp + 2 * (size_t) b));
+        if ((b & 1) == 0) ew = __ldcs(reinterpret_cast<const uint32_t*>(rp + 2 * (size_t) b));
         const uint32_t emax = (ew >> (((b & 1) << 4) + ((lane >> 4) << 3))) & 0xFFu;
         const uint32_t sign = (code >> 10) & 1u, mant = (code >> 3) & 0x7Fu, delta = code & 7u;
         const uint32_t expo = delta < 7u ? emax - delta : 0u;

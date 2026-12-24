@@ -229,10 +229,12 @@ inline std::vector<uint8_t> select_resident_experts_frozen(const ExpertGroupPlan
     return resident;
 }
 
-// Orders the plan's expert groups for the cache: resident experts first, then descending heat, then expert id.
+// Orders the plan's expert groups for the cache: resident non-skipped experts first, then other
+// non-skipped experts by descending heat, then skipped experts by descending heat, then expert id.
 // Entry indices (row * topk + sel) inside the uses do not change.
 inline ExpertGroupPlan reorder_expert_group_plan_for_cache(const ExpertGroupPlan& plan, const uint8_t* resident,
-                                                           const uint64_t* heat, int n_experts) {
+                                                           const uint64_t* heat, int n_experts,
+                                                           const uint8_t* skip = nullptr) {
     const size_t ng = plan.group_expert.size();
     std::vector<int32_t> order(ng);
     for (size_t i = 0; i < ng; ++i) order[i] = (int32_t) i;
@@ -240,8 +242,9 @@ inline ExpertGroupPlan reorder_expert_group_plan_for_cache(const ExpertGroupPlan
         const int32_t ea = plan.group_expert[(size_t) a], eb = plan.group_expert[(size_t) b];
         if (ea < 0 || ea >= n_experts || eb < 0 || eb >= n_experts)
             throw std::invalid_argument("expert_group: expert id outside range");
+        if (skip != nullptr && skip[ea] != skip[eb]) return skip[ea] < skip[eb];
         if (resident[ea] != resident[eb]) return resident[ea] > resident[eb];
-        if (heat[ea] != heat[eb]) return heat[ea] > heat[eb];
+        if (heat != nullptr && heat[ea] != heat[eb]) return heat[ea] > heat[eb];
         return ea < eb;
     });
     ExpertGroupPlan out;
@@ -312,8 +315,11 @@ inline ExpertSchedule schedule_experts(ExpertGroupPlan& plan, const uint8_t* cac
                                        const uint8_t* skip = nullptr, int max_bypass = kGroupScratchBlobs) {
     if (max_bypass <= 0) throw std::invalid_argument("expert_group: bad scratch capacity");
     // Two adjacent prompt chunks must fit together. Count new admissions against the upload limit too.
-    if (pipeline)
+    // Group GPU experts ahead of CPU-skipped experts so each kernel launch fills more of the GPU.
+    if (pipeline) {
+        plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts, skip);
         return {chunk_expert_group_plan(plan, cached, n_experts, kGroupEntries, max_bypass / 2, skip), 0};
+    }
 
     // Launch verification hits before staging any misses. Only retained residents are ready.
     plan = reorder_expert_group_plan_for_cache(plan, cached, heat, n_experts);
