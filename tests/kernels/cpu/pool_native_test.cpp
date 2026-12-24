@@ -1,6 +1,6 @@
 // tests/kernels/cpu/pool_native_test.cpp - the pool's multi-token native path against a serial reference.
 //
-//     build/pool_native_test [--bench]
+//     build/pool_native_test [--bench] [--act32]
 //
 // `run_split_multi_native` cuts a layer's experts into row ranges and hands them to the workers; whatever the
 // cut, every output row must be bitwise what one thread computes alone (the gate/up rows, the intermediate's
@@ -8,6 +8,7 @@
 // experts (more than the pool's buffers too), 1 to 8 tokens per expert, at several active worker counts, with a
 // pause longer than the workers' spin in the middle, and fails on the first differing word or untouched output.
 // `--bench` prints the time and rate of one layer of 15 experts.
+#include "halo/core/diag.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/ggml/ggml.h"
 #include "halo/kernels/cpu/expert.hpp"
@@ -208,7 +209,11 @@ double now_ms() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const bool bench = argc > 1 && std::string(argv[1]) == "--bench";
+    bool bench = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--bench") bench = true;
+        if (std::string(argv[i]) == "--act32") halo::core::diagnostics().exp["cpu_act32"] = 1.0;
+    }
     if (!cpu::cpu_avx2_ok()) {
         std::printf("pool_native_test SKIPPED: this CPU lacks AVX2\n");
         return 0;

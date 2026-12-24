@@ -5,6 +5,8 @@
 // 32-value chunk are decoded once per verify window and every token applies them with five instructions.
 #pragma once
 
+#include "halo/kernels/cpu/act32.hpp"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -19,6 +21,35 @@ void iq256_gu_rows(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_
 /// out[t][r] = w_r . a[t], rows [r0, r1).
 void iq256_rows(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt,
                 float* const* out, int r0, int r1);
+
+/// The same gate/up and dot rows against the 32-value activation blocks (--exp cpu_act32=1): one scale per 32
+/// values.  IQ3_XXS (18), IQ2_S (22) and IQ4_XS (23).  Called only where cpu_avx2_ok().
+void iq32_gu_rows(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act,
+                  int nt, float* const* ff, int r0, int r1);
+void iq32_gu_rows_base(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_off, int n,
+                       const void* const* act, int nt, float* const* ff, int r0, int r1);
+void iq32_gu_rows_vnni(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_off, int n,
+                       const void* const* act, int nt, float* const* ff, int r0, int r1);
+void iq32_rows(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt,
+               float* const* out, int r0, int r1);
+void iq32_rows_base(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt,
+                    float* const* out, int r0, int r1);
+void iq32_rows_vnni(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt,
+                    float* const* out, int r0, int r1);
+
+/// Q6_K gate/up and dot rows against block_q8_32 activations.  Called only where cpu_avx2_ok().
+void q6k32_gu_rows(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                   float* const* ff, int r0, int r1);
+void q6k32_gu_rows_base(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                        float* const* ff, int r0, int r1);
+void q6k32_gu_rows_vnni(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                        float* const* ff, int r0, int r1);
+void q6k32_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+                int r0, int r1);
+void q6k32_rows_base(const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+                     int r0, int r1);
+void q6k32_rows_vnni(const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+                     int r0, int r1);
 
 /// The same two with the rows' arithmetic spelled out, for the tests: `_base` sums the int16 products with `madd` and `add`,
 /// `_vnni` with the one AVX-VNNI instruction that is exactly that and BMI2 grid indices (callable only where

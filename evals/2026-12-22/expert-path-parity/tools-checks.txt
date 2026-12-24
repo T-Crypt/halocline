@@ -1,0 +1,10 @@
+== tools/check_cu_includes.sh
+rc=0
+== tools/check_model_layering.sh
+rc=0
+== tools/check_platform_boundary.sh
+platform boundary: ok
+rc=0
+== tools/check_stderr_logging.sh
+stderr logging: ok
+rc=0

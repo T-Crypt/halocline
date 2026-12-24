@@ -1,5 +1,6 @@
 // src/kernels/cpu/expert_layout.cpp - the per-layer expert table.  See the header.
 #include "halo/kernels/cpu/expert_layout.hpp"
+#include "halo/kernels/cpu/act32.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -125,6 +126,11 @@ void q2_rows_any(const uint8_t* w, size_t row_bytes, int nblocks, const ActQ* co
 }
 
 void act_quant_any(const float* x, int n, ActQ& a) {
+    if (act32_enabled()) {
+        if (cpu_avx2_ok()) act_quant_actq_gpu_avx2(x, n, a);
+        else act_quant_actq_gpu(x, n, a);
+        return;
+    }
     if (cpu_avx512_ok()) act_quant_q8_1(x, n, a);
     else act_quant_q8_1_avx2(x, n, a);
 }

@@ -7,7 +7,9 @@
 // thread on one cache-resident expert (compute ceiling).  The last line is one NVFP4 expert through the expert pool
 // (the decode CPU tier's path): cold, the pool's idle read of it, and the expert computed after that read.  Calls go straight to each set's kernels, so the CPU can
 // time the set it does not dispatch to.  Weights are random bytes with a valid scale field.
+#include "halo/core/diag.hpp"
 #include "halo/ggml/ggml.h"
+#include "halo/kernels/cpu/act32.hpp"
 #include "halo/kernels/cpu/expert.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
 #include "halo/kernels/cpu/iq_avx2.hpp"
@@ -101,6 +103,8 @@ int main(int argc, char** argv) {
     const int threads = argc > 2 ? std::atoi(argv[2]) : 14;
     const int E = argc > 3 ? std::atoi(argv[3]) : 96;
     const int reps = argc > 4 ? std::atoi(argv[4]) : 3;
+    bool phases = false;
+    for (int i = 1; i < argc; ++i) phases |= std::string(argv[i]) == "--phases";
     std::printf("avx_bench: %s, %d tokens, %d threads, %d experts per pass, %d passes (weight bytes read / s)\n",
                 cpu::cpu_name().c_str(), NT, threads, E, reps);
 
@@ -110,9 +114,9 @@ int main(int argc, char** argv) {
     const auto* tq8k = ggml_get_type_traits_cpu_avx2(GGML_TYPE_Q8_K);
     const auto* tq80 = ggml_get_type_traits_cpu_avx2(GGML_TYPE_Q8_0);
     std::vector<std::vector<float>> xs(NT, std::vector<float>(NH)), hs(NT, std::vector<float>(NFF));
-    std::vector<std::vector<uint8_t>> a_k(NT), a_0(NT), h_0(NT);
+    std::vector<std::vector<uint8_t>> a_k(NT), a_0(NT), h_0(NT), a_32(NT);
     std::vector<cpu::ActQ> a_1(NT), h_1(NT);
-    const void *pk[8], *p0[8], *ph0[8];
+    const void *pk[8], *p0[8], *ph0[8], *p32[8];
     const cpu::ActQ* ph1[8];
     for (int t = 0; t < NT; ++t) {
         for (auto& v : xs[t]) v = nd(rng);
@@ -120,12 +124,15 @@ int main(int argc, char** argv) {
         a_k[t].resize(ggml_row_size(GGML_TYPE_Q8_K, NH));
         a_0[t].resize(ggml_row_size(GGML_TYPE_Q8_0, NH));
         h_0[t].resize(ggml_row_size(GGML_TYPE_Q8_0, NFF));
+        a_32[t].resize(cpu::act32_row_size(GGML_TYPE_Q8_K, NH));
         tq8k->from_float(xs[t].data(), a_k[t].data(), NH);
         tq80->from_float(xs[t].data(), a_0[t].data(), NH);
         tq80->from_float(hs[t].data(), h_0[t].data(), NFF);
+        cpu::quantize_q8_32(xs[t].data(), a_32[t].data(), NH);
         cpu::act_quant_q8_1_avx2(xs[t].data(), NH, a_1[t]);
         cpu::act_quant_q8_1_avx2(hs[t].data(), NFF, h_1[t]);
-        pk[t] = a_k[t].data(); p0[t] = a_0[t].data(); ph0[t] = h_0[t].data(); ph1[t] = &h_1[t];
+        pk[t] = a_k[t].data(); p0[t] = a_0[t].data(); ph0[t] = h_0[t].data(); p32[t] = a_32[t].data();
+        ph1[t] = &h_1[t];
     }
     std::vector<std::vector<float>> ffv(NT, std::vector<float>(NFF)), outv(NT, std::vector<float>(NH));
     // per-thread outputs: each thread writes its own rows, so sharing the arrays is safe
@@ -142,6 +149,14 @@ int main(int argc, char** argv) {
         const int type = g.type;
         ops.push_back({g.name, "avx512", bytes, NFF, [=](const uint8_t* b, int r0, int r1, int) { cpu::iq512_gu_rows(type, b, row, up, NH, pk, NT, ff, r0, r1); }, bytes});
         ops.push_back({g.name, "avx2", bytes, NFF, [=](const uint8_t* b, int r0, int r1, int) { cpu::iq256_gu_rows(type, b, row, up, NH, pk, NT, ff, r0, r1); }, bytes});
+    }
+    // the 32-value activation rows (--exp cpu_act32=1) for the Flash-Next gate/up types
+    for (Gu g : {Gu{18, "IQ3_XXS 32 gu"}, Gu{22, "IQ2_S 32 gu"}, Gu{23, "IQ4_XS 32 gu"}}) {
+        const size_t row = gu_row(g.type), up = row * NFF, bytes = 2 * up;
+        const int type = g.type;
+        ops.push_back({g.name, "avx2", bytes, NFF, [=](const uint8_t* b, int r0, int r1, int) { cpu::iq32_gu_rows_base(type, b, row, up, NH, p32, NT, ff, r0, r1); }, bytes});
+        if (cpu::cpu_avxvnni_ok())
+            ops.push_back({g.name, "vnni", bytes, NFF, [=](const uint8_t* b, int r0, int r1, int) { cpu::iq32_gu_rows_vnni(type, b, row, up, NH, p32, NT, ff, r0, r1); }, bytes});
     }
     {   // Q4_K gate/up: AVX-512 CPUs run ggml's dot per token; AVX2 CPUs the multi-token kernel
         const size_t row = gu_row(12), up = row * NFF, bytes = 2 * up;
@@ -216,6 +231,18 @@ int main(int argc, char** argv) {
         std::printf("q8_1 quantize  640   avx2 %.2f us   avx512 %.2f us\n",
                     time_us([&] { cpu::act_quant_q8_1_avx2(hs[0].data(), NFF, aq); }),
                     time_512([&] { cpu::act_quant_q8_1(hs[0].data(), NFF, aq); }));
+        std::vector<uint8_t> q32(cpu::act32_row_size(GGML_TYPE_Q8_K, NH));
+        std::vector<uint8_t> q80g((size_t) (NH / 32) * 34);
+        cpu::ActQ aqg;
+        std::printf("q8_32 quantize 2560  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::quantize_q8_32(xs[0].data(), q32.data(), NH); }),
+                    time_us([&] { cpu::quantize_q8_32_avx2(xs[0].data(), q32.data(), NH); }));
+        std::printf("q8_0 GPU quant 2560  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::quantize_q8_0_gpu(xs[0].data(), q80g.data(), NH); }),
+                    time_us([&] { cpu::quantize_q8_0_gpu_avx2(xs[0].data(), q80g.data(), NH); }));
+        std::printf("ActQ GPU quant  640  scalar %.2f us   avx2 %.2f us\n",
+                    time_us([&] { cpu::act_quant_actq_gpu(hs[0].data(), NFF, aqg); }),
+                    time_us([&] { cpu::act_quant_actq_gpu_avx2(hs[0].data(), NFF, aqg); }));
     }
 
     std::vector<uint8_t> proto;
@@ -224,7 +251,8 @@ int main(int argc, char** argv) {
         const std::string n = op.name;
         size_t blk = 0;
         if (n.rfind("IQ3_XXS", 0) == 0) type = 18; else if (n.rfind("IQ3_S", 0) == 0) type = 21; else if (n.rfind("IQ2_XXS", 0) == 0) type = 16;
-        else if (n.rfind("IQ2_XS", 0) == 0) type = 17; else if (n.rfind("IQ2_S", 0) == 0) type = 22; else if (n.rfind("Q4_K", 0) == 0) type = 12;
+        else if (n.rfind("IQ2_XS", 0) == 0) type = 17; else if (n.rfind("IQ2_S", 0) == 0) type = 22;
+        else if (n.rfind("IQ4_XS", 0) == 0) type = 23; else if (n.rfind("Q4_K", 0) == 0) type = 12;
         else if (n.rfind("NVFP4", 0) == 0) type = 40; else if (n.rfind("IQ4_NL", 0) == 0) type = 20; else if (n.rfind("Q2_0", 0) == 0) type = 42;
         blk = ggml_type_size((ggml_type) type);
         const size_t stride = (op.bytes + 63) & ~size_t(63);
@@ -325,6 +353,123 @@ int main(int argc, char** argv) {
                         f.bytes / (med(us) * 1e3));
         }
         pool.set_active_workers(pool.workers());
+    }
+
+    // ---- one expert, old and new (--exp cpu_act32=1), ABBA order, 3 runs each, one thread, cache-resident ----
+    {
+        struct EB { int gu, dn, H, FF; const char* name; };
+        const EB pairs[] = {
+            {18, 6, 2560, 640, "IQ3_XXS/Q5_0"}, {23, 6, 2560, 640, "IQ4_XS/Q5_0"},
+            {18, 20, 2560, 640, "IQ3_XXS/IQ4_NL"}, {23, 20, 2560, 640, "IQ4_XS/IQ4_NL"},
+            {22, 20, 2560, 640, "IQ2_S/IQ4_NL"}, {22, 42, 2560, 640, "IQ2_S/Q2_0"},
+            {14, 14, 2048, 512, "Q6_K/Q6_K A3B"}, {8, 8, 2048, 512, "Q8_0/Q8_0 A3B"},
+        };
+        auto fill_region = [](uint8_t* p, size_t bytes, int type, uint64_t seed) {
+            std::mt19937_64 rng(seed);
+            for (size_t i = 0; i + 8 <= bytes; i += 8) { uint64_t r = rng(); std::memcpy(p + i, &r, 8); }
+            for (size_t i = (bytes / 8) * 8; i < bytes; ++i) p[i] = (uint8_t) rng();
+            const size_t bs = ggml_type_size((ggml_type) type);
+            const size_t d_off = type == GGML_TYPE_Q6_K ? bs - 2 : 0;
+            for (size_t b = 0; b + bs <= bytes; b += bs) {
+                const uint16_t d = (uint16_t) (0x0400 + (rng() & 0xff));
+                std::memcpy(p + b + d_off, &d, 2);
+            }
+        };
+        std::printf("expert bench, old and new (--exp cpu_act32=1), ABBA A B B A A B, 3 runs each, one thread, one expert in cache\n");
+        for (const EB& e : pairs) {
+            cpu::NativeFmt f;
+            std::string ferr;
+            if (!cpu::native_fmt(e.gu, e.dn, e.H, e.FF, f, ferr)) {
+                std::printf("expert %s: %s\n", e.name, ferr.c_str());
+                continue;
+            }
+            std::vector<uint8_t> blob(f.bytes);
+            fill_region(blob.data(), 2 * f.up_off, e.gu, (uint64_t) e.gu * 100 + 7);
+            fill_region(blob.data() + f.down_off, f.bytes - f.down_off, e.dn, (uint64_t) e.dn * 100 + 11);
+            std::mt19937 xrng(99 + e.gu);
+            std::normal_distribution<float> xnd(0.f, 1.f);
+            std::vector<std::vector<float>> xs(8, std::vector<float>((size_t) e.H));
+            for (auto& x : xs) for (auto& v : x) v = xnd(xrng);
+            const bool q2 = cpu::q2_native_kernels(f.d_type);
+            for (int nt : {1, 4}) {
+                std::vector<std::vector<uint8_t>> act_o(nt, std::vector<uint8_t>(cpu::kNativeActBytes)),
+                    act_n(nt, std::vector<uint8_t>(cpu::kNativeActBytes)),
+                    hq_o(nt, std::vector<uint8_t>(cpu::kNativeHBytes)), hq_n(nt, std::vector<uint8_t>(cpu::kNativeHBytes));
+                std::vector<cpu::ActQ> aq_o(nt), aq_n(nt);
+                std::vector<std::vector<float>> ff(nt, std::vector<float>((size_t) e.FF)),
+                    out(nt, std::vector<float>((size_t) e.H));
+                const void* ap[cpu::MAXT];
+                float* ffp[cpu::MAXT];
+                const void* hp[cpu::MAXT];
+                float* op[cpu::MAXT];
+                const cpu::ActQ* aqp[cpu::MAXT];
+                auto do_gu = [&](bool new_path) {
+                    for (int t = 0; t < nt; ++t) {
+                        auto& act = new_path ? act_n[(size_t) t] : act_o[(size_t) t];
+                        cpu::native_quant_act(f, xs[(size_t) t].data(), act.data());
+                        ap[t] = act.data();
+                        ffp[t] = ff[(size_t) t].data();
+                        op[t] = out[(size_t) t].data();
+                    }
+                    cpu::native_gu_rows(f, blob.data(), ap, nt, ffp, 0, e.FF);
+                };
+                auto do_down = [&](bool new_path) {
+                    if (q2) {
+                        for (int t = 0; t < nt; ++t) {
+                            auto& aq = new_path ? aq_n[(size_t) t] : aq_o[(size_t) t];
+                            cpu::act_quant_any(ff[(size_t) t].data(), e.FF, aq);
+                            aqp[t] = &aq;
+                        }
+                        cpu::q2_rows_any(blob.data() + f.down_off, f.d_row, e.FF / 64, aqp, nt, op, 0, e.H);
+                    } else {
+                        for (int t = 0; t < nt; ++t) {
+                            auto& hq = new_path ? hq_n[(size_t) t] : hq_o[(size_t) t];
+                            cpu::native_quant_h(f, ff[(size_t) t].data(), hq.data());
+                            hp[t] = hq.data();
+                        }
+                        cpu::native_down_rows(f, blob.data(), hp, nt, op, 0, e.H);
+                    }
+                };
+                auto do_expert = [&](bool new_path) { do_gu(new_path); do_down(new_path); };
+                const int reps = nt == 1 ? 40 : 20;
+                auto measure = [&](bool new_path, int phase) {
+                    if (new_path) halo::core::diagnostics().exp["cpu_act32"] = 1.0;
+                    else halo::core::diagnostics().exp.erase("cpu_act32");
+                    if (phase == 2) do_gu(new_path);
+                    auto body = [&](int count) {
+                        for (int i = 0; i < count; ++i) {
+                            if (phase == 0) do_expert(new_path);
+                            else if (phase == 1) do_gu(new_path);
+                            else do_down(new_path);
+                        }
+                    };
+                    body(4);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    body(reps);
+                    const auto t1 = std::chrono::steady_clock::now();
+                    return std::chrono::duration<double, std::micro>(t1 - t0).count() / reps;
+                };
+                const bool order[6] = {false, true, true, false, false, true};   // A B B A A B
+                double old_us[3], new_us[3];
+                int oi = 0, ni = 0;
+                for (bool np : order) {
+                    const double us = measure(np, 0);
+                    if (np) new_us[ni++] = us;
+                    else old_us[oi++] = us;
+                }
+                halo::core::diagnostics().exp.erase("cpu_act32");
+                std::printf("expert %-18s nt %d: old %.1f %.1f %.1f us   new %.1f %.1f %.1f us   new/old %.2f\n",
+                            e.name, nt, old_us[0], old_us[1], old_us[2], new_us[0], new_us[1], new_us[2],
+                            (new_us[0] + new_us[1] + new_us[2]) / (old_us[0] + old_us[1] + old_us[2]));
+                if (phases) {
+                    const double gu_old = measure(false, 1), gu_new = measure(true, 1);
+                    const double dn_old = measure(false, 2), dn_new = measure(true, 2);
+                    halo::core::diagnostics().exp.erase("cpu_act32");
+                    std::printf("  phases %-18s nt %d: gu old %.1f new %.1f (%.2f)   down old %.1f new %.1f (%.2f)\n",
+                                e.name, nt, gu_old, gu_new, gu_new / gu_old, dn_old, dn_new, dn_new / dn_old);
+                }
+            }
+        }
     }
     return 0;
 }
