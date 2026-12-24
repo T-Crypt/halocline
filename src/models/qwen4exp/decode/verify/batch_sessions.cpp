@@ -5,7 +5,6 @@
 #include "halo/core/on_device.hpp"
 #include "halo/kernels/gdn_window.hpp"
 #include "halo/models/qwen4exp/kernels/native_ple_postops.hpp"
-#include "halo/models/qwen4exp/kernels/ngram.hpp"
 #include "halo/models/qwen4exp/kernels/qsa.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_dec_fused.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -82,10 +81,8 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     const uint64_t b2 = (b + (uint64_t) max_t_ * sizeof(halo::kernels::SegRow) + 255) & ~255ull;
     const uint64_t b3 = (b2 + (uint64_t) (halo::kernels::kQsaSegMaxRows + 8) * sizeof(QsaSeg) + 255) & ~255ull;
     const bool ple_on = ss_->ple.ready();
-    const uint64_t HSb = ple_on ? (uint64_t) NG_HIST * ple_hc_dim() * sizeof(float) : 0;
     const uint64_t b4 = ple_on ? (b3 + (uint64_t) S * sizeof(float*) + 255) & ~255ull : b3;
-    const uint64_t b5 = ple_on ? (b4 + (uint64_t) max_t_ * HSb + 255) & ~255ull : b4;
-    if (cudaMalloc(&d, b5 + (uint64_t) std::max<int64_t>(nQ, 1) * S * sizeof(QsaSegSlot)) != cudaSuccess) {
+    if (cudaMalloc(&d, b4 + (uint64_t) std::max<int64_t>(nQ, 1) * S * sizeof(QsaSegSlot)) != cudaSuccess) {
         err = "verify: the batch buffers do not fit";
         return false;
     }
@@ -97,17 +94,15 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     d_qsegs_ = d_qrows_ + halo::kernels::kQsaSegMaxRows;
     if (ple_on) {
         d_ple_slots_ = (float**) ((uint8_t*) d + b3);
-        ple_work_ = (float*) ((uint8_t*) d + b4);
         std::vector<float*> ph((size_t) S);
         for (int64_t i = 0; i < S; ++i) ph[(size_t) i] = slots[(size_t) i]->ple_hist;
         cudaMemcpy(d_ple_slots_, ph.data(), (size_t) S * sizeof(float*), cudaMemcpyHostToDevice);
     } else {
         d_ple_slots_ = nullptr;
-        ple_work_ = nullptr;
     }
     {   // per QSA layer, the slots' caches and indexer state
         d_qslots_.assign((size_t) nQ, nullptr);
-        QsaSegSlot* dev = (QsaSegSlot*) ((uint8_t*) d + b5);
+        QsaSegSlot* dev = (QsaSegSlot*) ((uint8_t*) d + b4);
         for (int64_t l = lb_; l < le_; ++l) {
             if (!is_qsa_layer(*g_, l)) continue;
             int64_t qi = 0;

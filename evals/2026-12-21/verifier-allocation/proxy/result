@@ -1,0 +1,13 @@
+pack: /home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo (Qwen3.8-Flash-Next UD-IQ4_XS)
+output.weight: Q6_K (type 14) shape [2560, 248320]
+engine: /home/sam/halo-review-796/evidence/alloc189/diagnostic/halocline --serve --model /home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo --batch 2 --prompt-cache 0 --max-context 8192 --spec 8 --suffix-draft 0 --prefill 512 --expert-cache 512 --adapt-swaps 0 --mmap-experts --expert-profile /home/sam/halo-review-796/sync796/189/data/profiles/qwen4exp-48x512.prof --decode-timing
+log: /home/sam/halo-review-796/evidence/alloc189/proxy/verifier_staging_card.log
+INFO: INFO logit_bias=248320 context=8192 kv=fp16 kv_resident=0 expert_slots=589 expert_cache_mib=1399 expert_slots_primary=589 expert_cache_primary_mib=1399 spec=8 mtp_max=0 lookup=0 vram_free_mib=15955 cvec=0 arena_mib=0 pool_workers=15 pcie_frac=0.55 conversation_cache_mib=0 conversation_cache_slots=4 conversation_cache_min_free_mib=2560 conversation_cache_min_tokens=0 tail_role_token=-1 vram_elastic=0 batch_slots=2 slot_cache=0 slot0_solo=1 solo_any_slot=1 quant=IQ4_XS gpus=0000:01:00.0 engine=0.5.2
+solo prose: 16 tokens, finish=length, drafts 10/12, hits/lookups 1199/10080
+solo conv: 16 tokens, finish=length, drafts 8/14, hits/lookups 1337/13920
+COVERED: solo verify windows: ['windows=7 cpu=18.54', 'windows=10 cpu=18.01']
+COVERED: batch verify windows: [{'windows': 11, 'avg_rows': 3.55, 'cpu_experts': 23.63, 'vram_hits': 4.02, 'pcie': 0.0}] [{'tokens_per_window_slot': 1.82, 'slots_per_window': 1.55, 'rows_per_window': 3.55, 'drafts_accepted': 14, 'drafts_offered': 22}]
+COVERED: PLE active (320001536 rows)
+COVERED: expert cache misses (slots=589, solo hit rate=[11.9, 9.6]%)
+COVERED: halo verify: head proxy=1 logits=separate ple=1
+RESULT: PASS

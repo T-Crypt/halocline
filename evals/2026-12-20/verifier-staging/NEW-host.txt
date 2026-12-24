@@ -1,0 +1,15 @@
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 52.99 ['/usr/bin/kwin_wayland'] 57.58922576904297 (12.6083984375, 6.1552734375, 3.287109375)
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 52.96 ['/usr/bin/kwin_wayland'] 57.63274002075195 (12.6083984375, 6.1552734375, 3.287109375)
+arm ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 52.96 ['/usr/bin/kwin_wayland'] 57.60889434814453 (12.6083984375, 6.1552734375, 3.287109375)
+arm ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 52.76 ['/usr/bin/kwin_wayland'] 57.30565643310547 (10.8232421875, 5.98486328125, 3.26171875)
+native exit 0
+released ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 53.93 ['/usr/bin/kwin_wayland'] 57.68840026855469 (13.78271484375, 8.93994140625, 4.68017578125)
+calibration exit 0

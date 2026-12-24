@@ -1,0 +1,19 @@
+REF 9a6b285294991ee46629bbf1112a5f01253aadbf52b2a37866bf65fc644f5e05 rows 7c64ff6a112d057c357f78eb34e13aecb1cada82eb02064724b35f67054dcce5
+NEW eceb6421286084f7d46b83c142d1159af4d1e2b44a6c4faa8ca038367dbbe3fe rows 7c64ff6a112d057c357f78eb34e13aecb1cada82eb02064724b35f67054dcce5
+{'context': '4096', 'kv': 'int8', 'kv_resident': '0', 'expert_slots': '575', 'expert_slots_primary': '575', 'expert_cache_mib': '1366', 'spec': '5', 'lookup': '0', 'arena_mib': '32767', 'pool_workers': '15', 'pcie_frac': '0.55'}
+A
+chunks 100  rows 25500
+PPL 3.2321 +/- 0.0414   base PPL 3.2733   ln(PPL/base) -0.01264
+KLD mean 0.08172  median 0.01924  p99 0.9264  max 5.4187
+  per window (100): mean 0.08172  SE 0.00273  95% [0.07637, 0.08706]   (row-iid SE 0.00123, too narrow: rows inside a window are correlated)
+same top-1 90.51%   per window: 90.51%  95% [89.86, 91.15]   mean |dlogp| of the base top-1 0.14697
+B
+chunks 100  rows 25500
+PPL 3.2321 +/- 0.0414   base PPL 3.2733   ln(PPL/base) -0.01264
+KLD mean 0.08172  median 0.01924  p99 0.9264  max 5.4187
+  per window (100): mean 0.08172  SE 0.00273  95% [0.07637, 0.08706]   (row-iid SE 0.00123, too narrow: rows inside a window are correlated)
+same top-1 90.51%   per window: 90.51%  95% [89.86, 91.15]   mean |dlogp| of the base top-1 0.14697
+rows 25500: identical 25500 (100.00%), same top-1 25500, max |dNLL| 0.000000, max |dKLD| 0.000000, first difference none
+per window (100): dKLD mean +0.00000  SE 0.00000  95% [+0.00000, +0.00000]   sign-flip p=1.000   (row-iid: +0.00000 +/- 0.00000, z 0.00, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00000 95% [+0.00000, +0.00000]  p99 +0.00000 95% [+0.00000, +0.00000]
+truncation bias (mean KLD over chunk halves): first half A +0.08525 B +0.08525 dKLD +0.00000 (12700 rows); second half A +0.07821 B +0.07821 dKLD +0.00000 (12800 rows)

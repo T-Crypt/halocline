@@ -1,0 +1,7 @@
+proxy ['halo verify: head proxy=1 logits=separate ple=1'] []
+proxy [] []
+Traceback (most recent call last):
+  File "/home/sam/halo-review-796/evidence/alloc189/control.py", line 37, in <module>
+    assert check(''), 'accepted missing allocation evidence'
+           ~~~~~^^^^
+AssertionError: accepted missing allocation evidence

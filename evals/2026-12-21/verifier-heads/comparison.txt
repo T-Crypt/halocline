@@ -1,0 +1,10 @@
+RTX 4090, 450 W. A control, B candidate. P proxy, E exact Q6_K.
+PA halo verify: head proxy=1 logits=separate ple=1 GPU slots 589 solo CPU experts [18.54, 18.01] batch CPU experts 23.63 slots/window 1.55 16 picks per prompt match solo
+PB halo verify: head proxy=1 logits=separate ple=1 GPU slots 589 solo CPU experts [18.54, 18.01] batch CPU experts 23.63 slots/window 1.55 16 picks per prompt match solo
+EA halo verify: head proxy=0 logits=separate ple=1 GPU slots 589 solo CPU experts [18.54, 18.01] batch CPU experts 23.63 slots/window 1.55 16 picks per prompt match solo
+EA windows {'solo': 18, 'batch': 11} two-slot windows 6 rows {'solo': 53, 'batch': 39} full rows 92 values 22845440
+EB halo verify: head proxy=0 logits=staging ple=1 GPU slots 589 solo CPU experts [18.54, 18.01] batch CPU experts 23.63 slots/window 1.55 16 picks per prompt match solo
+EB windows {'solo': 18, 'batch': 11} two-slot windows 6 rows {'solo': 53, 'batch': 39} full rows 92 values 22845440
+P control and candidate picks match: {'prose': [2, 561, 5546, 9254, 5211, 25, 3839, 5592, 11, 25692, 11, 321, 279, 10774, 14738, 303], 'conv': [760, 5839, 28241, 1881, 264, 417, 39100, 321, 449, 87361, 318, 2132, 12, 94096, 38754, 8]}
+E control and candidate picks match: {'prose': [2, 561, 5546, 9254, 5211, 25, 3839, 5592, 11, 25692, 11, 321, 279, 10774, 14738, 303], 'conv': [760, 5839, 28241, 1881, 264, 417, 39100, 321, 449, 87361, 318, 2132, 12, 94096, 38754, 8]}
+Row keys, picks and FP32 digests match across exact-head builds: c4a1e6960b77217a6016cbce11543d32b0e90027e17e9f20de2f56ba8ee9e4a8
