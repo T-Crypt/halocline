@@ -7,6 +7,7 @@
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/models/mistral5/options.hpp"
+#include "halo/program/mistral_forms.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
@@ -278,7 +279,7 @@ public:
         return {{"</s>"}, "", "[IMG]", "", ""};
     }
 
-    program::grammar::ToolForm tool_form() const override { return {}; }
+    program::grammar::ToolForm tool_form() const override { return program::mistral5_tool_form(); }
 
 private:
     static constexpr int kDefaultSpec = 4;

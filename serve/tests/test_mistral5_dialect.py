@@ -208,8 +208,42 @@ class Template(unittest.TestCase):
         self.assertNotIn("THOUGHT-ONE", self.t.render(messages, preserve_thinking=False))
         self.assertNotIn("THOUGHT-ONE", self.t.render(messages, preserve_reasoning=False))
 
-    def test_enable_thinking_false_renders_the_lowest_effort(self):
+    def test_enable_thinking_false_renders_low_with_an_empty_thinking_block(self):
         self.assertEqual(self.t.render([{"role": "user", "content": "a"}], enable_thinking=False),
+                         '<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS]'
+                         '[INST]a[/INST][THINK][/THINK]')
+
+    def test_non_thinking_history_matches_the_empty_thinking_block(self):
+        messages = [{"role": "user", "content": "u1"},
+                    {"role": "assistant", "content": "a1"},
+                    {"role": "user", "content": "u2"}]
+        self.assertEqual(self.t.render(messages, enable_thinking=False),
+                         '<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS]'
+                         '[INST]u1[/INST][THINK][/THINK]a1</s>[INST]u2[/INST][THINK][/THINK]')
+        messages[1]["reasoning_content"] = "why"
+        self.assertEqual(self.t.render(messages, enable_thinking=False),
+                         '<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS]'
+                         '[INST]u1[/INST][THINK]why[/THINK]a1</s>[INST]u2[/INST][THINK][/THINK]')
+
+    def test_non_thinking_covers_tool_history_and_assistant_prefix(self):
+        messages = [{"role": "user", "content": "go"},
+                    {"role": "assistant", "content": "", "tool_calls": [
+                        {"id": "123", "type": "function", "function": {"name": "fn", "arguments": {}}}]},
+                    {"role": "tool", "tool_call_id": "123", "content": "42"}]
+        self.assertEqual(self.t.render(messages, enable_thinking=False),
+                         '<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS]'
+                         '[INST]go[/INST][THINK][/THINK][TOOL_CALLS]fn[ARGS]{}'
+                         '</s>[TOOL_RESULTS]42[/TOOL_RESULTS][THINK][/THINK]')
+        prefix = [{"role": "user", "content": "a"},
+                  {"role": "assistant", "content": "b", "prefix": True}]
+        want = ('<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS]'
+                '[INST]a[/INST][THINK][/THINK]b')
+        self.assertEqual(self.t.render(prefix, enable_thinking=False), want)
+        self.assertEqual(self.t.render(prefix, enable_thinking=False, add_generation_prompt=False), want)
+
+    def test_non_thinking_without_the_generation_prompt_has_no_trailing_block(self):
+        self.assertEqual(self.t.render([{"role": "user", "content": "a"}], enable_thinking=False,
+                                       add_generation_prompt=False),
                          '<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS][INST]a[/INST]')
 
     def test_normalized_openai_messages_restore_tool_ids_and_wrapped_tools(self):
@@ -231,6 +265,34 @@ class Template(unittest.TestCase):
         messages, tools, kwargs = openai_to_messages(req)
         self.assertEqual(self.t.render(messages, tools=tools, **kwargs), expected_tool_session("high"))
 
+
+class NonThinkingService(unittest.TestCase):
+    def test_reasoning_effort_none_sends_special_empty_thinking_tokens(self):
+        import threading
+
+        from serve.engine.mock import MockEngine
+        from serve.service import Service
+        from serve.util.text import ByteTokenizer
+
+        class Tok(ByteTokenizer):
+            SPECIALS = ByteTokenizer.SPECIALS + ["[THINK]", "[/THINK]", "[TOOL_CALLS]", "[ARGS]"]
+
+        tok = Tok()
+        svc = Service(MockEngine(tok, "Title</s>", max_context=4096), tok, Mistral5().template(None),
+                      dialect=Mistral5())
+        messages, tools, kwargs = openai_to_messages({
+            "messages": [{"role": "user", "content": "name it"}], "reasoning_effort": "none"})
+        self.assertEqual(kwargs, {"enable_thinking": False})
+        ids, thinking, max_new = svc.prepare(messages, tools, kwargs, max_new=32)
+        self.assertFalse(thinking)
+        self.assertEqual(max_new, 32)
+        self.assertEqual(ids[-2:], [tok.encode("[THINK]", parse_special=True)[0],
+                                    tok.encode("[/THINK]", parse_special=True)[0]])
+        self.assertTrue(tok.decode(ids).endswith("[INST]name it[/INST][THINK][/THINK]"))
+        events = list(svc.run(ids, thinking, None, max_new, {}, threading.Event()))
+        self.assertEqual("".join(ev.text for kind, ev in events if kind == "event" and ev.kind == "content"),
+                         "Title")
+        self.assertFalse(any(ev.kind == "reasoning" for kind, ev in events if kind == "event"))
 
 
 class Mistral5ImageExpansion(unittest.TestCase):

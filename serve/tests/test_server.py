@@ -774,7 +774,7 @@ class ToolCallTerminators(unittest.TestCase):
 
 
 class UnfinishedToolCall(unittest.TestCase):
-    """A call the output ends inside is not reported as whole: no closed JSON, no tool_calls/tool_use finish."""
+    """A call the output ends inside stays plain content in OpenAI streams and carries no tool_calls finish."""
     CALL = ("</think>\n\n<tool_call>\n<function=write>\n<parameter=path>\nnotes.txt\n</parameter>\n"
             "<parameter=content>\n")
     CUT = CALL + "first half of the fi"                            # the model's turn ends here
@@ -801,8 +801,9 @@ class UnfinishedToolCall(unittest.TestCase):
                         self.assertEqual(len(calls), 1)
                         self.assertEqual(json.loads(streamed), {"path": "notes.txt", "content": content})
 
-    def answers(self, script, max_tokens=500):
-        """(finish reason, the call's arguments) from OpenAI and Anthropic, whole and streamed, for the model's `script`."""
+    def answers(self, script, max_tokens=500, contents=False):
+        """(finish reason, the call's arguments) from OpenAI and Anthropic, whole and streamed, for the model's `script`.
+        With `contents`, OpenAI answers add the message or concatenated delta content as a third item."""
         tok = ByteTokenizer()
         svc = Service(MockEngine(tok, script, max_context=CTX), tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
         httpd = serve(svc, port=0)
@@ -823,17 +824,23 @@ class UnfinishedToolCall(unittest.TestCase):
                     if stream:
                         evs = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: {")]
                         if api == "openai":
-                            out[api, stream] = (evs[-1]["choices"][0]["finish_reason"], "".join(
+                            result = (evs[-1]["choices"][0]["finish_reason"], "".join(
                                 (tc.get("function") or {}).get("arguments") or "" for e in evs
                                 for tc in e["choices"][0]["delta"].get("tool_calls") or []))
+                            if contents:
+                                result += ("".join(e["choices"][0]["delta"].get("content") or "" for e in evs),)
+                            out[api, stream] = result
                         else:
                             out[api, stream] = (evs[-2]["delta"]["stop_reason"], "".join(
                                 e["delta"]["partial_json"] for e in evs if e["type"] == "content_block_delta"
                                 and e["delta"]["type"] == "input_json_delta"))
                     elif api == "openai":
                         c = json.loads(raw)["choices"][0]
-                        out[api, stream] = (c["finish_reason"], [tc["function"]["arguments"]
-                                                                 for tc in c["message"].get("tool_calls") or []])
+                        result = (c["finish_reason"], [tc["function"]["arguments"]
+                                                       for tc in c["message"].get("tool_calls") or []])
+                        if contents:
+                            result += (c["message"].get("content") or "",)
+                        out[api, stream] = result
                     else:
                         m = json.loads(raw)
                         out[api, stream] = (m["stop_reason"], [b["input"] for b in m["content"] if b["type"] == "tool_use"])
@@ -843,11 +850,12 @@ class UnfinishedToolCall(unittest.TestCase):
         return out
 
     def test_a_cut_call(self):
-        cut = '{"path":"notes.txt","content":"first half of the fi'
-        self.assertEqual(self.answers(self.CUT), {
-            ("openai", False): ("stop", []), ("openai", True): ("stop", cut),    # whole answers leave the cut
+        cut = self.CUT.split("</think>\n\n", 1)[1]
+        cut_args = '{"path":"notes.txt","content":"first half of the fi'
+        self.assertEqual(self.answers(self.CUT, contents=True), {
+            ("openai", False): ("stop", [], cut), ("openai", True): ("stop", "", cut),
             ("anthropic", False): ("end_turn", []),                      # call out: it has no arguments to give
-            ("anthropic", True): ("end_turn", cut)})
+            ("anthropic", True): ("end_turn", cut_args)})
 
     def test_a_call_cut_at_the_token_limit(self):
         """The same cut by max_tokens: "length" / "max_tokens"; whole answers leave the call out in both APIs."""

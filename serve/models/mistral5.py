@@ -328,7 +328,8 @@ TOOL_CALLS = "[TOOL_CALLS]"
 ARGS = "[ARGS]"
 
 # The template takes low/high/max and None (which renders its default, high). The frontend's medium is the
-# template's default effort, and frontend none (thinking off) has no template switch: it takes the lowest effort.
+# template's default effort; frontend none (thinking off) has no template switch, so it takes the lowest effort
+# and the prompt ends with an empty [THINK][/THINK] block.
 EFFORT = {"low": "low", "medium": "high", "high": "high", "max": "max", "none": "low"}
 
 MISTRAL_LITERAL_TAGS = (
@@ -369,12 +370,16 @@ class Mistral5Template:
         kwargs.setdefault("bos_token", "<s>")
         kwargs.setdefault("eos_token", "</s>")
         messages = _with_tool_ids(messages)
+        if off:
+            messages = _with_empty_thinking(messages)
         tools = _template_tools(tools)
         prefix_final = bool(messages) and messages[-1].get("role") == "assistant" and messages[-1].get("prefix")
         prompt = self._template.render(messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs)
         # the tokenizer omits the end token after a prefixed (continued) assistant turn
         if prefix_final and prompt.endswith("</s>"):
             prompt = prompt[:-len("</s>")]
+        if off and add_generation_prompt and not prefix_final:
+            prompt += THINK_START + THINK_END
         return prompt
 
 
@@ -424,6 +429,34 @@ def _with_tool_ids(messages):
             if cid:
                 m["tool_call_id"] = cid
         out.append(m)
+    return out
+
+
+def _has_assistant_thinking(message):
+    if message.get("reasoning_content") or message.get("reasoning"):
+        return True
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "thinking" for block in content)
+
+
+def _with_empty_thinking(messages):
+    """Assistant turns without thinking get the empty [THINK][/THINK] block when thinking is off, so history
+    matches the earlier prompt's empty block and the generation prompt ends closed."""
+    out = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "assistant" or _has_assistant_thinking(message):
+            out.append(message)
+            continue
+        content = message.get("content")
+        blocks = content if isinstance(content, list) else (
+            [{"type": "text", "text": content}] if isinstance(content, str) and content else [])
+        if not blocks and not message.get("tool_calls"):
+            out.append(message)
+            continue
+        message = dict(message)
+        message["content"] = [{"type": "thinking", "thinking": ""}] + blocks
+        out.append(message)
     return out
 
 

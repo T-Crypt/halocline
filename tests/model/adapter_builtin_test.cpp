@@ -70,6 +70,10 @@ int main() {
         return o->lossy;
     };
     if (const auto* m = model::find_adapter("mistral5")) {
+        const auto form = m->tool_form();
+        check(form.call_open == "[TOOL_CALLS]" && form.fn_mid == "[ARGS]" &&
+                  form.trigger == "[TOOL_CALLS]" && form.arguments == program::grammar::ToolArguments::JsonObject,
+              "Mistral advertises its JSON-arguments tool grammar");
         check(lossy_of(*m, {}).empty(), "Mistral prefill is not reported lossy");
         const auto lossy_tc = lossy_of(*m, {"--prefill-tc", "--spec", "0"});
         check(lossy_tc.size() == 1 && lossy_tc[0].flag == "--prefill-tc",

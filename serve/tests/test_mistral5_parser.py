@@ -141,6 +141,46 @@ class Calls(unittest.TestCase):
                          [("add", {})])
 
 
+class OpenAIStreamContract(unittest.TestCase):
+    def chunks(self, text):
+        from serve.api.openai import openai_chunks
+        parser = Mistral5Parser(thinking=True, tools=SCHEMA, stream_tools=False)
+        events = parser.feed(text) + parser.finish()
+
+        class FakeService:
+            model = "m"
+
+            def run(self_, *args, **options):
+                self.assertEqual(options.get("stream_tools"), False)
+                for event in events:
+                    yield "event", event
+                yield "done", {"finish": "stop", "completion_tokens": 7}
+
+        return list(openai_chunks(FakeService(), {}, [1], True, SCHEMA, 64, None))
+
+    def test_unterminated_call_streams_as_content(self):
+        text = '[THINK]plan[/THINK][TOOL_CALLS]add[ARGS]{"a": 1, "b": '
+        chunks = self.chunks(text)
+        deltas = [c["choices"][0]["delta"] for c in chunks if c]
+        self.assertEqual("".join(d.get("reasoning_content") or "" for d in deltas), "plan")
+        self.assertEqual("".join(d.get("content") or "" for d in deltas),
+                         '[TOOL_CALLS]add[ARGS]{"a": 1, "b": ')
+        self.assertFalse([d["tool_calls"] for d in deltas if d.get("tool_calls")])
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+        self.assertTrue(all(c["choices"][0]["finish_reason"] is None for c in chunks[:-1]))
+
+    def test_whole_call_streams_as_tool_calls(self):
+        chunks = self.chunks(THINK_CALL)
+        deltas = [c["choices"][0]["delta"] for c in chunks if c]
+        calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
+        self.assertEqual([(c["index"], c["function"]["name"], json.loads(c["function"]["arguments"]))
+                          for c in calls], [(0, "add", {"a": 1, "b": 2})])
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["id"])
+        self.assertEqual(calls[0]["type"], "function")
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "tool_calls")
+
+
 class Malformed(unittest.TestCase):
     def test_unterminated_call_does_not_emit_a_whole_call(self):
         text = '[THINK]plan[/THINK][TOOL_CALLS]add[ARGS]{"a": 1, "b": '

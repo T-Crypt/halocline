@@ -79,14 +79,14 @@ python3 tools/convert/mistral5.py \
     --checkpoint /path/to/NemoChonk-Nano-95B-A7B-Preview \
     --out Mistral-5-Nano-MXFP4-mtp.halo
 build-89/bin/halocline serve Mistral-5-Nano-MXFP4-mtp.halo --python .venv/bin/python \
-    --host 127.0.0.1 --port 8100 --max-context 8192 --no-grammar
+    --host 127.0.0.1 --port 8100 --max-context 8192
 ```
 
 - The converter reads `consolidated.safetensors.index.json`, `params.json` and `tekken.json` from `--checkpoint`.
 - `halocline serve` runs the Python server from the source tree. It needs the packages in `requirements.txt`; `--python`
   picks the interpreter.
-- `--no-grammar` is required in this build: `tool_form()` is empty, so the server parses Mistral's
-  `[TOOL_CALLS]name[ARGS]{json}` calls but does not enforce a tool grammar.
+- Grammar is on by default. The Mistral tool form enforces `[TOOL_CALLS]name[ARGS]{json}` calls and JSON response
+  schemas.
 - `--max-context 8192` matches the short profile. The local service uses 1,048,576 with `--kv bf16 --kv-host`; earlier remote entries used 65,536.
 
 Example server configs: `examples/mistral5-text.json`, and `examples/mistral5-text-bf16.json` (a relative-path pack with drafting disabled; see `examples/README.md`).
@@ -95,7 +95,7 @@ Live service on the reference machine (2026-12-17): the Halocline console fleet 
 (aliases `mistral5`, `mistral-5-nano`, `Mistral-5-Nano-95B-A7B-Preview`) in homelab
 `reference/halocline/console-fleet.toml`. It runs on loopback port 8106 through Berth, behind the console at
 `https://aphotic.tail2a8bb.ts.net:9785/v1`. Release copy: `/home/tcrypt/halocline/releases/halo-mistral-538cc49`.
-Context 65,536, grammar off, text only. The measured profile below used 8,192; the live entry uses 65,536 so HADAL prompts fit. The earlier standalone test server on port 8100 and its tailnet proxy are
+Context 65,536, grammar on, text only. The measured profile below used 8,192; the live entry uses 65,536 so HADAL prompts fit. The earlier standalone test server on port 8100 and its tailnet proxy are
 stopped. The engine holds 23.4 GiB of VRAM, so stop or switch it from the console before another GPU job.
 
 ## Short tests (RTX 4090, 2026-12-17)
@@ -141,8 +141,8 @@ The live server started with the page cache warm.
 - **Vision:** the 3.31 GiB Pixtral encoder is not packed; `--vision` is refused.
 - **Conversation parking:** only running-state checkpoints for GDP and conv state exist. Prompt-cache checkpoints work
   in-session; `save_cells` and `restore_cells` do not.
-- **Grammar and tools:** the live server runs `--no-grammar`; `tool_form()` is empty. The dialect parser handles
-  Mistral's tool-call format.
+- **Grammar and tools:** grammar is on by default. The Mistral tool form enforces `[TOOL_CALLS]name[ARGS]{json}` calls
+  and JSON response schemas.
 - **Quality:** no external BF16 KLD base exists for this model on this engine. Checks cover tensor verification,
   coherent outputs, layer math review and greedy identity before and after the expert cache.
 
