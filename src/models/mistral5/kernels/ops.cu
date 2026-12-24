@@ -14,7 +14,7 @@ namespace halo::models::mistral5::kernels {
 namespace {
 
 __device__ __forceinline__ float bf_to_f(uint16_t h) { return ::halo::kernels::f32_from_bf16(h); }
-__device__ __forceinline__ uint16_t f_to_bf(float x) { return ::halo::kernels::bf16_from_f32(x); }
+__device__ __forceinline__ uint16_t f_to_bf(float x) { return ::halo::kernels::native_bf16_from_f32(x); }
 __device__ __forceinline__ float bf_round(float x) { return bf_to_f(f_to_bf(x)); }
 
 inline void check(const char* what) {
@@ -37,7 +37,7 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
-__device__ __forceinline__ float silence_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
+__device__ __forceinline__ float silence_sigmoid(float x) { return 1.0f / (1.0f + __expf(-x)); }
 
 // ---- embedding
 __global__ void embed_kernel(const uint16_t* __restrict__ table, int32_t token, int H, float* __restrict__ out) {
@@ -327,7 +327,7 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
 __global__ void clamped_relu2_kernel(const float* __restrict__ in, int n, float* __restrict__ out) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
     if (i >= n) return;
-    const float c = bf_round(16.f * tanhf(in[i] / 16.f));
+    const float c = bf_round(16.f * __tanhf(in[i] / 16.f));
     const float r = c > 0.f ? c : 0.f;
     out[i] = bf_round(r * r);
 }
@@ -335,7 +335,7 @@ __global__ void clamped_relu2_kernel(const float* __restrict__ in, int n, float*
 __global__ void clamped_relu2_bf16_kernel(const float* __restrict__ in, int n, uint16_t* __restrict__ out) {
     const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
     if (i >= n) return;
-    const float c = bf_round(16.f * tanhf(in[i] / 16.f));
+    const float c = bf_round(16.f * __tanhf(in[i] / 16.f));
     const float r = c > 0.f ? c : 0.f;
     out[i] = f_to_bf(r * r);
 }
@@ -351,7 +351,7 @@ __global__ void conv4_kernel(const float* __restrict__ raw, float* __restrict__ 
     hist[2 * C + i] = x3;
     const float acc = bf_to_f(w[i * 4 + 0]) * x0 + bf_to_f(w[i * 4 + 1]) * x1 + bf_to_f(w[i * 4 + 2]) * x2 +
                       bf_to_f(w[i * 4 + 3]) * x3;
-    out[i] = acc / (1.0f + expf(-acc));
+    out[i] = acc / (1.0f + __expf(-acc));
 }
 
 // ---- gated RMSNorm per group
@@ -366,7 +366,7 @@ __global__ void rmsnorm_gated_kernel(const float* __restrict__ x, const float* _
     if (t < gs) {
         const int i = g * gs + t;
         const float z = gate[i];
-        const float silu = z / (1.0f + expf(-z));
+        const float silu = z / (1.0f + __expf(-z));
         xv = x[i] * silu;
     }
     float sq = warp_sum(xv * xv);
@@ -648,7 +648,7 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
 
     float sum = 0.f;
     for (int j = tid; j < kk; j += 256) {
-        const float e = expf(ss[j] - mx);
+        const float e = __expf(ss[j] - mx);
         ss[j] = e;
         sum += e;
     }
@@ -756,7 +756,7 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint1
         const float mx = q_[0];
         float sum = 0.f;
         for (int j = tid; j < kk; j += 256) {
-            const float e = expf(srow[j] - mx);
+            const float e = __expf(srow[j] - mx);
             srow[j] = e;
             sum += e;
         }
@@ -920,7 +920,7 @@ __global__ void sparse_attn_online_kernel(const float* __restrict__ q, const uin
 #pragma unroll
         for (int s = 0; s < kOnlineS; ++s) {
             const int jj = j + s * kOnlineJ;
-            const float pv = jj < nt ? expf(val[s] - tm) : 0.f;
+            const float pv = jj < nt ? __expf(val[s] - tm) : 0.f;
             sc[jj * kOnlineG + g] = pv;
             sum += pv;
         }
@@ -933,8 +933,8 @@ __global__ void sparse_attn_online_kernel(const float* __restrict__ q, const uin
 #pragma unroll
             for (int w = 1; w < 8; ++w) ts += red_s[w][tid];
             const float mo = m_run[tid], mn = fmaxf(mo, tile_m[tid]);
-            const float alpha = mo == -3.402823466e+38f ? 0.f : expf(mo - mn);
-            const float beta = expf(tile_m[tid] - mn);
+            const float alpha = mo == -3.402823466e+38f ? 0.f : __expf(mo - mn);
+            const float beta = __expf(tile_m[tid] - mn);
             m_run[tid] = mn;
             l_run[tid] = l_run[tid] * alpha + ts * beta;
             alpha_s[tid] = alpha;
@@ -1089,7 +1089,7 @@ __global__ void conv4_window_kernel(const float* __restrict__ raw, float* __rest
     for (int t = first; t < min(first + kConvTile, T); ++t) {
         const float x3 = raw[(size_t) t * C + i];
         const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
-        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        out[(size_t) t * C + i] = acc / (1.0f + __expf(-acc));
         x0 = x1;
         x1 = x2;
         x2 = x3;
@@ -1168,7 +1168,7 @@ __global__ void conv4_qkv_window_kernel(Conv4Qkv p, float* conv_slot, size_t slo
     for (int t = first; t < min(first + kConvTile, T); ++t) {
         const float x3 = raw[(size_t) t * C + i];
         const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
-        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        out[(size_t) t * C + i] = acc / (1.0f + __expf(-acc));
         x0 = x1;
         x1 = x2;
         x2 = x3;
@@ -1246,7 +1246,7 @@ __global__ void conv4_qkv_batch_kernel(const __grid_constant__ GdpBatch batch, c
     for (int t = 0; t < T; ++t) {
         const float x3 = raw[(size_t) t * C + i];
         const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
-        out[(size_t) t * C + i] = acc / (1.0f + expf(-acc));
+        out[(size_t) t * C + i] = acc / (1.0f + __expf(-acc));
         x0 = x1;
         x1 = x2;
         x2 = x3;
@@ -1294,7 +1294,7 @@ __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, flo
         const int t = first + l;
         const float x3 = raw[(size_t) t * C + i];
         const float acc = c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3;
-        const float v = acc / (1.0f + expf(-acc));
+        const float v = acc / (1.0f + __expf(-acc));
         val[l] = v;
         const float sq = warp_sum(v * v);
         if (!lane) parts[l][warp] = sq;
@@ -1352,7 +1352,7 @@ __global__ void gdp_prepare(float* q, float* k, float* decay, float* beta, const
     }
     if (!i) {
         const float d = decay[r] + bf_to_f(dt_bias[r % 24]);
-        decay[r] = expf(-expf(bf_to_f(a_log[r % 24])) * (d > 20.f ? d : log1pf(expf(d))));
+        decay[r] = __expf(-__expf(bf_to_f(a_log[r % 24])) * (d > 20.f ? d : log1pf(__expf(d))));
     }
     if (i < 3) beta[3 * r + i] = silence_sigmoid(beta[3 * r + i]);
     __syncthreads();
@@ -1446,11 +1446,12 @@ __global__ void gdp_scan(const float4* __restrict__ q, const float4* __restrict_
 }
 
 void gdp_prefill(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
-                 const uint16_t* dt_bias, float* state, int rows, float* out, void* stream) {
+                 const uint16_t* dt_bias, float* state, int rows, float* out, void* stream, void* tc_scratch) {
     const cudaStream_t st = (cudaStream_t) stream;
     constexpr int kLanes = 32;
     gdp_prepare<<<rows * 24, 128, 0, st>>>(q, k, decay, beta, a_log, dt_bias);
     check("gdp_prepare");
+    if (gdp_scan_tc(q, k, v, decay, beta, state, state, rows, out, tc_scratch, stream)) return;
     gdp_scan<kLanes><<<(24 * 64 * kLanes) / 128, 128, 0, st>>>(reinterpret_cast<const float4*>(q),
         reinterpret_cast<const float4*>(k), v, decay, beta, reinterpret_cast<float4*>(state), rows, out);
     check("gdp_scan");
@@ -1461,17 +1462,19 @@ __global__ void gdp_prepare_controls(float* decay, float* beta, const uint16_t* 
     const int r = (int) blockIdx.x * 256 + (int) threadIdx.x;
     if (r >= count) return;
     const float d = decay[r] + bf_to_f(dt_bias[r % 24]);
-    decay[r] = expf(-expf(bf_to_f(a_log[r % 24])) * (d > 20.f ? d : log1pf(expf(d))));
+    decay[r] = __expf(-__expf(bf_to_f(a_log[r % 24])) * (d > 20.f ? d : log1pf(__expf(d))));
     for (int i = 0; i < 3; ++i) beta[3 * r + i] = silence_sigmoid(beta[3 * r + i]);
 }
 
 void gdp_prefill_normalized(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
-                            const uint16_t* dt_bias, float* state, int rows, float* out, void* stream) {
+                            const uint16_t* dt_bias, float* state, int rows, float* out, void* stream,
+                            void* tc_scratch) {
     const cudaStream_t st = (cudaStream_t) stream;
     constexpr int kLanes = 32;
     const int count = rows * 24;
     gdp_prepare_controls<<<(count + 255) / 256, 256, 0, st>>>(decay, beta, a_log, dt_bias, count);
     check("gdp_prepare_controls");
+    if (gdp_scan_tc(q, k, v, decay, beta, state, state, rows, out, tc_scratch, stream)) return;
     gdp_scan<kLanes><<<(24 * 64 * kLanes) / 128, 128, 0, st>>>(reinterpret_cast<const float4*>(q),
         reinterpret_cast<const float4*>(k), v, decay, beta, reinterpret_cast<float4*>(state), rows, out);
     check("gdp_scan");
@@ -1521,8 +1524,8 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
         }
         if (tid == 0) {
             const float dl = decay_logits[(size_t) t * heads + h] + bf_to_f(dt_bias[h]);
-            const float sp = dl > 20.f ? dl : log1pf(expf(dl));
-            gsh = -expf(bf_to_f(a_log[h])) * sp;
+            const float sp = dl > 20.f ? dl : log1pf(__expf(dl));
+            gsh = -__expf(bf_to_f(a_log[h])) * sp;
             for (int j = 0; j < house; ++j)
                 betash[j] = silence_sigmoid(beta_logits[(size_t) t * heads * house + (size_t) h * house + j]);
         }
@@ -1535,7 +1538,7 @@ __global__ void gdp_window_kernel(const float* __restrict__ q, const float* __re
         __syncthreads();
         if (tid < vdim) {
             const int vi = tid;
-            const float decay = expf(gsh);
+            const float decay = __expf(gsh);
             // Fold each state update into the next dot product without changing its summation order.
             float o = 0.f;
 #pragma unroll
@@ -1652,8 +1655,8 @@ __global__ void gdp_window_batch_kernel(const __grid_constant__ GdpBatch batch,
         }
         if (tid == 0) {
             const float dl = decay_logits[(size_t) t * 24 + h] + bf_to_f(dt_bias[h]);
-            const float sp = dl > 20.f ? dl : log1pf(expf(dl));
-            gsh = -expf(bf_to_f(a_log[h])) * sp;
+            const float sp = dl > 20.f ? dl : log1pf(__expf(dl));
+            gsh = -__expf(bf_to_f(a_log[h])) * sp;
             for (int j = 0; j < house; ++j)
                 betash[j] = silence_sigmoid(beta_logits[(size_t) t * 24 * house + (size_t) h * house + j]);
         }
@@ -1664,7 +1667,7 @@ __global__ void gdp_window_batch_kernel(const __grid_constant__ GdpBatch batch,
         __syncthreads();
         if (tid < vdim) {
             const int vi = tid;
-            const float decay = expf(gsh);
+            const float decay = __expf(gsh);
             float o = 0.f;
 #pragma unroll
             for (int d = 0; d < 128; ++d) {
@@ -1733,7 +1736,7 @@ __global__ void rmsnorm_gated_window_kernel(const float* __restrict__ x, const f
     if (th < gs) {
         const int i = (int) base + th;
         const float z = gate[i];
-        const float silu = z / (1.0f + expf(-z));
+        const float silu = z / (1.0f + __expf(-z));
         xv = x[i] * silu;
     }
     float sq = warp_sum(xv * xv);
@@ -1777,7 +1780,7 @@ __global__ void rmsnorm_gated_batch_kernel(const __grid_constant__ GdpBatch batc
     if (th < gs) {
         const int i = (int) base + th;
         const float z = s.gate[i];
-        const float silu = z / (1.0f + expf(-z));
+        const float silu = z / (1.0f + __expf(-z));
         xv = s.raw[i] * silu;
     }
     float sq = warp_sum(xv * xv);

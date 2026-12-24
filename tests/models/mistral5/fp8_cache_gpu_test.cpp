@@ -401,14 +401,21 @@ int main(int argc, char** argv) {
         std::vector<int32_t> idx((size_t) n_rows * idx_stride, 0);
         for (int r = 0; r < n_rows; ++r)
             for (int j = 0; j < k_base + r; ++j) idx[(size_t) r * idx_stride + j] = (r * 7 + j * 3) % n_keys;
-        float *q_d = nullptr, *batch_d = nullptr, *online_d = nullptr;
+        float *q_d = nullptr, *batch_d = nullptr, *online_d = nullptr, *split_d = nullptr;
+        float *part_out_d = nullptr, *part_m_d = nullptr, *part_l_d = nullptr;
         uint8_t* cache_d = nullptr;
         int32_t* idx_d = nullptr;
+        constexpr int splits = 3;
         check(cudaMalloc(&q_d, q.size() * sizeof(float)) == cudaSuccess &&
                   cudaMalloc(&cache_d, rows_host.size()) == cudaSuccess &&
                   cudaMalloc(&idx_d, idx.size() * sizeof(int32_t)) == cudaSuccess &&
                   cudaMalloc(&batch_d, q.size() * sizeof(float)) == cudaSuccess &&
-                  cudaMalloc(&online_d, q.size() * sizeof(float)) == cudaSuccess,
+                  cudaMalloc(&online_d, q.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&split_d, q.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&part_out_d, (size_t) n_rows * splits * heads * head_dim * sizeof(float)) ==
+                      cudaSuccess &&
+                  cudaMalloc(&part_m_d, (size_t) n_rows * splits * heads * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&part_l_d, (size_t) n_rows * splits * heads * sizeof(float)) == cudaSuccess,
               "allocate online FP8 attention buffers");
         check(cudaMemcpy(q_d, q.data(), q.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
                   cudaMemcpy(cache_d, rows_host.data(), rows_host.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
@@ -431,8 +438,27 @@ int main(int argc, char** argv) {
                   "online FP8 sparse attention matches batch reference");
             if (!(max_diff <= 2e-4f * (1.0f + max_ref)))
                 std::printf("  online max_diff=%g max_ref=%g\n", max_diff, max_ref);
+
+            kernels::sparse_attn_fp8_online_split(q_d, cache_d, 0, idx_d, k_base, n_rows, heads, 1.0f / 16.0f,
+                                                  part_out_d, part_m_d, part_l_d, splits, split_d, nullptr);
+            if (cuda_ok("sparse_attn_fp8_online_split")) {
+                std::vector<float> split(q.size());
+                check(cudaMemcpy(split.data(), split_d, split.size() * sizeof(float), cudaMemcpyDeviceToHost) ==
+                          cudaSuccess,
+                      "download split online FP8 attention");
+                float split_diff = 0.0f, split_ref = 0.0f;
+                for (size_t i = 0; i < online.size(); ++i) {
+                    split_diff = std::fmax(split_diff, std::fabs(online[i] - split[i]));
+                    split_ref = std::fmax(split_ref, std::fabs(online[i]));
+                }
+                check(std::isfinite(split_diff) && split_diff <= 2e-4f * (1.0f + split_ref),
+                      "split online FP8 attention matches single-split reference");
+                if (!(split_diff <= 2e-4f * (1.0f + split_ref)))
+                    std::printf("  split online max_diff=%g max_ref=%g\n", split_diff, split_ref);
+            }
         }
-        cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(online_d);
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(online_d); cudaFree(split_d);
+        cudaFree(part_out_d); cudaFree(part_m_d); cudaFree(part_l_d);
     }
     if (argc > 1 && std::string(argv[1]) == "--bench-attn") {
         constexpr int n_keys = 2048, n_rows = 128, heads = 16, head_dim = 256, k_base = 1920, idx_stride = 2048;

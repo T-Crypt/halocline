@@ -155,9 +155,10 @@ add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mis
   src/models/mistral5/kernels/bf16x.cu
   src/models/mistral5/kernels/mxfp4_group.cu src/models/mistral5/kernels/mxfp4_prefill.cu src/models/mistral5/kernels/proj_rows.cu
   src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/indexer_tc.cu src/models/mistral5/kernels/router.cu src/models/mistral5/kernels/fp8_cache.cu
-  src/models/mistral5/kernels/kv_gather.cu)
+  src/models/mistral5/kernels/kv_gather.cu src/models/mistral5/kernels/gdp_tc.cu
+  src/models/mistral5/kernels/q8_prefill.cu)
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
-target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core platform tiers engine_session Threads::Threads ${_gpu_runtime_target} ${_gpu_blas_target})
+target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core platform tiers engine_session mmq_q8 Threads::Threads ${_gpu_runtime_target} ${_gpu_blas_target})
 if(BUILD_TESTING)
   add_executable(mistral5_vision_decode_test tests/models/mistral5/vision_decode_test.cpp)
   target_include_directories(mistral5_vision_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -337,6 +338,12 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_device_moe_gpu_test PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_device_moe_gpu_test COMMAND mistral5_device_moe_gpu_test)
   set_tests_properties(mistral5_device_moe_gpu_test PROPERTIES TIMEOUT 180)
+  add_executable(mistral5_colmajor_down_test tests/models/mistral5/colmajor_down_test.cpp)
+  target_include_directories(mistral5_colmajor_down_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
+  target_link_libraries(mistral5_colmajor_down_test PRIVATE model_mistral5 ${_gpu_runtime_target})
+  halo_gpu_test(NAME mistral5_colmajor_down_test COMMAND mistral5_colmajor_down_test)
+  set_tests_properties(mistral5_colmajor_down_test PROPERTIES TIMEOUT 120)
   # the short-prefix bypass: the sparse attention kernel's contiguous mode against the identity index table
   # (bitwise) and a double CPU reference, plus one fixed 12-token prompt through the engine in both forced
   # modes (needs a GPU; the engine part also needs a pack as argument or HALO_MISTRAL5_PACK, exit 77 without a GPU)
@@ -1680,6 +1687,13 @@ endforeach()
 target_include_directories(mmq PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(mmq PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda -use_fast_math>)
 target_link_libraries(mmq PUBLIC ggml_quants ${_gpu_runtime_target})
+add_library(mmq_q8 STATIC src/prefill/mmq/mmq_host.cu src/prefill/mmq/quantize.cu
+            src/prefill/mmq/instances/mmq_q8_0.cu
+            src/models/mistral5/kernels/q8_mmq.cu)
+target_include_directories(mmq_q8 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/prefill)
+target_compile_options(mmq_q8 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda -use_fast_math>)
+target_link_libraries(mmq_q8 PUBLIC ggml_quants ${_gpu_runtime_target})
 if(HALO_MODEL_QWEN4EXP)
 target_link_libraries(model_qwen4exp_prefill PUBLIC mmq)
 # the FP4 block-scaled tensor-core products (need the a-variant of the architecture)

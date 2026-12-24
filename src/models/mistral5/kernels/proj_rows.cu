@@ -146,16 +146,16 @@ __global__ void f32_to_bf16_split_kernel(const float* __restrict__ x, uint16_t* 
     const int64_t step = (int64_t) gridDim.x * blockDim.x;
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step) {
         const float v = x[i];
-        const uint16_t h = ::halo::kernels::bf16_from_f32(v);
+        const uint16_t h = ::halo::kernels::native_bf16_from_f32(v);
         hi[i] = h;
-        mid[i] = ::halo::kernels::bf16_from_f32(v - f32_from_bf16(h));
+        mid[i] = ::halo::kernels::native_bf16_from_f32(v - f32_from_bf16(h));
     }
 }
 
 __global__ void f32_to_bf16_kernel(const float* __restrict__ x, uint16_t* __restrict__ out, int64_t n) {
     const int64_t step = (int64_t) gridDim.x * blockDim.x;
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step)
-        out[i] = ::halo::kernels::bf16_from_f32(x[i]);
+        out[i] = ::halo::kernels::native_bf16_from_f32(x[i]);
 }
 
 __global__ void f32_to_bf16_residual_kernel(const float* __restrict__ x, const uint16_t* __restrict__ hi,
@@ -163,7 +163,7 @@ __global__ void f32_to_bf16_residual_kernel(const float* __restrict__ x, const u
     const int64_t step = (int64_t) gridDim.x * blockDim.x;
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += step) {
         const uint16_t m = mid_lo[i];
-        mid_lo[i] = ::halo::kernels::bf16_from_f32(x[i] - f32_from_bf16(hi[i]) - f32_from_bf16(m));
+        mid_lo[i] = ::halo::kernels::native_bf16_from_f32(x[i] - f32_from_bf16(hi[i]) - f32_from_bf16(m));
     }
 }
 
@@ -326,10 +326,10 @@ bf16_warp_mmvf_kernel(const float* __restrict__ x, const uint16_t* __restrict__ 
                 for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
                 if (lane == 0) {
                     if constexpr (Relu2) {
-                        const float cl = 16.f * tanhf(v / 16.f);
-                        const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(cl));
+                        const float cl = 16.f * __tanhf(v / 16.f);
+                        const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(cl));
                         const float r = cb > 0.f ? cb : 0.f;
-                        v = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(r * r));
+                        v = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(r * r));
                     }
                     y[(size_t) k * n_out + row + o] = v;
                 }
@@ -407,10 +407,10 @@ bf16_map_mmvf_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w
 __global__ void relu2_inplace_kernel(float* y, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
-    const float cl = 16.f * tanhf(y[i] / 16.f);
-    const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(cl));
+    const float cl = 16.f * __tanhf(y[i] / 16.f);
+    const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(cl));
     const float r = cb > 0.f ? cb : 0.f;
-    y[i] = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(r * r));
+    y[i] = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(r * r));
 }
 
 void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream) {

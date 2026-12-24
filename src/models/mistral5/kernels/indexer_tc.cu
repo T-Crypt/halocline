@@ -11,6 +11,7 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cstdint>
 
 namespace halo::models::mistral5::kernels {
@@ -186,7 +187,10 @@ void indexer_scores_fp8_rows_tc(const uint8_t* q_codes, const float* weights_out
                                 float* scores, int64_t score_stride, void* stream) {
     if (n_rows <= 0 || n_base <= 0 || n_inc < 0) return;
     const int n_max = n_base + (n_rows - 1) * n_inc;
-    const dim3 grid((unsigned) ((n_max + kBM - 1) / kBM), (unsigned) ((n_rows + kBQ - 1) / kBQ));
+    const int n_tiles = (n_max + kBM - 1) / kBM;
+    const int y = (n_rows + kBQ - 1) / kBQ;
+    const int grid_x = std::min(n_tiles, std::max(1, 512 / y));
+    const dim3 grid((unsigned) grid_x, (unsigned) y);
     constexpr int kShared = kBM * kDim + kBQ * 4 * kDim + kBM * (int) sizeof(float) + kBQ * 4 * (int) sizeof(float);
     indexer_scores_fp8_rows_tc_kernel<false><<<grid, kThreads, kShared, (cudaStream_t) stream>>>(
         q_codes, weights_out, q_row_stride, w_row_stride, rows, n_base, n_inc, n_rows, score_stride, nullptr, 0, 0,
@@ -201,7 +205,7 @@ void indexer_scores_fp8_rows_tc_dyn(const uint8_t* q_codes, const float* weights
         halo::log::error("halo mistral5", "indexer_scores_fp8_rows_tc_dyn: bad geometry rows=%d", n_rows);
         std::abort();
     }
-    const dim3 grid(1024, (unsigned) ((n_rows + kBQ - 1) / kBQ));
+    const dim3 grid(384, (unsigned) ((n_rows + kBQ - 1) / kBQ));
     constexpr int kShared = kBM * kDim + kBQ * 4 * kDim + kBM * (int) sizeof(float) + kBQ * 4 * (int) sizeof(float);
     indexer_scores_fp8_rows_tc_kernel<true><<<grid, kThreads, kShared, (cudaStream_t) stream>>>(
         q_codes, weights_out, q_row_stride, w_row_stride, rows, 0, 1, n_rows, 0, pos_dev, base_off, stride_off,

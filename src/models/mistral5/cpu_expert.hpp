@@ -41,6 +41,9 @@ class CpuExpertPool;
 
 bool cpu_expert_usable();
 void cpu_mxfp4_expert_once(const uint8_t* blob, const float* x, const int32_t* rows, int n, float* out);
+/// Reorders one expert blob's MXFP4 W_down into the lossless column-major layout used by CPU and GPU sparse
+/// projection. The W1 region and total blob size stay unchanged.
+void mxfp4_permute_down_colmajor_host(uint8_t* blob);
 /// Median time of one MXFP4 expert batch through `pool` (for PROBE rates).
 double cpu_mxfp4_probe_us(CpuExpertPool& pool, const uint8_t* const* blobs, size_t n_blobs, int entries);
 
@@ -68,6 +71,8 @@ public:
     int workers() const;
     int active_workers() const;
     void set_active_workers(int workers);
+    void set_colmajor_down(bool enabled);
+    bool colmajor_down() const;
     /// Starts the w1 tasks, waits for all workers at the w1/w2 barrier, then runs the w2 tasks.
     /// Returns at once. The task data and buffers must stay valid until wait().
     void start(const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2);

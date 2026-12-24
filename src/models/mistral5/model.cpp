@@ -35,6 +35,8 @@
 #include "halo/program/auto_plan.hpp"
 #include "halo/program/host_rates.hpp"
 #include "halo/program/probe_rates.hpp"
+#include "halo/prefill/moe_mmq.hpp"
+#include "halo/ggml/ggml.h"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
 #include "expert_stage.hpp"
@@ -74,6 +76,7 @@ namespace halo::models::mistral5 {
 namespace hk = ::halo::kernels;
 namespace f8 = fp8;
 namespace hkv = halo::models::mistral5::host_kv;
+namespace mmq = ::halo::prefill::mmq;
 using model::Result;
 namespace {
 
@@ -105,6 +108,7 @@ constexpr size_t kExpertWorkspace = (2 * kMoeLatent * kMoeHidden + kGroupEntries
 constexpr size_t kBlasWorkspace = 32ull << 20;
 constexpr int64_t kInternalElasticSegmentBytes = 64ll << 20;
 constexpr int kDenseHidden = 12288;
+constexpr size_t kQ8WeightBytes = (size_t) kH * (size_t) kDenseHidden / 32u * 34u;
 constexpr int kExperts = 512;
 constexpr int kTopK = 10;
 constexpr int kGdpHeads = 24;
@@ -150,6 +154,41 @@ int score_rows(int64_t max_ctx) {
 constexpr size_t kArenaAlign = 256;
 inline size_t align_arena(size_t n) { return (n + kArenaAlign - 1) / kArenaAlign * kArenaAlign; }
 
+// Keep the staged FP8 KV rows in L2 while attention reads them.
+void set_l2_persisting_window(cudaStream_t stream, void* base, size_t bytes) {
+    if (base == nullptr || bytes == 0) return;
+    int dev = 0;
+    int max_persist = 0, max_window = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess ||
+        cudaDeviceGetAttribute(&max_persist, cudaDevAttrMaxPersistingL2CacheSize, dev) != cudaSuccess ||
+        cudaDeviceGetAttribute(&max_window, cudaDevAttrMaxAccessPolicyWindowSize, dev) != cudaSuccess ||
+        max_persist <= 0 || max_window <= 0) {
+        (void) cudaGetLastError();
+        return;
+    }
+    const size_t window = std::min(bytes, (size_t) max_window);
+    if (window == 0) return;
+    const size_t set_aside = std::min(window, (size_t) max_persist);
+    cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, set_aside);
+    cudaStreamAttrValue attr{};
+    attr.accessPolicyWindow.base_ptr = base;
+    attr.accessPolicyWindow.num_bytes = window;
+    attr.accessPolicyWindow.hitRatio = window <= set_aside ? 1.0f : (float) set_aside / (float) window;
+    attr.accessPolicyWindow.hitProp = cudaAccessPropertyPersisting;
+    attr.accessPolicyWindow.missProp = cudaAccessPropertyNormal;
+    if (cudaStreamSetAttribute(stream, cudaStreamAttributeAccessPolicyWindow, &attr) != cudaSuccess)
+        (void) cudaGetLastError();
+}
+
+void prepare_q8_mmq() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (!mmq::built() || !mmq::fits(GGML_TYPE_Q8_0, 128)) return;
+        mmq::load(GGML_TYPE_Q8_0, 128);
+        mmq::load(GGML_TYPE_Q8_0, 24);
+    });
+}
+
 // One row arena is either the permanent decode set (kMaxRows rows) or the prefill set mapped into the borrowed
 // elastic region.  The layout is bump-carved in this order, and row_arena_bytes() counts the same order.
 struct RowArena {
@@ -173,6 +212,7 @@ struct RowArena {
     float* idx_w8 = nullptr;
     uint16_t *kv_stage_k = nullptr, *kv_stage_v = nullptr;
     uint8_t* kv_stage_fp8 = nullptr;
+    uint8_t* q8_act = nullptr;
     uint16_t* moe_scratch = nullptr;
 };
 
@@ -240,6 +280,8 @@ void layout_row_arena(RowBump& b, int rows, bool kv_fp8, int64_t stage_cells, Ro
         tmp.hid = reinterpret_cast<float*>(tail);
         tmp.tc_x16 = reinterpret_cast<uint16_t*>(tail);
         tmp.tc_xlo16 = reinterpret_cast<uint16_t*>(tail + split_bytes);
+        if (b_bytes - dots_bytes - act_bytes >= R * 4608 + 128 * 144)
+            tmp.q8_act = reinterpret_cast<uint8_t*>(tail) + act_bytes;
     } else {
         tmp.tc_x16 = b.take<uint16_t>(R * kDenseHidden);
         tmp.tc_xlo16 = b.take<uint16_t>(R * kTcSplitCols);
@@ -248,9 +290,9 @@ void layout_row_arena(RowBump& b, int rows, bool kv_fp8, int64_t stage_cells, Ro
     if (with_tensor_scratch)
         tmp.moe_scratch = b.take<uint16_t>(
             std::max((kExpertWorkspace + sizeof(uint16_t) - 1) / sizeof(uint16_t),
-                     (size_t) R * 3 * (size_t) kMoeLatent));
+                     (size_t) R * 2 * (size_t) kMoeLatent));
     else
-        tmp.moe_scratch = b.take<uint16_t>((size_t) R * 3 * (size_t) kMoeLatent);
+        tmp.moe_scratch = b.take<uint16_t>((size_t) R * 2 * (size_t) kMoeLatent);
     if (stage_cells > 0) {
         if (kv_fp8) {
             tmp.kv_stage_fp8 = b.take<uint8_t>((size_t) stage_cells * f8::kKvRowBytes);
@@ -343,6 +385,8 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, bool draft, bool kv_fp8, int64_
     }
     n += (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes;    // expert_blobs_/scratch
     n += (size_t) kGroupEntries * kMoeHidden * 4;                     // group_h_
+    n += kernels::gdp_scan_tc_scratch_bytes();                        // tensor-core GDP scan
+    n += kQ8WeightBytes;                                              // Q8_0 prompt weight
     n += (mx_trunk ? (size_t) kDenseHidden * kH * 2 : 0) + kBlasWorkspace;
     if (draft) {
         const int64_t ring = mtp_ring_cap(max_ctx, mtp_window);
@@ -372,6 +416,8 @@ size_t shared_scratch_vram_bytes(int64_t max_ctx, bool kv_fp8, bool draft, bool 
              + (size_t) kMaxScoreBatch * kSparseTopK * 4
              + (size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes
              + (size_t) kGroupEntries * kMoeHidden * 4
+             + kernels::gdp_scan_tc_scratch_bytes()
+             + kQ8WeightBytes
              + kBlasWorkspace;
     if (streamed)
         n += hkv::scratch_bytes(kv_fp8, draft, kSparseTopK, kSparseHeadDim, f8::kKvRowBytes, kMaxWindow, kMaxWindow);
@@ -640,7 +686,7 @@ struct Model {
     int64_t vram_segment_mib = 512;
     int64_t prefill_rows_requested = 0;
     int64_t prefill_auto_max = 16384;
-    double prefill_cpu_share = 0.45;
+    double prefill_cpu_share = 0.70;
     bool prefill_cpu_share_given = false;
     bool prefill_tc = false;
     bool prefill_auto_rows = false;
@@ -659,6 +705,9 @@ struct Model {
         float* gdp_slots = nullptr;
         float* conv_slots = nullptr;
         void* blas_workspace = nullptr;
+        void* gdp_tc_scratch = nullptr;
+        uint8_t* q8_weight = nullptr;
+        int32_t* q8_iota = nullptr;
         uint8_t* kv_scratch_fp8 = nullptr;
         uint16_t *kv_scratch_k = nullptr, *kv_scratch_v = nullptr;
         int32_t* gather_ids = nullptr;
@@ -793,6 +842,7 @@ struct Model {
     bool resident_pin = false;
     bool resident_soft = false;
     bool resident_checked = false;
+    bool colmajor_down_ = false;
     uint64_t resident_budget = 0;
     uint64_t resident_headroom = 8ull << 30;
     std::string expert_profile_path;
@@ -829,6 +879,7 @@ struct Model {
     std::unordered_map<std::string, const uint8_t*> runtime_mx_scales;
 
     bool prepare_resident_experts(int planned_layers, std::string& err);
+    bool enable_colmajor_down(std::string& err);
     bool load_expert_profile(std::string& err);
     bool prefill_profile_cache(std::string& err);
     bool lease_expert_vram(int64_t bytes, std::string& err);
@@ -1314,6 +1365,87 @@ bool Model::prepare_resident_experts(int planned_layers, std::string& err) {
                     (long long) expert_cache.resident());
     halo::log::info("halo mistral5", "expert swap spares: %lld free places",
                     (long long) expert_source.spares_free());
+    return true;
+}
+
+bool Model::enable_colmajor_down(std::string& err) {
+    if (colmajor_down_) return true;
+    const char* env = std::getenv("HALO_MISTRAL_SPARSE_DOWN");
+    if (env != nullptr && std::strcmp(env, "0") == 0) return true;
+    if (!cpu_expert_usable() || !cpu_pool || !cpu_pool->usable()) return true;
+    if (planned_cache_layers <= 0 || !expert_cache.valid() ||
+        slot_expert.size() != slot_layer.size())
+        return true;
+    std::vector<uint8_t*> ram, gpu;
+    ram.reserve((size_t) planned_cache_layers * kExperts);
+    gpu.reserve(slot_expert.size());
+    for (int l = 0; l < planned_cache_layers; ++l) {
+        int64_t lo = 0, hi = 0;
+        expert_cache.layer_slot_range(l, lo, hi);
+        if (hi <= lo) return true;
+        for (int e = 0; e < kExperts; ++e) {
+            const int32_t slot = expert_cache.slot_of(l, e);
+            const bool on_gpu = slot >= 0 && (size_t) slot < slot_expert.size() &&
+                                slot_expert[(size_t) slot] == e && slot_layer[(size_t) slot] == l &&
+                                expert_cache.slot_backed(slot);
+            if (on_gpu) {
+                uint8_t* ptr = expert_cache.device_slot(slot);
+                if (ptr == nullptr) return true;
+                gpu.push_back(ptr);
+                continue;
+            }
+            if (!expert_source.has_resident(l, e)) return true;
+            const uint8_t* ptr = expert_source.resident_blob(l, e);
+            if (ptr == nullptr) return true;
+            ram.push_back(const_cast<uint8_t*>(ptr));
+        }
+    }
+    if (gpu.size() + ram.size() != (size_t) planned_cache_layers * kExperts) return true;
+    constexpr size_t kHalfBlob = (size_t) kBlobBytes / 2;
+    cudaStream_t stream = nullptr;
+    uint8_t* tmp = nullptr;
+    if (cudaMalloc((void**) &tmp, kHalfBlob) != cudaSuccess ||
+        cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) != cudaSuccess) {
+        (void) cudaGetLastError();
+        if (tmp != nullptr) cudaFree(tmp);
+        if (stream != nullptr) cudaStreamDestroy(stream);
+        halo::log::warn("halo mistral5", "column-major W_down disabled: no scratch stream");
+        return true;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint8_t* ptr : gpu) {
+        kernels::mxfp4_permute_down_colmajor_dev(ptr + kHalfBlob, tmp, stream);
+        if (cudaMemcpyAsync(ptr + kHalfBlob, tmp, kHalfBlob, cudaMemcpyDeviceToDevice, stream) != cudaSuccess) {
+            err = std::string("mistral5: column-major W_down GPU copy failed: ") +
+                  cudaGetErrorString(cudaGetLastError());
+            cudaFree(tmp);
+            cudaStreamDestroy(stream);
+            return false;
+        }
+    }
+    const cudaError_t sync = cudaStreamSynchronize(stream);
+    cudaFree(tmp);
+    cudaStreamDestroy(stream);
+    if (sync != cudaSuccess) {
+        err = std::string("mistral5: column-major W_down GPU conversion failed: ") + cudaGetErrorString(sync);
+        return false;
+    }
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    const int nthreads = (int) std::min<unsigned>(16, hw);
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> workers;
+    workers.reserve((size_t) nthreads);
+    for (int t = 0; t < nthreads; ++t)
+        workers.emplace_back([&] {
+            for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < ram.size();)
+                mxfp4_permute_down_colmajor_host(ram[i]);
+        });
+    for (std::thread& t : workers) t.join();
+    cpu_pool->set_colmajor_down(true);
+    colmajor_down_ = true;
+    halo::log::info("halo mistral5",
+                    "column-major W_down: %zu GPU slots, %zu RAM experts converted in %.2f s",
+                    gpu.size(), ram.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return true;
 }
 
@@ -2007,7 +2139,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         req.prefill_given && !req.prefill_auto ? std::clamp<int64_t>(req.prefill_chunk, 8, 16384) : 0;
     m->prefill_auto_max =
         req.prefill_given && req.prefill_auto ? std::clamp<int64_t>(req.prefill_auto_max, 8, 16384) : 16384;
-    m->prefill_cpu_share = req.prefill_cpu_share_given ? req.prefill_cpu_share : 0.45;
+    m->prefill_cpu_share = req.prefill_cpu_share_given ? req.prefill_cpu_share : 0.70;
     m->prefill_cpu_share_given = req.prefill_cpu_share_given;
     m->prefill_tc = req.prefill_tc;
     m->adapt_every = std::max(0, req.adapt_every);
@@ -2668,6 +2800,9 @@ public:
         idx_w8_ = a.idx_w8;
         tc_x16_ = a.tc_x16;
         tc_xlo16_ = a.tc_xlo16;
+        q8_act_ = a.q8_act;
+        q8_act_valid_ = false;
+        q8_act_x_ = nullptr;
         kv_stage_k_ = a.kv_stage_k;
         kv_stage_v_ = a.kv_stage_v;
         kv_stage_fp8_ = a.kv_stage_fp8;
@@ -3297,7 +3432,8 @@ public:
             m_->expert_usage.assign((size_t) cache_layers * kExperts, 0.0f);
             halo::log::warn("halo mistral5", "expert cache: 0 slots (not enough VRAM for a top-k per layer)");
         }
-        if (!m_->prefill_profile_cache(err) || !m_->prepare_resident_experts(m_->planned_cache_layers, err))
+        if (!m_->prefill_profile_cache(err) || !m_->prepare_resident_experts(m_->planned_cache_layers, err) ||
+            !m_->enable_colmajor_down(err))
             return false;
         m_->initial_placement.clear();
         m_->initial_slot_order.clear();
@@ -3400,7 +3536,23 @@ public:
             err = "mistral5: cannot initialize tensor prefill streams";
             return false;
         }
-        halo::log::info("halo mistral5", "%s tensor prefill", m_->prefill_tc ? "single-term BF16 (lossy)" : "split-BF16 (exact)");
+        {
+            const char* e = std::getenv("HALO_MISTRAL_PREFILL_Q8");
+            q8_prefill_ = !(e != nullptr && *e != '\0' && std::strcmp(e, "0") == 0);
+        }
+        {
+            const char* e = std::getenv("HALO_MISTRAL_MOE_TERMS");
+            moe_terms_ = (e != nullptr && std::strcmp(e, "2") == 0) ? 2 : 1;
+        }
+        q8_supported_ = mmq::built() && mmq::fits(GGML_TYPE_Q8_0, 128) && mmq::fits(GGML_TYPE_Q8_0, 24);
+        if (q8_prefill_ && q8_supported_) prepare_q8_mmq();
+        {
+            const char* prefill = m_->prefill_tc
+                                      ? "single-term BF16 projections (lossy)"
+                                      : (q8_prefill_ && q8_supported_ ? "split-BF16 + Q8_0 MMQ" : "split-BF16");
+            halo::log::info("halo mistral5", "%s + %s MoE tensor prefill", prefill,
+                            moe_terms_ == 1 ? "one-term" : "two-term");
+        }
         // bf16_tc_mm rounds even a single history row. The tile keeps FP32 activations.
         batch_history_ = draft_ && !hk::bf16_tc_on();
         const bool streamed = kv_streamed();
@@ -3582,7 +3734,10 @@ public:
                  SA((size_t) kMaxScoreBatch * kSparseTopK, 4, sh.idx_dev) &&
                  SA((size_t) std::max(kTopK, kGroupScratchBlobs) * kBlobBytes, 1, sh.expert_blobs) &&
                  SA((size_t) kGroupEntries * kMoeHidden, 4, sh.group_h) &&
-                 salloc(kBlasWorkspace, &sh.blas_workspace);
+                 salloc(kBlasWorkspace, &sh.blas_workspace) &&
+                 salloc(kernels::gdp_scan_tc_scratch_bytes(), &sh.gdp_tc_scratch) &&
+                 salloc(kQ8WeightBytes, (void**) &sh.q8_weight) &&
+                 SA((size_t) kMaxPrefillRowsEnv, sizeof(int32_t), sh.q8_iota);
             if (ok && draft_)
                 ok = ok &&
                      SA((size_t) verify_state_slots_for(spec_, m_->sessions) * kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4,
@@ -3653,12 +3808,18 @@ public:
             group_entries_host_ = sh.group_entries_host;
             group_order_host_ = sh.group_order_host;
             group_blob_host_ = sh.group_blob_host;
+            q8_weight_ = sh.q8_weight;
+            q8_iota_ = sh.q8_iota;
+            if (q8_iota_ != nullptr) mmq::iota(q8_iota_, kMaxPrefillRowsEnv, stream_);
+            if (kv_scratch_fp8_ != nullptr)
+                set_l2_persisting_window(stream_, kv_scratch_fp8_,
+                                         (size_t) kMaxWindow * kSparseTopK * (size_t) f8::kKvRowBytes);
         }
         static_assert(kConvCh == 3072 + 9216 + 4608 && kConvCh >= kDenseHidden && kConvCh >= kTopK * kMoeLatent);
         static_assert(kConvCh >= 4096 + 256 + 256 + 4096 + kH + 512 + 128 + 128 + 4);
         ok = ok && A(kH, 4, tail_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_);
         ok = ok && A((size_t) kMaxRows * kVocab, 4, logits_);
-        ok = ok && A(1, 4, pick_zero_);
+        ok = ok && A(1, 4, pick_zero_) && A(2, sizeof(int32_t), q8_bounds_);
         {
             const size_t split_heads = (size_t) kMaxWindow * (size_t) kSparseHeads * (size_t) kAttnMaxSplits;
             ok = ok && A(split_heads * (size_t) kSparseHeadDim, 4, attn_split_out_) &&
@@ -5492,6 +5653,16 @@ private:
 
     void invalidate_tc_split(const float* x) {
         if (tc_split_x_ == x) tc_split_valid_ = false;
+        if (q8_act_x_ == x) q8_act_valid_ = false;
+    }
+
+    const uint16_t* prepare_moe_split(const float* x, int T, void* stream) {
+        if (T <= 0 || moe_scratch_ == nullptr) return nullptr;
+        if (moe_terms_ == 1)
+            kernels::f32_to_bf16(x, moe_scratch_, (int64_t) T * kMoeLatent, stream);
+        else
+            kernels::mxfp4_prefill_split2(x, moe_scratch_, T, stream);
+        return moe_scratch_;
     }
 
     // One BF16-input tensor-core projection for the already-rounded clamped-ReLU^2 activation.
@@ -5581,10 +5752,106 @@ private:
         return true;
     }
 
+    // Decode a projection weight into the shared Q8_0 scratch (direct BF16X-to-Q8_0 when non-lossless).
+    bool q8_prepare_weight(const uint16_t* w, int n_in, int n_out) {
+        const auto bx = m_->bf16x.find(w);
+        if (bx != m_->bf16x.end() && !bx->second.lossless) {
+            kernels::bf16x_to_q8_0(bx->second, q8_weight_, n_in, n_out, stream_);
+            return cudaGetLastError() == cudaSuccess;
+        }
+        const void* w16 = tc_prepare_weight(w, n_in, n_out);
+        kernels::bf16_to_q8_0(reinterpret_cast<const uint16_t*>(w16), (int64_t) n_in * n_out, q8_weight_, stream_);
+        return cudaGetLastError() == cudaSuccess;
+    }
+
     // One trunk projection over n_tok rows: BF16 as stored, or MXFP8 block-32 dequantized in the matvec kernel.
+    bool q8_proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
+        if (!q8_prefill_ || !q8_supported_ || n_tok < 1024 || n_tok > prefill_rows_mapped_ || n_in <= 0 ||
+            n_in > 4096 || (n_in & 127) != 0 || n_out < 128 || q8_weight_ == nullptr || q8_act_ == nullptr ||
+            q8_iota_ == nullptr || q8_bounds_ == nullptr)
+            return false;
+        const size_t wbytes = (size_t) (n_in / 32) * (size_t) n_out * 34u;
+        if (wbytes > kQ8WeightBytes) return false;
+        if (!q8_prepare_weight(w, n_in, n_out)) return false;
+        if (!(q8_act_valid_ && q8_act_x_ == x && q8_act_n_in_ == n_in && q8_act_n_tok_ == n_tok)) {
+            if ((n_in & 511) == 0)
+                mmq::quantize(x, nullptr, q8_act_, GGML_TYPE_Q8_0, n_in, n_in, n_tok, stream_);
+            else
+                mmq::quantize_exact(x, q8_act_, n_in, n_tok, stream_);
+            q8_act_x_ = x;
+            q8_act_n_in_ = n_in;
+            q8_act_n_tok_ = n_tok;
+            q8_act_valid_ = true;
+        }
+        if (q8_bounds_rows_ != n_tok) {
+            kernels::q8_set_bounds(q8_bounds_, n_tok, stream_);
+            if (cudaGetLastError() != cudaSuccess) return false;
+            q8_bounds_rows_ = n_tok;
+        }
+        if (!mmq_ctx_) mmq_ctx_ = std::make_unique<mmq::Context>();
+        mmq::Product p;
+        p.w = q8_weight_;
+        p.type = GGML_TYPE_Q8_0;
+        p.w_rows = n_out;
+        p.w_cols = n_in;
+        p.expert_bytes = wbytes;
+        p.n = 1;
+        p.xq = q8_act_;
+        p.bounds = q8_bounds_;
+        p.ids = q8_iota_;
+        p.total_rows = n_tok;
+        p.max_rows = n_tok;
+        p.dst = y;
+        p.ld_dst = n_out;
+        mmq_ctx_->run(p, stream_);
+        return true;
+    }
+
+    // Q8_0 prompt projection whose activation is already BF16 on the device (clamped ReLU^2 w2 input).
+    bool q8_proj_bf16(const uint16_t* w, const uint16_t* x16, float* y, int n_in, int n_out, int n_tok) {
+        if (!q8_prefill_ || !q8_supported_ || n_tok < 1024 || n_tok > prefill_rows_mapped_ || n_in <= 0 ||
+            n_in > kDenseHidden || (n_in & 127) != 0 || n_out < 128 || q8_weight_ == nullptr ||
+            q8_iota_ == nullptr || q8_bounds_ == nullptr || a_ == nullptr || x16 == nullptr)
+            return false;
+        if ((size_t) n_in * (size_t) n_out > (size_t) kDenseHidden * kH) return false;
+        const size_t wbytes = (size_t) (n_in / 32) * (size_t) n_out * 34u;
+        if (wbytes > kQ8WeightBytes) return false;
+        const size_t act_bytes = (size_t) n_tok * (size_t) (n_in / 128) * 144u;
+        if (act_bytes > (size_t) prefill_rows_mapped_ * (size_t) kConvCh * sizeof(float)) return false;
+        if (!q8_prepare_weight(w, n_in, n_out)) return false;
+        uint8_t* act = reinterpret_cast<uint8_t*>(a_);
+        mmq::quantize_bf16(x16, act, n_in, n_tok, stream_);
+        tc_split_valid_ = false;
+        if (q8_bounds_rows_ != n_tok) {
+            kernels::q8_set_bounds(q8_bounds_, n_tok, stream_);
+            if (cudaGetLastError() != cudaSuccess) return false;
+            q8_bounds_rows_ = n_tok;
+        }
+        if (!mmq_ctx_) mmq_ctx_ = std::make_unique<mmq::Context>();
+        mmq::Product p;
+        p.w = q8_weight_;
+        p.type = GGML_TYPE_Q8_0;
+        p.w_rows = n_out;
+        p.w_cols = n_in;
+        p.expert_bytes = wbytes;
+        p.n = 1;
+        p.xq = act;
+        p.bounds = q8_bounds_;
+        p.ids = q8_iota_;
+        p.total_rows = n_tok;
+        p.max_rows = n_tok;
+        p.dst = y;
+        p.ld_dst = n_out;
+        mmq_ctx_->run(p, stream_);
+        return true;
+    }
+
     bool proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
-        if (n_tok > 8) return m_->prefill_tc ? tc_proj_fast(w, x, y, n_in, n_out, n_tok)
-                                             : tc_proj_precise(w, x, y, n_in, n_out, n_tok);
+        if (n_tok > 8) {
+            if (q8_proj(w, x, y, n_in, n_out, n_tok)) return true;
+            return m_->prefill_tc ? tc_proj_fast(w, x, y, n_in, n_out, n_tok)
+                                  : tc_proj_precise(w, x, y, n_in, n_out, n_tok);
+        }
         auto bx = m_->bf16x.find(w);
         if (bx != m_->bf16x.end()) {
             kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, false, stream_);
@@ -5747,17 +6014,14 @@ private:
         DeviceMoeLayerPlan* plan = dev_plans_ + layer;
         MoeLayerMailbox* mb_d = dev_mailboxes_d_ + layer;
         uint16_t* h_act = reinterpret_cast<uint16_t*>(group_h_);
-        const uint16_t* split_x = nullptr;
-        if (T > 0 && moe_scratch_ != nullptr) {
-            kernels::mxfp4_prefill_split3(x_in, moe_scratch_, T, stream_);
-            split_x = moe_scratch_;
-        }
+        const uint16_t* split_x = prepare_moe_split(x_in, T, stream_);
         if (!kernels::mxfp4_prefill_grouped_w1_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
-                                                   plan->vram_rows, &plan->n_vram_tasks, x_in, h_act, 3,
+                                                   plan->vram_rows, &plan->n_vram_tasks, x_in, h_act,
+                                                   moe_terms_,
                                                    kDevMoeMaxEntries, stream_, split_x) ||
             !kernels::mxfp4_prefill_grouped_w2_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
                                                    &plan->n_vram_tasks, h_act, expert_partials_,
-                                                   kDevMoeMaxEntries, stream_))
+                                                   kDevMoeMaxEntries, stream_, m_->colmajor_down_))
             return false;
         kernels::mxfp4_device_wait(&plan->n_cpu, &mb_d->ack, (uint32_t) seq, stream_);
         kernels::mxfp4_expert_combine_dev(plan->order, plan->kind, expert_w_dev_, expert_partials_, mb_d->partials, T,
@@ -5938,11 +6202,11 @@ private:
         return kernels::mxfp4_prefill_grouped_w1(task_blob_dev, task_start_dev, task_rows_dev, ntasks,
                                                 token_rows_dev + chunk_start, moe_latent_in_,
                                                 reinterpret_cast<uint16_t*>(group_h_),
-                                                m_->prefill_tc ? 1 : 3, work, split_x) &&
+                                                moe_terms_, work, split_x) &&
                kernels::mxfp4_prefill_grouped_w2(
                    task_blob_dev, task_start_dev, task_rows_dev, ntasks,
                    reinterpret_cast<const uint16_t*>(group_h_),
-                   expert_partials_ + (size_t) chunk_start * kMoeLatent, work);
+                   expert_partials_ + (size_t) chunk_start * kMoeLatent, work, m_->colmajor_down_);
     }
 
     bool run_grouped_moe_layer_major(int layer, int T, const ExpertGroupPlan& plan) {
@@ -6076,7 +6340,7 @@ private:
         }
 
         const bool pipeline = T > kMaxWindow;
-        const bool tensor = T >= 512;
+        const bool tensor = T >= 512 || m_->colmajor_down_;
         const bool async_moe = !pipeline && !tensor;
         struct FreedOld {
             int32_t layer;
@@ -6297,8 +6561,8 @@ private:
             int slot = 0;
             for (const CpuSpec& s : cpu_specs) slot += s.count;
             if ((size_t) slot * kMoeHidden > cpu_h_work_.size()) cpu_h_work_.resize((size_t) slot * kMoeHidden);
-            const int w1_step = cpu_specs.size() >= 8 ? 512 : 256;
-            const int w2_step = cpu_specs.size() >= 8 ? 128 : 64;
+            const int w1_step = 256;
+            const int w2_step = cpu_specs.size() >= 8 ? 256 : 64;
             cpu_w1.reserve(cpu_specs.size() * ((size_t) (kMoeHidden + w1_step - 1) / (size_t) w1_step));
             cpu_w2.reserve(cpu_specs.size() * ((size_t) (kMoeLatent + w2_step - 1) / (size_t) w2_step));
             slot = 0;
@@ -6346,10 +6610,7 @@ private:
         }
 
         const uint16_t* split_x = nullptr;
-        if (tensor && T > 8 && moe_scratch_ != nullptr) {
-            kernels::mxfp4_prefill_split3(moe_latent_in_, moe_scratch_, T, work);
-            split_x = moe_scratch_;
-        }
+        if (tensor && T > 8) split_x = prepare_moe_split(moe_latent_in_, T, work);
         std::optional<ExpertSlotCache> scratch_cache;
         for (const ExpertGroupChunk& ch : schedule.chunks) {
             const int start = ch.start, count = ch.count;
@@ -6895,10 +7156,10 @@ private:
         if (T > 8) {
             if (fused_gdp)
                 gdp_prefill_normalized(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, state, T,
-                                       gdp_raw_, stream_);
+                                       gdp_raw_, stream_, m_->shared.gdp_tc_scratch);
             else
                 gdp_prefill(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, state, T, gdp_raw_,
-                            stream_);
+                            stream_, m_->shared.gdp_tc_scratch);
         } else {
             gdp_recurrence_window(qconv_, kconv_, vconv_, decay_, beta_, b.gdp_alog, b.gdp_dtbias, kGdpHeads,
                                   kGdpK, kGdpV, kHouse, T, b.gdp_index, 3072, 9216, 4608, state,
@@ -7347,6 +7608,25 @@ private:
                         max_rows = std::min<int64_t>(max_rows, 128);
                     max_rows = std::min<int64_t>(max_rows, kMaxScoreBatch);
                     const int batch = (int) std::max<int64_t>(1, max_rows);
+                    const auto fp8_online = [&](const float* q, const uint8_t* kv, int64_t stride,
+                                                const int32_t* ids, int nk, int rows, float* attn) {
+                        int splits = 1;
+                        if (nk >= 512 && rows < 256) {
+                            const int want = std::min(16, (256 + rows - 1) / rows);
+                            const size_t need = (size_t) rows * (size_t) want * (16u * 256u + 32u);
+                            if (need <= m_->shared.score_floats) splits = want;
+                        }
+                        if (splits <= 1) {
+                            kernels::sparse_attn_fp8_online(q, kv, stride, ids, nk, rows, kSparseHeads,
+                                                            1.0f / 16.0f, attn, stream_);
+                        } else {
+                            float* po = scores_;
+                            float* pm = po + (size_t) rows * (size_t) splits * 16u * 256u;
+                            float* pl = pm + (size_t) rows * (size_t) splits * 16u;
+                            kernels::sparse_attn_fp8_online_split(q, kv, stride, ids, nk, rows, kSparseHeads,
+                                                                  1.0f / 16.0f, po, pm, pl, splits, attn, stream_);
+                        }
+                    };
                     for (int r0 = 0; r0 < T; r0 += batch) {
                         const int C = std::min(batch, T - r0);
                         const int width = (int) pos + r0 + C;
@@ -7416,10 +7696,9 @@ private:
                                         kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
                                         target_tags(si), ids, nk_base, ca, kv_scratch_fp8_, stride, stream_);
                                     if (T > kMaxRows)
-                                        sparse_attn_fp8_online(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
-                                                               stride, gather_ids_, nk_base, ca, kSparseHeads,
-                                                               1.0f / 16.0f,
-                                                               sa_attn_ + (size_t) (r0 + a0) * 4096, stream_);
+                                        fp8_online(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_, stride,
+                                                   gather_ids_, nk_base, ca,
+                                                   sa_attn_ + (size_t) (r0 + a0) * 4096);
                                     else
                                         sparse_attn_fp8_dispatch(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
                                                                  stride, gather_ids_, nk_base, ca,
@@ -7433,9 +7712,8 @@ private:
                             } else {
                                 const int nk_base = std::min(kSparseTopK, (int) pos + r0 + 1);
                                 if (T > kMaxRows)
-                                    sparse_attn_fp8_online(sa_q_ + (size_t) r0 * 4096, attn_kv8, 0, idx_dev_, nk_base, C,
-                                                           kSparseHeads, 1.0f / 16.0f,
-                                                           sa_attn_ + (size_t) r0 * 4096, stream_);
+                                    fp8_online(sa_q_ + (size_t) r0 * 4096, attn_kv8, 0, idx_dev_, nk_base, C,
+                                               sa_attn_ + (size_t) r0 * 4096);
                                 else
                                     sparse_attn_fp8_dispatch(sa_q_ + (size_t) r0 * 4096, attn_kv8, 0, idx_dev_, nk_base,
                                                              C, sa_attn_ + (size_t) r0 * 4096);
@@ -7496,7 +7774,9 @@ private:
                     if (T > 8) {
                         if (!proj(b.dense_w1, norm_, a_, kH, kDenseHidden, T)) return false;
                         kernels::clamped_relu2_bf16(a_, T * kDenseHidden, tc_x16_, stream_);
-                        if (!tc_proj_bf16(b.dense_w2, tc_x16_, update_, kDenseHidden, kH, T)) return false;
+                        if (!q8_proj_bf16(b.dense_w2, tc_x16_, update_, kDenseHidden, kH, T) &&
+                            !tc_proj_bf16(b.dense_w2, tc_x16_, update_, kDenseHidden, kH, T))
+                            return false;
                     } else {
                         if (m_->mx_scales.find(b.dense_w1) == m_->mx_scales.end()) {
                             dec_proj_relu2(b.dense_w1, norm_, b_, kH, kDenseHidden, T, stream_);
@@ -7524,7 +7804,9 @@ private:
                     if (T > 8) {
                         if (!proj(b.moe_shared_w1, norm_, a_, kH, kMoeHidden, T)) return false;
                         kernels::clamped_relu2_bf16(a_, T * kMoeHidden, tc_x16_, stream_);
-                        if (!tc_proj_bf16(b.moe_shared_w2, tc_x16_, update_, kMoeHidden, kH, T)) return false;
+                        if (!q8_proj_bf16(b.moe_shared_w2, tc_x16_, update_, kMoeHidden, kH, T) &&
+                            !tc_proj_bf16(b.moe_shared_w2, tc_x16_, update_, kMoeHidden, kH, T))
+                            return false;
                     } else {
                         if (m_->mx_scales.find(b.moe_shared_w1) == m_->mx_scales.end()) {
                             dec_proj_relu2(b.moe_shared_w1, norm_, b_, kH, kMoeHidden, T, stream_);
@@ -7810,6 +8092,19 @@ private:
     int tc_split_n_tok_ = 0;
     bool tc_split_valid_ = false;
     uint16_t* tc_weight16_ = nullptr;
+    std::unique_ptr<mmq::Context> mmq_ctx_;
+    uint8_t* q8_weight_ = nullptr;
+    uint8_t* q8_act_ = nullptr;
+    int32_t* q8_iota_ = nullptr;
+    int32_t* q8_bounds_ = nullptr;
+    int q8_bounds_rows_ = -1;
+    bool q8_prefill_ = true;
+    int moe_terms_ = 1;
+    bool q8_supported_ = false;
+    const float* q8_act_x_ = nullptr;
+    int q8_act_n_in_ = 0;
+    int q8_act_n_tok_ = 0;
+    bool q8_act_valid_ = false;
     static constexpr int kUploadSlots = 3;
     std::optional<ExpertStage<kBlobBytes>> stage_;
     uint8_t* upload_host_ = nullptr;

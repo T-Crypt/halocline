@@ -1101,6 +1101,85 @@ int main(int argc, char** argv) {
         }
     }
 
+    {
+        constexpr int rows = 1025;  // one full 1,024-row scratch strip plus a partial strip
+        const size_t nq = (size_t) rows * kQCh, nk = (size_t) rows * kKCh, nv = (size_t) rows * kVCh;
+        const size_t nd = (size_t) rows * kHeads, nb = (size_t) rows * kHeads * kHouse;
+        std::uniform_real_distribution<float> dist(-0.125f, 0.125f);
+        std::vector<float> q(nq), k(nk), v(nv), d(nd), b(nb), s(kGdpLayer);
+        for (float& x : q) x = dist(rng);
+        for (float& x : k) x = dist(rng);
+        for (float& x : v) x = dist(rng);
+        std::normal_distribution<float> ctrl(0.f, 1.f);
+        for (float& x : d) x = ctrl(rng);
+        for (float& x : b) x = ctrl(rng);
+        for (float& x : s) x = dist(rng);
+        std::vector<uint16_t> alog(kHeads), dtb(kHeads);
+        for (int i = 0; i < kHeads; ++i) {
+            alog[i] = halo::kernels::bf16_from_f32(-1.5f);
+            dtb[i] = halo::kernels::bf16_from_f32(0.f);
+        }
+        auto alloc_copy = [&](const std::vector<float>& x) {
+            float* p = nullptr;
+            check(cudaMalloc(&p, x.size() * sizeof(float)) == cudaSuccess, "tc gdp alloc");
+            h2d(p, x, "tc gdp copy");
+            return p;
+        };
+        float *q0 = alloc_copy(q), *k0 = alloc_copy(k), *v0 = alloc_copy(v), *d0 = alloc_copy(d), *b0 = alloc_copy(b),
+              *s0 = alloc_copy(s);
+        float *q1 = alloc_copy(q), *k1 = alloc_copy(k), *v1 = alloc_copy(v), *d1 = alloc_copy(d), *b1 = alloc_copy(b),
+              *s1 = alloc_copy(s);
+        float *o0 = nullptr, *o1 = nullptr;
+        uint16_t *da = nullptr, *dt = nullptr;
+        void* scratch = nullptr;
+        check(cudaMalloc(&o0, (size_t) rows * kOutStride * sizeof(float)) == cudaSuccess, "tc out0 alloc");
+        check(cudaMalloc(&o1, (size_t) rows * kOutStride * sizeof(float)) == cudaSuccess, "tc out1 alloc");
+        check(cudaMalloc(&da, kHeads * sizeof(uint16_t)) == cudaSuccess, "tc alog alloc");
+        check(cudaMalloc(&dt, kHeads * sizeof(uint16_t)) == cudaSuccess, "tc dtb alloc");
+        check(cudaMalloc(&scratch, gdp_scan_tc_scratch_bytes()) == cudaSuccess, "tc scratch alloc");
+        h2d(da, alog, "tc alog copy");
+        h2d(dt, dtb, "tc dtb copy");
+        gdp_prefill(q0, k0, v0, d0, b0, da, dt, s0, rows, o0, nullptr, nullptr);
+        gdp_prefill(q1, k1, v1, d1, b1, da, dt, s1, rows, o1, nullptr, scratch);
+        check(cudaDeviceSynchronize() == cudaSuccess, "tc gdp sync");
+        auto rel = [&](const float* a, const float* c, size_t count, const char* what) {
+            const auto lhs = download(a, count, what), rhs = download(c, count, what);
+            double diff = 0, norm = 0;
+            for (size_t i = 0; i < count; ++i) {
+                const double x = lhs[i] - rhs[i];
+                diff += x * x;
+                norm += (double) lhs[i] * lhs[i];
+            }
+            const double err = std::sqrt(diff / norm);
+            std::printf("%s relative L2: %.6g\n", what, err);
+            return err;
+        };
+        const double out_err = rel(o0, o1, (size_t) rows * kOutStride, "tensor-core scan outputs");
+        const double state_err = rel(s0, s1, kGdpLayer, "tensor-core scan final state");
+        check(out_err < 1e-2, "tensor-core scan outputs within 1e-2 relative L2");
+        check(state_err < 1e-2, "tensor-core scan final state within 1e-2 relative L2");
+        h2d(q0, q, "tc normalized q reset");
+        h2d(q1, q, "tc normalized q reset");
+        h2d(k0, k, "tc normalized k reset");
+        h2d(k1, k, "tc normalized k reset");
+        h2d(d0, d, "tc normalized decay reset");
+        h2d(d1, d, "tc normalized decay reset");
+        h2d(b0, b, "tc normalized beta reset");
+        h2d(b1, b, "tc normalized beta reset");
+        h2d(s0, s, "tc normalized state reset");
+        h2d(s1, s, "tc normalized state reset");
+        gdp_prefill_normalized(q0, k0, v0, d0, b0, da, dt, s0, rows, o0, nullptr, nullptr);
+        gdp_prefill_normalized(q1, k1, v1, d1, b1, da, dt, s1, rows, o1, nullptr, scratch);
+        check(cudaDeviceSynchronize() == cudaSuccess, "tc normalized gdp sync");
+        const double norm_out_err = rel(o0, o1, (size_t) rows * kOutStride, "tensor-core normalized outputs");
+        const double norm_state_err = rel(s0, s1, kGdpLayer, "tensor-core normalized final state");
+        check(norm_out_err < 1e-2, "tensor-core normalized outputs within 1e-2 relative L2");
+        check(norm_state_err < 1e-2, "tensor-core normalized final state within 1e-2 relative L2");
+        cudaFree(q0); cudaFree(k0); cudaFree(v0); cudaFree(d0); cudaFree(b0); cudaFree(s0);
+        cudaFree(q1); cudaFree(k1); cudaFree(v1); cudaFree(d1); cudaFree(b1); cudaFree(s1);
+        cudaFree(o0); cudaFree(o1); cudaFree(da); cudaFree(dt); cudaFree(scratch);
+    }
+
     run_abort_checks(argv[0]);
     run_microbench();
 

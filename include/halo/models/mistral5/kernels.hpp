@@ -88,10 +88,14 @@ void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_
 
 // Mixed-precision prompt scan. Overwrites Q, K, decay and beta. Never saves verification slots.
 void gdp_prefill(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
-                 const uint16_t* dt_bias, float* state, int rows, float* out, void* stream);
+                 const uint16_t* dt_bias, float* state, int rows, float* out, void* stream, void* tc_scratch = nullptr);
 // Same scan when Q and K already contain normalized conv outputs.
 void gdp_prefill_normalized(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
-                            const uint16_t* dt_bias, float* state, int rows, float* out, void* stream);
+                            const uint16_t* dt_bias, float* state, int rows, float* out, void* stream,
+                            void* tc_scratch = nullptr);
+size_t gdp_scan_tc_scratch_bytes();
+bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* decay, const float* beta,
+                 float* state, float* state_out, int rows, float* out, void* scratch, void* stream);
 
 // GDP recurrence: 24 heads, kdim 128, vdim 64, 3 householder updates.
 // q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
@@ -215,6 +219,8 @@ void bf16_proj_small_rows_relu2(const uint16_t* w, const float* x, float* y, int
 void f32_to_bf16_split(const float* x, uint16_t* hi, uint16_t* mid, int64_t n, void* stream);
 void f32_to_bf16_residual(const float* x, const uint16_t* hi, uint16_t* mid_lo, int64_t n, void* stream);
 void f32_to_bf16(const float* x, uint16_t* out, int64_t n, void* stream);
+void bf16_to_q8_0(const uint16_t* w, int64_t n, uint8_t* out, void* stream);
+void q8_set_bounds(int32_t* dst, int32_t rows, void* stream);
 void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, int n_in, int n_out, void* stream);
 void mxfp8_quantize_bf16(const uint16_t* weight_bf16, const uint32_t* qscale_f32, uint8_t* codes,
                          uint8_t* scales, int n_in, int n_out, void* stream);
@@ -230,9 +236,14 @@ void sparse_attn_fp8(const float* q, const uint8_t* cache_rows, const int32_t* i
 // Output is [n_rows][heads][256]. Per-row arithmetic matches sparse_attn_fp8 bit for bit.
 void sparse_attn_fp8_batch(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                            int k, int n_rows, int heads, float scale, float* out, void* stream);
-// Prompt-oriented FP8 attention: eight heads per block, 256-key online-softmax tiles, 16 KiB shared memory.
+// Prompt-oriented FP8 attention: sixteen heads per block, 32-key online-softmax tiles, 43 KiB shared memory.
 void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                             int k, int n_rows, int heads, float scale, float* out, void* stream);
+// Split the online key tiles across blocks to fill the card on short query batches, then combine in split order.
+void sparse_attn_fp8_online_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride,
+                                  const int32_t* idx, int k, int n_rows, int heads, float scale,
+                                  float* partial_out, float* partial_m, float* partial_l, int splits, float* out,
+                                  void* stream);
 // Split-key FP8 attention for small decode windows: each split writes unnormalized output plus its max and sum,
 // and the combine kernel merges splits in order. Arithmetic matches no single-split call bit for bit.
 void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
@@ -355,14 +366,15 @@ bool mxfp4_prefill_precise(void* handle, const uint8_t* blob, const float* x, co
 bool mxfp4_prefill_fast(void* handle, const uint8_t* blob, const float* x, const int32_t* rows, int n,
                         uint16_t* scratch, float* hidden, int hidden_rows, float* out, void* stream);
 // Grouped MXFP4 prefill: task_blob/start/rows describe expert tiles of up to 96 routed rows. w1 reads
-// FP32 x through the BF16 activation split (1 or 3 terms) into BF16 h_act; w2 multiplies BF16 h_act into
+// FP32 x through the BF16 activation split (1, 2 or 3 terms) into BF16 h_act; w2 multiplies BF16 h_act into
 // FP32 partials. Both decode weights in shared memory and use BF16 tensor cores.
 bool mxfp4_prefill_grouped_w1(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                               int n_tasks, const int32_t* token_rows, const float* x, uint16_t* h_act, int terms,
                               void* stream, const uint16_t* split_x = nullptr);
-void mxfp4_prefill_split3(const float* x, uint16_t* out, int64_t rows, void* stream);
+void mxfp4_prefill_split2(const float* x, uint16_t* out, int64_t rows, void* stream);
 bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
-                              int n_tasks, const uint16_t* h_act, float* partials, void* stream);
+                              int n_tasks, const uint16_t* h_act, float* partials, void* stream,
+                              bool colmajor_down = false);
 // Device-plan decode form: each task is one unique resident expert, with task_rows[i] token rows starting at
 // task_start[i] in token_rows.  The active task count is read from count_dev so the same kernels run inside a
 // captured decode graph.
@@ -372,7 +384,9 @@ bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* task
                                   const uint16_t* split_x = nullptr);
 bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                                   const int32_t* count_dev, const uint16_t* h_act, float* partials, int max_tasks,
-                                  void* stream);
+                                  void* stream, bool colmajor_down = false);
+/// Permute a row-major W2 region [codes][scales] into the lossless column-major layout in another buffer.
+void mxfp4_permute_down_colmajor_dev(const uint8_t* src_w2, uint8_t* dst_w2, void* stream);
 void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
 

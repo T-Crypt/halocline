@@ -2,6 +2,7 @@
 #include "halo/models/mistral5/bf16x.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
+#include "q8_block.cuh"
 
 #include <cuda_runtime.h>
 
@@ -45,10 +46,10 @@ __device__ __forceinline__ float warp_sum(float v) {
 }
 
 __device__ __forceinline__ float relu2_round(float v) {
-    const float cl = 16.f * tanhf(v / 16.f);
-    const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(cl));
+    const float cl = 16.f * __tanhf(v / 16.f);
+    const float cb = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(cl));
     const float r = cb > 0.f ? cb : 0.f;
-    return ::halo::kernels::f32_from_bf16(::halo::kernels::bf16_from_f32(r * r));
+    return ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(r * r));
 }
 
 template <int NT, bool RELU2>
@@ -271,6 +272,37 @@ __global__ void bf16x_apply_ovf_kernel(uint16_t* __restrict__ out, const uint32_
     }
 }
 
+__global__ void bf16x_to_q8_0_kernel(Bf16xWeight w, uint8_t* __restrict__ out, int n_out) {
+    const int lane = (int) (threadIdx.x & 31), warp = (int) (threadIdx.x >> 5);
+    const int row = (int) blockIdx.x * 4 + warp;
+    if (row >= n_out) return;
+    const int B = w.row_blocks, W = packed_words_dev(B);
+    const uint8_t* rp = w.blocks + (size_t) row * packed_row_bytes_dev(B);
+    const uint32_t* bits = reinterpret_cast<const uint32_t*>(rp + packed_emax_bytes_dev(B));
+    uint32_t cur = W > 0 ? __ldcs(bits + lane) : 0u;
+    uint32_t nxt = W > 1 ? __ldcs(bits + 32 + lane) : 0u;
+    int plane = 0, shift = 0;
+    uint32_t ew = 0u;
+    for (int b = 0; b < B; ++b) {
+        const uint64_t win = (uint64_t) cur | ((uint64_t) nxt << 32);
+        const uint32_t code = (uint32_t) (win >> shift) & 0x7FFu;
+        shift += 11;
+        if (shift >= 32) {
+            ++plane;
+            cur = nxt;
+            nxt = (plane + 1 < W) ? __ldcs(bits + (size_t) (plane + 1) * 32 + lane) : 0u;
+            shift -= 32;
+        }
+        if ((b & 1) == 0) ew = __ldcs(reinterpret_cast<const uint32_t*>(rp + 2 * (size_t) b));
+        const uint32_t emax = (ew >> (((b & 1) << 4) + ((lane >> 4) << 3))) & 0xFFu;
+        const uint32_t sign = (code >> 10) & 1u, mant = (code >> 3) & 0x7Fu, delta = code & 7u;
+        const uint32_t expo = delta < 7u ? emax - delta : 0u;
+        const uint16_t bf = (uint16_t) ((sign << 15) | (expo << 7) | mant);
+        const float v = ::halo::kernels::f32_from_bf16(bf);
+        quantize_q8_0_block_warp(v, out + ((size_t) row * B + b) * 34, lane);
+    }
+}
+
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -374,6 +406,17 @@ void bf16x_to_bf16(const Bf16xWeight& w, uint16_t* out, int n_in, int n_out, voi
     bf16x_dequant_kernel<<<(unsigned) blocks, 128, 0, st>>>(w, out, n_in, n_out);
     if (w.lossless) bf16x_apply_ovf_kernel<<<(unsigned) n_out, 256, 0, st>>>(out, w.row_off, w.entries, n_in, n_out);
     check("bf16x_to_bf16");
+}
+
+void bf16x_to_q8_0(const Bf16xWeight& w, uint8_t* out, int n_in, int n_out, void* stream) {
+    if (n_in <= 0 || (n_in & 127) != 0 || n_out <= 0 || w.blocks == nullptr || w.row_blocks != n_in / kBlock ||
+        w.lossless) {
+        halo::log::error("halo mistral5", "bf16x_to_q8_0: bad shape %d x %d or lossless weights", n_out, n_in);
+        std::abort();
+    }
+    const unsigned blocks = (unsigned) ((n_out + 3) / 4);
+    bf16x_to_q8_0_kernel<<<blocks, 128, 0, (cudaStream_t) stream>>>(w, out, n_out);
+    check("bf16x_to_q8_0");
 }
 
 }  // namespace halo::models::mistral5::kernels

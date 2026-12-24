@@ -33,6 +33,10 @@ int64_t q8_blocks(int64_t cols);
 /// ids is null); `x` has `ld` floats per row.
 void quantize(const float* x, const int32_t* ids, void* xq, int ggml_type, int64_t cols, int64_t ld, int64_t rows,
               void* stream);
+/// q8_1 activations for unpadded MMQ rows (`cols` a multiple of 128), using the D4 scale layout.
+void quantize_exact(const float* x, void* xq, int64_t cols, int64_t rows, void* stream);
+/// q8_1 activations for MMQ from BF16 values already rounded on the device (`cols` is a multiple of 128).
+void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void* stream);
 
 /// Rows ids[0..rows) of `xq` (`src_rows` rows quantized for MMQ, `cols` values each) into `dst` as `rows` rows: the same
 /// bytes `quantize` writes when given those ids.

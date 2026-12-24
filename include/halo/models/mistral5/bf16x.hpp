@@ -72,5 +72,7 @@ void bf16x_proj_map_rows(const Bf16xWeight& w, const int32_t* map, const float* 
 void bf16x_gdp_project_window(const Bf16xGdp& m, const float* x, int rows, void* stream);
 /// Dequantize a compressed weight matrix into BF16 scratch, then apply its lossless overflow table when present.
 void bf16x_to_bf16(const Bf16xWeight& w, uint16_t* out, int n_in, int n_out, void* stream);
+/// Decode a non-lossless compressed weight matrix directly into Q8_0 blocks (`n_in` a multiple of 128).
+void bf16x_to_q8_0(const Bf16xWeight& w, uint8_t* out, int n_in, int n_out, void* stream);
 
 }  // namespace halo::models::mistral5::kernels

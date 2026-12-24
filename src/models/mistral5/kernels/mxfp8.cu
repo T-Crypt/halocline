@@ -134,7 +134,7 @@ __global__ void mxfp8_to_bf16_kernel(const uint8_t* __restrict__ codes, const ui
     scale = __shfl_sync(0xFFFFFFFFu, scale, 0);
     const size_t k = (size_t) row * (size_t) n_in + (size_t) blk * 32 + (size_t) lane;
     const float v = scale * e4m3_to_f32(codes[k]);
-    out[k] = ::halo::kernels::bf16_from_f32(v);
+    out[k] = ::halo::kernels::native_bf16_from_f32(v);
 }
 
 __device__ __forceinline__ uint8_t e4m3_from_f32(float scaled) {

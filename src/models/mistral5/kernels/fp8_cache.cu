@@ -17,7 +17,7 @@
 
 namespace halo::models::mistral5::kernels {
 namespace {
-using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::native_bf16_from_f32;
 using ::halo::kernels::f32_from_bf16;
 
 constexpr int kKvDim = 256;
@@ -46,7 +46,7 @@ __device__ __forceinline__ float warp_max(float v) {
     return v;
 }
 
-__device__ __forceinline__ float bf_round(float x) { return f32_from_bf16(bf16_from_f32(x)); }
+__device__ __forceinline__ float bf_round(float x) { return f32_from_bf16(native_bf16_from_f32(x)); }
 
 __device__ __forceinline__ float e4m3_to_f32(uint8_t c) {
     const __half h = __nv_cvt_fp8_to_halfraw((__nv_fp8_storage_t) c, __NV_E4M3);
@@ -218,7 +218,7 @@ __global__ void sparse_attn_fp8_kernel(const float* __restrict__ q, const uint8_
     const float mx = sval;
     float sum = 0.0f;
     for (int j = tid; j < kk; j += 256) {
-        const float e = expf(ss[j] - mx);
+        const float e = __expf(ss[j] - mx);
         ss[j] = e;
         sum += e;
     }
@@ -290,7 +290,7 @@ __global__ void sparse_attn_fp8_batch_kernel(const float* __restrict__ q, const 
     const float mx = sval;
     float sum = 0.0f;
     for (int j = tid; j < kk; j += 256) {
-        const float e = expf(ss[j] - mx);
+        const float e = __expf(ss[j] - mx);
         ss[j] = e;
         sum += e;
     }
@@ -374,7 +374,7 @@ __global__ void sparse_attn_fp8_split_kernel(const float* __restrict__ q, const 
     const float mx = sval;
     float sum = 0.0f;
     for (int jj = tid; jj < count; jj += 256) {
-        const float e = expf(ss[jj] - mx);
+        const float e = __expf(ss[jj] - mx);
         ss[jj] = e;
         sum += e;
     }
@@ -413,7 +413,7 @@ __global__ void sparse_attn_fp8_combine_kernel(const float* __restrict__ partial
     for (int s = 0; s < splits; ++s) {
         const float l = partial_l[base + s];
         if (l <= 0.0f) continue;
-        const float w = expf(partial_m[base + s] - mx);
+        const float w = __expf(partial_m[base + s] - mx);
         denom += w * l;
         acc += w * partial_out[(base + (size_t) s) * kKvDim + tid];
     }
@@ -480,7 +480,7 @@ __global__ void __launch_bounds__(256) sparse_attn_fp8_tile_kernel(
         const float mx = sval;
         float sum = 0.0f;
         for (int j = tid; j < kk; j += 256) {
-            const float e = expf(sg[j] - mx);
+            const float e = __expf(sg[j] - mx);
             sg[j] = e;
             sum += e;
         }
@@ -524,10 +524,14 @@ constexpr size_t kSingleSmemBytes =
 
 __global__ void __launch_bounds__(256) sparse_attn_fp8_online_tc1_kernel(
     const float* __restrict__ q, const uint8_t* __restrict__ rows, int64_t cache_row_stride,
-    const int32_t* __restrict__ idx, int kk_base, int heads, float scale, float* __restrict__ out) {
+    const int32_t* __restrict__ idx, int kk_base, int heads, float scale, float* __restrict__ out,
+    int n_splits, float* __restrict__ part_out, float* __restrict__ part_m, float* __restrict__ part_l) {
     using namespace nvcuda;
     const int row_id = (int) blockIdx.x;
+    const int split = (int) blockIdx.y;
     const int kk = min(kk_base + row_id, 2048);
+    const int start = (int) (((int64_t) kk * split) / n_splits);
+    const int end = (int) (((int64_t) kk * (split + 1)) / n_splits);
     const float* qr = q + (size_t) row_id * (size_t) heads * kKvDim;
     const int32_t* idxr = idx + (size_t) row_id * 2048;
     float* outr = out + (size_t) row_id * (size_t) heads * kKvDim;
@@ -599,8 +603,8 @@ __global__ void __launch_bounds__(256) sparse_attn_fp8_online_tc1_kernel(
         }
     };
     const int g = warp >> 2, qtr = warp & 3;
-    for (int base = 0; base < kk; base += kSingleC) {
-        const int c = min(kSingleC, kk - base);
+    for (int base = start; base < end; base += kSingleC) {
+        const int c = min(kSingleC, end - base);
         load_tile(base, c, false);
         __syncthreads();
         wmma::fragment<wmma::accumulator, 16, 16, 16, float> qk;
@@ -631,8 +635,8 @@ __global__ void __launch_bounds__(256) sparse_attn_fp8_online_tc1_kernel(
             float mx = sv;
             for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
             const float old_m = mh[h], new_m = fmaxf(old_m, mx);
-            const float alpha = old_m == -3.402823466e+38f ? 0.f : expf(old_m - new_m);
-            const float p = lane < c ? expf(sv - new_m) : 0.f;
+            const float alpha = old_m == -3.402823466e+38f ? 0.f : __expf(old_m - new_m);
+            const float p = lane < c ? __expf(sv - new_m) : 0.f;
             float sum = p;
             for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
             const __half hi = __float2half(p);
@@ -671,7 +675,43 @@ __global__ void __launch_bounds__(256) sparse_attn_fp8_online_tc1_kernel(
 #pragma unroll
         for (int h = 0; h < 16; ++h) acc[h] = acc[h] * alpha_s[h] + otile[h * 256 + tid];
     }
-    for (int h = 0; h < 16; ++h) outr[h * 256 + tid] = acc[h] / lh[h];
+    if (n_splits == 1) {
+#pragma unroll
+        for (int h = 0; h < 16; ++h) outr[h * 256 + tid] = acc[h] / lh[h];
+        return;
+    }
+    const size_t split_base = ((size_t) row_id * (size_t) n_splits + (size_t) split) * 16u;
+#pragma unroll
+    for (int h = 0; h < 16; ++h)
+        part_out[(split_base + (size_t) h) * 256u + (size_t) tid] = acc[h];
+    if (tid < 16) {
+        part_m[split_base + (size_t) tid] = mh[tid];
+        part_l[split_base + (size_t) tid] = lh[tid];
+    }
+}
+
+__global__ void sparse_attn_fp8_online_combine_kernel(
+    const float* __restrict__ part_out, const float* __restrict__ part_m, const float* __restrict__ part_l,
+    int n_splits, float* __restrict__ out) {
+    const int row_id = (int) blockIdx.x;
+    const int h = (int) blockIdx.y;
+    const int tid = (int) threadIdx.x;
+    const size_t row_base = (size_t) row_id * (size_t) n_splits * 16u + (size_t) h;
+    float mx = -3.402823466e+38f;
+    for (int s = 0; s < n_splits; ++s) {
+        const size_t at = row_base + (size_t) s * 16u;
+        if (part_l[at] > 0.f) mx = fmaxf(mx, part_m[at]);
+    }
+    float denom = 0.f, acc = 0.f;
+    for (int s = 0; s < n_splits; ++s) {
+        const size_t at = row_base + (size_t) s * 16u;
+        const float l = part_l[at];
+        if (l <= 0.f) continue;
+        const float w = __expf(part_m[at] - mx);
+        denom += w * l;
+        acc += w * part_out[at * 256u + (size_t) tid];
+    }
+    out[((size_t) row_id * 16u + (size_t) h) * 256u + (size_t) tid] = denom > 0.f ? acc / denom : 0.f;
 }
 
 __global__ void quantize_indexer_q_fp8_kernel(const float* __restrict__ q, const float* __restrict__ weights,
@@ -1100,9 +1140,31 @@ void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t c
         halo::log::error("halo mistral5", "sparse_attn_fp8_online: unsupported heads=%d", heads);
         std::abort();
     }
-    sparse_attn_fp8_online_tc1_kernel<<<(unsigned) n_rows, 256, kSingleSmemBytes, (cudaStream_t) stream>>>(
-        q, cache_rows, cache_row_stride, idx, k, heads, scale, out);
+    sparse_attn_fp8_online_tc1_kernel<<<dim3((unsigned) n_rows, 1), 256, kSingleSmemBytes,
+                                        (cudaStream_t) stream>>>(
+        q, cache_rows, cache_row_stride, idx, k, heads, scale, out, 1, nullptr, nullptr, nullptr);
     check("sparse_attn_fp8_online");
+}
+
+void sparse_attn_fp8_online_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride,
+                                  const int32_t* idx, int k, int n_rows, int heads, float scale,
+                                  float* partial_out, float* partial_m, float* partial_l, int splits, float* out,
+                                  void* stream) {
+    if (k <= 0 || k > 2048 || n_rows <= 0 || n_rows > 65535 || heads != kOnlineHeads || splits <= 0 ||
+        splits > 16 || cache_row_stride < 0 || !q || !cache_rows || !idx || !out || !partial_out || !partial_m ||
+        !partial_l) {
+        halo::log::error("halo mistral5",
+                         "sparse_attn_fp8_online_split: bad geometry k=%d rows=%d heads=%d splits=%d", k, n_rows,
+                         heads, splits);
+        std::abort();
+    }
+    sparse_attn_fp8_online_tc1_kernel<<<dim3((unsigned) n_rows, (unsigned) splits), 256, kSingleSmemBytes,
+                                        (cudaStream_t) stream>>>(
+        q, cache_rows, cache_row_stride, idx, k, heads, scale, out, splits, partial_out, partial_m, partial_l);
+    check("sparse_attn_fp8_online_split");
+    sparse_attn_fp8_online_combine_kernel<<<dim3((unsigned) n_rows, (unsigned) heads), 256, 0,
+                                            (cudaStream_t) stream>>>(partial_out, partial_m, partial_l, splits, out);
+    check("sparse_attn_fp8_online_combine");
 }
 
 void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,

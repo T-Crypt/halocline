@@ -24,7 +24,7 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
-__device__ __forceinline__ float silence_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
+__device__ __forceinline__ float silence_sigmoid(float x) { return 1.0f / (1.0f + __expf(-x)); }
 
 // ---- GDP recurrence
 __global__ void gdp_kernel(const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ v,
@@ -69,8 +69,8 @@ __global__ void gdp_kernel(const float* __restrict__ q, const float* __restrict_
 
     if (tid == 0) {
         const float dl = decay_logits[h] + bf_to_f(dt_bias[h]);
-        const float sp = dl > 20.f ? dl : log1pf(expf(dl));
-        gsh = -expf(bf_to_f(a_log[h])) * sp;
+        const float sp = dl > 20.f ? dl : log1pf(__expf(dl));
+        gsh = -__expf(bf_to_f(a_log[h])) * sp;
         for (int j = 0; j < house; ++j) betash[j] = silence_sigmoid(beta_logits[h * house + j]);
     }
     __syncthreads();
@@ -78,7 +78,7 @@ __global__ void gdp_kernel(const float* __restrict__ q, const float* __restrict_
     if (tid < vdim) {
         const int vi = tid;
         float* S = state + ((size_t) h * vdim + vi) * kdim;
-        const float decay = expf(gsh);
+        const float decay = __expf(gsh);
         for (int d = 0; d < kdim; ++d) S[d] *= decay;
         for (int j = 0; j < house; ++j) {
             float pred = 0.f;

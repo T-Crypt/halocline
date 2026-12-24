@@ -19,7 +19,7 @@
 
 namespace halo::models::mistral5::kernels {
 namespace {
-using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::native_bf16_from_f32;
 using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
@@ -94,9 +94,9 @@ __device__ __forceinline__ void expert_tile(const uint8_t* blob, const int32_t* 
                     output[(size_t) ids[i] * 768 + row] = sum;
                 } else {
                     const float cl = 16.f * tanhf(sum / 16.f);
-                    const float cb = f32_from_bf16(bf16_from_f32(cl));
+                    const float cb = f32_from_bf16(native_bf16_from_f32(cl));
                     const float r = cb > 0.f ? cb : 0.f;
-                    output[(size_t) (local + i) * 4096 + row] = f32_from_bf16(bf16_from_f32(r * r));
+                    output[(size_t) (local + i) * 4096 + row] = f32_from_bf16(native_bf16_from_f32(r * r));
                 }
             }
         }
@@ -219,13 +219,13 @@ __global__ void unpack_expert_precise(const uint8_t* __restrict__ blob, const fl
     } else {
         const int j = i - weight_groups;
         const float v = x[(size_t) rows[j / kLatent] * kLatent + j % kLatent];
-        const uint16_t h = bf16_from_f32(v);
+        const uint16_t h = native_bf16_from_f32(v);
         const float r1 = v - f32_from_bf16(h);
-        const uint16_t m = bf16_from_f32(r1);
+        const uint16_t m = native_bf16_from_f32(r1);
         const float r2 = r1 - f32_from_bf16(m);
         hi[j] = h;
         mid[j] = m;
-        lo[j] = bf16_from_f32(r2);
+        lo[j] = native_bf16_from_f32(r2);
     }
 }
 
@@ -240,24 +240,24 @@ __global__ void unpack_expert_fast(const uint8_t* __restrict__ blob, const float
     } else {
         const int j = i - weight_groups;
         const float v = x[(size_t) rows[j / kLatent] * kLatent + j % kLatent];
-        act[j] = bf16_from_f32(v);
+        act[j] = native_bf16_from_f32(v);
     }
 }
 
 __global__ void activation_bf16(const float* __restrict__ h, uint16_t* __restrict__ act) {
     const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
-    const float cl = f32_from_bf16(bf16_from_f32(16.f * tanhf(h[i] / 16.f)));
+    const float cl = f32_from_bf16(native_bf16_from_f32(16.f * tanhf(h[i] / 16.f)));
     const float r = cl > 0.f ? cl : 0.f;
-    act[i] = bf16_from_f32(r * r);
+    act[i] = native_bf16_from_f32(r * r);
 }
 
 __global__ void activation_bf16_sum3(const float* __restrict__ h, int elements, uint16_t* __restrict__ act) {
     const int i = (int) blockIdx.x * 256 + (int) threadIdx.x;
     if (i >= elements) return;
     const float v = __fadd_rn(__fadd_rn(h[i], h[elements + i]), h[2 * elements + i]);
-    const float cl = f32_from_bf16(bf16_from_f32(16.f * tanhf(v / 16.f)));
+    const float cl = f32_from_bf16(native_bf16_from_f32(16.f * tanhf(v / 16.f)));
     const float r = cl > 0.f ? cl : 0.f;
-    act[i] = bf16_from_f32(r * r);
+    act[i] = native_bf16_from_f32(r * r);
 }
 
 __global__ void combine_kernel(const int32_t* __restrict__ order, const float* __restrict__ weights, const float* __restrict__ partials, int rows, int topk,

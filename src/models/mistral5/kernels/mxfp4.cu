@@ -12,7 +12,7 @@
 
 namespace halo::models::mistral5::kernels {
 namespace {
-using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::native_bf16_from_f32;
 using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
@@ -52,10 +52,10 @@ __global__ void w1_kernel(const uint8_t* const* __restrict__ blobs, const float*
     if (lane == 0) {
         // clamped relu^2: 16*tanh(x/16), rounded to BF16, then relu squared and rounded to BF16.
         const float cl = 16.f * tanhf(acc / 16.f);
-        const float cb = f32_from_bf16(bf16_from_f32(cl));
+        const float cb = f32_from_bf16(native_bf16_from_f32(cl));
         const float r0 = cb > 0.f ? cb : 0.f;
         const float sq = r0 * r0;
-        h[(size_t) e * hidden + r] = f32_from_bf16(bf16_from_f32(sq));
+        h[(size_t) e * hidden + r] = f32_from_bf16(native_bf16_from_f32(sq));
     }
 }
 

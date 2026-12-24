@@ -146,7 +146,7 @@ public:
             return 2;
         }
         if (o.prefill_tc)
-            o.lossy.push_back({"--prefill-tc", "--prefill-tc rounds prompt activations to BF16 once and changes reduction order"});
+            o.lossy.push_back({"--prefill-tc", "--prefill-tc rounds prompt projections to BF16 once and changes reduction order"});
         return std::nullopt;
     }
 

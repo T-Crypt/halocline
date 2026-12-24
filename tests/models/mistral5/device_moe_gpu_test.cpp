@@ -134,7 +134,7 @@ void run_case(Fixture& f, const std::vector<uint8_t>& blobs, const std::vector<i
                       kLatent, s);
     uint16_t* h_act = reinterpret_cast<uint16_t*>(f.h_group);
     check(mxfp4_prefill_grouped_w1_dev(f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count,
-                                       f.plan->vram_rows, &f.plan->n_vram_tasks, f.x_dev, h_act, 3, entries, s),
+                                       f.plan->vram_rows, &f.plan->n_vram_tasks, f.x_dev, h_act, 2, entries, s),
           "device-plan tensor-core w1");
     check(mxfp4_prefill_grouped_w2_dev(f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count,
                                        &f.plan->n_vram_tasks, h_act, f.partials, entries, s),
@@ -402,6 +402,26 @@ int main() {
         const double exact_rel = rel_l2(out_exact_g, ref_exact);
         check(std::isfinite(fast_rel) && fast_rel < 0.01, "grouped fast close to fast reference");
         check(std::isfinite(exact_rel) && exact_rel < 0.01, "grouped exact close to precise reference");
+        const double one_term_rel = rel_l2(out_fast_g, out_exact_g);
+        std::printf("  grouped one-term rel=%g\n", one_term_rel);
+        check(mxfp4_prefill_grouped_w1(task_blob, task_start, task_rows, kTasks, token_rows, xg, h_act, 2,
+                                       nullptr) &&
+                  mxfp4_prefill_grouped_w2(task_blob, task_start, task_rows, kTasks, h_act, out_fast_g, nullptr),
+              "grouped two-term calls");
+        const double mid_rel = rel_l2(out_fast_g, out_exact_g);
+        check(std::isfinite(mid_rel) && mid_rel < 0.002, "grouped two-term stays close to the precise path");
+        std::printf("  grouped two-term rel=%g\n", mid_rel);
+        uint16_t* split2 = nullptr;
+        check(cudaMalloc((void**) &split2, (size_t) kTokens * 2 * kLatent * sizeof(uint16_t)) == cudaSuccess,
+              "grouped split2 allocation");
+        mxfp4_prefill_split2(xg, split2, kTokens, nullptr);
+        check(mxfp4_prefill_grouped_w1(task_blob, task_start, task_rows, kTasks, token_rows, xg, h_act, 2,
+                                       nullptr, split2) &&
+                  mxfp4_prefill_grouped_w2(task_blob, task_start, task_rows, kTasks, h_act, out_fast_g, nullptr),
+              "grouped split2 calls");
+        const double split_rel = rel_l2(out_fast_g, out_exact_g);
+        check(std::isfinite(split_rel) && split_rel < 0.002, "grouped split2 matches the float split path");
+        cudaFree(split2);
         if (fast_rel >= 0.01 || exact_rel >= 0.01)
             std::printf("  grouped rel fast=%g exact=%g\n", fast_rel, exact_rel);
         cudaFree(task_blob); cudaFree(task_start); cudaFree(task_rows); cudaFree(token_rows);
