@@ -32,8 +32,27 @@ Use the measurements here for the integrated build.
 | `m5-consolidated` | Current consolidated source and the new build artifact when validated. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
 | `/home/sam/projects/halocline-mistral/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
+| `/home/sam/projects/halocline-mistral/models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` | Local text pack, 38,726,217,025 bytes. Source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, with the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices). |
 
 Compare future changes against the current build **in the same precision mode**. Do not count the precision change twice.
+
+Build the compact NemoChonk pack with
+`python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --out PACK.halo`. The companion MTP
+GGUF is optional; without it the pack has the 28 target expert layers and needs `--spec 0`. The route takes one main
+GGUF and one optional MTP GGUF, plus `--out`, `--name`, `--force` and `--dry-run`. It is text-only, so it rejects
+`--no-vision`, `--mmproj`, `--sections-from`, `--mtp-dense` and `--draft-vocab`. The converter keeps quantized trunk
+tensors and native IQ target expert blobs in their source GGUF encodings (`native_gguf_iq`), converts the companion
+MTP layer's dense tensors and MXFP4 experts, and reconstructs `tokenizer/tekken.json` from the GGUF BPE metadata. It
+does not expand the trunk to BF16 or pad the target experts to MXFP4 slots: the MTP-included pack is 38,726,217,025
+bytes against the 37,009,231,456-byte main GGUF plus the 3,530,486,464-byte MTP GGUF. Its `gguf` section is
+4,243,050,496 bytes (1,081 tensors) and its `experts` section is 34,452,013,056 bytes (28 native IQ layers plus the
+MXFP4 MTP layer, 512 experts each). The MTP layer gives the pack its drafter; use the default `--spec` or `--spec 0` to
+disable drafting. Native IQ target experts and the MTP layer run on the GPU through the expert cache; the MXFP4 CPU
+expert assist does not apply. `--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices, not the
+source-quantized trunk or experts. Verify the pack with `python3 tools/model_file.py verify PACK.halo`.
+On this pack BF16X covers the host embedding (about 432 MiB host RAM saved) and 134 small BF16 matrices (about
+45 MiB VRAM saved); `--trunk bf16` keeps the stored BF16 weights exact and avoids BF16X decode work when that small
+memory gain is not needed.
 
 | Workload | Native engine arguments | What changes |
 |---|---|---|
@@ -198,7 +217,44 @@ isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts acr
 
 ## Deployed 1,000,000-token configuration
 
-`/home/sam/projects/halocline-mistral/halo_config.json` selects
+`/home/sam/projects/halocline-mistral/halo_config.json` serves
+`models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` as alias `nemochonk-5-nano` on port 9931 with
+`--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
+`--slot-full-context`, `--spec 4`, `--parallel 3`, `--mtp-window 32768`,
+`--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
+BF16 storage, mostly the 1.50 GiB host token embedding; BF16X would save about 432 MiB host RAM and 45 MiB VRAM at the
+cost of load encoding and decode work, so this pack keeps stored BF16 weights unchanged. Its IQ4_XS output head is
+source-quantized, so the config does not pass `--draft-vocab`; the MTP draft head reads rows 0..32767 of the main head.
+
+The live 1,000,000-token load reports `1081 tensors, 2.45 GiB on the GPU; experts 32.09 GiB (mapped file)`,
+`split-BF16 + Q8_0 MMQ + one-term MoE tensor prefill`, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096 cells`,
+`prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4611.5 MiB`, `expert scratch 102.0 MiB`,
+`expert cache: 5871 slots (18.28 GiB), first layer 325, last 176, draft 64, shared by 3 sessions`,
+`resident RAM mode: 19.96 GiB of experts in RAM (page-locked), 5871 in the GPU cache`, and
+`788 MiB of VRAM free with everything loaded`. With `--spec 0` the loader skips every `mtp_*` tensor and maps only the
+28 target expert layers. With `--spec 4` it maps the MTP layer and its initial 64-slot draft quota. Server mode applies
+the adaptive expert tier every decode window with up to 16 swaps and decay 0.85; the saved expert-profile file is loaded
+on start when present. MTP drafts when one slot is active; with two or more active slots verification rows compete with
+fresh batch rows, so the server leaves MTP idle and preserves the non-drafting rate.
+
+Measured live-load budget on the RTX 4090 (24 GiB):
+
+| Consumer | Size |
+|---|---:|
+| GPU trunk weights | 2.45 GiB (source-quantized trunk, stored BF16 matrices) |
+| Expert cache | 5,871 slots (18.28 GiB; 64 initial draft slots with `--spec 4`, 32 floor) |
+| Expert resident RAM | 19.96 GiB page-locked (5,871 experts remain in the GPU cache) |
+| Target and MTP KV pinned tail | 3.91 GiB per slot in host RAM (`kv` FP8, `kv-resident 5120`) |
+| Host embedding cache | 1.50 GiB host RAM (stored BF16) |
+| Indexer elastic floor | 16 MiB VRAM per slot at load, grows on demand |
+| Borrowed prefill scratch | 4,611.5 MiB reported at load, released after the prompt |
+| Tensor-core scratch | 384.0 MiB x16 plus 72.0 MiB weight16 |
+| Expert scratch | 102.0 MiB |
+| Free VRAM after load | 788 MiB |
+
+### Earlier 60 GB MXFP4-pack configuration and measurements
+
+The earlier 60 GB MXFP4-pack deployment selected
 `--trunk bf16x`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 3`, `--mtp-window 32768`,
 `--draft-vocab data/draft_vocab/mistral5-nano-docs-src-n32768.bin`,
@@ -228,16 +284,16 @@ token `1032`.
 pinned 7.96 GiB of target KV per slot, 31.84 GiB total, so the resident expert copy was limited to about 12.6 GiB and expert
 misses fell back to the mapped file. In a fresh four-slot 80-token test that BF16 configuration managed only 16.1 aggregate tok/s
 (12.65 GiB expert RAM). With FP8 KV the four tails pinned 4.10 GiB each, 16.40 GiB total, `resident-experts` kept the full
-33.87 GiB expert copy, and the same test measured 109.5 to 115.7 aggregate tok/s. The deployed config now uses `kv fp8`,
+33.87 GiB expert copy, and the same test measured 109.5 to 115.7 aggregate tok/s. That deployment used `kv fp8`,
 `--trunk bf16x` and 1,000,000 cells per slot. Near-lossless BF16X measured KLD mean 0.00115, top-1 agreement
 99.80% across four natural wikitext test chunks (1,020 scored rows) against lossless BF16X under the same compressed kernels and fixed placement. FP8 KV quality: the earlier 20-chunk gate measured KLD mean 0.00140 (SE 0.00022), top-1 agreement
 98.65% and PPL 6.9281 against the 6.9246 BF16 control; a 16-token prompt diagnostic measured first-row KL 0.00205 with the
 same top-1, and a 64-token greedy continuation shared its first 18 tokens before diverging. BF16 KV remains the lossless
 choice when 262,144 cells per slot are enough.
 
-`--resident-experts` is set in the deployed config. It copies every expert the VRAM cache does not hold into page-locked RAM;
+`--resident-experts` was set in that deployment. It copies every expert the VRAM cache does not hold into page-locked RAM;
 experts already in the VRAM cache stay in VRAM. `resident-cpu-experts` is the pageable variant and can swap under memory pressure.
-The live 1,000,000-token load copies the full complement through layer 29/29 and reports 31.44 GiB page-locked resident
+That live 1,000,000-token load copied the full complement through layer 29/29 and reported 31.44 GiB page-locked resident
 RAM, 4,813 VRAM cache slots, 3.91 GiB pinned FP8 KV per slot (11.74 GiB total across three slots), and 767 MiB free VRAM. The
 expert mapping reports zero swap. The startup label reports `split-BF16 + Q8_0 MMQ + one-term MoE tensor prefill`. A live
 1,519-token prompt read in 1,176 ms (1,291 tok/s) on this load. Startup probes PCIe host-to-device bandwidth and host RAM read bandwidth with the shared
@@ -251,33 +307,21 @@ request decoded 64 tokens at 66.7 tok/s, then 77.7 tok/s after cache adaptation;
 `ssd_share` was null. Four concurrent 32-token requests decoded at 13.2 to 19.1 tok/s per slot with `pcie_share` 0.018 to
 0.050 and `ssd_share` null. Adaptive swaps land an evicted expert in its RAM home before the window reads it, so the
 resident tier serves every miss from RAM or VRAM and reports no file reads. Prefill scratch borrowing moves every expert in a
-logical slot whose physical backing is dropped into RAM homes and clears that slot before the cache shrinks. On the deployed
+logical slot whose physical backing is dropped into RAM homes and clears that slot before the cache shrinks. On that
 load, an 89-token random prompt with 79.5% expert cache hits reported `pcie_share` 0.139 and `ssd_share` null, and a 452-token
 prompt that borrowed prefill VRAM decoded at 70.9 tok/s with `pcie_share` 0.081 and `ssd_share` null.
 
-`--draft-vocab FILE` now maps selected token rows from the main output head instead of copying them into VRAM. The shipped
+`--draft-vocab FILE` maps selected token rows from the main output head instead of copying them into VRAM. The shipped
 `data/draft_vocab/mistral5-nano-docs-src-n32768.bin` is frequency-ranked over the repository prose and source corpus
 (27,050 distinct tokens seen, 100% corpus coverage). In 120-token single-request runs on the parallel-4 server, default leading
 32K rows accepted 46/93 and 48/100 drafts, the mapped frequency-ranked 32K subset accepted 53/104 and 52/94, and a 64K
 frequency-ranked subset accepted 57/99 and 53/94 while reading twice the draft-head bytes. The target verifier always scores
 the full vocabulary, so draft-vocab selection does not change output.
 
-Measured deployed budget on the RTX 4090 (24 GiB):
+Earlier MXFP4-pack live measurements used 4,813 slots (14.98 GiB) and a 5.73 GiB BF16X trunk; the current compact pack
+loads 5,871 slots (18.28 GiB), a 2.45 GiB GPU trunk, and 19.96 GiB of resident expert RAM.
 
-| Consumer | Size |
-|---|---:|
-| GPU trunk weights | 5.73 GiB (BF16X near-lossless; 7.96 GiB with `--trunk bf16`) |
-| Expert cache | 4,813 slots (14.98 GiB; 64 initial draft slots with `--spec 4`, 32 floor) |
-| Target KV VRAM prefix (`kv-resident 5120` plus 4,096-cell ring, 8 layers) | 37.1 MiB per slot (111.4 MiB across three) |
-| Target KV pinned tail (3 slots × 1,000,000 cells, FP8) | 11.74 GiB in host RAM (3.91 GiB per slot) |
-| Host embedding cache | 1.08 GiB host RAM (BF16X, decoded per row) |
-| Indexer elastic floor (4,096 cells per slot) | 16 MiB VRAM at load, grows on demand |
-| Borrowed prefill scratch (16,384-row automatic block) | 4,419.5 MiB reported at load, mapped at the reached prefix and released after the prompt |
-| Tensor-core GDP scratch | 31.1 MiB shared VRAM |
-| Q8_0 prompt weight scratch | 40.1 MiB shared VRAM |
-| Free VRAM after load | 767 MiB |
-
-Before runtime MXFP8 trunk quantization, `--spec 4 --mtp-window 32768` reported 1,081 tensors,
+Before runtime MXFP8 trunk quantization, the earlier MXFP4-pack `--spec 4 --mtp-window 32768` load reported 1,081 tensors,
 8.14 GiB GPU weights (including 150.8 MiB of MTP dense weights and 192 MiB of draft embeddings),
 46.22 GiB of mapped experts, 4,196 expert slots, 197 draft slots and 33.16 GiB of resident RAM.
 With `--trunk mxfp8`, the same load reports 1,081 tensors, 6.78 GiB GPU weights, 46.22 GiB of mapped
@@ -858,6 +902,9 @@ File residency is a possible cause, not a proven one. Separate cold storage, war
 
 This is a **conditional calculation**, not measured traffic. The [group planner](../src/models/mistral5/expert_group.hpp) covers 28 target layers.
 Each layer has 512 experts. Each [packed blob](../src/models/mistral5/model.cpp) occupies 3,342,336 bytes.
+That calculation is the MXFP4 pack's uniform target layout. The compact native IQ pack's 28 target layers total
+32,740,737,024 bytes, with per-layer blobs from 1,720,320 to 2,703,360 bytes; its MTP layer keeps the 3,342,336-byte
+MXFP4 blob layout.
 
 - One upload per expert across all target layers would move `28 × 512 × 3,342,336 = 47,915,728,896` bytes.
 - Transferring that volume in `4096 / 3000` seconds would require **35.1 GB/s**, even with perfect compute overlap.

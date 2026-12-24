@@ -2,6 +2,7 @@
 // src/prefill/mmq/; mmq_host.cu supplies the host symbols it references.
 #include "halo/prefill/moe_mmq.hpp"
 
+#include "halo/kernels/bf16_bits.hpp"
 #include "mmq/mmq.cuh"
 #include "mmq/quantize.cuh"
 
@@ -117,6 +118,50 @@ __global__ void iota_kernel(int32_t* dst, int64_t n) {
     if (i < n) dst[i] = (int32_t) i;
 }
 
+// Exact-width activations to the D4 MMQ Q8_1 layout (the layout Q8_0 weights multiply against).
+template <bool BF16>
+__global__ void quantize_mmq_q8_1_exact_kernel(const void* __restrict__ x, void* __restrict__ vy,
+                                               int64_t cols, int64_t rows) {
+    const int64_t row = blockIdx.x;
+    const int64_t k_block = blockIdx.y;
+    const int64_t iqs = (int64_t) threadIdx.x * 4;
+    const int64_t i0 = k_block * QK8_1_MMQ + iqs;
+    float4 xi = make_float4(0.f, 0.f, 0.f, 0.f);
+    if constexpr (BF16) {
+        const uint16_t* src = (const uint16_t*) x + row * cols + i0;
+        xi.x = halo::kernels::f32_from_bf16(src[0]);
+        xi.y = halo::kernels::f32_from_bf16(src[1]);
+        xi.z = halo::kernels::f32_from_bf16(src[2]);
+        xi.w = halo::kernels::f32_from_bf16(src[3]);
+    } else {
+        xi = reinterpret_cast<const float4*>(x)[(row * cols + i0) / 4];
+    }
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+    for (int offset = 4; offset > 0; offset >>= 1)
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+
+    char4 q = make_char4(0, 0, 0, 0);
+    float d = 0.f;
+    if (amax > 0.f) {
+        const float d_inv = 127.0f / amax;
+        q.x = (char) roundf(xi.x * d_inv);
+        q.y = (char) roundf(xi.y * d_inv);
+        q.z = (char) roundf(xi.z * d_inv);
+        q.w = (char) roundf(xi.w * d_inv);
+        d = 1.0f / d_inv;
+    }
+
+    block_q8_1_mmq* y = (block_q8_1_mmq*) vy;
+    const int64_t ib = k_block * rows + row;
+    char4* yqs4 = (char4*) y[ib].qs;
+    yqs4[iqs / 4] = q;
+    if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
+}
+
 // Word `w` (16 bytes) of row `r` of a gathered q8_1 buffer: the activation blocks lie block-column by block-column, each
 // column holding one block of every row, so row r of `dst` takes the blocks of row ids[r] of `src`.
 __device__ __forceinline__ void gather_q8_stage(const uint4* __restrict__ src, int64_t src_rows, const int32_t* __restrict__ ids,
@@ -208,7 +253,7 @@ bool fits(int t, int64_t w_rows) {
             return false;
         }
     }
-    return true;
+    return info.device_count > 0;
 }
 
 size_t matrix_bytes(int t, int64_t rows, int64_t cols) {
@@ -234,9 +279,53 @@ int64_t q8_blocks(int64_t cols) { return pad512(cols) / (4 * QK8_1); }
 
 void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream) {
     if (rows <= 0) return;
+    if (!supported(t)) {
+        halo::log::error("halo", "prefill mmq: quantize type %d is not supported", t);
+        std::abort();
+    }
+    if (cols <= 0 || (cols & 3) != 0 || ld < cols || (ld & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo",
+                         "prefill mmq: quantize shape %lld x %lld (ld %lld) needs cols/ld multiples of 4, ld >= cols, "
+                         "16-byte aligned x and 4-byte aligned xq",
+                         (long long) cols, (long long) rows, (long long) ld);
+        std::abort();
+    }
     quantize_mmq_q8_1_cuda(x, ids, xq, (ggml_type) t, cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
                            (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize");
+}
+
+void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void* stream) {
+    if (rows <= 0) return;
+    if (cols <= 0 || (cols & 127) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_bf16 width %lld is not a positive multiple of 128",
+                         (long long) cols);
+        std::abort();
+    }
+    if ((reinterpret_cast<uintptr_t>(x) & 1) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_bf16 needs 2-byte aligned x and 4-byte aligned xq");
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (cols / 128), 1);
+    quantize_mmq_q8_1_exact_kernel<true><<<grid, 32, 0, (cudaStream_t) stream>>>(x, xq, cols, rows);
+    ck(cudaGetLastError(), "quantize_bf16");
+}
+
+void quantize_exact(const float* x, void* xq, int64_t cols, int64_t rows, void* stream) {
+    if (rows <= 0) return;
+    if (cols <= 0 || (cols & 127) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_exact width %lld is not a positive multiple of 128",
+                         (long long) cols);
+        std::abort();
+    }
+    if ((reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_exact needs 16-byte aligned x and 4-byte aligned xq");
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (cols / 128), 1);
+    quantize_mmq_q8_1_exact_kernel<false><<<grid, 32, 0, (cudaStream_t) stream>>>(x, xq, cols, rows);
+    ck(cudaGetLastError(), "quantize_exact");
 }
 
 Context::Context() {

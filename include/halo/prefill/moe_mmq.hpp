@@ -14,9 +14,10 @@ namespace halo::prefill::mmq {
 bool built();
 /// MMQ covers this ggml type (the i-quants, Q2_0, NVFP4, the K-quants Q2_K to Q6_K, and Q5_0 / Q5_1 / Q8_0).
 bool supported(int ggml_type);
-/// `supported`, and on every visible GPU llama.cpp's MMQ has a tile for this type and a weight matrix of
-/// `w_rows` rows that fits the card's shared memory - the same test its tile choice makes, which aborts the process
-/// ("J_best=0") when nothing fits.  false (said once per type) keeps that product on the non-MMQ path.
+/// `supported`, with at least one visible GPU and, on every visible GPU, a llama.cpp MMQ tile for this type and a
+/// weight matrix of `w_rows` rows that fits the card's shared memory - the same test its tile choice makes, which
+/// aborts the process ("J_best=0") when nothing fits.  false (said once per type) keeps that product on the non-MMQ
+/// path.
 bool fits(int ggml_type, int64_t w_rows);
 /// Bytes of one expert's gate+up ([2*n_ff, n_embd]) or down ([n_embd, n_ff]) weights in `ggml_type`.
 size_t matrix_bytes(int ggml_type, int64_t rows, int64_t cols);
@@ -24,18 +25,22 @@ size_t matrix_bytes(int ggml_type, int64_t rows, int64_t cols);
 /// matrix_bytes of the [2 n_ff, n_embd] matrix when the types agree; otherwise rounded up to whole blocks of both
 /// types and 16 bytes, so the gate product and the up product each step from expert to expert in whole blocks.
 size_t gu_slot_bytes(int gate_type, int up_type, int64_t n_ff, int64_t n_embd);
-/// Bytes of `rows` activation rows of `cols` values quantized for MMQ (the row padded to 512 values).
+/// Bytes of `rows` activation rows of `cols` values quantized by `quantize` (each row padded to 512 values).
 size_t q8_bytes(int64_t rows, int64_t cols);
-/// The quantized blocks of one row of `cols` values; a buffer of R rows holds block k of row r at block k R + r.
+/// Blocks per padded row written by `quantize` (`cols` rounded up to 512 values, one block per 128 values); a
+/// buffer of R rows holds block k of row r at block k R + r.
 int64_t q8_blocks(int64_t cols);
 
 /// q8_1 activations for MMQ against weights of `ggml_type`: row i of the output is row ids[i] of x (or row i when
-/// ids is null); `x` has `ld` floats per row.
+/// ids is null); `x` has `ld` floats per row (`ld >= cols`).  `cols` and `ld` are multiples of 4, `x` is 16-byte
+/// aligned and `xq` is 4-byte aligned and has `q8_bytes(rows, cols)` bytes.
 void quantize(const float* x, const int32_t* ids, void* xq, int ggml_type, int64_t cols, int64_t ld, int64_t rows,
               void* stream);
-/// q8_1 activations for unpadded MMQ rows (`cols` a multiple of 128), using the D4 scale layout.
+/// q8_1 activations for unpadded MMQ rows (`cols` a positive multiple of 128), using the D4 scale layout: `xq` gets
+/// `rows * (cols / 128)` blocks, block k of row r at block k rows + r.  `x` is 16-byte aligned, `xq` 4-byte aligned.
 void quantize_exact(const float* x, void* xq, int64_t cols, int64_t rows, void* stream);
-/// q8_1 activations for MMQ from BF16 values already rounded on the device (`cols` is a multiple of 128).
+/// `quantize_exact` from BF16 values on the device (`cols` a positive multiple of 128): same D4 block layout.  `x` is
+/// 2-byte aligned, `xq` 4-byte aligned.
 void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void* stream);
 
 /// Rows ids[0..rows) of `xq` (`src_rows` rows quantized for MMQ, `cols` values each) into `dst` as `rows` rows: the same

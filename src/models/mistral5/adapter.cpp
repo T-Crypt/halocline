@@ -70,7 +70,9 @@ public:
     model::ModelDesc describe(const GgufFile&) const override { return describe_model(); }
 
     int planned_spec(const program::CommonOptions& o) const override {
-        if (o.spec_given) return o.spec >= 2 ? o.spec : 0;
+        // finish_flags() sets the default and may widen it for suffix lookup, so trust a set spec when a drafter exists.
+        if (o.spec >= 2) return has_drafter(o.model) ? o.spec : 0;
+        if (o.spec_given || o.spec != 0) return 0;
         return has_drafter(o.model) ? kDefaultSpec : 0;
     }
 
@@ -102,8 +104,13 @@ public:
             halo::log::error("halo mistral5", "--spec %d: 0 (off) to 8 (the MTP window)", o.spec);
             return 2;
         }
-        if (!o.spec_given) o.spec = has_drafter(o.model) ? kDefaultSpec : 0;
-        if (o.spec >= 2 && !has_drafter(o.model)) {
+        const bool drafter = has_drafter(o.model);
+        if (!o.spec_given) o.spec = drafter ? kDefaultSpec : 0;
+        if (!o.draft_vocab.empty() && (o.spec < 2 || !drafter)) {
+            halo::log::error("halo mistral5", "--draft-vocab needs the pack's MTP drafter (--spec 2..8)");
+            return 2;
+        }
+        if (o.spec >= 2 && !drafter) {
             halo::log::warn("halo mistral5", "--spec %d off: the pack has no MTP drafter", o.spec);
             o.spec = 0;
         }
@@ -113,7 +120,7 @@ public:
             return 2;
         }
         if (o.mtp_window > 0 && o.spec < 2) {
-            halo::log::error("halo mistral5", "--mtp-window needs the pack's MTP drafter (--spec 2..4)");
+            halo::log::error("halo mistral5", "--mtp-window needs the pack's MTP drafter (--spec 2..8)");
             return 2;
         }
         if (const int dw = halo::core::diagnostics().draft_window; dw != 0 && (dw < 1 || dw > 8)) {
@@ -263,7 +270,9 @@ public:
         req.diag_sparse_force = o.diag_sparse_force;
         req.diag_mistral_timing = o.diag_mistral_timing;
         req.runtime_mxfp8 = o.trunk == "mxfp8";
-        req.runtime_bf16x = o.trunk == "bf16" ? 0 : o.trunk == "bf16x-lossless" ? 2 : 1;
+        req.runtime_bf16x = 1;
+        if (o.trunk == "bf16" || o.trunk == "mxfp8") req.runtime_bf16x = 0;
+        else if (o.trunk == "bf16x-lossless") req.runtime_bf16x = 2;
         req.prefill_tc = o.prefill_tc;
     }
 

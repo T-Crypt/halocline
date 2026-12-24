@@ -7,8 +7,8 @@ experts and no such tier.
 ## How a round works
 
 Routing counts rank the experts not in VRAM. A round swaps the most-routed ones in for the least-routed resident ones.
-Flash-Next ranks experts with equal blob sizes together. NemoChonk 5 Nano ranks all target MoE layers together and
-queues async slot copies beside decode. Its round moves up to `adapt-swaps` slots and stops growing the GPU hit share
+Flash-Next ranks experts with equal blob sizes together. NemoChonk 5 Nano ranks all 28 target MoE layers and, when
+the pack has one, the MTP layer together and queues async slot copies beside decode. Its round moves up to `adapt-swaps` slots and stops growing the GPU hit share
 when the measured decode hit rate reaches its balance target: 0.85 for one row, 0.70 for concurrent windows. This
 keeps the GPU and CPU expert pools balanced. A round takes three window boundaries: the evicted experts are copied out
 to the RAM copy, the incoming ones are copied in on a side stream, then they are used. Counts decay after each round.

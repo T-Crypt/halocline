@@ -4,7 +4,7 @@ A model is one `.halo` pack, mixture-of-experts (sparse) or dense. The server re
 picks the chat format, tool syntax and thinking switch. One server process serves one pack; to serve several on one
 card, run one server each behind the [console](../console.md).
 
-Halocline runs the Qwen4 family only. Three models on two paths:
+Halocline `main` runs the Qwen4 family only. Three models on two paths:
 
 |  | Qwen3.8-Flash-Next | Qwen4-35B-A3B | Qwen3.8-27B |
 |---|---|---|---|
@@ -18,6 +18,11 @@ Halocline runs the Qwen4 family only. Three models on two paths:
 | Status | runs, gated | runs; KLD against its BF16 base measured | runs, gated, served at 262,144 tokens |
 | Guide | [Flash-Next](qwen38-flash-next.md) | [Qwen4-35B-A3B](qwen4-a3b.md) | [Qwen3.8-27B](qwen38-27b.md) |
 | Precision | [Flash-Next](../precision/qwen38-flash-next.md) | [on the guide](qwen4-a3b.md#quality-against-bf16) | [Qwen3.8-27B](../precision/qwen38-27b.md) |
+
+On `m5-consolidated` (2026-12-24), Halocline also runs Mistral 5 Nano (`mistral5`, NemoChonk 5 Nano) from a text
+pack. The MXFP4 pack carries the MTP layer (`--spec 4` default); the compact native IQ pack carries the companion MTP
+GGUF's layer too (`--spec 4` default) and supports a no-MTP build with `--spec 0`. See
+[Mistral 5 performance](../mistral5-performance.md) and the [QFN matrix](../mistral5-qfn-matrix.md).
 
 The dense path is the plan of record for Qwen4-27B. The ordered work, with accept criteria, is in
 [the roadmap](../roadmap.md).

@@ -54,6 +54,16 @@ section unless the entry names another `section`; the reader checks that a tenso
 tensors do not overlap. `meta.arch` is informational: the adapter is picked from `general.architecture` in `gguf_kv`
 ([registry.cpp](../src/model/registry.cpp)).
 
+A native `mistral5` pack (2026-12-24) adds `trunk` (`format: native_gguf_iq`), `experts` (section and layout names,
+layout version 2, `format: native_gguf_iq` or `mixed_native_iq_mxfp4`, `n_layers`, `target_layers`, `mtp_layers`,
+`n_expert`, `bytes`, `max_blob_bytes`, `layer_blob_bytes`) and `native_experts` (per layer `format`, plus for
+`native_gguf_iq` layers `w1_type`, `w1_type_id`, `w1_bytes`, `w2_type`, `w2_type_id`, `w2_bytes`, and for the
+`mxfp4_e2m1_ue8m0` MTP layer `blob_bytes`). Its `gguf` record holds `section`, `tensor_count`, `bytes`, `shape_order`,
+`bytes_as_stored` and `metadata`; its `vision` record holds `present` and `packed`. An MTP-included pack carries an
+`mtp` record and `mtp_*` tensors in `gguf`; a pack built without the companion MTP GGUF has no `mtp` key. Its
+`converter` names `tools/convert/mistral5_gguf.py`. Its `gguf_kv` is remapped to `mistral5.*` keys with the tokenizer
+keys and sampling defaults.
+
 ## Sections
 
 | Section | Holds | Dense `qwen35` | Sparse `qwen4exp` |
@@ -99,6 +109,20 @@ A sparse `qwen4exp` pack. `QFN-UD-IQ4_XS-v3.1-compat-mtp.halo` holds 15 sections
 has no vision section because it was built without a projector, and no `mtp/draft_vocab`. The vision variant,
 `QFN-UD-IQ4_XS-v3.1-compat-mtp-vision.halo`, adds `vision/mmproj` and `vision/text_vocab` (17 sections).
 
+### NemoChonk native pack
+
+A sparse `mistral5` pack from a NemoChonk GGUF (2026-12-24) holds nine sections: `meta`, `tokenizer/chat_template.jinja`,
+`tokenizer/tekken.json`, `tokenizer/token_type.json`, `tokenizer/tokenizer.json`, `tokenizer/vocab.json`, `gguf`,
+`experts` and `experts.layout`. The converter takes one main GGUF and an optional companion MTP GGUF, plus `--out`,
+`--name`, `--force` and `--dry-run`; the pack is text-only and rejects `--no-vision` and all vision, section-copy and
+other drafter flags. It carries no `dense`, `dense.index`, `mtp/*`, `hc8` or vision section. Its quantized trunk
+tensors, small converted tensors and optional `mtp_*` dense tensors sit in `gguf`; its per-layer expert blobs keep
+their source encodings in `experts` (`native_gguf_iq` for the 28 target layers, `mxfp4_e2m1_ue8m0` for the optional
+MTP layer), and `experts.layout` is JSON (`version` 2), not the text layout above.
+`NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` is 38,726,217,025 bytes: its `gguf` section is 4,243,050,496
+bytes (1,081 tensors, 25 under `mtp_*`) and its `experts` section is 34,452,013,056 bytes (29 layers of 512 experts:
+28 native IQ target layers and the MXFP4 MTP layer).
+
 ## Drafters
 
 ### The MTP layer
@@ -113,6 +137,11 @@ A sparse pack stores its drafter as sections: `mtp/dense` (the BF16 tensors from
 [mtp_fetch.py](../tools/convert/mtp_fetch.py)), `mtp/dense.index`, `mtp/experts`, and `mtp/draft_vocab` when the head
 may propose a token subset only. Its adapter turns `--spec` on when the first three are present
 ([adapter.cpp](../src/models/qwen4exp/adapter.cpp)).
+
+A compact native `mistral5` pack stores its optional MTP layer as `mtp_*` tensors in `gguf` (25 dense tensors,
+1,081 tensors total in the local pack) and its routed experts as expert layer ordinal 28 in the `experts` section
+(`native_experts` format `mxfp4_e2m1_ue8m0`, 3,342,336 bytes per expert). `meta.mtp` and the `mistral5.mtp.*`
+`gguf_kv` keys describe that layer; `--spec 0` loads only the 28 target expert layers.
 
 ### The DFlash 2 block drafter
 
@@ -196,7 +225,12 @@ python3 tools/convert/convert.py --checkpoint DIR [--drafter DFLASH2] --out MODE
 # a sparse qwen4exp GGUF, with the drafter fetched first
 python3 tools/convert/mtp_fetch.py fetch --out DIR
 python3 tools/convert/convert.py --gguf MODEL-00001-of-0000N.gguf --mmproj MMPROJ.gguf --mtp-source DIR --out MODEL.halo
+
+# a NemoChonk GGUF: one main file plus optional companion MTP GGUF, text-only
+python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --out MODEL.halo
 ```
 
-Without a projector, pass `--no-vision`. `--sections-from BASE.halo` copies the drafter and vision sections of a pack
-byte for byte and regenerates `vision/text_vocab`.
+For the qwen routes without a projector, pass `--no-vision`. A NemoChonk GGUF route takes one main GGUF and an
+optional `--mtp-source` companion GGUF, plus `--out`, `--name`, `--force` and `--dry-run`; it is text-only and
+rejects `--no-vision`, the projector, section-copy, `--mtp-dense` and `--draft-vocab`. `--sections-from BASE.halo`
+copies the drafter and vision sections of a pack byte for byte and regenerates `vision/text_vocab`.

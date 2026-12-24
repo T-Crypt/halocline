@@ -179,7 +179,7 @@ public:
         (void) layer; (void) expert; (void) fd; (void) offset; return false;
     }
 
-    /// The blob's bytes into `dst` (blob_bytes(layer) of them).
+    /// Copies `(layer, expert)`'s blob into `dst` (the source's blob size for `layer`).
     virtual bool copy_blob(int64_t layer, int64_t expert, uint8_t* dst);
     /// Asks the OS for these pairs' bytes ahead of the `blob` calls that read them.  False (nothing asked) by default.
     virtual bool advise_pairs(const std::pair<int32_t, int32_t>* pairs, int64_t n) const {
@@ -260,9 +260,10 @@ void expert_hit_run(void* user, void* stream, HitPhase phase, const int32_t* ids
 
 /// **A FILE-BACKED SOURCE: the experts section, memory-mapped, no cache.**
 ///
-/// The experts section holds exactly `n_layers x n_expert` blobs of `BLOB` bytes, so the index is `layer * n_expert + expert`
-/// with NO padding.  A mapping is therefore the whole implementation: the blob pointer is base plus a multiply, and
-/// the page fault that follows is the read.
+/// The experts section holds exactly `n_layers x n_expert` blobs with NO padding, laid out per layer: layer `l`
+/// begins at `layer_offsets_[l]` and its expert `e` is `e * layer_blob_bytes_[l]` bytes into it.  The index is
+/// `layer * n_expert + expert`; the blob pointer is the mapping base plus that layer's offset and expert stride, and
+/// the page fault that follows is the read.  A uniform-blob layout is the case where every layer has the same size.
 ///
 /// With enough RAM a warm OS page cache holds the whole file, so after the first token a read is a DRAM read, not a
 /// disk read; the first token's reads come off the disk and are the cold-path cost.
@@ -283,6 +284,11 @@ public:
     /// Maps a uniform-blob experts section for models with their own expert layout (Mistral5).
     bool open_uniform(const FileRange& experts, int64_t n_layers, int64_t n_expert, uint64_t blob_bytes,
                       std::string& err);
+    /// Maps a compact per-layer experts section: layer `l` holds `n_expert` blobs of `layer_blob_bytes[l]` bytes,
+    /// contiguously in layer order.  Rejects an empty geometry, a size vector whose length is not `n_layers`, zero
+    /// layer sizes and any per-blob or total byte count that overflows.  On failure the source is left unmapped.
+    bool open_layers(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                     const std::vector<uint64_t>& layer_blob_bytes, std::string& err);
     /// Pin a compact host mirror of experts absent from a fully filled static GPU cache. The mmap remains open as a
     /// fallback for later cache reloads. This is opt-in because the complement may still be a large allocation.
     ///
@@ -308,7 +314,9 @@ public:
         uint64_t headroom_bytes = 8ull << 30, uint64_t budget_bytes = 0,
         const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr);
     /// As pin_cache_complement, with the GPU-held pairs and slot sizes supplied directly by a model whose cache is
-    /// not an ExpertCache.  An empty slot_bytes vector means the caller has no lend region.
+    /// not an ExpertCache.  An empty slot_bytes vector means the caller has no lend region.  `pair_slot`, when
+    /// non-empty, has one slot index in `[0, slot_bytes.size())` for every primary GPU pair; a non-empty lend region
+    /// requires it.
     bool pin_cache_complement_pairs(
         const std::vector<std::pair<int32_t, int32_t>>& primary_gpu_pairs,
         const std::vector<uint64_t>& slot_bytes, std::string& err, bool pin = true,
@@ -428,9 +436,10 @@ public:
     uint64_t places_generation() const override { return places_gen_; }
     bool pcie_layer(int64_t layer) const override;
     bool copy_blob(int64_t layer, int64_t expert, uint8_t* dst) override;
-    /// Overlaps block-aligned unbuffered reads through small pinned stages.  A blob whose read comes back short or
-    /// failed, and a file system without unbuffered reads, take the mapped copy instead, whose pages are given back
-    /// once the sink has them so a full fill does not leave the pack resident.  A sink that fails stops the read.
+    /// Overlaps block-aligned unbuffered reads through small pinned stages sized for the largest layer blob in the
+    /// request.  A blob whose read comes back short or failed, and a file system without unbuffered reads, take the
+    /// mapped copy instead, whose pages are given back once the sink has them so a full fill does not leave the pack
+    /// resident.  A sink that fails stops the read.
     bool read_blobs(const std::pair<int32_t, int32_t>* pairs, int64_t n, const BlobSink& sink, std::string& err) override;
 
     /// Blobs touched, for the driver to report.  With `h = 0` this is `48 * k` per token and the number is only
@@ -458,6 +467,7 @@ private:
     int64_t n_layers_ = 0;
     int64_t n_expert_ = 0;
     uint64_t mapped_bytes_ = 0;
+    /// Per-layer byte offsets from base_ and per-expert blob bytes; both have n_layers_ elements when mapped.
     std::vector<uint64_t> layer_offsets_, layer_blob_bytes_;
     void* complement_arena_ = nullptr;
     const uint8_t* complement_host_ = nullptr;
