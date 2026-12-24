@@ -434,6 +434,78 @@ int main() {
         cudaFreeHost(hk_host); cudaFreeHost(vk_host);
     }
 
+    // 6. BF16 recent-window ring: tagged ring rows come from VRAM, evicted rows from the host tail.
+    {
+        constexpr int prefix = 4, ring = 64, stored = 100, dim = 256, total = prefix + stored;
+        float *kf = nullptr, *vf = nullptr;
+        uint16_t *full_k = nullptr, *full_v = nullptr, *dev_k = nullptr, *dev_v = nullptr;
+        uint16_t *host_k = nullptr, *host_v = nullptr, *sk = nullptr, *sv = nullptr;
+        int32_t* tags = nullptr;
+        int32_t* ids = nullptr;
+        std::vector<float> kh((size_t) total * dim), vh((size_t) total * dim);
+        for (int r = 0; r < total; ++r)
+            for (int d = 0; d < dim; ++d) {
+                kh[(size_t) r * dim + d] = std::sin((float) (r * 19 + d) * 0.029f) * (0.01f * (r % 5 + 1));
+                vh[(size_t) r * dim + d] = std::cos((float) (r * 23 + d) * 0.023f) * (0.1f * (r % 7 + 1));
+            }
+        check(cudaMalloc(&kf, kh.size() * 4) == cudaSuccess && cudaMalloc(&vf, vh.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&full_k, (size_t) total * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&full_v, (size_t) total * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&dev_k, (size_t) (prefix + ring) * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&dev_v, (size_t) (prefix + ring) * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&host_k, (size_t) stored * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&host_v, (size_t) stored * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&sk, (size_t) 3 * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&sv, (size_t) 3 * dim * 2) == cudaSuccess &&
+                  cudaMalloc(&tags, (size_t) ring * 4) == cudaSuccess &&
+                  cudaMalloc(&ids, (size_t) 2048 * 4) == cudaSuccess,
+              "BF16 ring allocations");
+        check(cudaMemcpy(kf, kh.data(), kh.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(vf, vh.data(), vh.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemset(tags, 0xFF, (size_t) ring * 4) == cudaSuccess,
+              "BF16 ring inputs");
+        kernels::store_sparse_kv_rows(full_k, full_v, 0, kf, vf, dim, total, nullptr);
+        kernels::store_sparse_kv_rows(dev_k, dev_v, 0, kf, vf, dim, prefix, nullptr);
+        kernels::store_sparse_kv_rows(host_k, host_v, 0, kf + (size_t) prefix * dim, vf + (size_t) prefix * dim,
+                                      dim, stored, nullptr);
+        const int ring_start = prefix + stored - ring;
+        const int slot0 = ring_start & (ring - 1);
+        const int first_chunk = std::min(ring, ring - slot0);
+        kernels::store_sparse_kv_rows(dev_k + (size_t) prefix * dim, dev_v + (size_t) prefix * dim, slot0,
+                                      kf + (size_t) ring_start * dim, vf + (size_t) ring_start * dim, dim, first_chunk,
+                                      nullptr);
+        kernels::store_sparse_kv_rows(dev_k + (size_t) prefix * dim, dev_v + (size_t) prefix * dim, 0,
+                                      kf + (size_t) (ring_start + first_chunk) * dim,
+                                      vf + (size_t) (ring_start + first_chunk) * dim, dim, ring - first_chunk, nullptr);
+        kernels::kv_ring_tag_rows(tags, ring - 1, ring_start, ring, nullptr);
+        std::vector<int32_t> idh(2048, 0);
+        idh[0] = 0;
+        idh[1] = prefix + 5;
+        idh[2] = prefix + 77;
+        check(cudaMemcpy(ids, idh.data(), idh.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess, "BF16 ring ids");
+        kernels::gather_kv_rows_bf16_split_batch_ring(dev_k, dev_v, host_k, host_v, prefix, ring, tags, ids, 3, 1,
+                                                      sk, sv, 2048 * dim, nullptr);
+        if (cuda_ok("BF16 ring gather")) {
+            std::vector<uint16_t> fk((size_t) total * dim), fv((size_t) total * dim), gk((size_t) 3 * dim),
+                gv((size_t) 3 * dim);
+            check(cudaMemcpy(fk.data(), full_k, fk.size() * 2, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(fv.data(), full_v, fv.size() * 2, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(gk.data(), sk, gk.size() * 2, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(gv.data(), sv, gv.size() * 2, cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "BF16 ring readback");
+            bool ok = true;
+            for (int i = 0; i < 3; ++i) {
+                const int cell = idh[(size_t) i];
+                ok = ok && std::memcmp(gk.data() + (size_t) i * dim, fk.data() + (size_t) cell * dim,
+                                       dim * 2) == 0 &&
+                     std::memcmp(gv.data() + (size_t) i * dim, fv.data() + (size_t) cell * dim, dim * 2) == 0;
+            }
+            check(ok, "BF16 ring gather matches all-VRAM rows");
+        }
+        cudaFree(kf); cudaFree(vf); cudaFree(full_k); cudaFree(full_v); cudaFree(dev_k); cudaFree(dev_v);
+        cudaFree(host_k); cudaFree(host_v); cudaFree(sk); cudaFree(sv); cudaFree(tags); cudaFree(ids);
+    }
+
     if (failures) {
         std::printf("%d FAILURE(S)\n", failures);
         return 1;

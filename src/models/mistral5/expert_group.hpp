@@ -23,8 +23,8 @@ inline constexpr int kGroupEntries = 2048;
 inline constexpr int kGroupScratchBlobs = 32;
 
 // The first six Nano routers spread traffic across more experts. The drafter visits its layer repeatedly,
-// so keep a small hot set there and let the adaptive tier move more slots when they pay.
-inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft, int draft_quota = 32) {
+// so keep a larger hot set there and let the adaptive tier trade slots when traffic changes.
+inline std::vector<int> expert_slot_offsets(int total, int experts, int topk, bool draft, int draft_quota = 64) {
     constexpr int broad = 6;
     const int layers = kMoeLayers + (draft ? 1 : 0);
     std::vector<int> offsets((size_t) layers + 1);

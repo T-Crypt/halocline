@@ -4,10 +4,13 @@
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/log.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
+#include <mma.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -50,6 +53,12 @@ __device__ __forceinline__ float e4m3_to_f32(uint8_t c) {
     return __half2float(h);
 }
 
+__device__ __forceinline__ uint32_t e4m3x2_f16x2(uint16_t x) {
+    uint32_t out;
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(out) : "h"(x));
+    return out;
+}
+
 __device__ __forceinline__ uint8_t f32_to_e4m3(float x) {
     x = fminf(fmaxf(x, -kFp8Max), kFp8Max);
     return (uint8_t) __nv_cvt_float_to_fp8(x, __NV_SATFINITE, __NV_E4M3);
@@ -68,9 +77,10 @@ __device__ __forceinline__ Scale scale_from_amax(float amax, float floor) {
     return {scale, scale == 0.0f ? 0.0f : 1.0f / scale};
 }
 
-// One block of 256 threads writes one 528-byte row for token `pos`.
-__device__ __forceinline__ void store_kv_fp8_row(uint8_t* __restrict__ row, const float* __restrict__ k,
-                                                  const float* __restrict__ v, float scale_floor) {
+// One block of 256 threads writes one 528-byte row for token `pos`, and its recent-window ring copy when present.
+__device__ __forceinline__ void store_kv_fp8_row(uint8_t* __restrict__ row, uint8_t* __restrict__ ring_row,
+                                                  const float* __restrict__ k, const float* __restrict__ v,
+                                                  float scale_floor) {
     const int tid = (int) threadIdx.x;   // 0..255
     const float kx = bf_round(k[tid]);
     const float vx = bf_round(v[tid]);
@@ -94,40 +104,79 @@ __device__ __forceinline__ void store_kv_fp8_row(uint8_t* __restrict__ row, cons
         float* sp = reinterpret_cast<float*>(row + 2 * kKvDim);
         sp[tid] = sk.scale;
         sp[2 + tid] = sv.scale;
+        if (ring_row != nullptr) {
+            float* rp = reinterpret_cast<float*>(ring_row + 2 * kKvDim);
+            rp[tid] = sk.scale;
+            rp[2 + tid] = sv.scale;
+        }
         s_quant[tid] = sk.quant;
         s_quant[2 + tid] = sv.quant;
     }
     __syncthreads();
     const int g = tid >> 7;
-    row[tid] = f32_to_e4m3(kx * s_quant[g]);
-    row[kKvDim + tid] = f32_to_e4m3(vx * s_quant[2 + g]);
+    const uint8_t kc = f32_to_e4m3(kx * s_quant[g]);
+    const uint8_t vc = f32_to_e4m3(vx * s_quant[2 + g]);
+    row[tid] = kc;
+    row[kKvDim + tid] = vc;
+    if (ring_row != nullptr) {
+        ring_row[tid] = kc;
+        ring_row[kKvDim + tid] = vc;
+    }
 }
 
 __global__ void store_kv_fp8_kernel(uint8_t* __restrict__ rows, int pos, const float* __restrict__ k,
                                     const float* __restrict__ v, float scale_floor) {
-    store_kv_fp8_row(rows + (size_t) pos * kKvRowBytes, k, v, scale_floor);
+    store_kv_fp8_row(rows + (size_t) pos * kKvRowBytes, nullptr, k, v, scale_floor);
 }
 
 __global__ void store_kv_fp8_dyn_kernel(const uint8_t* __restrict__ dev_rows, const uint8_t* __restrict__ host_rows,
-                                        int kv_resident, const int32_t* __restrict__ cell_dev, int add,
-                                        const float* __restrict__ k, const float* __restrict__ v, float scale_floor) {
+                                        int kv_resident, int ring_cells, int32_t* __restrict__ ring_tags,
+                                        const int32_t* __restrict__ cell_dev, int add, const float* __restrict__ k,
+                                        const float* __restrict__ v, float scale_floor) {
     const int cell = *cell_dev + add;
-    uint8_t* row = const_cast<uint8_t*>(cell < kv_resident
-                                            ? dev_rows + (size_t) cell * kKvRowBytes
-                                            : host_rows + (size_t) (cell - kv_resident) * kKvRowBytes);
-    store_kv_fp8_row(row, k, v, scale_floor);
+    const bool on_dev = cell < kv_resident;
+    uint8_t* row = const_cast<uint8_t*>(on_dev ? dev_rows + (size_t) cell * kKvRowBytes
+                                               : host_rows + (size_t) (cell - kv_resident) * kKvRowBytes);
+    uint8_t* ring_row = nullptr;
+    if (!on_dev && ring_cells > 0) {
+        const int slot = cell & (ring_cells - 1);
+        ring_row = const_cast<uint8_t*>(dev_rows) + (size_t) (kv_resident + slot) * kKvRowBytes;
+        if (threadIdx.x == 0) ring_tags[slot] = cell;
+    }
+    store_kv_fp8_row(row, ring_row, k, v, scale_floor);
 }
 
 __global__ void store_kv_fp8_rows_kernel(const uint8_t* __restrict__ dev_rows, const uint8_t* __restrict__ host_rows,
-                                         int64_t keep_cells, int64_t pos, int rows, const float* __restrict__ k,
+                                         int64_t keep_cells, int ring_cells, int32_t* __restrict__ ring_tags,
+                                         int64_t pos, int rows, const float* __restrict__ k,
                                          const float* __restrict__ v, float scale_floor) {
     const int t = (int) blockIdx.x;
     if (t >= rows) return;
     const int64_t cell = pos + t;
-    uint8_t* row = const_cast<uint8_t*>(cell < keep_cells
-                                            ? dev_rows + (size_t) cell * kKvRowBytes
-                                            : host_rows + (size_t) (cell - keep_cells) * kKvRowBytes);
-    store_kv_fp8_row(row, k + (size_t) t * kKvDim, v + (size_t) t * kKvDim, scale_floor);
+    const bool on_dev = cell < keep_cells;
+    uint8_t* row = const_cast<uint8_t*>(on_dev ? dev_rows + (size_t) cell * kKvRowBytes
+                                               : host_rows + (size_t) (cell - keep_cells) * kKvRowBytes);
+    uint8_t* ring_row = nullptr;
+    if (!on_dev && ring_cells > 0) {
+        const int slot = (int) (cell & (ring_cells - 1));
+        ring_row = const_cast<uint8_t*>(dev_rows) + (size_t) (keep_cells + slot) * kKvRowBytes;
+        if (threadIdx.x == 0) ring_tags[slot] = (int32_t) cell;
+    }
+    store_kv_fp8_row(row, ring_row, k + (size_t) t * kKvDim, v + (size_t) t * kKvDim, scale_floor);
+}
+
+__global__ void store_kv_fp8_ring_range_kernel(const uint8_t* __restrict__ dev_rows, int keep_cells, int ring_cells,
+                                               int32_t* __restrict__ ring_tags, int64_t first_cell, int64_t pos,
+                                               int n, const float* __restrict__ k, const float* __restrict__ v,
+                                               float scale_floor) {
+    const int t = (int) blockIdx.x;
+    if (t >= n) return;
+    const int64_t cell = first_cell + t;
+    const int slot = (int) (cell & (ring_cells - 1));
+    uint8_t* row = const_cast<uint8_t*>(dev_rows) + (size_t) (keep_cells + slot) * kKvRowBytes;
+    if (threadIdx.x == 0) ring_tags[slot] = (int32_t) cell;
+    store_kv_fp8_row(row, nullptr, k + (size_t) (cell - pos) * kKvDim, v + (size_t) (cell - pos) * kKvDim,
+                     scale_floor);
 }
 
 __global__ void sparse_attn_fp8_kernel(const float* __restrict__ q, const uint8_t* __restrict__ rows,
@@ -259,6 +308,7 @@ __global__ void sparse_attn_fp8_batch_kernel(const float* __restrict__ q, const 
     __syncthreads();
     const int g = tid >> 7;
     float acc = 0.0f;
+#pragma unroll 4
     for (int j = 0; j < kk; ++j) {
         const int p = idxr[j];
         const uint8_t* row = cache + (size_t) p * kKvRowBytes;
@@ -266,6 +316,108 @@ __global__ void sparse_attn_fp8_batch_kernel(const float* __restrict__ q, const 
         acc += probs[j] * sc[2 + g] * e4m3_to_f32(row[kKvDim + tid]);
     }
     outr[h * kKvDim + tid] = acc;
+}
+
+__global__ void sparse_attn_fp8_split_kernel(const float* __restrict__ q, const uint8_t* __restrict__ rows,
+                                             int64_t cache_row_stride, const int32_t* __restrict__ idx, int kk_base,
+                                             int heads, int splits, float scale, float* __restrict__ partial_out,
+                                             float* __restrict__ partial_m, float* __restrict__ partial_l) {
+    const int h = (int) blockIdx.x, row_id = (int) blockIdx.y, split = (int) blockIdx.z;
+    const int kk = min(kk_base + row_id, 2048);
+    const int start = (int) (((int64_t) kk * (int64_t) split) / (int64_t) splits);
+    const int end = (int) (((int64_t) kk * (int64_t) (split + 1)) / (int64_t) splits);
+    const int count = end - start;
+    const size_t base = ((size_t) row_id * (size_t) heads + (size_t) h) * (size_t) splits + (size_t) split;
+    const int tid = (int) threadIdx.x;
+    if (count <= 0) {
+        partial_out[base * kKvDim + tid] = 0.0f;
+        if (tid == 0) {
+            partial_m[base] = -3.402823466e+38f;
+            partial_l[base] = 0.0f;
+        }
+        return;
+    }
+    const float* qr = q + (size_t) row_id * (size_t) heads * kKvDim;
+    const int32_t* idxr = idx + (size_t) row_id * 2048;
+    const uint8_t* cache = rows + (size_t) row_id * (size_t) cache_row_stride;
+    const int warp = tid >> 5, lane = tid & 31;
+    __shared__ float sq[256];
+    __shared__ float ss[2048];
+    __shared__ float red[8];
+    __shared__ float sval;
+    sq[tid] = bf_round(qr[h * kKvDim + tid]);
+    __syncthreads();
+    for (int jj = tid; jj < count; jj += 256) {
+        const int j = start + jj;
+        const int p = idxr[j];
+        const uint8_t* row = cache + (size_t) p * kKvRowBytes;
+        const float* sc = reinterpret_cast<const float*>(row + 2 * kKvDim);
+        float d0 = 0.0f, d1 = 0.0f;
+        for (int d = 0; d < kKvGroup; ++d) {
+            d0 += sq[d] * e4m3_to_f32(row[d]);
+            d1 += sq[kKvGroup + d] * e4m3_to_f32(row[kKvGroup + d]);
+        }
+        ss[jj] = (d0 * sc[0] + d1 * sc[1]) * scale;
+    }
+    __syncthreads();
+    float m = -3.402823466e+38f;
+    for (int jj = tid; jj < count; jj += 256) m = fmaxf(m, ss[jj]);
+    m = warp_max(m);
+    if (lane == 0) red[warp] = m;
+    __syncthreads();
+    if (tid == 0) {
+        float mx = -3.402823466e+38f;
+        for (int w = 0; w < 8; ++w) mx = fmaxf(mx, red[w]);
+        sval = mx;
+    }
+    __syncthreads();
+    const float mx = sval;
+    float sum = 0.0f;
+    for (int jj = tid; jj < count; jj += 256) {
+        const float e = expf(ss[jj] - mx);
+        ss[jj] = e;
+        sum += e;
+    }
+    sum = warp_sum(sum);
+    if (lane == 0) red[warp] = sum;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.0f;
+        for (int w = 0; w < 8; ++w) s += red[w];
+        partial_m[base] = mx;
+        partial_l[base] = s;
+    }
+    const int g = tid >> 7;
+    float acc = 0.0f;
+#pragma unroll 4
+    for (int jj = 0; jj < count; ++jj) {
+        const int p = idxr[start + jj];
+        const uint8_t* row = cache + (size_t) p * kKvRowBytes;
+        const float* sc = reinterpret_cast<const float*>(row + 2 * kKvDim);
+        acc += ss[jj] * sc[2 + g] * e4m3_to_f32(row[kKvDim + tid]);
+    }
+    partial_out[base * kKvDim + tid] = acc;
+}
+
+__global__ void sparse_attn_fp8_combine_kernel(const float* __restrict__ partial_out,
+                                               const float* __restrict__ partial_m,
+                                               const float* __restrict__ partial_l, int heads, int splits,
+                                               float* __restrict__ out) {
+    const int h = (int) blockIdx.x, row_id = (int) blockIdx.y;
+    const int tid = (int) threadIdx.x;
+    const size_t base = ((size_t) row_id * (size_t) heads + (size_t) h) * (size_t) splits;
+    float mx = -3.402823466e+38f;
+    for (int s = 0; s < splits; ++s)
+        if (partial_l[base + s] > 0.0f) mx = fmaxf(mx, partial_m[base + s]);
+    float denom = 0.0f, acc = 0.0f;
+    for (int s = 0; s < splits; ++s) {
+        const float l = partial_l[base + s];
+        if (l <= 0.0f) continue;
+        const float w = expf(partial_m[base + s] - mx);
+        denom += w * l;
+        acc += w * partial_out[(base + (size_t) s) * kKvDim + tid];
+    }
+    out[((size_t) row_id * (size_t) heads + (size_t) h) * kKvDim + tid] = denom > 0.0f ? acc / denom : 0.0f;
 }
 
 template <int G>
@@ -361,113 +513,165 @@ __global__ void __launch_bounds__(256) sparse_attn_fp8_tile_kernel(
     for (int g = 0; g < G; ++g) outr[(hb + g) * kKvDim + tid] = acc[g];
 }
 
-__global__ void __launch_bounds__(256) sparse_attn_fp8_online_kernel(
+constexpr int kOnlineHeads = 16;
+constexpr int kSingleC = 32;
+constexpr size_t kSingleSmemBytes =
+    (size_t) 16 * 256 * 2 +       // Q F16
+    (size_t) kSingleC * 256 * 2 + // K/V F16 tile
+    2 * 16 * kSingleC * 2 +       // P hi/lo
+    kSingleC * 2 * sizeof(float) + 16 * 4 * sizeof(float) +
+    16 * 256 * sizeof(float);     // output tile
+
+__global__ void __launch_bounds__(256) sparse_attn_fp8_online_tc1_kernel(
     const float* __restrict__ q, const uint8_t* __restrict__ rows, int64_t cache_row_stride,
     const int32_t* __restrict__ idx, int kk_base, int heads, float scale, float* __restrict__ out) {
-    constexpr int G = 8;
-    constexpr int C = 256;
-    const int hb = (int) blockIdx.x * G;
-    const int row_id = (int) blockIdx.y;
+    using namespace nvcuda;
+    const int row_id = (int) blockIdx.x;
     const int kk = min(kk_base + row_id, 2048);
     const float* qr = q + (size_t) row_id * (size_t) heads * kKvDim;
     const int32_t* idxr = idx + (size_t) row_id * 2048;
     float* outr = out + (size_t) row_id * (size_t) heads * kKvDim;
     const uint8_t* cache = rows + (size_t) row_id * (size_t) cache_row_stride;
     const int tid = (int) threadIdx.x, warp = tid >> 5, lane = tid & 31;
-    extern __shared__ float sh[];
-    float* sq = sh;
-    float* sc = sh + G * kKvDim;
-    __shared__ float m_run[G], l_run[G], alpha_s[G], beta_s[G];
-#pragma unroll
-    for (int g = 0; g < G; ++g) sq[g * kKvDim + tid] = bf_round(qr[(hb + g) * kKvDim + tid]);
-    if (tid < G) {
-        m_run[tid] = -3.402823466e+38f;
-        l_run[tid] = 0.0f;
+    extern __shared__ __align__(32) unsigned char smem[];
+    __half* sq = reinterpret_cast<__half*>(smem);
+    __half* skv = sq + 16 * 256;
+    __half* p16 = skv + kSingleC * 256;
+    float* scales = reinterpret_cast<float*>(p16 + 2 * 16 * kSingleC);
+    float* mh = scales + 2 * kSingleC;
+    float* lh = mh + 16;
+    float* alpha_s = lh + 16;
+    float* otile = alpha_s + 16;
+    if (tid < 16) {
+        mh[tid] = -3.402823466e+38f;
+        lh[tid] = 0.f;
+        alpha_s[tid] = 0.f;
     }
-    float acc[G];
+    for (int i = tid; i < 16 * 256; i += 256) sq[i] = __float2half(bf_round(qr[i]));
+    float acc[16];
 #pragma unroll
-    for (int g = 0; g < G; ++g) acc[g] = 0.0f;
+    for (int h = 0; h < 16; ++h) acc[h] = 0.f;
     __syncthreads();
-    const int vg = tid >> 7;
-    for (int base = 0; base < kk; base += C) {
-        const int c = min(C, kk - base);
-        if (tid < c) {
-            const int p = idxr[base + tid];
-            const uint8_t* row = cache + (size_t) p * kKvRowBytes;
-            const float* rs = reinterpret_cast<const float*>(row + 2 * kKvDim);
-            float d0[G], d1[G];
-#pragma unroll
-            for (int g = 0; g < G; ++g) {
-                d0[g] = 0.0f;
-                d1[g] = 0.0f;
+
+    auto load_tile = [&](int base, int c, bool vhalf) {
+        for (int idx_t = tid; idx_t < kSingleC * 16; idx_t += 256) {
+            const int j = idx_t >> 4, ch = idx_t & 15;
+            uint4 raw = make_uint4(0, 0, 0, 0);
+            float vscale = 1.f;
+            if (j < c) {
+                const int p = __ldg(idxr + base + j);
+                const uint8_t* row = cache + (size_t) p * kKvRowBytes;
+                if (vhalf) vscale = reinterpret_cast<const float*>(row + 2 * kKvDim)[2 + (ch >= 8)];
+                raw = *reinterpret_cast<const uint4*>(row + (vhalf ? kKvDim : 0) + ch * 16);
             }
+            const uint32_t in[4] = {raw.x, raw.y, raw.z, raw.w};
+            uint32_t w[8];
+            const __half2 vs = __float2half2_rn(vscale);
 #pragma unroll
-            for (int half = 0; half < 2; ++half) {
-                const uint4* words = reinterpret_cast<const uint4*>(row + half * 128);
-#pragma unroll
-                for (int q = 0; q < 8; ++q) {
-                    const uint4 v = words[q];
-                    const unsigned w[4] = {v.x, v.y, v.z, v.w};
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-#pragma unroll
-                        for (int b = 0; b < 4; ++b) {
-                            const int d = q * 16 + i * 4 + b;
-                            const float kv = e4m3_to_f32((uint8_t) ((w[i] >> (8 * b)) & 0xffu));
-#pragma unroll
-                            for (int g = 0; g < G; ++g) {
-                                if (half == 0) d0[g] += sq[g * kKvDim + d] * kv;
-                                else d1[g] += sq[g * kKvDim + 128 + d] * kv;
-                            }
-                        }
-                    }
+            for (int i = 0; i < 4; ++i) {
+                uint32_t a = e4m3x2_f16x2((uint16_t) (in[i] & 0xFFFFu));
+                uint32_t b = e4m3x2_f16x2((uint16_t) (in[i] >> 16));
+                if (vhalf) {
+                    __half2 ah = *reinterpret_cast<__half2*>(&a);
+                    __half2 bh = *reinterpret_cast<__half2*>(&b);
+                    ah = __hmul2(ah, vs);
+                    bh = __hmul2(bh, vs);
+                    a = *reinterpret_cast<uint32_t*>(&ah);
+                    b = *reinterpret_cast<uint32_t*>(&bh);
                 }
+                w[2 * i] = a;
+                w[2 * i + 1] = b;
             }
+            uint4* dst = reinterpret_cast<uint4*>(skv + j * 256 + ch * 16);
+            dst[0] = make_uint4(w[0], w[1], w[2], w[3]);
+            dst[1] = make_uint4(w[4], w[5], w[6], w[7]);
+        }
+        if (!vhalf && tid < kSingleC) {
+            float s0 = 0.f, s1 = 0.f;
+            if (tid < c) {
+                const int p = __ldg(idxr + base + tid);
+                const float* rs = reinterpret_cast<const float*>(cache + (size_t) p * kKvRowBytes + 2 * kKvDim);
+                s0 = rs[0];
+                s1 = rs[1];
+            }
+            scales[2 * tid] = s0;
+            scales[2 * tid + 1] = s1;
+        }
+    };
+    const int g = warp >> 2, qtr = warp & 3;
+    for (int base = 0; base < kk; base += kSingleC) {
+        const int c = min(kSingleC, kk - base);
+        load_tile(base, c, false);
+        __syncthreads();
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> qk;
+        wmma::fill_fragment(qk, 0.f);
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa;
+        wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> fb;
 #pragma unroll
-            for (int g = 0; g < G; ++g) sc[g * C + tid] = (d0[g] * rs[0] + d1[g] * rs[1]) * scale;
+        for (int ks = 0; ks < 4; ++ks) {
+            wmma::load_matrix_sync(fa, skv + (g * 16) * 256 + qtr * 64 + ks * 16, 256);
+            wmma::load_matrix_sync(fb, sq + qtr * 64 + ks * 16, 256);
+            wmma::mma_sync(qk, fa, fb, qk);
         }
         __syncthreads();
-        const int gs = warp;
-        float mx = -3.402823466e+38f;
-        for (int j = lane; j < c; j += 32) mx = fmaxf(mx, sc[gs * C + j]);
-        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
-        float sum = 0.0f;
-        for (int j = lane; j < c; j += 32) {
-            const float e = expf(sc[gs * C + j] - mx);
-            sc[gs * C + j] = e;
-            sum += e;
-        }
-        for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
-        if (lane == 0) {
-            const float old_m = m_run[gs];
-            const float new_m = fmaxf(old_m, mx);
-            const float alpha = old_m == -3.402823466e+38f ? 0.0f : expf(old_m - new_m);
-            const float beta = expf(mx - new_m);
-            m_run[gs] = new_m;
-            l_run[gs] = l_run[gs] * alpha + sum * beta;
-            alpha_s[gs] = alpha;
-            beta_s[gs] = beta;
+        float* sdot = reinterpret_cast<float*>(skv);
+        wmma::store_matrix_sync(sdot + qtr * (16 * kSingleC) + g * 16, qk, kSingleC, wmma::mem_col_major);
+        __syncthreads();
+
+        for (int hh = 0; hh < 2; ++hh) {
+            const int h = warp + hh * 8;
+            float sv = -3.402823466e+38f;
+            if (lane < c) {
+                const float d0 = sdot[h * kSingleC + lane] +
+                                 sdot[16 * kSingleC + h * kSingleC + lane];
+                const float d1 = sdot[2 * 16 * kSingleC + h * kSingleC + lane] +
+                                 sdot[3 * 16 * kSingleC + h * kSingleC + lane];
+                sv = (d0 * scales[2 * lane] + d1 * scales[2 * lane + 1]) * scale;
+            }
+            float mx = sv;
+            for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+            const float old_m = mh[h], new_m = fmaxf(old_m, mx);
+            const float alpha = old_m == -3.402823466e+38f ? 0.f : expf(old_m - new_m);
+            const float p = lane < c ? expf(sv - new_m) : 0.f;
+            float sum = p;
+            for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
+            const __half hi = __float2half(p);
+            const __half lo = __float2half(p - __half2float(hi));
+            p16[h * kSingleC + lane] = hi;
+            p16[16 * kSingleC + h * kSingleC + lane] = lo;
+            if (lane == 0) {
+                mh[h] = new_m;
+                lh[h] = lh[h] * alpha + sum;
+                alpha_s[h] = alpha;
+            }
         }
         __syncthreads();
-        if (tid < c) {
-#pragma unroll
-            for (int g = 0; g < G; ++g) sc[g * C + tid] *= beta_s[g];
-        }
-#pragma unroll
-        for (int g = 0; g < G; ++g) acc[g] *= alpha_s[g];
+        load_tile(base, c, true);
         __syncthreads();
-        for (int j = 0; j < c; ++j) {
-            const int p = idxr[base + j];
-            const uint8_t* row = cache + (size_t) p * kKvRowBytes;
-            const float* rs = reinterpret_cast<const float*>(row + 2 * kKvDim);
-            const float v = e4m3_to_f32(row[kKvDim + tid]) * rs[2 + vg];
-#pragma unroll
-            for (int g = 0; g < G; ++g) acc[g] = __fmaf_rn(sc[g * C + j], v, acc[g]);
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> t0, t1;
+        wmma::fill_fragment(t0, 0.f);
+        wmma::fill_fragment(t1, 0.f);
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> pa_hi, pa_lo;
+        wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> vb;
+        const int n0 = warp * 32, n1 = n0 + 16;
+        const int ksteps = (c + 15) / 16;
+        for (int ks = 0; ks < ksteps; ++ks) {
+            wmma::load_matrix_sync(pa_hi, p16 + ks * 16, kSingleC);
+            wmma::load_matrix_sync(pa_lo, p16 + 16 * kSingleC + ks * 16, kSingleC);
+            wmma::load_matrix_sync(vb, skv + (ks * 16) * 256 + n0, 256);
+            wmma::mma_sync(t0, pa_hi, vb, t0);
+            wmma::mma_sync(t0, pa_lo, vb, t0);
+            wmma::load_matrix_sync(vb, skv + (ks * 16) * 256 + n1, 256);
+            wmma::mma_sync(t1, pa_hi, vb, t1);
+            wmma::mma_sync(t1, pa_lo, vb, t1);
         }
+        wmma::store_matrix_sync(otile + n0, t0, 256, wmma::mem_row_major);
+        wmma::store_matrix_sync(otile + n1, t1, 256, wmma::mem_row_major);
         __syncthreads();
+#pragma unroll
+        for (int h = 0; h < 16; ++h) acc[h] = acc[h] * alpha_s[h] + otile[h * 256 + tid];
     }
-#pragma unroll
-    for (int g = 0; g < G; ++g) outr[(hb + g) * kKvDim + tid] = acc[g] / l_run[g];
+    for (int h = 0; h < 16; ++h) outr[h * 256 + tid] = acc[h] / lh[h];
 }
 
 __global__ void quantize_indexer_q_fp8_kernel(const float* __restrict__ q, const float* __restrict__ weights,
@@ -764,17 +968,56 @@ void store_sparse_kv_fp8(uint8_t* cache_rows, int pos, const float* k, const flo
 
 void store_sparse_kv_fp8_dyn(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident,
                              const int32_t* cell_dev, int add, const float* k, const float* v, void* stream) {
-    store_kv_fp8_dyn_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, kv_resident, cell_dev, add, k, v,
-                                                                 0.0f);
+    store_kv_fp8_dyn_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, kv_resident, 0, nullptr,
+                                                                   cell_dev, add, k, v, 0.0f);
     check("store_sparse_kv_fp8_dyn");
+}
+
+void store_sparse_kv_fp8_dyn_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident, int ring_cells,
+                                  int32_t* ring_tags, const int32_t* cell_dev, int add, const float* k, const float* v,
+                                  void* stream) {
+    if (ring_cells < 0 || (ring_cells > 0 && ((ring_cells & (ring_cells - 1)) != 0 || ring_tags == nullptr))) {
+        halo::log::error("halo mistral5", "store_sparse_kv_fp8_dyn_ring: bad ring geometry cells=%d", ring_cells);
+        std::abort();
+    }
+    store_kv_fp8_dyn_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, kv_resident, ring_cells,
+                                                                   ring_tags, cell_dev, add, k, v, 0.0f);
+    check("store_sparse_kv_fp8_dyn_ring");
 }
 
 void store_sparse_kv_fp8_rows(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells, int64_t pos,
                               int rows, const float* k, const float* v, void* stream) {
     if (rows <= 0) return;
-    store_kv_fp8_rows_kernel<<<(unsigned) rows, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, keep_cells, pos,
-                                                                                 rows, k, v, 0.0f);
+    store_kv_fp8_rows_kernel<<<(unsigned) rows, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, keep_cells, 0,
+                                                                                 nullptr, pos, rows, k, v, 0.0f);
     check("store_sparse_kv_fp8_rows");
+}
+
+void store_sparse_kv_fp8_rows_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells,
+                                   int ring_cells, int32_t* ring_tags, int64_t pos, int rows, const float* k,
+                                   const float* v, void* stream) {
+    if (ring_cells < 0 || (ring_cells > 0 && ((ring_cells & (ring_cells - 1)) != 0 || ring_tags == nullptr))) {
+        halo::log::error("halo mistral5", "store_sparse_kv_fp8_rows_ring: bad ring geometry cells=%d", ring_cells);
+        std::abort();
+    }
+    if (rows <= 0) return;
+    if (ring_cells > 0 && rows > ring_cells) {
+        store_kv_fp8_rows_kernel<<<(unsigned) rows, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, keep_cells,
+                                                                                    0, nullptr, pos, rows, k, v, 0.0f);
+        const int64_t start = std::max<int64_t>(pos, keep_cells);
+        const int64_t end = pos + rows;
+        if (end > start) {
+            const int64_t first = std::max<int64_t>(start, end - (int64_t) ring_cells);
+            const int64_t n = end - first;
+            store_kv_fp8_ring_range_kernel<<<(unsigned) n, 256, 0, (cudaStream_t) stream>>>(
+                dev_rows, (int) keep_cells, ring_cells, ring_tags, first, pos, (int) n, k, v, 0.0f);
+        }
+    } else {
+        store_kv_fp8_rows_kernel<<<(unsigned) rows, 256, 0, (cudaStream_t) stream>>>(dev_rows, host_rows, keep_cells,
+                                                                                    ring_cells, ring_tags, pos, rows, k, v,
+                                                                                    0.0f);
+    }
+    check("store_sparse_kv_fp8_rows_ring");
 }
 
 void sparse_attn_fp8(const float* q, const uint8_t* cache_rows, const int32_t* idx, int k, int heads, float scale,
@@ -826,6 +1069,24 @@ void sparse_attn_fp8_batch(const float* q, const uint8_t* cache_rows, int64_t ca
     check("sparse_attn_fp8_batch");
 }
 
+void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
+                           int k, int n_rows, int heads, float scale, float* partial_out, float* partial_m,
+                           float* partial_l, int splits, float* out, void* stream) {
+    if (k <= 0 || k > 2048 || n_rows <= 0 || n_rows > 65535 || heads <= 0 || cache_row_stride < 0 || splits < 1 ||
+        splits > 16 || !q || !cache_rows || !idx || !partial_out || !partial_m || !partial_l || !out) {
+        halo::log::error("halo mistral5", "sparse_attn_fp8_split: bad geometry k=%d rows=%d heads=%d splits=%d", k,
+                         n_rows, heads, splits);
+        std::abort();
+    }
+    sparse_attn_fp8_split_kernel<<<dim3((unsigned) heads, (unsigned) n_rows, (unsigned) splits), 256, 0,
+                                   (cudaStream_t) stream>>>(q, cache_rows, cache_row_stride, idx, k, heads, splits,
+                                                            scale, partial_out, partial_m, partial_l);
+    check("sparse_attn_fp8_split");
+    sparse_attn_fp8_combine_kernel<<<dim3((unsigned) heads, (unsigned) n_rows), 256, 0, (cudaStream_t) stream>>>(
+        partial_out, partial_m, partial_l, heads, splits, out);
+    check("sparse_attn_fp8_combine");
+}
+
 void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                             int k, int n_rows, int heads, float scale, float* out, void* stream) {
     if (k <= 0 || k > 2048 || n_rows <= 0 || n_rows > 65535 || heads <= 0 || heads % 8 != 0 ||
@@ -835,10 +1096,12 @@ void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t c
                          (long long) cache_row_stride);
         std::abort();
     }
-    const size_t shmem = (size_t) 8 * (kKvDim + 256) * sizeof(float);
-    sparse_attn_fp8_online_kernel<<<dim3((unsigned) (heads / 8), (unsigned) n_rows), 256, shmem,
-                                    (cudaStream_t) stream>>>(q, cache_rows, cache_row_stride, idx, k, heads, scale,
-                                                             out);
+    if (heads != kOnlineHeads) {
+        halo::log::error("halo mistral5", "sparse_attn_fp8_online: unsupported heads=%d", heads);
+        std::abort();
+    }
+    sparse_attn_fp8_online_tc1_kernel<<<(unsigned) n_rows, 256, kSingleSmemBytes, (cudaStream_t) stream>>>(
+        q, cache_rows, cache_row_stride, idx, k, heads, scale, out);
     check("sparse_attn_fp8_online");
 }
 

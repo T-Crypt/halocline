@@ -133,10 +133,11 @@ void run_case(Fixture& f, const std::vector<uint8_t>& blobs, const std::vector<i
     mxfp4_device_plan(f.ids_dev, T, kTopk, kExperts, 1, f.res_dev, f.slot_ptrs, kSlots, f.plan, f.mb_d, f.x_dev,
                       kLatent, s);
     uint16_t* h_act = reinterpret_cast<uint16_t*>(f.h_group);
-    check(mxfp4_prefill_grouped_w1_dev(f.plan->vram_blobs, f.plan->vram_rows, &f.plan->n_vram, f.x_dev, h_act, 3,
-                                       entries, s),
+    check(mxfp4_prefill_grouped_w1_dev(f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count,
+                                       f.plan->vram_rows, &f.plan->n_vram_tasks, f.x_dev, h_act, 3, entries, s),
           "device-plan tensor-core w1");
-    check(mxfp4_prefill_grouped_w2_dev(f.plan->vram_blobs, &f.plan->n_vram, h_act, f.partials, entries, s),
+    check(mxfp4_prefill_grouped_w2_dev(f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count,
+                                       &f.plan->n_vram_tasks, h_act, f.partials, entries, s),
           "device-plan tensor-core w2");
     mxfp4_device_wait(&f.plan->n_cpu, &f.mb_d->ack, 1, s);
     mxfp4_expert_combine_dev(f.plan->order, f.plan->kind, f.w_dev, f.partials, f.mb_d->partials, T, kTopk, kLatent,
@@ -554,6 +555,27 @@ int main() {
             bool ok = true;
             for (int i = 0; i < 2048; ++i) ok = ok && a[(size_t) i] == b[(size_t) i];
             check(ok, "tie topk workspace parity");
+            cudaFree(scores);
+        }
+        {
+            constexpr int n = 100000;
+            float* scores = nullptr;
+            check(cudaMalloc(&scores, (size_t) n * sizeof(float)) == cudaSuccess, "compact topk scores");
+            std::vector<float> host((size_t) n);
+            for (int i = 0; i < n; ++i) host[(size_t) i] = std::sin((float) i * 0.137f) * 2.0f + (float) (i % 97) * 0.001f;
+            check(cudaMemcpy(scores, host.data(), host.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+                  "compact topk upload");
+            int p = n - 1;
+            check(cudaMemcpy(cell_dev, &p, 4, cudaMemcpyHostToDevice) == cudaSuccess, "compact topk pos");
+            indexer_topk(scores, 1, n, n, 0, 2048, idx_old, nullptr);
+            indexer_topk_dyn_ws(scores, 1, cell_dev, 1, 1, 0, 2048, idx_new, topk_ws, nullptr);
+            std::vector<int32_t> a(2048, -7), b(2048, -7);
+            check(cudaMemcpy(a.data(), idx_old, 2048 * 4, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(b.data(), idx_new, 2048 * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "compact topk readback");
+            bool ok = true;
+            for (int i = 0; i < 2048; ++i) ok = ok && a[(size_t) i] == b[(size_t) i];
+            check(ok, "compact topk workspace parity");
             cudaFree(scores);
         }
         {

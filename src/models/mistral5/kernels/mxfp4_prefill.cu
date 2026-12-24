@@ -13,6 +13,7 @@
 #include "halo/log.hpp"
 
 #include <cuda_runtime.h>
+#include <cuda_bf16.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -20,10 +21,13 @@
 namespace halo::models::mistral5::kernels {
 namespace {
 
-using ::halo::kernels::bf16_from_f32;
 using ::halo::kernels::e2m1x2_permute;
 using ::halo::kernels::f32_from_bf16;
 using ::halo::kernels::mul_bf16x2;
+
+__device__ __forceinline__ uint16_t bf16_bits(float v) {
+    return __bfloat16_as_ushort(__float2bfloat16_rn(v));
+}
 
 constexpr int kW1Bytes = 4096 * 384;
 constexpr int kW2Off = kW1Bytes + 4096 * 24;
@@ -32,7 +36,7 @@ constexpr int kW2ScalesOff = kW2Off + kW2Bytes;
 constexpr int kLatent = 768;
 constexpr int kHidden = 4096;
 constexpr int kPrefillTaskRows = 96;   // routed rows per prefill task
-constexpr int kDecodeTaskRows = 16;    // one MMA tile per device-plan decode task
+constexpr int kDecodeTaskRows = kDevMoeTaskRows;    // one MMA tile per device-plan decode task
 constexpr int kBW = 128;         // output rows per work item
 constexpr int kBK = 64;          // K values per stage
 constexpr int kStride = 66;      // padded activation row stride (halves) for conflict-free reads
@@ -96,8 +100,8 @@ __global__ __launch_bounds__(kThreads, 1) void grouped_prefill_kernel(
         const int task = work / kOutBlocks;
         const int outb = work - task * kOutBlocks;
         const uint8_t* blob = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(task_blob[task]));
-        const int start = DevTask ? task : task_start[task];
-        const int nrows = DevTask ? 1 : task_rows[task];
+        const int start = task_start[task];
+        const int nrows = task_rows[task];
 
         if constexpr (W1) {
             if (tid < BT)
@@ -143,14 +147,14 @@ __global__ __launch_bounds__(kThreads, 1) void grouped_prefill_kernel(
 #pragma unroll
                     for (int l = 0; l < 4; ++l) {
                         const float xv = vals[l];
-                        const uint16_t hi = bf16_from_f32(xv);
+                        const uint16_t hi = bf16_bits(xv);
                         out[0][l] = hi;
                         if constexpr (TERMS > 1) {
                             const float r1 = xv - f32_from_bf16(hi);
-                            const uint16_t mid = bf16_from_f32(r1);
+                            const uint16_t mid = bf16_bits(r1);
                             const float r2 = r1 - f32_from_bf16(mid);
                             out[1][l] = mid;
-                            out[2][l] = bf16_from_f32(r2);
+                            out[2][l] = bf16_bits(r2);
                         }
                     }
 #pragma unroll
@@ -237,9 +241,9 @@ __global__ __launch_bounds__(kThreads, 1) void grouped_prefill_kernel(
                     const float v1 = acc[mt][f][2 * h + 1];
                     if constexpr (W1) {
                         const auto act_value = [](float v) -> uint16_t {
-                            const float cl = f32_from_bf16(bf16_from_f32(16.f * tanhf(v / 16.f)));
+                            const float cl = f32_from_bf16(bf16_bits(16.f * tanhf(v / 16.f)));
                             const float r = cl > 0.f ? cl : 0.f;
-                            return bf16_from_f32(r * r);
+                            return bf16_bits(r * r);
                         };
                         uint16_t* dst = reinterpret_cast<uint16_t*>(
                             static_cast<uint16_t*>(output) + (size_t) (start + j) * kHidden + row);
@@ -286,20 +290,21 @@ bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_sta
     return launch_grouped<false, 1>(task_blob, task_start, task_rows, n_tasks, nullptr, h_act, partials, stream);
 }
 
-bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* token_rows, const int32_t* count_dev,
-                                  const float* x, uint16_t* h_act, int terms, int max_tasks, void* stream) {
+bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                                  const int32_t* token_rows, const int32_t* count_dev, const float* x, uint16_t* h_act,
+                                  int terms, int max_tasks, void* stream) {
     if (max_tasks <= 0) return true;
     const int grid = std::min(max_tasks * (kHidden / kBW), 2048);
     if (terms == 1) {
         constexpr int kShared = kDecodeTaskRows * kStride * 2 + kBW * (kBK / 2) + kBW * 2;
         grouped_prefill_kernel<true, 1, kDecodeTaskRows, true><<<grid, kThreads, kShared,
                                                                 (cudaStream_t) stream>>>(
-            task_blob, nullptr, nullptr, count_dev, max_tasks, token_rows, x, h_act);
+            task_blob, task_start, task_rows, count_dev, max_tasks, token_rows, x, h_act);
     } else if (terms == 3) {
         constexpr int kShared = 3 * kDecodeTaskRows * kStride * 2 + kBW * (kBK / 2) + kBW * 2;
         grouped_prefill_kernel<true, 3, kDecodeTaskRows, true><<<grid, kThreads, kShared,
                                                                 (cudaStream_t) stream>>>(
-            task_blob, nullptr, nullptr, count_dev, max_tasks, token_rows, x, h_act);
+            task_blob, task_start, task_rows, count_dev, max_tasks, token_rows, x, h_act);
     } else {
         return false;
     }
@@ -307,14 +312,15 @@ bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* toke
     return true;
 }
 
-bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* count_dev, const uint16_t* h_act,
-                                  float* partials, int max_tasks, void* stream) {
+bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                                  const int32_t* count_dev, const uint16_t* h_act, float* partials, int max_tasks,
+                                  void* stream) {
     if (max_tasks <= 0) return true;
     constexpr int kShared = kDecodeTaskRows * kStride * 2 + kBW * (kBK / 2) + kBW * 2;
     const int grid = std::min(max_tasks * (kLatent / kBW), 2048);
     grouped_prefill_kernel<false, 1, kDecodeTaskRows, true><<<grid, kThreads, kShared,
                                                               (cudaStream_t) stream>>>(
-        task_blob, nullptr, nullptr, count_dev, max_tasks, nullptr, h_act, partials);
+        task_blob, task_start, task_rows, count_dev, max_tasks, nullptr, h_act, partials);
     check("mxfp4 grouped prefill dev w2");
     return true;
 }

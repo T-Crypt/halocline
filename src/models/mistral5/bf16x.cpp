@@ -7,13 +7,6 @@
 namespace halo::models::mistral5::bf16x {
 namespace {
 
-inline uint32_t bits_from_bytes(const uint8_t* p, int byte, int bit, int nbits) {
-    uint32_t v = p[byte];
-    if (bit + nbits > 8) v |= (uint32_t) p[byte + 1] << 8;
-    if (bit + nbits > 16) v |= (uint32_t) p[byte + 2] << 16;
-    return (v >> bit) & ((1u << nbits) - 1u);
-}
-
 void encode_row(const uint16_t* src, int64_t cols, uint8_t* dst, uint32_t* overflow_count) {
     const int64_t row_blocks = cols / kBlock;
     uint32_t overflow = 0;
@@ -67,6 +60,42 @@ void encode_row(const uint16_t* src, int64_t cols, uint8_t* dst, uint32_t* overf
     if (overflow_count != nullptr) *overflow_count = overflow;
 }
 
+void encode_row_device(const uint16_t* src, int64_t cols, uint8_t* dst, uint32_t* overflow_count) {
+    const int64_t row_blocks = cols / kBlock;
+    const int64_t emax_bytes = packed_emax_bytes(row_blocks);
+    std::memset(dst, 0, (size_t) packed_row_bytes(row_blocks));
+    uint32_t* bits = reinterpret_cast<uint32_t*>(dst + emax_bytes);
+    uint32_t overflow = 0;
+    for (int64_t b = 0; b < row_blocks; ++b) {
+        const uint16_t* w = src + b * kBlock;
+        uint8_t expo[32], mant[32], sign[32], emax[2] = {7, 7};
+        for (int j = 0; j < 32; ++j) {
+            const uint16_t v = w[j];
+            const uint8_t e = (uint8_t) ((v >> 7) & 0xFFu);
+            const int h = j >> 4;
+            if (e > emax[h]) emax[h] = e;
+            expo[j] = e;
+            mant[j] = (uint8_t) (v & 0x7Fu);
+            sign[j] = (uint8_t) ((v >> 15) & 1u);
+        }
+        dst[2 * b] = emax[0];
+        dst[2 * b + 1] = emax[1];
+        const int bit = (int) (11 * b);
+        const int word = bit >> 5, off = bit & 31;
+        for (int j = 0; j < 32; ++j) {
+            const int d = (int) emax[j >> 4] - (int) expo[j];
+            const uint32_t d3 = (uint32_t) (d > 7 ? 7 : d);
+            const uint32_t code = ((uint32_t) sign[j] << 10) | ((uint32_t) mant[j] << 3) | d3;
+            const uint64_t placed = (uint64_t) code << off;
+            uint32_t* p = bits + (size_t) word * 32 + j;
+            *p |= (uint32_t) placed;
+            if (off + 11 > 32) p[32] |= (uint32_t) (placed >> 32);
+            if (d >= 7 && (w[j] & 0x7FFFu) != 0) ++overflow;
+        }
+    }
+    if (overflow_count != nullptr) *overflow_count = overflow;
+}
+
 void collect_row_overflow(const uint16_t* src, int64_t cols, uint16_t* entries, uint64_t at) {
     const int64_t row_blocks = cols / kBlock;
     for (int64_t b = 0; b < row_blocks; ++b) {
@@ -112,19 +141,9 @@ void parallel_rows(int64_t rows, int64_t cols, Fn&& fn) {
 
 }  // namespace
 
-uint16_t decode_bits_host(const uint8_t* block, int lane) {
-    const uint32_t emax = block[lane >> 4];
-    const uint32_t sign = (block[2 + (lane >> 3)] >> (lane & 7)) & 1u;
-    const int mb = 7 * lane;
-    const uint32_t mant = bits_from_bytes(block, 6 + (mb >> 3), mb & 7, 7);
-    const int db = 3 * lane;
-    const uint32_t delta = bits_from_bytes(block, 34 + (db >> 3), db & 7, 3);
-    const uint32_t expo = delta < 7 ? emax - delta : 0u;
-    return (uint16_t) ((sign << 15) | (expo << 7) | mant);
-}
-
-uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
-                     std::string& err) {
+namespace {
+uint64_t encode_host_impl(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, bool device_layout,
+                          HostTensor& out, std::string& err) {
     out = HostTensor{};
     err.clear();
     if (src == nullptr || cols <= 0 || rows <= 0 || (cols % kBlock) != 0) {
@@ -135,14 +154,20 @@ uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossl
     out.cols = cols;
     out.row_blocks = cols / kBlock;
     out.lossless = lossless;
-    out.blocks.resize((size_t) rows * (size_t) out.row_blocks * kBlockBytes);
+    out.device_layout = device_layout;
+    const int64_t row_bytes =
+        device_layout ? packed_row_bytes(out.row_blocks) : out.row_blocks * kBlockBytes;
+    out.blocks.resize((size_t) rows * (size_t) row_bytes);
     std::vector<uint32_t> counts(lossless ? (size_t) rows : 0, 0);
     parallel_rows(rows, cols, [&](int64_t r0, int64_t r1) {
         for (int64_t r = r0; r < r1; ++r) {
             uint32_t cnt = 0;
-            encode_row(src + (size_t) r * (size_t) cols, cols,
-                       out.blocks.data() + (size_t) r * (size_t) out.row_blocks * kBlockBytes,
-                       lossless ? &cnt : nullptr);
+            uint8_t* dst = out.blocks.data() + (size_t) r * (size_t) row_bytes;
+            const uint16_t* src_row = src + (size_t) r * (size_t) cols;
+            if (device_layout)
+                encode_row_device(src_row, cols, dst, lossless ? &cnt : nullptr);
+            else
+                encode_row(src_row, cols, dst, lossless ? &cnt : nullptr);
             if (lossless) counts[(size_t) r] = cnt;
         }
     });
@@ -163,11 +188,44 @@ uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossl
     });
     return total;
 }
+}  // namespace
+
+uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
+                     std::string& err) {
+    return encode_host_impl(src, cols, rows, lossless, false, out, err);
+}
+
+uint64_t encode_host_device(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
+                            std::string& err) {
+    return encode_host_impl(src, cols, rows, lossless, true, out, err);
+}
 
 void decode_row_host(const HostTensor& table, int64_t row, uint16_t* dst) {
     const uint8_t* src = table.blocks.data() + (size_t) row * (size_t) table.row_blocks * kBlockBytes;
-    for (int64_t b = 0; b < table.row_blocks; ++b)
-        for (int j = 0; j < 32; ++j) dst[b * 32 + j] = decode_bits_host(src + b * kBlockBytes, j);
+    for (int64_t b = 0; b < table.row_blocks; ++b) {
+        const uint8_t* blk = src + b * kBlockBytes;
+        uint32_t sign_bits;
+        uint32_t mw[8] = {};
+        uint32_t dw[4] = {};
+        std::memcpy(&sign_bits, blk + 2, 4);
+        std::memcpy(mw, blk + 6, 28);
+        std::memcpy(dw, blk + 34, 12);
+        const uint32_t emax0 = blk[0], emax1 = blk[1];
+        uint16_t* out = dst + b * kBlock;
+#pragma GCC unroll 32
+        for (int j = 0; j < 32; ++j) {
+            const int mb = 7 * j, mw_idx = mb >> 5, moff = mb & 31;
+            const uint32_t mant =
+                (uint32_t) (((uint64_t) mw[mw_idx] | ((uint64_t) mw[mw_idx + 1] << 32)) >> moff) & 0x7Fu;
+            const int db = 3 * j, dw_idx = db >> 5, doff = db & 31;
+            const uint32_t delta =
+                (uint32_t) (((uint64_t) dw[dw_idx] | ((uint64_t) dw[dw_idx + 1] << 32)) >> doff) & 7u;
+            const uint32_t emax = (j < 16 ? emax0 : emax1);
+            const uint32_t expo = delta < 7u ? emax - delta : 0u;
+            const uint32_t sign = (sign_bits >> j) & 1u;
+            out[j] = (uint16_t) ((sign << 15) | (expo << 7) | mant);
+        }
+    }
     if (table.lossless) {
         const uint32_t begin = table.row_off[(size_t) row], end = table.row_off[(size_t) row + 1];
         for (uint32_t e = begin; e < end; ++e)

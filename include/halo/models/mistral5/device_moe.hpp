@@ -5,6 +5,7 @@
 namespace halo::models::mistral5 {
 
 inline constexpr int kDevMoeMaxRows = 8;
+inline constexpr int kDevMoeTaskRows = 16;
 inline constexpr int kDevMoeMaxEntries = kDevMoeMaxRows * 10;
 inline constexpr int kDevMoeLatent = 768;
 
@@ -13,12 +14,14 @@ inline constexpr int kDevMoeLatent = 768;
 struct DeviceMoeLayerPlan {
     int32_t n_entries;
     int32_t n_vram;
+    int32_t n_vram_tasks;
     int32_t n_cpu;
     int32_t n_cpu_groups;
     int32_t kind[kDevMoeMaxEntries];       // 0: VRAM resident, 1: CPU pool
     int32_t order[kDevMoeMaxEntries];      // selection entry -> partial row in its tier
     int32_t vram_rows[kDevMoeMaxEntries];  // token row per resident entry
-    int32_t vram_out[kDevMoeMaxEntries];   // output partial row per resident entry
+    int32_t vram_start[kDevMoeMaxEntries]; // first resident entry of each unique-expert task
+    int32_t vram_count[kDevMoeMaxEntries]; // resident entries in each unique-expert task
     uint64_t vram_blobs[kDevMoeMaxEntries];
 };
 

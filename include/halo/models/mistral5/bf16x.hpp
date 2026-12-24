@@ -10,12 +10,22 @@ namespace halo::models::mistral5::bf16x {
 
 constexpr int64_t kBlock = 32;
 constexpr int64_t kBlockBytes = 46;
+constexpr int64_t kPackedHeaderAlign = 16;
+
+inline int64_t packed_emax_bytes(int64_t row_blocks) {
+    return ((2 * row_blocks + kPackedHeaderAlign - 1) / kPackedHeaderAlign) * kPackedHeaderAlign;
+}
+inline int64_t packed_words(int64_t row_blocks) { return (11 * row_blocks + 31) / 32; }
+inline int64_t packed_row_bytes(int64_t row_blocks) {
+    return packed_emax_bytes(row_blocks) + packed_words(row_blocks) * 128;
+}
 
 struct HostTensor {
     int64_t rows = 0;
     int64_t cols = 0;
     int64_t row_blocks = 0;
     bool lossless = false;
+    bool device_layout = false;
     std::vector<uint8_t> blocks;
     std::vector<uint32_t> row_off;
     std::vector<uint16_t> entries;
@@ -28,8 +38,9 @@ struct HostTensor {
 uint64_t encode_host(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
                      std::string& err);
 
-/// Decode one BF16 bit pattern from `block` at `lane` (0..31).
-uint16_t decode_bits_host(const uint8_t* block, int lane);
+/// Encode with the word-plane row layout consumed by the GPU kernels.
+uint64_t encode_host_device(const uint16_t* src, int64_t cols, int64_t rows, bool lossless, HostTensor& out,
+                            std::string& err);
 
 /// Decode one row of a host BF16X tensor into `dst[cols]`, applying the overflow table when present.
 void decode_row_host(const HostTensor& table, int64_t row, uint16_t* dst);

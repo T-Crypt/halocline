@@ -1040,6 +1040,61 @@ int main(int argc, char** argv) {
                 const auto hb = download(sb, streams0.size(), "wide parity streams b");
                 check(ha == hb, "wide_write_read streams match separate calls bitwise");
                 expect_same_device(oa, ob, (size_t) rows * H, "wide_write_read norm matches separate calls bitwise");
+                float sw[3], sr[3], fac[3];
+                for (int s = 0; s < 3; ++s) {
+                    auto sig = [](float x) { return 1.f / (1.f + std::exp(-x)); };
+                    auto rnd = [](float x) {
+                        return halo::kernels::f32_from_bf16(halo::kernels::bf16_from_f32(x));
+                    };
+                    sw[s] = rnd(2.f * sig(halo::kernels::f32_from_bf16(wlogit[s])));
+                    sr[s] = rnd(1.f - 0.1f * sig(-halo::kernels::f32_from_bf16(rlogit[s])));
+                    fac[s] = rnd(sig(halo::kernels::f32_from_bf16(nlogit[s])));
+                }
+                std::vector<float> want_out((size_t) rows * H);
+                std::vector<uint16_t> want_streams = streams0;
+                for (int r = 0; r < rows; ++r) {
+                    double sq = 0.0;
+                    for (int i = 0; i < H; ++i) {
+                        float up = update[(size_t) r * H + i];
+                        if (use_add) up += add[(size_t) r * H + i];
+                        up = halo::kernels::f32_from_bf16(halo::kernels::bf16_from_f32(up));
+                        for (int s = 0; s < 3; ++s) {
+                            const size_t at = ((size_t) r * 3 + s) * H + i;
+                            const float old = halo::kernels::f32_from_bf16(streams0[at]);
+                            want_streams[at] = halo::kernels::bf16_from_f32(up * sw[s] + old * sr[s]);
+                        }
+                        float v = 0.f;
+                        for (int s = 0; s < 3; ++s) {
+                            const size_t at = ((size_t) r * 3 + s) * H + i;
+                            v += fac[s] * halo::kernels::f32_from_bf16(want_streams[at]);
+                        }
+                        want_out[(size_t) r * H + i] = v;
+                        sq += (double) v * (double) v;
+                    }
+                    const float inv = 1.f / std::sqrt((float) (sq / (double) H) + 1e-5f);
+                    for (int i = 0; i < H; ++i) {
+                        want_out[(size_t) r * H + i] *=
+                            inv * halo::kernels::f32_from_bf16(norm[i]);
+                    }
+                }
+                bool stream_ok = true;
+                for (int r = 0; r < rows && stream_ok; ++r) {
+                    for (int i = 0; i < H; ++i) {
+                        for (int s = 0; s < 3; ++s) {
+                            const size_t at = ((size_t) r * 3 + s) * H + i;
+                            if (ha[at] != want_streams[at]) {
+                                stream_ok = false;
+                                break;
+                            }
+                        }
+                        if (!stream_ok) break;
+                    }
+                }
+                check(stream_ok, "wide_write streams match host reference");
+                const std::vector<float> ho = download(oa, (size_t) rows * H, "wide norm host check");
+                float max_err = 0.f;
+                for (size_t i = 0; i < ho.size(); ++i) max_err = std::max(max_err, std::fabs(ho[i] - want_out[i]));
+                check(max_err < 1e-4f, "wide_read norm matches host reference");
             }
             cudaFree(sa); cudaFree(sb); cudaFree(dl); cudaFree(dn); cudaFree(up); cudaFree(ad);
             cudaFree(oa); cudaFree(ob);

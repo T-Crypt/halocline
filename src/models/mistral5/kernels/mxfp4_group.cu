@@ -280,6 +280,7 @@ __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entrie
                                    int n_slots, DeviceMoeLayerPlan* plan, MoeLayerMailbox* mb,
                                    const float* __restrict__ x, int rows, int latent) {
     __shared__ int32_t s_ids[kDevMoeMaxEntries], s_slot[kDevMoeMaxEntries], s_kind[kDevMoeMaxEntries];
+    __shared__ int32_t s_count[kDevMoeMaxEntries];
     const int tid = (int) threadIdx.x;
     if (tid < n_entries) {
         const int e = ids[tid];
@@ -289,29 +290,52 @@ __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entrie
         s_kind[tid] = (slot >= 0 && slot < n_slots && slot_ptrs[slot] != 0) ? 0 : 1;
     }
     __syncthreads();
+    int e = 0, kd = 0, pos = 0, count = 0;
+    bool first = false;
     if (tid < n_entries) {
-        const int e = s_ids[tid];
-        const int kd = s_kind[tid];
-        int pos = 0;
-        int count = 0;
-        bool first = true;
+        e = s_ids[tid];
+        kd = s_kind[tid];
+        first = true;
         for (int j = 0; j < n_entries; ++j) {
             if (s_kind[j] != kd) continue;
             const int ej = s_ids[j];
             if (ej < e || (ej == e && j < tid)) ++pos;
-            if (kd == 1 && ej == e) {
+            if (ej == e) {
                 ++count;
                 if (j < tid) first = false;
             }
         }
+        s_count[tid] = count;
+    }
+    __syncthreads();
+    if (tid < n_entries) {
         plan->kind[tid] = kd;
         plan->order[tid] = pos;
         mb->ids[tid] = e;
         mb->kind[tid] = kd;
         if (kd == 0) {
             plan->vram_rows[pos] = tid / topk;
-            plan->vram_out[pos] = pos;
-            plan->vram_blobs[pos] = slot_ptrs[s_slot[tid]];
+            int first_pos = 0;
+            for (int j = 0; j < n_entries; ++j)
+                if (s_kind[j] == 0 && s_ids[j] < e) ++first_pos;
+            const int offset = pos - first_pos;
+            if ((offset % kDevMoeTaskRows) == 0) {
+                int g = 0;
+                for (int j = 0; j < n_entries; ++j) {
+                    if (s_kind[j] != 0 || s_ids[j] >= e) continue;
+                    bool first_j = true;
+                    for (int q = 0; q < j; ++q)
+                        if (s_kind[q] == 0 && s_ids[q] == s_ids[j]) {
+                            first_j = false;
+                            break;
+                        }
+                    if (first_j) g += (s_count[j] + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
+                }
+                g += offset / kDevMoeTaskRows;
+                plan->vram_blobs[g] = slot_ptrs[s_slot[tid]];
+                plan->vram_start[g] = first_pos + offset;
+                plan->vram_count[g] = min(kDevMoeTaskRows, count - offset);
+            }
         } else {
             mb->cpu_rows[pos] = tid / topk;
             mb->cpu_selection[pos] = tid;
@@ -335,23 +359,25 @@ __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entrie
     }
     __syncthreads();
     if (tid == 0) {
-        int nv = 0, nc = 0, ng = 0;
+        int nv = 0, ntasks = 0, nc = 0, ng = 0;
         for (int j = 0; j < n_entries; ++j) {
-            if (s_kind[j] == 0) {
-                ++nv;
-                continue;
-            }
-            ++nc;
             bool first_j = true;
             for (int q = 0; q < j; ++q)
-                if (s_kind[q] == 1 && s_ids[q] == s_ids[j]) {
+                if (s_kind[q] == s_kind[j] && s_ids[q] == s_ids[j]) {
                     first_j = false;
                     break;
                 }
+            if (s_kind[j] == 0) {
+                ++nv;
+                if (first_j) ntasks += (s_count[j] + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
+                continue;
+            }
+            ++nc;
             if (first_j) ++ng;
         }
         plan->n_entries = n_entries;
         plan->n_vram = nv;
+        plan->n_vram_tasks = ntasks;
         plan->n_cpu = nc;
         plan->n_cpu_groups = ng;
         mb->n_entries = n_entries;

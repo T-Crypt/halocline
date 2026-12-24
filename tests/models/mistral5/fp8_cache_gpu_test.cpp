@@ -286,6 +286,54 @@ int main(int argc, char** argv) {
         }
         cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(single_d); cudaFree(rows_d);
     }
+    // 5b. tensor-core multi-row FP8 indexer scores match the scalar row kernel
+    {
+        constexpr int n_rows = 33, n_base = 5, n_inc = 1, heads = 4, head_dim = 128;
+        constexpr int n_cache = n_base + (n_rows - 1) * n_inc, score_stride = 64;
+        std::vector<uint8_t> q_codes((size_t) n_rows * heads * head_dim);
+        std::vector<float> weights((size_t) n_rows * heads);
+        for (size_t i = 0; i < q_codes.size(); ++i) q_codes[i] = (uint8_t) ((i * 37 + 11) % 0x7e);
+        for (size_t i = 0; i < weights.size(); ++i) weights[i] = std::sin((float) i * 0.17f);
+        std::vector<uint8_t> cache((size_t) n_cache * kIndexerRowBytes, 0);
+        for (int s = 0; s < n_cache; ++s) {
+            uint8_t* row = cache.data() + (size_t) s * kIndexerRowBytes;
+            for (int d = 0; d < kIndexerDim; ++d) row[d] = (uint8_t) ((s * 13 + d * 7 + 3) % 0x7e);
+            const float scale = 0.5f + 0.01f * (float) (s % 7);
+            std::memcpy(row + kIndexerDim, &scale, sizeof(scale));
+        }
+        uint8_t *q_d = nullptr, *cache_d = nullptr;
+        float *w_d = nullptr, *ref_d = nullptr, *tc_d = nullptr;
+        check(cudaMalloc(&q_d, q_codes.size()) == cudaSuccess && cudaMalloc(&cache_d, cache.size()) == cudaSuccess &&
+                  cudaMalloc(&w_d, weights.size() * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&ref_d, (size_t) n_rows * score_stride * sizeof(float)) == cudaSuccess &&
+                  cudaMalloc(&tc_d, (size_t) n_rows * score_stride * sizeof(float)) == cudaSuccess,
+              "allocate TC FP8 row score buffers");
+        check(cudaMemcpy(q_d, q_codes.data(), q_codes.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(cache_d, cache.data(), cache.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(w_d, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload TC FP8 row score inputs");
+        kernels::indexer_scores_fp8_rows(q_d, w_d, 512, 4, cache_d, n_base, n_inc, n_rows, heads, head_dim,
+                                         ref_d, score_stride, nullptr);
+        kernels::indexer_scores_fp8_rows_tc(q_d, w_d, 512, 4, cache_d, n_base, n_inc, n_rows,
+                                            tc_d, score_stride, nullptr);
+        if (cuda_ok("indexer_scores_fp8_rows_tc")) {
+            std::vector<float> ref((size_t) n_rows * score_stride), tc((size_t) n_rows * score_stride);
+            check(cudaMemcpy(ref.data(), ref_d, ref.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(tc.data(), tc_d, tc.size() * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "download TC FP8 row scores");
+            float max_diff = 0.f, max_abs = 0.f;
+            for (int r = 0; r < n_rows; ++r)
+                for (int i = 0; i < n_base + r * n_inc; ++i) {
+                    const float a = ref[(size_t) r * score_stride + (size_t) i];
+                    const float b = tc[(size_t) r * score_stride + (size_t) i];
+                    max_abs = std::fmax(max_abs, std::fabs(a));
+                    max_diff = std::fmax(max_diff, std::fabs(a - b));
+                }
+            check(std::isfinite(max_diff) && max_diff <= 2e-5f * (1.f + max_abs),
+                  "TC multi-row FP8 indexer scores match scalar rows");
+        }
+        cudaFree(q_d); cudaFree(cache_d); cudaFree(w_d); cudaFree(ref_d); cudaFree(tc_d);
+    }
     // 6. batched FP8 sparse attention is bitwise equal to one call per row
     {
         constexpr int n = 4, heads = 16, head_dim = 256, k_base = 2, idx_stride = 2048;
@@ -439,6 +487,121 @@ int main(int argc, char** argv) {
         }
         cudaFree(q_d); cudaFree(cache_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(online_d);
         return 0;
+    }
+    // 7. split-key FP8 sparse attention matches the batch kernel including empty splits.
+    {
+        constexpr int rows = 4, heads = 16, head_dim = 256, cache_cells = 16, k_base = 5;
+        std::vector<uint8_t> rows_host((size_t) cache_cells * kKvRowBytes, 0);
+        for (int s = 0; s < cache_cells; ++s) {
+            std::vector<float> k(256), v(256);
+            for (int d = 0; d < 256; ++d) {
+                k[d] = std::sin((float) (s * 131 + d) * 0.035f) * 0.7f;
+                v[d] = std::cos((float) (s * 97 + d) * 0.021f) * 0.3f;
+            }
+            quantize_kv_row(k.data(), v.data(), rows_host.data() + (size_t) s * kKvRowBytes);
+        }
+        std::vector<float> q((size_t) rows * heads * head_dim);
+        for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin((float) i * 0.017f) * 0.5f;
+        std::vector<int32_t> idx((size_t) rows * 2048, 0);
+        for (int r = 0; r < rows; ++r)
+            for (int j = 0; j < k_base + r; ++j) idx[(size_t) r * 2048 + j] = (r * 5 + j * 3) % cache_cells;
+        uint8_t* cache_d = nullptr;
+        float *q_d = nullptr, *batch_d = nullptr, *split_d = nullptr, *po = nullptr, *pm = nullptr, *pl = nullptr;
+        int32_t* idx_d = nullptr;
+        check(cudaMalloc(&cache_d, rows_host.size()) == cudaSuccess &&
+                  cudaMalloc(&q_d, q.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&idx_d, idx.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&batch_d, q.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&split_d, q.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&po, (size_t) rows * heads * 8 * 256 * 4) == cudaSuccess &&
+                  cudaMalloc(&pm, (size_t) rows * heads * 8 * 4) == cudaSuccess &&
+                  cudaMalloc(&pl, (size_t) rows * heads * 8 * 4) == cudaSuccess,
+              "allocate split attention buffers");
+        check(cudaMemcpy(cache_d, rows_host.data(), rows_host.size(), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(q_d, q.data(), q.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(idx_d, idx.data(), idx.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+              "upload split attention inputs");
+        kernels::sparse_attn_fp8_batch(q_d, cache_d, 0, idx_d, k_base, rows, heads, 1.0f / 16.0f, batch_d, nullptr);
+        kernels::sparse_attn_fp8_split(q_d, cache_d, 0, idx_d, k_base, rows, heads, 1.0f / 16.0f, po, pm, pl, 8,
+                                       split_d, nullptr);
+        if (cuda_ok("sparse_attn_fp8_split")) {
+            std::vector<float> a(q.size()), b(q.size());
+            check(cudaMemcpy(a.data(), batch_d, a.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(b.data(), split_d, b.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "download split attention");
+            float max_abs = 0.f, max_ref = 0.f;
+            for (size_t i = 0; i < a.size(); ++i) {
+                max_abs = std::fmax(max_abs, std::fabs(a[i] - b[i]));
+                max_ref = std::fmax(max_ref, std::fabs(a[i]));
+            }
+            check(max_abs <= 2e-5f * (1.f + max_ref), "split attention matches batch attention");
+        }
+        cudaFree(cache_d); cudaFree(q_d); cudaFree(idx_d); cudaFree(batch_d); cudaFree(split_d);
+        cudaFree(po); cudaFree(pm); cudaFree(pl);
+    }
+    // 8. recent-window KV ring serves tagged rows from VRAM and falls back to host for evicted ones.
+    {
+        constexpr int prefix = 4, ring = 64, tail = 256, stored_rows = 100;
+        std::vector<uint8_t> prefix_ref((size_t) prefix * kKvRowBytes), host_ref((size_t) tail * kKvRowBytes);
+        uint8_t *dev = nullptr, *host = nullptr, *scratch = nullptr;
+        int32_t* tags = nullptr;
+        float *k = nullptr, *v = nullptr;
+        const int total_rows = prefix + stored_rows;
+        std::vector<float> kh((size_t) total_rows * 256), vh((size_t) total_rows * 256);
+        for (int r = 0; r < total_rows; ++r)
+            for (int d = 0; d < 256; ++d) {
+                kh[(size_t) r * 256 + d] = std::sin((float) (r * 17 + d) * 0.031f) * (0.01f + 0.001f * (r % 5));
+                vh[(size_t) r * 256 + d] = std::cos((float) (r * 13 + d) * 0.027f) * (0.2f + 0.01f * (r % 7));
+            }
+        check(cudaMalloc(&dev, (size_t) (prefix + ring) * kKvRowBytes) == cudaSuccess &&
+                  cudaMalloc(&host, (size_t) tail * kKvRowBytes) == cudaSuccess &&
+                  cudaMalloc(&scratch, (size_t) 2048 * kKvRowBytes) == cudaSuccess &&
+                  cudaMalloc(&tags, (size_t) ring * sizeof(int32_t)) == cudaSuccess &&
+                  cudaMalloc(&k, kh.size() * 4) == cudaSuccess &&
+                  cudaMalloc(&v, vh.size() * 4) == cudaSuccess,
+              "allocate KV ring buffers");
+        check(cudaMemset(tags, 0xFF, (size_t) ring * sizeof(int32_t)) == cudaSuccess &&
+                  cudaMemcpy(k, kh.data(), kh.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(v, vh.data(), vh.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+              "initialize KV ring inputs");
+        kernels::store_sparse_kv_fp8_rows(dev, nullptr, prefix, 0, prefix, k, v, nullptr);
+        kernels::store_sparse_kv_fp8_rows_ring(dev, host, prefix, ring, tags, prefix, stored_rows,
+                                               k + (size_t) prefix * 256, v + (size_t) prefix * 256, nullptr);
+        if (cuda_ok("KV ring stores")) {
+            check(cudaMemcpy(prefix_ref.data(), dev, prefix_ref.size(), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                      cudaMemcpy(host_ref.data(), host, host_ref.size(), cudaMemcpyDeviceToHost) == cudaSuccess,
+                  "download KV ring references");
+            const int cells[7] = {0, 1, 2, 3, prefix + 5, prefix + 40, prefix + 99};
+            std::vector<int32_t> ids(2048, 0);
+            for (int i = 0; i < 7; ++i) ids[(size_t) i] = cells[i];
+            int32_t* ids_d = nullptr;
+            check(cudaMalloc(&ids_d, ids.size() * 4) == cudaSuccess &&
+                      cudaMemcpy(ids_d, ids.data(), ids.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
+                  "upload KV ring ids");
+            check(cudaMemset(host + (size_t) 40 * kKvRowBytes, 0, kKvRowBytes) == cudaSuccess &&
+                      cudaMemset(host + (size_t) 99 * kKvRowBytes, 0, kKvRowBytes) == cudaSuccess,
+                  "corrupt host copies of ring-resident cells");
+            kernels::gather_kv_rows_fp8_split_batch_ring(dev, host, prefix, ring, tags, ids_d, 7, 1, scratch,
+                                                         2048 * kKvRowBytes, nullptr);
+            if (cuda_ok("ring gather")) {
+                std::vector<uint8_t> got((size_t) 7 * kKvRowBytes);
+                check(cudaMemcpy(got.data(), scratch, got.size(), cudaMemcpyDeviceToHost) == cudaSuccess,
+                      "download ring gather");
+                bool ok = true;
+                for (int i = 0; i < 4; ++i)
+                    ok = ok && std::memcmp(got.data() + (size_t) i * kKvRowBytes,
+                                           prefix_ref.data() + (size_t) cells[i] * kKvRowBytes, kKvRowBytes) == 0;
+                ok = ok && std::memcmp(got.data() + (size_t) 4 * kKvRowBytes,
+                                       host_ref.data() + (size_t) 5 * kKvRowBytes, kKvRowBytes) == 0;
+                ok = ok && std::memcmp(got.data() + (size_t) 5 * kKvRowBytes,
+                                       host_ref.data() + (size_t) 40 * kKvRowBytes, kKvRowBytes) == 0;
+                ok = ok && std::memcmp(got.data() + (size_t) 6 * kKvRowBytes,
+                                       host_ref.data() + (size_t) 99 * kKvRowBytes, kKvRowBytes) == 0;
+                check(ok, "ring gather uses prefix, host fallback and tagged ring rows");
+            }
+            cudaFree(ids_d);
+        }
+        cudaFree(dev); cudaFree(host); cudaFree(scratch); cudaFree(tags); cudaFree(k); cudaFree(v);
     }
     if (argc > 1 && std::string(argv[1]) == "--bench") {
         constexpr int n = 1048576, n_rows = 8, heads = 4, head_dim = 128;

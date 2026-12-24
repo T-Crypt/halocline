@@ -132,32 +132,39 @@ __global__ void wide_read_kernel(const uint16_t* __restrict__ streams, const uin
     for (int i = tid; i < H; i += nt) out[i] = buf[i] * inv * bf_to_f(norm_w[i]);
 }
 
+__device__ __forceinline__ float4 bf16x4_to_float4(uint2 v) {
+    return make_float4(bf_to_f((uint16_t) (v.x & 0xFFFFu)), bf_to_f((uint16_t) (v.x >> 16)),
+                       bf_to_f((uint16_t) (v.y & 0xFFFFu)), bf_to_f((uint16_t) (v.y >> 16)));
+}
+
+__device__ __forceinline__ uint2 float4_to_bf16x4(float4 v) {
+    return make_uint2((uint32_t) f_to_bf(v.x) | ((uint32_t) f_to_bf(v.y) << 16),
+                      (uint32_t) f_to_bf(v.z) | ((uint32_t) f_to_bf(v.w) << 16));
+}
+
 template <int H>
-__global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
-                                       const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out) {
-    static_assert(H % 256 == 0);
-    constexpr int kPer = H / 256;
-    streams += (size_t) blockIdx.x * 3 * H;
-    out += (size_t) blockIdx.x * H;
-    __shared__ float red[8];
-    __shared__ float s_fac[3];
-    const int tid = (int) threadIdx.x;
-    if (tid == 0) {
-        for (int s = 0; s < 3; ++s)
-            s_fac[s] = bf_round(silence_sigmoid(bf_to_f(read_logit[s])));
-    }
-    __syncthreads();
-    float fac[3];
-    for (int s = 0; s < 3; ++s) fac[s] = s_fac[s];
-    float vals[kPer];
+__device__ __forceinline__ void wide_read_fixed_compute(const uint16_t* __restrict__ streams,
+                                                        const uint16_t* __restrict__ norm_w, float eps,
+                                                        float* __restrict__ out, float* red, const float fac[3],
+                                                        int tid) {
+    static_assert(H % 1024 == 0);
+    constexpr int kChunks = H / (256 * 4);
+    float vals[kChunks * 4];
     float sq = 0.f;
 #pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = tid + k * 256;
-        float v = 0.f;
-        for (int s = 0; s < 3; ++s) v += fac[s] * bf_to_f(streams[(size_t) s * H + i]);
-        vals[k] = v;
-        sq += v * v;
+    for (int c = 0; c < kChunks; ++c) {
+        const int base = (tid + c * 256) * 4;
+        const float4 v0 = bf16x4_to_float4(*reinterpret_cast<const uint2*>(streams + base));
+        const float4 v1 = bf16x4_to_float4(*reinterpret_cast<const uint2*>(streams + H + base));
+        const float4 v2 = bf16x4_to_float4(*reinterpret_cast<const uint2*>(streams + 2 * H + base));
+        const float x[3][4] = {{v0.x, v0.y, v0.z, v0.w}, {v1.x, v1.y, v1.z, v1.w}, {v2.x, v2.y, v2.z, v2.w}};
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            float v = 0.f;
+            for (int s = 0; s < 3; ++s) v += fac[s] * x[s][j];
+            vals[c * 4 + j] = v;
+            sq += v * v;
+        }
     }
     sq = warp_sum(sq);
     const int warp = tid >> 5, lane = tid & 31;
@@ -171,10 +178,68 @@ __global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, con
     __syncthreads();
     const float inv = red[0];
 #pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = tid + k * 256;
-        out[i] = vals[k] * inv * bf_to_f(norm_w[i]);
+    for (int c = 0; c < kChunks; ++c) {
+        const int base = (tid + c * 256) * 4;
+        const float4 nw = bf16x4_to_float4(*reinterpret_cast<const uint2*>(norm_w + base));
+        const float n[4] = {nw.x, nw.y, nw.z, nw.w};
+        float4 o;
+        o.x = vals[c * 4] * inv * n[0];
+        o.y = vals[c * 4 + 1] * inv * n[1];
+        o.z = vals[c * 4 + 2] * inv * n[2];
+        o.w = vals[c * 4 + 3] * inv * n[3];
+        *reinterpret_cast<float4*>(out + base) = o;
     }
+}
+
+template <int H>
+__device__ __forceinline__ void wide_write_fixed_compute(uint16_t* __restrict__ streams,
+                                                         const float* __restrict__ update,
+                                                         const float* __restrict__ add, const float wfac[3],
+                                                         const float rfac[3], int tid) {
+    static_assert(H % 1024 == 0);
+    constexpr int kChunks = H / (256 * 4);
+#pragma unroll
+    for (int c = 0; c < kChunks; ++c) {
+        const int base = (tid + c * 256) * 4;
+        const float4 u = *reinterpret_cast<const float4*>(update + base);
+        float4 up = u;
+        if (add != nullptr) {
+            const float4 a = *reinterpret_cast<const float4*>(add + base);
+            up.x += a.x;
+            up.y += a.y;
+            up.z += a.z;
+            up.w += a.w;
+        }
+        const float ups[4] = {bf_round(up.x), bf_round(up.y), bf_round(up.z), bf_round(up.w)};
+        for (int s = 0; s < 3; ++s) {
+            uint16_t* sp = streams + (size_t) s * H + base;
+            const float4 old = bf16x4_to_float4(*reinterpret_cast<const uint2*>(sp));
+            const float oldv[4] = {old.x, old.y, old.z, old.w};
+            float4 nv;
+            nv.x = ups[0] * wfac[s] + oldv[0] * rfac[s];
+            nv.y = ups[1] * wfac[s] + oldv[1] * rfac[s];
+            nv.z = ups[2] * wfac[s] + oldv[2] * rfac[s];
+            nv.w = ups[3] * wfac[s] + oldv[3] * rfac[s];
+            *reinterpret_cast<uint2*>(sp) = float4_to_bf16x4(nv);
+        }
+    }
+}
+
+template <int H>
+__global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
+                                       const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out) {
+    streams += (size_t) blockIdx.x * 3 * H;
+    out += (size_t) blockIdx.x * H;
+    __shared__ float red[8];
+    __shared__ float s_fac[3];
+    const int tid = (int) threadIdx.x;
+    if (tid == 0) {
+        for (int s = 0; s < 3; ++s)
+            s_fac[s] = bf_round(silence_sigmoid(bf_to_f(read_logit[s])));
+    }
+    __syncthreads();
+    const float fac[3] = {s_fac[0], s_fac[1], s_fac[2]};
+    wide_read_fixed_compute<H>(streams, norm_w, eps, out, red, fac, tid);
 }
 
 __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
@@ -203,6 +268,29 @@ __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* _
 }
 
 template <int H>
+__global__ void wide_write_fixed_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
+                                        const uint16_t* __restrict__ write_logit,
+                                        const uint16_t* __restrict__ retention_logit, float max_forget,
+                                        const float* __restrict__ add) {
+    const int row = (int) blockIdx.x;
+    const int tid = (int) threadIdx.x;
+    streams += (size_t) row * 3 * H;
+    update += (size_t) row * H;
+    if (add != nullptr) add += (size_t) row * H;
+    __shared__ float sw[3], sr[3];
+    if (tid == 0) {
+        for (int s = 0; s < 3; ++s) {
+            sw[s] = bf_round(2.f * silence_sigmoid(bf_to_f(write_logit[s])));
+            sr[s] = bf_round(1.f - max_forget * silence_sigmoid(-bf_to_f(retention_logit[s])));
+        }
+    }
+    __syncthreads();
+    const float wfac[3] = {sw[0], sw[1], sw[2]};
+    const float rfac[3] = {sr[0], sr[1], sr[2]};
+    wide_write_fixed_compute<H>(streams, update, add, wfac, rfac, tid);
+}
+
+template <int H>
 __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
                                              const uint16_t* __restrict__ write_logit,
                                              const uint16_t* __restrict__ retention_logit, float max_forget,
@@ -210,8 +298,7 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
                                              const uint16_t* __restrict__ next_read_logit,
                                              const uint16_t* __restrict__ next_norm_w, float eps,
                                              float* __restrict__ next_out) {
-    static_assert(H % 256 == 0);
-    constexpr int kPer = H / 256;
+    static_assert(H % 1024 == 0);
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
     streams += (size_t) row * 3 * H;
@@ -228,51 +315,12 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
         }
     }
     __syncthreads();
-    float wfac[3], rfac[3];
-    for (int s = 0; s < 3; ++s) {
-        wfac[s] = sw[s];
-        rfac[s] = sr[s];
-    }
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = tid + k * 256;
-        float up = update[i];
-        if (add != nullptr) up += add[i];
-        up = bf_round(up);
-        for (int s = 0; s < 3; ++s) {
-            const float old = bf_to_f(streams[(size_t) s * H + i]);
-            streams[(size_t) s * H + i] = f_to_bf(up * wfac[s] + old * rfac[s]);
-        }
-    }
+    const float wfac[3] = {sw[0], sw[1], sw[2]};
+    const float rfac[3] = {sr[0], sr[1], sr[2]};
+    wide_write_fixed_compute<H>(streams, update, add, wfac, rfac, tid);
     __syncthreads();
-    float fac[3];
-    for (int s = 0; s < 3; ++s) fac[s] = sf[s];
-    float vals[kPer];
-    float sq = 0.f;
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = tid + k * 256;
-        float v = 0.f;
-        for (int s = 0; s < 3; ++s) v += fac[s] * bf_to_f(streams[(size_t) s * H + i]);
-        vals[k] = v;
-        sq += v * v;
-    }
-    sq = warp_sum(sq);
-    const int warp = tid >> 5, lane = tid & 31;
-    if (lane == 0) red[warp] = sq;
-    __syncthreads();
-    if (tid == 0) {
-        float total = 0.f;
-        for (int w = 0; w < 8; ++w) total += red[w];
-        red[0] = rsqrtf(total / (float) H + eps);
-    }
-    __syncthreads();
-    const float inv = red[0];
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = tid + k * 256;
-        next_out[i] = vals[k] * inv * bf_to_f(next_norm_w[i]);
-    }
+    const float fac[3] = {sf[0], sf[1], sf[2]};
+    wide_read_fixed_compute<H>(streams, next_norm_w, eps, next_out, red, fac, tid);
 }
 
 // ---- clamped relu^2
@@ -980,6 +1028,12 @@ void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const ui
 
 void wide_write(uint16_t* streams, const float* update, const uint16_t* write_logit, const uint16_t* retention_logit, int H,
                 int rows, float max_forget, const float* add, void* stream) {
+    if (H == 3072) {
+        wide_write_fixed_kernel<3072><<<rows, 256, 0, (cudaStream_t) stream>>>(
+            streams, update, write_logit, retention_logit, max_forget, add);
+        check("wide_write");
+        return;
+    }
     const dim3 grid((H + 255) / 256, rows);
     wide_write_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(streams, update, write_logit, retention_logit, H, max_forget,
                                                                 add);

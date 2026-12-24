@@ -68,13 +68,20 @@ void run() {
         }
     }
 
-    bf16x::HostTensor near, loss;
+    bf16x::HostTensor near, loss, near_dev, loss_dev;
     std::string err;
     require(bf16x::encode_host(src.data(), cols, rows, false, near, err) == 0 && err.empty(), "near encode");
     const uint64_t n_ovf = bf16x::encode_host(src.data(), cols, rows, true, loss, err);
+    require(bf16x::encode_host_device(src.data(), cols, rows, false, near_dev, err) == 0 && err.empty(),
+            "near device encode");
+    const uint64_t n_ovf_dev = bf16x::encode_host_device(src.data(), cols, rows, true, loss_dev, err);
     require(err.empty() && n_ovf > 0 && loss.entry_count() == n_ovf, "lossless encode overflow count");
+    require(n_ovf_dev == n_ovf && loss_dev.entry_count() == n_ovf, "lossless device encode overflow count");
     check(near.blocks.size() == (size_t) rows * blocks * bf16x::kBlockBytes, "near block bytes");
     check(loss.blocks.size() == near.blocks.size(), "lossless block bytes");
+    check(near_dev.blocks.size() == (size_t) rows * (size_t) bf16x::packed_row_bytes(blocks),
+          "device block bytes");
+    check(loss_dev.blocks.size() == near_dev.blocks.size(), "lossless device block bytes");
     check(loss.row_off.size() == (size_t) rows + 1 && loss.row_off.back() == n_ovf, "lossless row offsets");
 
     // Host round trip: lossless exact; near matches everywhere except the clamped exponents.
@@ -94,14 +101,14 @@ void run() {
     for (size_t i = 0; i < src.size(); ++i) loss_exact = loss_exact && dec_loss[i] == src[i];
     check(loss_exact, "lossless host round trip");
 
-    Device dblocks(near.blocks.size() + 16);
-    dblocks.upload(near.blocks.data(), near.blocks.size());
-    Device drow_off((loss.row_off.size() * sizeof(uint32_t)));
-    drow_off.upload(loss.row_off.data(), loss.row_off.size() * sizeof(uint32_t));
-    Device dentries(loss.entries.empty() ? 4 : loss.entries.size() * sizeof(uint16_t));
-    if (!loss.entries.empty()) dentries.upload(loss.entries.data(), loss.entries.size() * sizeof(uint16_t));
-    Device dloss_blocks(loss.blocks.size() + 16);
-    dloss_blocks.upload(loss.blocks.data(), loss.blocks.size());
+    Device dblocks(near_dev.blocks.size() + 16);
+    dblocks.upload(near_dev.blocks.data(), near_dev.blocks.size());
+    Device drow_off((loss_dev.row_off.size() * sizeof(uint32_t)));
+    drow_off.upload(loss_dev.row_off.data(), loss_dev.row_off.size() * sizeof(uint32_t));
+    Device dentries(loss_dev.entries.empty() ? 4 : loss_dev.entries.size() * sizeof(uint16_t));
+    if (!loss_dev.entries.empty()) dentries.upload(loss_dev.entries.data(), loss_dev.entries.size() * sizeof(uint16_t));
+    Device dloss_blocks(loss_dev.blocks.size() + 16);
+    dloss_blocks.upload(loss_dev.blocks.data(), loss_dev.blocks.size());
 
     Bf16xWeight wn{};
     wn.blocks = reinterpret_cast<const uint8_t*>(dblocks.p);
@@ -163,6 +170,33 @@ void run() {
         std::vector<float> got_y((size_t) n_tok * rows);
         dy.download(got_y.data(), got_y.size() * sizeof(float));
         compare_y(got_y, cpu_proj(decoded, rows), mode == 0 ? "near proj" : "lossless proj");
+    }
+    {
+        constexpr int n_map = 32;
+        std::vector<int32_t> map_host(n_map);
+        for (int i = 0; i < n_map; ++i) map_host[(size_t) i] = rows - 1 - i;
+        Device dmap((size_t) n_map * sizeof(int32_t));
+        dmap.upload(map_host.data(), (size_t) n_map * sizeof(int32_t));
+        bf16x_proj_map_rows(wn, reinterpret_cast<const int32_t*>(dmap.p),
+                            reinterpret_cast<const float*>(dx.p), reinterpret_cast<float*>(dy.p), cols, n_map, n_tok,
+                            nullptr);
+        require(cudaDeviceSynchronize() == cudaSuccess, "map proj sync");
+        std::vector<float> got((size_t) n_tok * n_map);
+        dy.download(got.data(), got.size() * sizeof(float));
+        std::vector<float> ref((size_t) n_tok * n_map, 0.f);
+        for (int t = 0; t < n_tok; ++t)
+            for (int o = 0; o < n_map; ++o) {
+                const int src_row = map_host[(size_t) o];
+                double sum = 0.0;
+                for (int k = 0; k < cols; ++k) {
+                    uint32_t bits = (uint32_t) dec_near[(size_t) src_row * cols + k] << 16;
+                    float f;
+                    std::memcpy(&f, &bits, sizeof f);
+                    sum += (double) f * (double) x[(size_t) t * cols + k];
+                }
+                ref[(size_t) t * n_map + o] = (float) sum;
+            }
+        compare_y(got, ref, "near map proj");
     }
 }
 

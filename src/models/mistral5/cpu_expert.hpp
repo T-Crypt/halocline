@@ -1,10 +1,38 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
 namespace halo::models::mistral5 {
+
+template <class T>
+struct Aligned64 {
+    using value_type = T;
+    template <class U>
+    struct rebind {
+        using other = Aligned64<U>;
+    };
+    Aligned64() noexcept = default;
+    template <class U>
+    Aligned64(const Aligned64<U>&) noexcept {}
+    T* allocate(size_t n) {
+        if (n == 0) return nullptr;
+        const size_t bytes = ((n * sizeof(T) + 63) / 64) * 64;
+        void* p = std::aligned_alloc(64, bytes);
+        if (p == nullptr) throw std::bad_alloc();
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p, size_t) noexcept { std::free(p); }
+    template <class U>
+    bool operator==(const Aligned64<U>&) const noexcept { return true; }
+    template <class U>
+    bool operator!=(const Aligned64<U>&) const noexcept { return false; }
+};
+
+using AlignedFloatVector = std::vector<float, Aligned64<float>>;
+using AlignedU16Vector = std::vector<uint16_t, Aligned64<uint16_t>>;
 
 inline constexpr int kCpuHostEntries = 8192;
 inline constexpr int kCpuMaxRows = 512;

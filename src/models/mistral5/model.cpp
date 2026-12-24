@@ -114,7 +114,10 @@ constexpr int kHouse = 3;
 constexpr int kConvCh = 16896;  // 3072 + 9216 + 4608
 constexpr int kSparseHeads = 16;
 constexpr int kSparseHeadDim = 256;
+constexpr int kAttnMaxSplits = 8;
 constexpr int kSparseTopK = 2048;
+constexpr int kKvRecentCells = 4096;
+static_assert((kKvRecentCells & (kKvRecentCells - 1)) == 0, "the recent KV ring uses a power-of-two mask");
 constexpr int kMaxScoreBatch = 256;  // prefill indexer rows per score/selection pass
 constexpr int32_t kPendingExpertSlot = -2;  // refill copy in flight; not visible to residency lookups
 constexpr int kIdxHeads = 4;
@@ -304,15 +307,22 @@ size_t indexer_max_bytes(int64_t max_ctx, bool kv_fp8, uint64_t gran) {
 // Fixed session VRAM (everything except the borrowed prefill block): the permanent decode row arena,
 // KV/indexer caches (the indexer only its elastic floor), running state, logits, scores, MTP buffers and
 // the permanent expert scratch blobs.
+int64_t kv_recent_window(int64_t max_ctx, int64_t kv_resident, bool streamed) {
+    if (!streamed) return 0;
+    return max_ctx - kv_resident >= kKvRecentCells ? (int64_t) kKvRecentCells : 0;
+}
+
 size_t session_fixed_vram_bytes(int64_t max_ctx, bool draft, bool kv_fp8, int64_t kv_resident,
                                 int64_t mtp_window, int64_t indexer_floor_cells, uint64_t gran, bool mx_trunk) {
     const bool streamed = kv_resident > 0 && kv_resident < max_ctx;
-    const int64_t kv_dev_cells = streamed ? kv_resident : max_ctx;
+    const int64_t ring = kv_recent_window(max_ctx, kv_resident, streamed);
+    const int64_t kv_dev_cells = streamed ? kv_resident + ring : max_ctx;
     size_t n = (size_t) kH * 4                                         // tail_
              + (size_t) kTopK * kMoeHidden * 4                         // expert_h_
              + (size_t) kMaxRows * kVocab * 4                          // logits_
              + (size_t) score_rows(max_ctx) * (size_t) max_ctx * 4                    // scores_
              + (size_t) kMaxScoreBatch * kSparseTopK * 4                               // idx_dev_
+             + (size_t) kMaxWindow * kSparseHeads * kAttnMaxSplits * (kSparseHeadDim + 2) * 4  // attention splits
              + 4                                                        // pick_zero_
              + (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4     // gdp_state_
              + (size_t) kGdpLayers * 3 * kConvCh * 4                   // conv_state_
@@ -322,6 +332,7 @@ size_t session_fixed_vram_bytes(int64_t max_ctx, bool draft, bool kv_fp8, int64_
     } else {
         n += (size_t) kSparseLayers * (size_t) kv_dev_cells * ((size_t) kSparseHeadDim * 2 * 2);
     }
+    if (ring > 0) n += (size_t) kSparseLayers * (size_t) ring * sizeof(int32_t);
     n += indexer_floor_bytes(max_ctx, indexer_floor_cells, kv_fp8, gran);
     if (streamed) {
         n += hkv::scratch_bytes(kv_fp8, draft, kSparseTopK, kSparseHeadDim, f8::kKvRowBytes, kMaxWindow, kMaxWindow);
@@ -1449,11 +1460,21 @@ void Model::queue_proactive_swaps() {
     if (cand.empty()) return;
     std::vector<Victim> vict;
     vict.reserve(slot_expert.size());
+    const bool has_draft = cache_layers > kMoeLayers;
+    int draft_slots = 0;
+    if (has_draft) {
+        for (size_t s = 0; s < slot_expert.size(); ++s)
+            if (slot_layer[s] == kMtpLayer && slot_expert[s] >= 0) ++draft_slots;
+    }
+    int draft_victim_budget = has_draft ? std::max(0, draft_slots - 32) : 0;
     for (size_t s = 0; s < slot_expert.size(); ++s) {
         const int32_t l = slot_layer[s];
         const int32_t e = slot_expert[s];
         if (l < 0 || l >= cache_layers || e < 0 || e >= kExperts) continue;
-        if (expert_layers > kMoeLayers && l == kMtpLayer) continue;
+        if (l == kMtpLayer) {
+            if (draft_victim_budget <= 0) continue;
+            --draft_victim_budget;
+        }
         if (!expert_cache.slot_backed((int32_t) s)) continue;
         vict.push_back({expert_usage[(size_t) l * kExperts + (size_t) e], slot_stamp[s], (int32_t) s, l, e});
     }
@@ -1480,10 +1501,13 @@ void Model::queue_proactive_swaps() {
     };
     std::vector<SwapPlan> plans;
     size_t ci = 0, vi = 0;
+    float margin = kAdaptMargin;
+    const float hit_target = adapt_rows <= 1 ? adapt_target_single : adapt_target_multi;
+    if (adapt_rate_seen && adapt_hit_rate_ema + 0.03f < hit_target) margin = 0.5f;
     while (ci < cand.size() && vi < vict.size() && adapt_swaps_left_ > 0) {
         const Cand& c = cand[ci];
         const Victim& v = vict[vi];
-        if (!cross_layer_promote_eligible(c.usage, v.usage)) break;
+        if (c.usage < kAdaptCandidateMin || c.usage < v.usage + margin) break;
         const uint8_t* src = expert_source.blob(c.layer, c.expert);
         uint8_t* dst = expert_cache.device_slot(v.slot);
         if (src == nullptr || dst == nullptr) {
@@ -2111,8 +2135,8 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             if (name == "tok_embeddings.weight") continue;
             bf16x::HostTensor ht;
             std::string e;
-            bf16x::encode_host(reinterpret_cast<const uint16_t*>(gg.tensor_data(t)), (int64_t) t.shape[0],
-                               (int64_t) t.shape[1], bf16x_lossless, ht, e);
+            bf16x::encode_host_device(reinterpret_cast<const uint16_t*>(gg.tensor_data(t)), (int64_t) t.shape[0],
+                                      (int64_t) t.shape[1], bf16x_lossless, ht, e);
             if (!e.empty()) {
                 err = "mistral5: " + e;
                 return nullptr;
@@ -2509,7 +2533,26 @@ public:
     }
 
     bool kv_streamed() const { return kv_resident_ > 0 && kv_resident_ < max_ctx_; }
-    int64_t kv_dev_cells() const { return kv_streamed() ? kv_resident_ : max_ctx_; }
+    int64_t target_ring_cells() const { return kv_recent_window(max_ctx_, kv_resident_, kv_streamed()); }
+    int64_t kv_dev_cells() const { return kv_streamed() ? kv_resident_ + target_ring_cells() : max_ctx_; }
+    int32_t* target_tags(int si) {
+        return target_ring_cells() > 0 ? kv_ring_tags_ + (size_t) si * (size_t) target_ring_cells() : nullptr;
+    }
+    int attn_splits(int rows) const {
+        if (rows < 1 || rows >= kMaxWindow) return 1;
+        return std::clamp(128 / (rows * kSparseHeads), 1, kAttnMaxSplits);
+    }
+    void sparse_attn_fp8_dispatch(const float* q, const uint8_t* cache, int64_t stride, const int32_t* idx,
+                                  int k_base, int rows, float* out) {
+        const int splits = attn_splits(rows);
+        if (splits <= 1) {
+            kernels::sparse_attn_fp8_batch(q, cache, stride, idx, k_base, rows, kSparseHeads, 1.0f / 16.0f, out,
+                                           stream_);
+        } else {
+            kernels::sparse_attn_fp8_split(q, cache, stride, idx, k_base, rows, kSparseHeads, 1.0f / 16.0f,
+                                           attn_split_out_, attn_split_m_, attn_split_l_, splits, out, stream_);
+        }
+    }
     bool mtp_ringed() const { return mtp_cells_ != max_ctx_; }
     bool mtp_streamed() const { return draft_ && kv_streamed() && !mtp_ringed(); }
     uint64_t idx_row_bytes() const {
@@ -2745,6 +2788,22 @@ public:
             store_sparse_kv_rows(s.kv_host_k_[(size_t) si], s.kv_host_v_[(size_t) si], (int) (p0 - s.kv_resident_),
                                  k + (size_t) t0 * kSparseHeadDim, v + (size_t) t0 * kSparseHeadDim, kSparseHeadDim,
                                  (int) n, st);
+            const int64_t ring = s.target_ring_cells();
+            if (ring > 0) {
+                const int64_t ring_start = std::max<int64_t>(p0, end - ring);
+                uint16_t* rk = dk + (size_t) s.kv_resident_ * kSparseHeadDim;
+                uint16_t* rv = dv + (size_t) s.kv_resident_ * kSparseHeadDim;
+                int64_t off = ring_start;
+                while (off < end) {
+                    const int64_t slot = off & (ring - 1);
+                    const int64_t chunk = std::min<int64_t>(end - off, ring - slot);
+                    store_sparse_kv_rows(rk, rv, (int) slot, k + (size_t) (off - pos) * kSparseHeadDim,
+                                         v + (size_t) (off - pos) * kSparseHeadDim, kSparseHeadDim, (int) chunk, st);
+                    off += chunk;
+                }
+                kernels::kv_ring_tag_rows(s.target_tags(si), (int) (ring - 1), ring_start,
+                                          (int) (end - ring_start), st);
+            }
         }
     }
 
@@ -2757,7 +2816,8 @@ public:
         using namespace kernels;
         const int64_t keep = s.kv_streamed() ? s.kv_resident_ : s.max_ctx_;
         const uint8_t* host = s.kv_streamed() ? s.kv_host_fp8_[(size_t) si] : nullptr;
-        store_sparse_kv_fp8_rows(s.target_dev8(si), host, keep, pos, T, k, v, st);
+        const int64_t ring = s.target_ring_cells();
+        store_sparse_kv_fp8_rows_ring(s.target_dev8(si), host, keep, (int) ring, s.target_tags(si), pos, T, k, v, st);
     }
 
     void store_target_kv_fp8(int si, int64_t pos, int T, const float* k, const float* v) {
@@ -2836,25 +2896,25 @@ public:
         if (own.kv_fp8_) {
             if (own.kv_streamed()) {
                 const int64_t stride = (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes;
-                gather_kv_rows_fp8_split_batch(own.target_dev8(si), own.kv_host_fp8_[(size_t) si],
-                                               (int) own.kv_resident_, idx_dev_, nk_base, rows,
-                                               kv_scratch_fp8_, stride, stream_);
-                sparse_attn_fp8_batch(qslice, kv_scratch_fp8_, stride, gather_ids_, nk_base, rows, kSparseHeads,
-                                      1.0f / 16.0f, attn, stream_);
+                gather_kv_rows_fp8_split_batch_ring(own.target_dev8(si), own.kv_host_fp8_[(size_t) si],
+                                                    (int) own.kv_resident_, (int) own.target_ring_cells(),
+                                                    own.target_tags(si), idx_dev_, nk_base, rows,
+                                                    kv_scratch_fp8_, stride, stream_);
+                sparse_attn_fp8_dispatch(qslice, kv_scratch_fp8_, stride, gather_ids_, nk_base, rows, attn);
             } else if (rows == 1) {
-                sparse_attn_fp8(qslice, own.target_dev8(si), idx_dev_, std::min(kSparseTopK, (int) pos + 1),
-                                kSparseHeads, 1.0f / 16.0f, attn, stream_);
+                sparse_attn_fp8_dispatch(qslice, own.target_dev8(si), 0, idx_dev_, std::min(kSparseTopK, (int) pos + 1),
+                                         1, attn);
             } else {
-                sparse_attn_fp8_batch(qslice, own.target_dev8(si), 0, idx_dev_, nk_base, rows, kSparseHeads,
-                                      1.0f / 16.0f, attn, stream_);
+                sparse_attn_fp8_dispatch(qslice, own.target_dev8(si), 0, idx_dev_, nk_base, rows, attn);
             }
         } else {
             if (own.kv_streamed()) {
                 const int64_t stride = (int64_t) kSparseTopK * kSparseHeadDim;
-                gather_kv_rows_bf16_split_batch(own.target_dev_k(si), own.target_dev_v(si),
-                                                own.kv_host_k_[(size_t) si], own.kv_host_v_[(size_t) si],
-                                                (int) own.kv_resident_, idx_dev_, nk_base, rows, kv_scratch_k_,
-                                                kv_scratch_v_, stride, stream_);
+                gather_kv_rows_bf16_split_batch_ring(own.target_dev_k(si), own.target_dev_v(si),
+                                                     own.kv_host_k_[(size_t) si], own.kv_host_v_[(size_t) si],
+                                                     (int) own.kv_resident_, (int) own.target_ring_cells(),
+                                                     own.target_tags(si), idx_dev_, nk_base, rows, kv_scratch_k_,
+                                                     kv_scratch_v_, stride, stream_);
                 sparse_attn(qslice, kv_scratch_k_, kv_scratch_v_, nullptr, nk_base, rows, kSparseHeads,
                             kSparseHeadDim, 1.0f / 16.0f, attn, stream_, stride);
             } else {
@@ -3192,7 +3252,7 @@ public:
         slots = std::min<uint64_t>(slots, (uint64_t) cache_layers * kExperts);
         const bool cache_draft = cache_layers > kMoeLayers;
         const std::vector<int> offsets =
-            expert_slot_offsets((int) slots, kExperts, kTopK, cache_draft, 32);
+            expert_slot_offsets((int) slots, kExperts, kTopK, cache_draft, 64);
         if (offsets.back() > 0) {
             std::vector<int32_t> layer_slots((size_t) cache_layers);
             for (int l = 0; l < cache_layers; ++l)
@@ -3595,23 +3655,30 @@ public:
         ok = ok && A(kH, 4, tail_) && A((size_t) kTopK * kMoeHidden, 4, expert_h_);
         ok = ok && A((size_t) kMaxRows * kVocab, 4, logits_);
         ok = ok && A(1, 4, pick_zero_);
+        {
+            const size_t split_heads = (size_t) kMaxWindow * (size_t) kSparseHeads * (size_t) kAttnMaxSplits;
+            ok = ok && A(split_heads * (size_t) kSparseHeadDim, 4, attn_split_out_) &&
+                 A(split_heads, 4, attn_split_m_) && A(split_heads, 4, attn_split_l_);
+        }
         ok = ok && A((size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK, 4, gdp_state_);
         ok = ok && A((size_t) kGdpLayers * 3 * kConvCh, 4, conv_state_);
         if (streamed) {
             const size_t tail_cells = (size_t) (max_ctx_ - kv_resident_);
             if (kv_fp8_) {
-                ok = ok && A((size_t) kSparseLayers * (size_t) kv_resident_, f8::kKvRowBytes, kv_cache_fp8_);
+                ok = ok && A((size_t) kSparseLayers * (size_t) kv_dev_cells(), f8::kKvRowBytes, kv_cache_fp8_);
                 kv_host_fp8_.assign(kSparseLayers, nullptr);
                 for (int si = 0; si < kSparseLayers && ok; ++si)
                     ok = pin_mapped(tail_cells * (size_t) f8::kKvRowBytes, (void**) &kv_host_fp8_[(size_t) si]);
             } else {
-                ok = ok && A((size_t) kSparseLayers * (size_t) kv_resident_ * 2 * kSparseHeadDim, 2, kv_cache_);
+                ok = ok && A((size_t) kSparseLayers * (size_t) kv_dev_cells() * 2 * kSparseHeadDim, 2, kv_cache_);
                 kv_host_k_.assign(kSparseLayers, nullptr);
                 kv_host_v_.assign(kSparseLayers, nullptr);
                 for (int si = 0; si < kSparseLayers && ok; ++si)
                     ok = pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &kv_host_k_[(size_t) si]) &&
                          pin_mapped(tail_cells * kSparseHeadDim * sizeof(uint16_t), (void**) &kv_host_v_[(size_t) si]);
             }
+            if (ok && target_ring_cells() > 0)
+                ok = ok && A((size_t) kSparseLayers * (size_t) target_ring_cells(), sizeof(int32_t), kv_ring_tags_);
         } else {
             if (kv_fp8_) {
                 ok = ok && A((size_t) kSparseLayers * (size_t) max_ctx_, f8::kKvRowBytes, kv_cache_fp8_);
@@ -5078,8 +5145,13 @@ private:
         };
         const size_t gdp_bytes = (size_t) kGdpLayers * kGdpHeads * kGdpV * kGdpK * 4;
         const size_t conv_bytes = (size_t) kGdpLayers * 3 * kConvCh * 4;
+        const int64_t ring_cells = target_ring_cells();
+        const bool ring_cleared =
+            ring_cells <= 0 ||
+            cudaMemsetAsync(kv_ring_tags_, 0xFF, (size_t) kSparseLayers * (size_t) ring_cells * sizeof(int32_t),
+                            stream_) == cudaSuccess;
         if (cudaMemsetAsync(gdp_state_, 0, gdp_bytes, stream_) != cudaSuccess ||
-            cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) != cudaSuccess ||
+            cudaMemsetAsync(conv_state_, 0, conv_bytes, stream_) != cudaSuccess || !ring_cleared ||
             !for_each_clear_span(target_kv, n_kv, kv_rows, enqueue))
             return false;
         const int64_t idx_rows = std::min(target_rows, idx_cells_);
@@ -5263,6 +5335,10 @@ private:
                 return fail("mistral5: writing the drafter cells failed");
         }
         // The restored rows end at `positions`; the drafter tail starts over from there and no window stays.
+        if (target_ring_cells() > 0 &&
+            cudaMemsetAsync(kv_ring_tags_, 0xFF, (size_t) kSparseLayers * (size_t) target_ring_cells() * sizeof(int32_t),
+                            stream_) != cudaSuccess)
+            return fail("mistral5: clearing the recent KV ring tags failed");
         pend_T_ = 0;
         pend_pos_ = -1;
         return {};
@@ -5667,9 +5743,11 @@ private:
         DeviceMoeLayerPlan* plan = dev_plans_ + layer;
         MoeLayerMailbox* mb_d = dev_mailboxes_d_ + layer;
         uint16_t* h_act = reinterpret_cast<uint16_t*>(group_h_);
-        if (!kernels::mxfp4_prefill_grouped_w1_dev(plan->vram_blobs, plan->vram_rows, &plan->n_vram, x_in, h_act, 3,
+        if (!kernels::mxfp4_prefill_grouped_w1_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
+                                                   plan->vram_rows, &plan->n_vram_tasks, x_in, h_act, 3,
                                                    kDevMoeMaxEntries, stream_) ||
-            !kernels::mxfp4_prefill_grouped_w2_dev(plan->vram_blobs, &plan->n_vram, h_act, expert_partials_,
+            !kernels::mxfp4_prefill_grouped_w2_dev(plan->vram_blobs, plan->vram_start, plan->vram_count,
+                                                   &plan->n_vram_tasks, h_act, expert_partials_,
                                                    kDevMoeMaxEntries, stream_))
             return false;
         kernels::mxfp4_device_wait(&plan->n_cpu, &mb_d->ack, (uint32_t) seq, stream_);
@@ -6882,10 +6960,23 @@ private:
 
     bool stage_embeddings_host(const int32_t* tokens, int count, uint16_t* dst = nullptr) {
         uint16_t* out = dst != nullptr ? dst : host_rows_;
-        for (int i = 0; i < count; ++i) {
+        for (int i = 0; i < count; ++i)
             if ((unsigned) tokens[i] >= kVocab) return false;
-            m_->copy_embedding(tokens[i], out + (size_t) i * kH);
+        const unsigned hw = std::thread::hardware_concurrency();
+        const int nt = count >= 512 ? std::min(16, std::max(1, (int) (hw ? hw / 2 : 1))) : 1;
+        auto copy_rows = [&](int b, int e) {
+            for (int i = b; i < e; ++i) m_->copy_embedding(tokens[i], out + (size_t) i * kH);
+        };
+        if (nt <= 1) {
+            copy_rows(0, count);
+            return true;
         }
+        std::vector<std::thread> pool;
+        pool.reserve((size_t) (nt - 1));
+        for (int t = 1; t < nt; ++t)
+            pool.emplace_back(copy_rows, count * t / nt, count * (t + 1) / nt);
+        copy_rows(0, count / nt);
+        for (std::thread& th : pool) th.join();
         return true;
     }
 
@@ -7097,9 +7188,10 @@ private:
                 dirty_target_.raise(pos + T);
                 if (graph_seq) {
                     for (int t = 0; t < T; ++t)
-                        store_sparse_kv_fp8_dyn(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, pos_dev_, t,
-                                                sa_k_ + (size_t) t * kSparseHeadDim,
-                                                sa_v_ + (size_t) t * kSparseHeadDim, stream_);
+                        store_sparse_kv_fp8_dyn_ring(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                     (int) target_ring_cells(), target_tags(si), pos_dev_, t,
+                                                     sa_k_ + (size_t) t * kSparseHeadDim,
+                                                     sa_v_ + (size_t) t * kSparseHeadDim, stream_);
                 } else if (kv_fp8_) {
                     store_target_kv_fp8(si, pos, T, sa_k_, sa_v_);
                 } else {
@@ -7193,16 +7285,15 @@ private:
                     pbegin(kProfSparseAttn, kProfBucketSparse);
                     if (kv_streamed()) {
                         const int64_t stride = (int64_t) kSparseTopK * (int64_t) f8::kKvRowBytes;
-                        gather_kv_rows_fp8_split_batch(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, idx_dev_,
-                                                       kSparseTopK, T, kv_scratch_fp8_, stride, stream_);
-                        sparse_attn_fp8_batch(sa_q_, kv_scratch_fp8_, stride, gather_ids_, kSparseTopK, T,
-                                              kSparseHeads, 1.0f / 16.0f, sa_attn_, stream_);
+                        gather_kv_rows_fp8_split_batch_ring(kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_,
+                                                            (int) target_ring_cells(), target_tags(si), idx_dev_,
+                                                            kSparseTopK, T, kv_scratch_fp8_, stride, stream_);
+                        sparse_attn_fp8_dispatch(sa_q_, kv_scratch_fp8_, stride, gather_ids_, kSparseTopK, T,
+                                                 sa_attn_);
                     } else if (T == 1) {
-                        sparse_attn_fp8(sa_q_, attn_kv8, idx_dev_, kSparseTopK, kSparseHeads, 1.0f / 16.0f,
-                                        sa_attn_, stream_);
+                        sparse_attn_fp8_dispatch(sa_q_, attn_kv8, 0, idx_dev_, kSparseTopK, 1, sa_attn_);
                     } else {
-                        sparse_attn_fp8_batch(sa_q_, attn_kv8, 0, idx_dev_, kSparseTopK, T, kSparseHeads,
-                                              1.0f / 16.0f, sa_attn_, stream_);
+                        sparse_attn_fp8_dispatch(sa_q_, attn_kv8, 0, idx_dev_, kSparseTopK, T, sa_attn_);
                     }
                     pend();
                 } else if (skip_selection) {
@@ -7305,25 +7396,24 @@ private:
                                     const int ca = std::min(kMaxWindow, C - a0);
                                     const int nk_base = std::min(kSparseTopK, (int) pos + r0 + a0 + 1);
                                     const int32_t* ids = idx_dev_ + (size_t) a0 * kSparseTopK;
-                                    gather_kv_rows_fp8_split_batch(
-                                        kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, ids, nk_base, ca,
-                                        kv_scratch_fp8_, stride, stream_);
+                                    gather_kv_rows_fp8_split_batch_ring(
+                                        kv8, kv_host_fp8_[(size_t) si], (int) kv_resident_, (int) target_ring_cells(),
+                                        target_tags(si), ids, nk_base, ca, kv_scratch_fp8_, stride, stream_);
                                     if (T > kMaxRows)
                                         sparse_attn_fp8_online(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
                                                                stride, gather_ids_, nk_base, ca, kSparseHeads,
                                                                1.0f / 16.0f,
                                                                sa_attn_ + (size_t) (r0 + a0) * 4096, stream_);
                                     else
-                                        sparse_attn_fp8_batch(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
-                                                              stride, gather_ids_, nk_base, ca, kSparseHeads,
-                                                              1.0f / 16.0f,
-                                                              sa_attn_ + (size_t) (r0 + a0) * 4096, stream_);
+                                        sparse_attn_fp8_dispatch(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_fp8_,
+                                                                 stride, gather_ids_, nk_base, ca,
+                                                                 sa_attn_ + (size_t) (r0 + a0) * 4096);
                                 }
                             } else if (C == 1) {
                                 const int t = r0;
                                 const int nk = std::min(kSparseTopK, (int) pos + t + 1);
-                                sparse_attn_fp8(sa_q_ + (size_t) t * 4096, attn_kv8, idx_dev_, nk, kSparseHeads,
-                                                1.0f / 16.0f, sa_attn_ + (size_t) t * 4096, stream_);
+                                sparse_attn_fp8_dispatch(sa_q_ + (size_t) t * 4096, attn_kv8, 0, idx_dev_, nk, 1,
+                                                         sa_attn_ + (size_t) t * 4096);
                             } else {
                                 const int nk_base = std::min(kSparseTopK, (int) pos + r0 + 1);
                                 if (T > kMaxRows)
@@ -7331,9 +7421,8 @@ private:
                                                            kSparseHeads, 1.0f / 16.0f,
                                                            sa_attn_ + (size_t) r0 * 4096, stream_);
                                 else
-                                    sparse_attn_fp8_batch(sa_q_ + (size_t) r0 * 4096, attn_kv8, 0, idx_dev_, nk_base,
-                                                          C, kSparseHeads, 1.0f / 16.0f,
-                                                          sa_attn_ + (size_t) r0 * 4096, stream_);
+                                    sparse_attn_fp8_dispatch(sa_q_ + (size_t) r0 * 4096, attn_kv8, 0, idx_dev_, nk_base,
+                                                             C, sa_attn_ + (size_t) r0 * 4096);
                             }
                         } else {
                             if (kv_streamed() && !staged_kv) {
@@ -7342,10 +7431,10 @@ private:
                                     const int ca = std::min(kMaxWindow, C - a0);
                                     const int nk_base = std::min(kSparseTopK, (int) pos + r0 + a0 + 1);
                                     const int32_t* ids = idx_dev_ + (size_t) a0 * kSparseTopK;
-                                    gather_kv_rows_bf16_split_batch(
+                                    gather_kv_rows_bf16_split_batch_ring(
                                         kc, vc, kv_host_k_[(size_t) si], kv_host_v_[(size_t) si],
-                                        (int) kv_resident_, ids, nk_base, ca, kv_scratch_k_, kv_scratch_v_,
-                                        stride, stream_);
+                                        (int) kv_resident_, (int) target_ring_cells(), target_tags(si), ids, nk_base,
+                                        ca, kv_scratch_k_, kv_scratch_v_, stride, stream_);
                                     sparse_attn(sa_q_ + (size_t) (r0 + a0) * 4096, kv_scratch_k_, kv_scratch_v_,
                                                 nullptr, nk_base, ca, kSparseHeads, kSparseHeadDim,
                                                 1.0f / 16.0f, sa_attn_ + (size_t) (r0 + a0) * 4096, stream_,
@@ -7615,7 +7704,7 @@ private:
     int64_t idx_cells_ = 0;
     float* cpu_x_host_ = nullptr;
     float* cpu_partial_host_ = nullptr;
-    std::vector<float> cpu_h_work_;
+    AlignedFloatVector cpu_h_work_;
     bool cpu_assist_ = false;
     uint16_t* streams_ = nullptr;
     float *norm_ = nullptr, *shortcut_ = nullptr, *update_ = nullptr, *hid_ = nullptr, *tail_ = nullptr;
@@ -7645,6 +7734,7 @@ private:
     float *qraw_ = nullptr, *kraw_ = nullptr, *vraw_ = nullptr, *qconv_ = nullptr, *kconv_ = nullptr, *vconv_ = nullptr;
     float *gdp_gate_ = nullptr, *gdp_raw_ = nullptr, *gdp_gated_ = nullptr, *decay_ = nullptr, *beta_ = nullptr;
     float *sa_q_ = nullptr, *sa_k_ = nullptr, *sa_v_ = nullptr, *sa_attn_ = nullptr;
+    float *attn_split_out_ = nullptr, *attn_split_m_ = nullptr, *attn_split_l_ = nullptr;
     float *idx_qin_ = nullptr, *idx_q_ = nullptr, *idx_kraw_ = nullptr, *idx_k_ = nullptr, *idx_w_ = nullptr;
     float* logits_ = nullptr;
     int score_batch_ = 0;
@@ -7669,6 +7759,7 @@ private:
     int state_capture_T_ = 0;
     uint16_t* kv_cache_ = nullptr;
     uint8_t* kv_cache_fp8_ = nullptr;
+    int32_t* kv_ring_tags_ = nullptr;
     uint8_t* idx_q8_ = nullptr;
     float* idx_w8_ = nullptr;
     bool kv_fp8_ = false;

@@ -19,6 +19,7 @@ namespace {
 
 constexpr int kLatent = 768;
 constexpr int kHidden = 4096;
+constexpr int kW2PadStride = kHidden + 32;
 constexpr int kW1Bytes = kHidden * kLatent / 2;
 constexpr int kW2Off = kW1Bytes + kHidden * (kLatent / 32);
 constexpr int kW2Bytes = kLatent * kHidden / 2;
@@ -95,7 +96,7 @@ CPU_AVX512 inline float activate(float s) {
 }
 
 struct SplitScratch {
-    std::vector<uint16_t> hi, mid, lo;
+    AlignedU16Vector hi, mid, lo, hbf;
 };
 
 bool host_avx512_bf16_ok();
@@ -144,6 +145,21 @@ CPU_AVX512_BF16 inline __m512i decode_w_bf16(const uint8_t* codes, __m512i lut) 
     const __m256i idx8 = _mm256_inserti128_si256(_mm256_castsi128_si256(p0), p1, 1);
     const __m512i idx = _mm512_cvtepu8_epi16(idx8);
     return _mm512_permutexvar_epi16(idx, lut);
+}
+
+CPU_AVX512_BF16 inline __m512i decode_w_bf16_scaled(const uint8_t* codes, uint8_t scale,
+                                                     __m512i lut) {
+    const __m512i raw = decode_w_bf16(codes, lut);
+    const __m512 s = _mm512_set1_ps(scale_f(scale));
+    const __m512 f0 = _mm512_mul_ps(
+        _mm512_castsi512_ps(_mm512_slli_epi32(
+            _mm512_cvtepu16_epi32(_mm512_castsi512_si256(raw)), 16)), s);
+    const __m512 f1 = _mm512_mul_ps(
+        _mm512_castsi512_ps(_mm512_slli_epi32(
+            _mm512_cvtepu16_epi32(_mm512_extracti64x4_epi64(raw, 1)), 16)), s);
+    const __m256i lo = (__m256i) _mm512_cvtneps_pbh(f0);
+    const __m256i hi = (__m256i) _mm512_cvtneps_pbh(f1);
+    return _mm512_inserti64x4(_mm512_castsi256_si512(lo), hi, 1);
 }
 
 CPU_AVX512_BF16 inline void dot_one_bf16(const uint8_t* codes, const uint8_t* sc, __m512bh vh, __m512bh vm,
@@ -199,6 +215,74 @@ CPU_AVX512_BF16 inline void dot4_bf16_exact(const uint8_t* c0, const uint8_t* c1
     out[1] = _mm512_reduce_add_ps(acc1);
     out[2] = _mm512_reduce_add_ps(acc2);
     out[3] = _mm512_reduce_add_ps(acc3);
+}
+
+template <int NT>
+CPU_AVX512_BF16 void w2_bf16_4rows(const uint16_t* wb, const uint16_t* hb, int t, int rbase, float* out) {
+    __m512 acc[4][NT];
+    for (int q = 0; q < 4; ++q)
+        for (int j = 0; j < NT; ++j) acc[q][j] = _mm512_setzero_ps();
+    for (int b = 0; b < kHidden / 32; ++b) {
+        __m512bh hv[NT];
+        for (int j = 0; j < NT; ++j)
+            hv[j] = (__m512bh) _mm512_loadu_si512(hb + (size_t) (t + j) * kW2PadStride + b * 32);
+        for (int q = 0; q < 4; ++q) {
+            const __m512bh w =
+                (__m512bh) _mm512_loadu_si512(wb + (size_t) q * kW2PadStride + b * 32);
+            for (int j = 0; j < NT; ++j)
+                acc[q][j] = _mm512_dpbf16_ps(acc[q][j], w, hv[j]);
+        }
+    }
+    for (int q = 0; q < 4; ++q)
+        for (int j = 0; j < NT; ++j)
+            out[(size_t) (t + j) * kLatent + rbase + q] = _mm512_reduce_add_ps(acc[q][j]);
+}
+
+CPU_AVX512_BF16 void w2_range_bf16_large(const uint8_t* blob, const float* h, int n, int r0, int r1,
+                                         float* out, uint16_t* wbf, SplitScratch& split) {
+    if (split.hbf.size() < (size_t) n * kW2PadStride) split.hbf.resize((size_t) n * kW2PadStride);
+    uint16_t* hb = split.hbf.data();
+    for (int j = 0; j < n; ++j) {
+        const float* src = h + (size_t) j * kHidden;
+        uint16_t* dst = hb + (size_t) j * kW2PadStride;
+        int i = 0;
+        for (; i + 16 <= kHidden; i += 16) {
+            const __m512 v = _mm512_loadu_ps(src + i);
+            const __m256i b = (__m256i) _mm512_cvtneps_pbh(v);
+            _mm256_storeu_si256((__m256i*) (dst + i), b);
+        }
+        for (; i < kHidden; ++i) dst[i] = f32_to_bf16(src[i]);
+    }
+    const __m512i lut = bf16_lut();
+    for (int r = r0; r < r1; r += 8) {
+        for (int q = 0; q < 8; ++q) {
+            const uint8_t* codes = blob + kW2Off + (size_t) (r + q) * (kHidden / 2);
+            const uint8_t* scales = blob + kW2ScalesOff + (size_t) (r + q) * (kHidden / 32);
+            uint16_t* dst = wbf + (size_t) q * kW2PadStride;
+            for (int b = 0; b < kHidden / 32; ++b) {
+                const __m512i w = decode_w_bf16_scaled(codes + b * 16, scales[b], lut);
+                _mm512_storeu_si512((__m512i*) (dst + b * 32), w);
+            }
+        }
+        int t = 0;
+        for (; t + 4 <= n; t += 4) {
+            w2_bf16_4rows<4>(wbf, hb, t, r, out);
+            w2_bf16_4rows<4>(wbf + 4 * kW2PadStride, hb, t, r + 4, out);
+        }
+        if (t < n) {
+            const int nt = n - t;
+            if (nt == 1) {
+                w2_bf16_4rows<1>(wbf, hb, t, r, out);
+                w2_bf16_4rows<1>(wbf + 4 * kW2PadStride, hb, t, r + 4, out);
+            } else if (nt == 2) {
+                w2_bf16_4rows<2>(wbf, hb, t, r, out);
+                w2_bf16_4rows<2>(wbf + 4 * kW2PadStride, hb, t, r + 4, out);
+            } else {
+                w2_bf16_4rows<3>(wbf, hb, t, r, out);
+                w2_bf16_4rows<3>(wbf + 4 * kW2PadStride, hb, t, r + 4, out);
+            }
+        }
+    }
 }
 
 CPU_AVX512_BF16 void w1_range_bf16_n1(const uint8_t* blob, const float* x, const int32_t* rows, int r0, int r1,
@@ -416,7 +500,7 @@ template <int NT>
 CPU_AVX512_BF16 void w2_range_bf16(const uint8_t* blob, const float* h, int r0, int r1, float* out, uint16_t* hb) {
     for (int j = 0; j < NT; ++j) {
         const float* src = h + (size_t) j * kHidden;
-        uint16_t* dst = hb + (size_t) j * kHidden;
+        uint16_t* dst = hb + (size_t) j * kW2PadStride;
         int i = 0;
         for (; i + 16 <= kHidden; i += 16) {
             const __m512 v = _mm512_loadu_ps(src + i);
@@ -433,7 +517,7 @@ CPU_AVX512_BF16 void w2_range_bf16(const uint8_t* blob, const float* h, int r0, 
         for (int b = 0; b < kHidden / 32; ++b) {
             __m512bh hv[NT];
             for (int j = 0; j < NT; ++j)
-                hv[j] = (__m512bh) _mm512_loadu_si512(hb + (size_t) j * kHidden + b * 32);
+                hv[j] = (__m512bh) _mm512_loadu_si512(hb + (size_t) j * kW2PadStride + b * 32);
             for (int q = 0; q < 4; ++q) {
                 const uint8_t* codes = blob + kW2Off + (size_t) (r + q) * (kHidden / 2) + b * 16;
                 const uint8_t* scales = blob + kW2ScalesOff + (size_t) (r + q) * (kHidden / 32);
@@ -594,6 +678,10 @@ CPU_AVX512 void w2_range(const uint8_t* blob, const float* h, int n, int r0, int
         }
         return;
     }
+    if (n >= 5 && split != nullptr && wrow != nullptr && host_avx512_bf16_ok() && ((r1 - r0) & 7) == 0) {
+        w2_range_bf16_large(blob, h, n, r0, r1, out, reinterpret_cast<uint16_t*>(wrow), *split);
+        return;
+    }
     if (n >= 2 && n <= 4 && ((r1 - r0) & 3) == 0) {
         if (host_avx512_bf16_ok() && wrow != nullptr) {
             uint16_t* hb = reinterpret_cast<uint16_t*>(wrow);
@@ -654,7 +742,7 @@ CPU_AVX512 void expert_kernel(const uint8_t* blob, const float* x, const int32_t
 }
 
 struct Scratch {
-    std::vector<float> wrow;
+    AlignedFloatVector wrow;
     SplitScratch split;
 };
 
@@ -818,7 +906,7 @@ bool cpu_expert_usable() { return host_avx512_ok(); }
 
 void cpu_mxfp4_expert_once(const uint8_t* blob, const float* x, const int32_t* rows, int n, float* out) {
     if (!cpu_expert_usable() || n <= 0) return;
-    std::vector<float> wrow(8 * kHidden), h((size_t) n * kHidden);
+    AlignedFloatVector wrow(8 * kHidden), h((size_t) n * kHidden);
     Scratch scratch;
     scratch.split.hi.resize(kHidden);
     scratch.split.mid.resize(kHidden);
@@ -831,7 +919,7 @@ double cpu_mxfp4_probe_us(CpuExpertPool& pool, const uint8_t* const* blobs, size
     constexpr int kIters = 24;
     std::vector<float> x(kLatent);
     for (int i = 0; i < kLatent; ++i) x[(size_t) i] = (float) ((i % 17) - 8) / 32.0f;
-    std::vector<float> h((size_t) entries * kHidden);
+    AlignedFloatVector h((size_t) entries * kHidden);
     std::vector<float> out((size_t) entries * kLatent);
     const int32_t rows = 0;
     std::vector<double> us;

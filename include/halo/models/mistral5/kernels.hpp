@@ -233,6 +233,11 @@ void sparse_attn_fp8_batch(const float* q, const uint8_t* cache_rows, int64_t ca
 // Prompt-oriented FP8 attention: eight heads per block, 256-key online-softmax tiles, 16 KiB shared memory.
 void sparse_attn_fp8_online(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                             int k, int n_rows, int heads, float scale, float* out, void* stream);
+// Split-key FP8 attention for small decode windows: each split writes unnormalized output plus its max and sum,
+// and the combine kernel merges splits in order. Arithmetic matches no single-split call bit for bit.
+void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
+                           int k, int n_rows, int heads, float scale, float* partial_out, float* partial_m,
+                           float* partial_l, int splits, float* out, void* stream);
 // Gather selected sparse KV rows, in ids order, from a host-backed (mapped) cache into a VRAM scratch.
 // ids == nullptr selects the contiguous prefix [0, n).  n must be in [1, 2048].
 void gather_kv_rows_bf16(const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* ids, int n,
@@ -259,6 +264,22 @@ void gather_kv_rows_fp8_split(const uint8_t* dev_rows, const uint8_t* host_rows,
                               int n, uint8_t* scratch, void* stream);
 void gather_kv_rows_fp8_split_batch(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix, const int32_t* ids,
                                     int nk_base, int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
+// Recent-window ring: cells [prefix, prefix + ring_cells) with a matching tag in the direct-mapped slot are read
+// from VRAM; all other cells beyond prefix come from the mapped host arrays.
+void gather_kv_rows_bf16_split_batch_ring(const uint16_t* dev_k, const uint16_t* dev_v, const uint16_t* host_k,
+                                          const uint16_t* host_v, int prefix, int ring_cells, const int32_t* ring_tags,
+                                          const int32_t* ids, int nk_base, int n_rows, uint16_t* k_scratch,
+                                          uint16_t* v_scratch, int64_t row_stride, void* stream);
+void gather_kv_rows_fp8_split_batch_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix,
+                                         int ring_cells, const int32_t* ring_tags, const int32_t* ids, int nk_base,
+                                         int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
+void kv_ring_tag_rows(int32_t* ring_tags, int ring_mask, int64_t pos, int rows, void* stream);
+void store_sparse_kv_fp8_dyn_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident, int ring_cells,
+                                  int32_t* ring_tags, const int32_t* cell_dev, int add, const float* k, const float* v,
+                                  void* stream);
+void store_sparse_kv_fp8_rows_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells,
+                                   int ring_cells, int32_t* ring_tags, int64_t pos, int rows, const float* k,
+                                   const float* v, void* stream);
 // Quantize indexer queries q[n_tokens][heads][128] and weights[n_tokens][heads] into q_codes and
 // weights_out = bf16(weight) * q_scale * weights_scale (the q scale folded into the head weights).
 void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,
@@ -341,12 +362,15 @@ bool mxfp4_prefill_grouped_w1(const uint64_t* task_blob, const int32_t* task_sta
                               void* stream);
 bool mxfp4_prefill_grouped_w2(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
                               int n_tasks, const uint16_t* h_act, float* partials, void* stream);
-// Device-plan decode form: task i is the resident entry i, with one token row from token_rows[i].  The active
-// task count is read from count_dev so the same kernels run inside a captured decode graph.
-bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* token_rows, const int32_t* count_dev,
-                                  const float* x, uint16_t* h_act, int terms, int max_tasks, void* stream);
-bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* count_dev, const uint16_t* h_act,
-                                  float* partials, int max_tasks, void* stream);
+// Device-plan decode form: each task is one unique resident expert, with task_rows[i] token rows starting at
+// task_start[i] in token_rows.  The active task count is read from count_dev so the same kernels run inside a
+// captured decode graph.
+bool mxfp4_prefill_grouped_w1_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                                  const int32_t* token_rows, const int32_t* count_dev, const float* x,
+                                  uint16_t* h_act, int terms, int max_tasks, void* stream);
+bool mxfp4_prefill_grouped_w2_dev(const uint64_t* task_blob, const int32_t* task_start, const int32_t* task_rows,
+                                  const int32_t* count_dev, const uint16_t* h_act, float* partials, int max_tasks,
+                                  void* stream);
 void mxfp4_expert_combine(const int32_t* order, const float* weights, const float* partials, int rows, int topk, int latent, float* out,
                           void* stream);
 

@@ -517,7 +517,7 @@ int main() {
         }
         std::printf("CPU expert n=1 relative L2: %.6g\n", std::sqrt(err1 / ref1));
         check(ref1 > 0 && err1 < 1e-10 * ref1, "CPU expert n=1 relative L2 below 1e-5");
-        for (int tn : {2, 3}) {
+        for (int tn : {2, 3, 5, 6, 11}) {
             std::vector<float> xn((size_t) tn * latent, 0.f), gotn((size_t) tn * latent, 0.f);
             for (float& v : xn) v = dist(rng) * 0.1f;
             std::vector<int32_t> rowsn((size_t) tn);
@@ -544,7 +544,7 @@ int main() {
                 refnn += (double) refn[i] * refn[i];
             }
             std::printf("CPU expert n=%d relative L2: %.6g\n", tn, std::sqrt(errn / refnn));
-            check(refnn > 0 && errn < 1e-10 * refnn, "CPU expert n=2/3 relative L2 below 1e-5");
+            check(refnn > 0 && errn < 1e-10 * refnn, "CPU expert n>=2 relative L2 below 1e-5");
             cudaFree(dxn); cudaFree(dwn); cudaFree(doutn);
         }
         {
