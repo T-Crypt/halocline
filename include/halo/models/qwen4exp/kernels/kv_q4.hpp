@@ -37,7 +37,7 @@ inline uint64_t kv_q4_bytes_per_cell(const QsaShapes& s) {
 /// and to VRAM only if its block is resident.
 void kv_append_q4_step(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table, const int32_t* step,
                        const float* kcur, const float* vcur, const QsaShapes& s, void* stream,
-                       const KvHostPools* host = nullptr);
+                       const KvHostPools* host = nullptr, bool single_block = false);
 
 /// The prompt path: T consecutive (rotated) cells from pos0, K/V [T, n_head_kv, 256]; also into `stage` (identity
 /// layout, the one-layer staging pool of a streamed session) when given.

@@ -65,6 +65,10 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
         for (int64_t m = 0; m < l; ++m) qi += is_qsa_layer(*g_, m) ? 1 : 0;
         for (SessionState* x : slots) {
             const QsaState& st = x->qsa_states[qi];
+            if (st.mflashkv) {
+                err = "verify: batch windows do not support MFlashKV";
+                return false;
+            }
             if (st.kv_mode > 1 || st.kv_rot || st.kv_hybrid || st.kv_q4 || st.kv_int8 != ss_->qsa_states[qi].kv_int8 ||
                 (st.kv_int8 ? !st.k_q || !st.v_q || !st.k_scale || !st.v_scale : !st.k_pool || !st.v_pool)) {
                 err = "verify: batch windows need matching unrotated INT8 or FP16 K/V, resident or streamed";

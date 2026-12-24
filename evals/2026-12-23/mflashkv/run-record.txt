@@ -1,0 +1,46 @@
+MFlashKV #247 eval run record
+=============================
+
+Candidate tree: /home/sam/projects/halocline-mflashkv at commit 346f5374 (base 622c4beb5759eeb61f489ea635533a021bcc6ece)
+Reference tree: /home/sam/projects/halocline-mflashkv-ref at commit 622c4beb5759eeb61f489ea635533a021bcc6ece
+Candidate build: build/, Release, CMAKE_CUDA_ARCHITECTURES=89, nvcc 13.5 V13.5.79
+Pack: /home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo
+Profile (placed experts pinned in both arms): data/profiles/qwen4exp-48x512.prof
+Host: terminaltor, AMD Ryzen 9 7950X3D 16-core (32 threads), 62 GiB RAM, Linux 7.4.0-2-cachyos x86_64
+GPU: NVIDIA GeForce RTX 4090, driver 620.85.02, power limit 450.00 W
+Worker: halocline-calibrate.sh --berth-worker, transient halocline-matched-*.service units (NRestarts=0); guard required no compute apps except kwin_wayland and >=52 GiB MemAvailable before each phase.
+
+Binary sha256:
+  candidate halocline        ea0165e8a832d67c47238c1733b08cff880168a7d0c59e1ce8e3873690a86009
+  candidate halocline-bench  9d8165f5818872263f512cd82bf5bdb26c3a3bd66fd64c7fe8edd1f360859f59
+  candidate parity test      aec3268de75483e2ae0075c69bdd60afd14fd8322578ab952f21806d6a3ad304
+  reference halocline        f722e012a93f64b221c7a9a331f2657a6717809f76d73a1bbb7c49e66f6b6cb4
+  reference halocline-bench  6521403c9ef14414ac659b16ab5b2152b08c7d75b275a065aac8cf52da7e8de2
+  mflashkv_target.ko         9b5f521f8355e8eddd7af410795f2752cf89dbd1db09c34792c3d10b642d1cc9
+
+Common engine flags for identity and ABBA: --gpu 0 --spec 7 --adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof --kv int8 --expert-cache 5500 --prefill 4096 --resident-experts --resident-budget-gib 35 --max-context 32768 (ABBA MFlashKV uses --max-context 65536 and --kv-resident 20480; MFlashKV arm adds --mflashkv).
+ABBA order: A1, B1, B2 in halocline-matched-3953981.service; A2 ran in halocline-matched-3990351.service after the 248 s worker budget deferred the last arm (timestamps below; one process per arm, same host session). Prefill ABBA order A1, B1, B2, A2 in halocline-matched-3922036.service.
+
+Phase table (UTC start, load average 1/5/15 before and after, seconds, rc):
+  parity               2026-12-24T01:46:54Z load 7.54/9.99/10.07 -> 7.54/9.99/10.07    0.30s rc=0
+  identity-default     2026-12-24T01:46:54Z load 7.54/9.99/10.07 -> 11.02/10.52/10.24   57.12s rc=0
+  identity-mflash      2026-12-24T01:47:51Z load 11.02/10.52/10.24 -> 11.12/10.50/10.24   64.29s rc=0
+  prefill-abba/A1      2026-12-24T01:49:28Z load 14.55/11.41/10.56 -> 16.72/12.30/10.88   35.72s rc=0
+  prefill-abba/B1      2026-12-24T01:50:03Z load 16.72/12.30/10.88 -> 13.65/12.03/10.85   36.42s rc=0
+  prefill-abba/B2      2026-12-24T01:50:40Z load 13.65/12.03/10.85 -> 12.74/11.94/10.87   34.87s rc=0
+  prefill-abba/A2      2026-12-24T01:51:15Z load 12.74/11.94/10.87 -> 11.57/11.72/10.83   35.28s rc=0
+  mflash-abba/A1       2026-12-24T01:52:18Z load 12.44/11.93/10.92 -> 17.99/13.31/11.43   42.78s rc=0
+  mflash-abba/B1       2026-12-24T01:53:01Z load 17.99/13.31/11.43 -> 8.22/11.09/10.82   99.83s rc=0
+  mflash-abba/B2       2026-12-24T01:54:41Z load 8.22/11.09/10.82 -> 9.41/11.23/10.93  102.20s rc=0
+  mflash-abba/A2       2026-12-24T01:56:52Z load 8.58/10.89/10.83 -> 12.26/11.44/11.01   42.07s rc=0
+
+Gates and raw outputs:
+  parity/                 mflashkv_kv_parity pass
+  identity-default/       reference vs candidate default: GREEDY IDENTICAL, 900 tokens, sha256 d3f35e72895649ff98d0301d313073de1e15fd67b4766d57db22bd34767ca576
+  identity-mflash/        candidate RAM --kv-resident 20480 vs --mflashkv: GREEDY IDENTICAL, 900 tokens, same sha256, pinned RAM 0.39 -> 0.00 GiB
+  prefill-abba/           default reference vs candidate: A1/A2 decode 84.46/91.38 tok/s, prefill 2067.62/2142.65 tok/s; B1/B2 decode 87.84/92.27, prefill 2160.08/2135.13
+  mflash-abba/            reference RAM KV vs MFlashKV at prefill 32768: A1/A2 decode 88.88/91.68 tok/s, prefill 2231.01/2262.01 tok/s; B1/B2 decode 75.13/66.76, prefill 549.26/550.12; pinned RAM 0.77 -> 0.00 GiB
+  verify.log              tools/verify.sh build: all 12 checks passed, 115 CPU tests registered
+  steps.sh                regenerates parity, identity, and ABBA directories without restarting a service
+
+SASS gate: gates/mflashkv/ compares reference build 622c4beb with candidate 346f5374 using tools/halocline/sass_gate.py and cuobjdump; object compare 103 identical, 4 differ, 0 gone, 2 new; function compare 2780 identical, 0 differ, 3 gone, 11 new.

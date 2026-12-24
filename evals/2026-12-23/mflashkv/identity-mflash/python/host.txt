@@ -1,0 +1,4 @@
+{"before": {"time": 1798076871.8970597, "load": [11.01806640625, 10.5185546875, 10.2412109375], "mem_available_gib": 57.938, "gpu": "NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 452, 0, 51.42, 0x0000000000000400", "compute_apps": ["/usr/bin/kwin_wayland"]}}
+name, driver_version, power.limit [W]
+NVIDIA GeForce RTX 4090, 620.85.02, 450.00 W
+{"after": {"time": 1798076936.2011578, "load": [11.1240234375, 10.498046875, 10.24462890625], "mem_available_gib": 58.355, "gpu": "NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 452, 1, 55.25, 0x0000000000000400", "compute_apps": ["/usr/bin/kwin_wayland"]}, "rc": 0, "seconds": 64.293}

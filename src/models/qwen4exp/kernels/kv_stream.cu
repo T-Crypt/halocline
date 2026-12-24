@@ -195,6 +195,50 @@ __device__ void copy_misses(const KvStreamMap& m, const Runs& r, int blk, int nb
 
 __global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.x, gridDim.x); }
 
+__device__ void copy_misses_pages(const KvStreamMap& m, const Runs& r, const uint8_t* pages, int blk, int nblk) {
+    const int need = m.ctl[2];
+    for (int k = blk; k < need; k += nblk) {
+        const long long sl = m.miss_slot[k];
+        const uint8_t* base = pages + (long long) k * (kKvNVMePagesPerBlock * kKvNVMePageBytes);
+        uint64_t off = 0;
+        for (int a = 0; a < r.n; ++a) {
+            const uint8_t* src = base + off;
+            uint8_t* dst = r.dst[a] + sl * r.len[a];
+            if ((((uintptr_t) src | (uintptr_t) dst | r.len[a]) & 15) == 0) {
+                const uint4* s4 = reinterpret_cast<const uint4*>(src);
+                uint4* d4 = reinterpret_cast<uint4*>(dst);
+                for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) d4[i] = s4[i];
+            } else {
+                for (int i = threadIdx.x; i < r.len[a]; i += blockDim.x) dst[i] = src[i];
+            }
+            off += r.len[a];
+        }
+    }
+}
+
+__global__ void copy_pages_kernel(KvStreamMap m, Runs r, const uint8_t* pages) {
+    copy_misses_pages(m, r, pages, blockIdx.x, gridDim.x);
+}
+
+__global__ void pack_blocks_kernel(Runs r, uint8_t* destination, int64_t first_block, int64_t count) {
+    for (int64_t b = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; b < count;
+         b += (int64_t) gridDim.x * blockDim.x) {
+        uint64_t off = 0;
+        for (int a = 0; a < r.n; ++a) {
+            const uint8_t* src = r.src[a] + (first_block + b) * r.len[a];
+            uint8_t* dst = destination + b * (kKvNVMePagesPerBlock * kKvNVMePageBytes) + off;
+            if ((((uintptr_t) src | (uintptr_t) dst | r.len[a]) & 15) == 0) {
+                const uint4* s4 = reinterpret_cast<const uint4*>(src);
+                uint4* d4 = reinterpret_cast<uint4*>(dst);
+                for (int i = 0; i < r.len[a] / 16; ++i) d4[i] = s4[i];
+            } else {
+                for (int i = 0; i < r.len[a]; ++i) dst[i] = src[i];
+            }
+            off += r.len[a];
+        }
+    }
+}
+
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
 __global__ void __launch_bounds__(RT) resolve_seg_kernel(QsaSegTable t, const int32_t* __restrict__ ids,
@@ -248,9 +292,8 @@ void kv_stream_reset(const KvStreamMap& m, void* stream) {
     check("reset");
 }
 
-void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
-                       const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap, const QsaShapes& s,
-                       void* stream) {
+void kv_stream_resolve_map(const KvStreamMap& m, const int32_t* ids, const int32_t* steps, int64_t n_q,
+                           int64_t cap, const QsaShapes& s, void* stream) {
     if (n_q <= 0) return;
     if (s.n_head_kv * s.page_size * (s.head_dim / KV_Q8_GROUP) * 2 % 16 != 0) {
         halo::log::error("halo", "kv_stream: a block's scale run must be a multiple of 16 bytes");
@@ -265,9 +308,74 @@ void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const Kv
         std::exit(1);
     }
     resolve_kernel<<<1, RT, 0, (cudaStream_t) stream>>>(m, ids, steps, (int) n_q, (int) cap, (int) s.page_size);
-    check("resolve");
+    check("resolve map");
+}
+
+void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
+                       const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap, const QsaShapes& s,
+                       void* stream) {
+    kv_stream_resolve_map(m, ids, steps, n_q, cap, s, stream);
     copy_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(m, runs_of(slots, host, fmt, s));
     check("copy");
+}
+
+void kv_stream_copy_pages(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
+                          const QsaShapes& s, const uint8_t* pages, void* stream) {
+    const Runs r = runs_of(slots, host, fmt, s);
+    uint64_t bytes = 0;
+    for (int a = 0; a < r.n; ++a) bytes += r.len[a];
+    if (bytes > kKvNVMePagesPerBlock * kKvNVMePageBytes) {
+        halo::log::error("halo", "kv_stream: a block needs %llu bytes, above the %llu-byte MFlashKV layout",
+                         (unsigned long long) bytes,
+                         (unsigned long long) (kKvNVMePagesPerBlock * kKvNVMePageBytes));
+        std::exit(1);
+    }
+    copy_pages_kernel<<<96, 128, 0, (cudaStream_t) stream>>>(m, r, pages);
+    check("copy pages");
+}
+
+void kv_pack_blocks(void* destination, const KvHostPools& source, int fmt, const QsaShapes& s,
+                    int64_t first_block, int64_t count, void* stream) {
+    if (count <= 0) return;
+    const Runs r = runs_of(QsaAttnPools{}, source, fmt, s);
+    uint64_t bytes = 0;
+    for (int a = 0; a < r.n; ++a) bytes += r.len[a];
+    if (bytes > kKvNVMePagesPerBlock * kKvNVMePageBytes) {
+        halo::log::error("halo", "kv_stream: a block needs %llu bytes, above the %llu-byte MFlashKV layout",
+                         (unsigned long long) bytes,
+                         (unsigned long long) (kKvNVMePagesPerBlock * kKvNVMePageBytes));
+        std::exit(1);
+    }
+    const int threads = 256;
+    const int blocks = (int) ((count + threads - 1) / threads);
+    pack_blocks_kernel<<<blocks, threads, 0, (cudaStream_t) stream>>>(r, static_cast<uint8_t*>(destination),
+                                                                       first_block, count);
+    check("pack blocks");
+}
+
+uint64_t kv_host_pools_single_block(void* buffer, int fmt, const QsaShapes& s, KvHostPools& out) {
+    out = KvHostPools{};
+    auto* p = static_cast<uint8_t*>(buffer);
+    const uint64_t rows = (uint64_t) (s.n_head_kv * s.page_size);
+    if (fmt == kKvQ4) {
+        const uint64_t n = rows * kv_q4_bytes_per_head((int) s.head_dim);
+        out.k_q4 = p;
+        out.v_q4 = p + n;
+        return 2 * n;
+    }
+    if (fmt == kKvInt8) {
+        const uint64_t codes = rows * (uint64_t) s.head_dim;
+        const uint64_t scales = rows * (uint64_t) (s.head_dim / KV_Q8_GROUP) * 2;
+        out.k_q = reinterpret_cast<int8_t*>(p);
+        out.v_q = reinterpret_cast<int8_t*>(p + codes);
+        out.k_scale = reinterpret_cast<uint16_t*>(p + 2 * codes);
+        out.v_scale = reinterpret_cast<uint16_t*>(p + 2 * codes + scales);
+        return 2 * codes + 2 * scales;
+    }
+    const uint64_t n = rows * (uint64_t) s.head_dim * 2;
+    out.k_pool = reinterpret_cast<uint16_t*>(p);
+    out.v_pool = reinterpret_cast<uint16_t*>(p + n);
+    return 2 * n;
 }
 
 void kv_stream_resolve_seg(const QsaSegTable& t, const int32_t* ids, const int32_t* steps, int64_t cap,

@@ -2,6 +2,7 @@
 #include "record.hpp"
 #include "expert_plan.hpp"
 #include "halo/models/qwen4exp/decode/verify.hpp"
+#include "halo/models/qwen4exp/decode/mflashkv.hpp"
 #include "halo/kernels/bf16_gemv.hpp"
 #include "halo/kernels/elementwise.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q4.hpp"
@@ -47,7 +48,7 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
     // the K norm + RoPE, the K/V appends, the tail snapshot and the indexer appends of the group's rows in
     // one launch, the same bits
     const bool fused_pre = (v_.batch_rec_ || st.kv_int8) && !st.kv_rot && !st.kv_hybrid && !st.kv_q4 &&
-                           qsa_dec_fused_supported(s);
+                           !st.mflashkv && qsa_dec_fused_supported(s);
     auto kv_post_args = [&] {
         QsaDecKvPost kp;
         kp.kcur = v_.kcur_; kp.vcur = v_.vcur_; kp.pos_k = pos_k;
@@ -171,13 +172,20 @@ bool Verifier::WindowRecorder::qsa(int64_t l, const LayerView& v, bool read_q8) 
                                   v_.vcur_ + t * NKV * HD, s, cs, nullptr);
             } else if (st.kv_q4)
                 kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, step_t, v_.kcur_ + t * NKV * HD,
-                                  v_.vcur_ + t * NKV * HD, s, cs, &st.host);
+                                  v_.vcur_ + t * NKV * HD, s, cs, st.mflashkv ? nullptr : &st.host);
             else if (st.kv_int8)
                 kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, step_t,
-                                  v_.kcur_ + t * NKV * HD, v_.vcur_ + t * NKV * HD, s, cs, &st.host);
+                                  v_.kcur_ + t * NKV * HD, v_.vcur_ + t * NKV * HD, s, cs,
+                                  st.mflashkv ? nullptr : &st.host);
             else
                 kv_append_step(st.k_pool, st.v_pool, st.page_table, step_t, v_.kcur_ + t * NKV * HD,
-                               v_.vcur_ + t * NKV * HD, s, cs, &st.host);
+                               v_.vcur_ + t * NKV * HD, s, cs, st.mflashkv ? nullptr : &st.host);
+            if (st.mflashkv) {
+                QsaBuffers one{};
+                one.kcur = v_.kcur_ + t * NKV * HD;
+                one.vcur = v_.vcur_ + t * NKV * HD;
+                mflashkv_append(st, s, one, cs, step_t);
+            }
         }
         for (int t = 0; t < T; ++t) {
             const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};

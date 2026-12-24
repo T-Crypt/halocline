@@ -2,6 +2,7 @@
 // src/models/qwen4exp/decode/layer.cpp - the GDN layer, composed.  See the header for the operation order and its traps.
 #include "halo/kernels/bf16_proj.hpp"
 #include "halo/models/qwen4exp/decode/layer.hpp"
+#include "halo/models/qwen4exp/decode/mflashkv.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
 #include "halo/models/qwen4exp/decode/kv_arena.hpp"
 #include "halo/kernels/bf16_bits.hpp"
@@ -623,7 +624,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     }
     // KV streaming: the authoritative K/V of every cell, pinned and device-mapped, in the identity layout
     st.host = halo::kernels::KvHostPools{};
-    if (p.mode != 0) {
+    if (p.mode != 0 && !(p.mode == 1 && qsa_mflashkv_enabled())) {
         const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
         const uint64_t bytes = (uint64_t) pages * halo::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
         uint8_t* h = nullptr;
@@ -679,6 +680,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     } else {
         halo::kernels::kv_ring_table(st.page_table, pages, p.slots, nullptr);
     }
+    if (p.mode == 1 && qsa_mflashkv_enabled() && !mflashkv_layer_init(st, s)) return 0;
     cudaDeviceSynchronize();
     return c.used;
 }
@@ -687,6 +689,7 @@ void qsa_set_kv_elastic(int64_t floor_cells) { g_kv_elastic = floor_cells > 0 ? 
 int64_t qsa_kv_elastic() { return g_kv_elastic; }
 
 void qsa_state_release(QsaState& st) {
+    mflashkv_layer_release(st);
     delete st.kv_arena;
     st.kv_arena = nullptr;
 }
@@ -737,6 +740,10 @@ halo::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
 
 void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps, int64_t n_q,
                     int64_t cap, void* stream) {
+    if (st.mflashkv) {
+        mflashkv_resolve(st, qsa_shapes(g), ids, steps, n_q, cap, stream);
+        return;
+    }
     if (st.kv_mode != 1) return;
     halo::kernels::kv_stream_resolve(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), ids, steps, n_q, cap,
                                        qsa_shapes(g), stream);
@@ -899,7 +906,11 @@ if (!gemv_quantized(*w_attnk, p_k, f_k, b.x_q8_0, b.x_q8k, b.kcur, g.n_embd, g.n
 // EVERY ENTRY POINT FROM HERE ON IS THE CAPTURABLE ONE: the per-token counts come from `st.step` and every
 // launch is sized from a capacity in `st`/`b`, so this sequence can be captured and replayed.  The
 // host-scalar wrappers would be correct here today and silently wrong in a graph.
-if (st.kv_hybrid) {
+if (st.kv_rot) {   // rotated K and V (kv_q4.hpp): Q4_0
+    halo::kernels::fwht256_inplace_cuda(b.kcur, g.n_head_kv, stream);
+    halo::kernels::fwht256_inplace_cuda(b.vcur, g.n_head_kv, stream);
+}
+if (st.mflashkv) { mflashkv_append(st, s, b, stream); } else if (st.kv_hybrid) {
     // K8V4: only V is rotated (kv_q4.hpp's H); the scores pair unrotated q with unrotated INT8 K, and the
     // output - a mix of rotated values - is rotated back after attention. Each append/gather call folds the
     // unused half's lanes onto the used pool (a bit-identical duplicate write), so no kernel variants exist.
@@ -907,10 +918,6 @@ if (st.kv_hybrid) {
     kv_append_q8_step(st.k_q, st.k_q, st.k_scale, st.k_scale, st.page_table, st.step, b.kcur, b.kcur, s, stream, nullptr);   // mode 0: no host mirror
     halo::kernels::kv_append_q4_step(st.v_q4, st.v_q4, st.page_table, st.step, b.vcur, b.vcur, s, stream, nullptr);
 } else {
-if (st.kv_rot) {   // rotated K and V (kv_q4.hpp): Q4_0
-    halo::kernels::fwht256_inplace_cuda(b.kcur, g.n_head_kv, stream);
-    halo::kernels::fwht256_inplace_cuda(b.vcur, g.n_head_kv, stream);
-}
 if (st.kv_q4) {
     halo::kernels::kv_append_q4_step(st.k_q4, st.v_q4, st.page_table, st.step, b.kcur, b.vcur, s, stream, &st.host);
 } else if (st.kv_int8) kv_append_q8_step(st.k_q, st.v_q, st.k_scale, st.v_scale, st.page_table, st.step, b.kcur, b.vcur, s, stream, &st.host);    else kv_append_step(st.k_pool, st.v_pool, st.page_table, st.step, b.kcur, b.vcur, s, stream, &st.host); } /* not K8V4 */    {        const uint64_t nvk = (uint64_t) g.n_head_kv * g.head_dim;        const uint64_t base = (uint64_t) 2 * g.n_embd + 2 * g.hc + (uint64_t) g.n_head * g.head_dim + 2 * nvk + 8;        if (!st.kv_int8 && !st.kv_hybrid) dump_slot(dump, g, layer, (const float*) st.k_pool, base, nvk / 2, stream);        if (!st.kv_int8 && !st.kv_hybrid) dump_slot(dump, g, layer, (const float*) st.v_pool, base + nvk / 2, nvk / 2, stream);        dump_slot(dump, g, layer, b.vcur, base + nvk, nvk, stream);        dump_slot(dump, g, layer, b.kcur, base + 2 * nvk, nvk, stream);    }    {        const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};        try {

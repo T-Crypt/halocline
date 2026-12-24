@@ -33,7 +33,7 @@ __device__ __forceinline__ void q4_store(uint8_t* pool, long long row, int b, in
 __global__ void kv_append_q4_kernel(uint8_t* __restrict__ k_q4, uint8_t* __restrict__ v_q4,
                                     const int32_t* __restrict__ table, const int32_t* __restrict__ step,
                                     const float* __restrict__ kcur, const float* __restrict__ vcur,
-                                    int kv_heads, int head_dim, int page_size, KvHostPools host) {
+                                    int kv_heads, int head_dim, int page_size, KvHostPools host, bool single_block) {
     const long long pos = (long long) __ldg(step + kStepPos);
     const int h = blockIdx.x, b = blockIdx.y, t = threadIdx.x;
     const bool is_v = blockIdx.z == 1;
@@ -42,9 +42,10 @@ __global__ void kv_append_q4_kernel(uint8_t* __restrict__ k_q4, uint8_t* __restr
     const uint16_t d = kv_q4_group(x, byte);
     const long long page = (long long) table[pos / page_size];
     if (page >= 0) q4_store(is_v ? v_q4 : k_q4, (page * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
-    if (host.k_q4 != nullptr)
-        q4_store(is_v ? host.v_q4 : host.k_q4, ((pos / page_size) * kv_heads + h) * page_size + (pos % page_size), b, t,
-                 d, byte);
+    if (host.k_q4 != nullptr) {
+        const long long block = single_block ? 0 : pos / page_size;
+        q4_store(is_v ? host.v_q4 : host.k_q4, (block * kv_heads + h) * page_size + (pos % page_size), b, t, d, byte);
+    }
 }
 
 // The prompt path: grid (T, kv_heads, groups), K then V; also into the staging pool (identity layout) when given.
@@ -116,12 +117,12 @@ void need_256(const QsaShapes& s, const char* what) {
 
 void kv_append_q4_step(uint8_t* k_q4, uint8_t* v_q4, const int32_t* page_table, const int32_t* step,
                        const float* kcur, const float* vcur, const QsaShapes& s, void* stream,
-                       const KvHostPools* host) {
+                       const KvHostPools* host, bool single_block) {
     need_256(s, "kv_append_q4");
     const dim3 grid((unsigned) s.n_head_kv, (unsigned) (s.head_dim / QK4_0), 2);
     kv_append_q4_kernel<<<grid, 32, 0, (cudaStream_t) stream>>>(
         k_q4, v_q4, page_table, step, kcur, vcur, (int) s.n_head_kv, (int) s.head_dim, (int) s.page_size,
-        host ? *host : KvHostPools{});
+        host ? *host : KvHostPools{}, single_block);
     check("kv_append_q4 launch");
 }
 

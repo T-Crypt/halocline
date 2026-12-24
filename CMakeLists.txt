@@ -1157,6 +1157,22 @@ target_include_directories(kv_stream_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(kv_stream_parity PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
 halo_gpu_test(NAME kv_stream_parity COMMAND kv_stream_parity)
 
+add_executable(mflashkv_layout_test tests/models/qwen4exp/kernels/mflashkv_layout_test.cpp)
+target_include_directories(mflashkv_layout_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
+target_link_libraries(mflashkv_layout_test PRIVATE model_qwen4exp_kernels ${_gpu_runtime_target})
+halo_cpu_test(NAME mflashkv_layout_test COMMAND mflashkv_layout_test)
+
+add_executable(mflashkv_options_test tests/models/qwen4exp/mflashkv_options_test.cpp)
+target_include_directories(mflashkv_options_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+target_link_libraries(mflashkv_options_test PRIVATE model_qwen4exp)
+halo_cpu_test(NAME mflashkv_options_test COMMAND mflashkv_options_test)
+
+add_executable(mflashkv_kv_parity tests/models/qwen4exp/kernels/mflashkv_kv_parity.cpp)
+target_include_directories(mflashkv_kv_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories} ${MFLASHKV_ROOT}/include)
+target_link_libraries(mflashkv_kv_parity PRIVATE model_qwen4exp_engine model_qwen4exp_kernels mflashkv_cuda ${_gpu_runtime_target})
+halo_gpu_test(NAME mflashkv_kv_parity COMMAND mflashkv_kv_parity)
+set_tests_properties(mflashkv_kv_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
 # the hybrid K8V4 KV (INT8 K + rotated Q4_0 V) vs host references (GPU, synthetic, no model).
 add_executable(kv_hybrid_parity tests/models/qwen4exp/kernels/kv_hybrid_parity.cpp)
 target_include_directories(kv_hybrid_parity PRIVATE ${_gpu_include_directories})

@@ -20,6 +20,7 @@ struct Options : CommonOptions {
     /// what a hit-rate curve for a candidate VRAM expert cache is computed from, and it needs no new kernels - the
     /// doorbell already publishes exactly this much to pinned memory.
     std::string dump_routing;
+    bool mflashkv = false;            // --mflashkv: streamed QSA K/V on the MFlashKV NVMe target
     bool no_capture = false;          // run the layers directly instead of replaying graphs
     bool no_pool = false;             // skip the CPU expert pool: the GPU-only floor
     /// Per-stage CUDA-event timings inside the layer halves.  `--no-capture` only: an event recorded inside a

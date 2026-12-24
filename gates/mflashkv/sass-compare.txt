@@ -1,0 +1,15 @@
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q4.cu.o _ZN4halo7kernels40_ANON_19kv_append_q4_kernelEPhS2_PKiS4_PKfS6_iiiNS0_11KvHostPoolsE
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q8.cu.o _ZN4halo7kernels40_ANON_19kv_append_q8_kernelEPaS2_PtS3_PKiS5_PKfS7_iiiNS0_11KvHostPoolsE
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa.cu.o _ZN4halo7kernels38_ANON_16kv_append_kernelEPtS2_PKiS4_PKfS6_iiiNS0_11KvHostPoolsE
+only in new: CMakeFiles/mflashkv_cuda.dir/third_party/mflashkv/src/cuda/batch_kernels.cu.o _ZN8mflashkv4cuda49_ANON_5issueEPKNS_7IoBatchENS_9OperationE
+only in new: CMakeFiles/mflashkv_cuda.dir/third_party/mflashkv/src/cuda/batch_kernels.cu.o _ZN8mflashkv4cuda49_ANON_6finishILb0EEEvPKNS_7IoBatchE
+only in new: CMakeFiles/mflashkv_cuda.dir/third_party/mflashkv/src/cuda/batch_kernels.cu.o _ZN8mflashkv4cuda49_ANON_6finishILb1EEEvPKNS_7IoBatchE
+only in new: CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mflashkv.cu.o _ZN4halo4core44_ANON_12prepare_readENS_7kernels11KvStreamMapEmPN8mflashkv9IoRequestEPhPj
+only in new: CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mflashkv.cu.o _ZN4halo4core44_ANON_13prepare_rangeEmliPN8mflashkv9IoRequestEPhPj
+only in new: CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mflashkv.cu.o _ZN4halo4core44_ANON_14prepare_appendEPKimiPN8mflashkv9IoRequestEPh
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q4.cu.o _ZN4halo7kernels40_ANON_19kv_append_q4_kernelEPhS2_PKiS4_PKfS6_iiiNS0_11KvHostPoolsEb
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q8.cu.o _ZN4halo7kernels40_ANON_19kv_append_q8_kernelEPaS2_PtS3_PKiS5_PKfS7_iiiNS0_11KvHostPoolsEb
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_stream.cu.o _ZN4halo7kernels45_ANON_17copy_pages_kernelENS0_11KvStreamMapENS1_4RunsEPKh
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_stream.cu.o _ZN4halo7kernels45_ANON_18pack_blocks_kernelENS1_4RunsEPhll
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa.cu.o _ZN4halo7kernels38_ANON_16kv_append_kernelEPtS2_PKiS4_PKfS6_iiiNS0_11KvHostPoolsEb
+2780 identical, 0 differ, 3 gone, 11 new

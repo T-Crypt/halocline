@@ -60,3 +60,15 @@ K 6144 for the parity test, so the FP8 prompt product decodes to FP16 and runs F
 - The weight quant's share of the KLD is not isolated. The four KV formats span 0.0065 KLD and the whole build reads
   0.0820 ([`halocline-kv-kld`](../../evals/2026-11-17/halocline-kv-kld/)).
 - The `hc_*` BF16 cast is interim.
+
+## MFlashKV KV storage
+
+`--mflashkv --kv-resident N` stores the streamed INT8 KV blocks in the local NVMe target instead of the pinned host
+mirror. The bytes and layout are unchanged: each block moves in two 4 KiB pages and no new rounding enters.
+`mflashkv_kv_parity` compares K, V and both scale arrays read back from MFlashKV against the host INT8 reference
+([`parity`](../../evals/2026-12-23/mflashkv/parity/)). With `--kv-resident 20480`, 300 greedy tokens over the conv,
+struct and prose fixtures are identical to RAM KV streaming (token sha256
+`d3f35e72895649ff98d0301d313073de1e15fd67b4766d57db22bd34767ca576`,
+[`identity-mflash`](../../evals/2026-12-23/mflashkv/identity-mflash/)). At a 32768-token prefill the MFlashKV arm
+removes 0.77 GiB of pinned RAM and lowers prefill and decode throughput; the measured cost is in
+[`mflash-abba`](../../evals/2026-12-23/mflashkv/mflash-abba/).

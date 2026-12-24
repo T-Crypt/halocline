@@ -128,6 +128,12 @@ std::optional<int> validate_kv_streaming(const Options& o) {
     if (o.kv == "k8v4" && o.kv_resident > 0) {
         return bad("halo generate", "--kv k8v4 does not support --kv-resident streaming (yet)");
     }
+    if (o.mflashkv && o.kv_resident <= 0) {
+        return bad("halo generate", "--mflashkv requires --kv-resident N with N > 0");
+    }
+    if (o.mflashkv && o.batch > 0) {
+        return bad("halo generate", "--mflashkv does not support --batch verify windows");
+    }
     return std::nullopt;
 }
 

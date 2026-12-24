@@ -1,0 +1,10 @@
+halocline-bench: starting /home/sam/projects/halocline-mflashkv-ref/build/bin/halocline (log: /home/sam/projects/halocline-mflashkv/evals/2026-12-23/mflashkv/prefill-abba/A2/engine.log)
+halocline-bench: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-bench: engine: warning: model 60.9 GiB, free VRAM + RAM 54.4 GiB: the rest is read from the SSD while generating (slow)
+halocline-bench: loading cuda0 19.2 / 19.2 GiB done (4 s)
+halocline-bench: loading ram 34.8 / 35.0 GiB (99%)
+halocline-bench: loading ram 35.0 / 35.0 GiB done (7 s)
+halocline-bench: engine: warning: 2861 experts on SSD (6.6 GiB) · free 6.6 GiB RAM, or a smaller quant
+halocline-bench: engine ready in 14 s
+  run 1 conv    91.4 tok/s, 957 tokens
+  run 1 pp16384 16676 tokens, 2143 t/s engine, 2129 t/s wall

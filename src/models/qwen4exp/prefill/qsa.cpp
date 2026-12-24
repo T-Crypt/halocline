@@ -7,6 +7,7 @@
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q4.hpp"
 #include "halo/models/qwen4exp/decode/layer.hpp"
+#include "halo/models/qwen4exp/decode/mflashkv.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_decode_attn.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_prompt_attn.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_select.hpp"
@@ -40,11 +41,16 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // chunk's cells go to the host copy, the staging pool, and the VRAM slots of resident blocks
     const bool staged = st.kv_mode == 1;
     if (staged) {
-        halo::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
-                                            core::qsa_kv_format(st),
-                                            (p0 + s.page_size - 1) / s.page_size, s, m.cs);
+        if (st.mflashkv) {
+            core::mflashkv_read_range(st, s, 0, (p0 + s.page_size - 1) / s.page_size,
+                                      pools_of(m.stage, m.ident_table), m.cs);
+        } else {
+            halo::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
+                                                core::qsa_kv_format(st),
+                                                (p0 + s.page_size - 1) / s.page_size, s, m.cs);
+        }
     }
-    const halo::kernels::KvHostPools* host_w = &st.host;
+    const halo::kernels::KvHostPools* host_w = st.mflashkv ? nullptr : &st.host;
     if (st.kv_hybrid) {   // K8V4: K INT8 unrotated, V rotated Q4_0 (only V and the output rotate)
         halo::kernels::fwht256_inplace_cuda(m.Vc, T * 2, m.cs);
         kv_append(m.Kc, m.Kc, T, p0, st.page_table, s.page_size, nullptr, nullptr,
@@ -64,6 +70,14 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
             kv_append(m.Kc, m.Vc, T, p0, st.page_table, s.page_size, st.kv_int8 ? nullptr : st.k_pool,
                       st.kv_int8 ? nullptr : st.v_pool, st.k_q, st.v_q, st.k_scale, st.v_scale, m.cs,
                       host_w, staged ? &m.stage : nullptr);
+    }
+    if (st.mflashkv) {
+        for (int64_t t = 0; t < T; ++t) {
+            core::QsaBuffers one{};
+            one.kcur = m.Kc + t * (s.n_head_kv * s.head_dim);
+            one.vcur = m.Vc + t * (s.n_head_kv * s.head_dim);
+            core::mflashkv_append(st, s, one, m.cs, m.steps_dev + t * halo::kernels::kStepCount);
+        }
     }
     split_q(m.Qf, m.q, T, m.cs);
     rms_rows(m.q, (const float*) wqn->data, T * NH, 256, 256, EPS, m.cs);

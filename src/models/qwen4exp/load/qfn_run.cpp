@@ -6,6 +6,7 @@
 #include "halo/program/host_rates.hpp"
 #include "context.hpp"
 #include "../meta.hpp"
+#include "halo/models/qwen4exp/decode/mflashkv.hpp"
 #include "../../../program/generate/run.hpp"
 #include "models/qwen4exp/adapter.hpp"
 
@@ -77,6 +78,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     halo::core::qsa_set_kv_hybrid(o.kv == "k8v4");   // K8V4: INT8 K + rotated Q4_0 V, 816 B/cell
     if (const auto code = cli::validate_kv_streaming(o)) return *code;
     halo::core::qsa_set_kv_resident(o.kv_resident);
+    halo::core::qsa_set_mflashkv(o.mflashkv);
     const bool no_spec = cli::normalize_speculation_options(o);
     halo::core::layer_set_shared_early(true);
     bool ple_optional = false;

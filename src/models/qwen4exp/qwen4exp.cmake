@@ -1,5 +1,14 @@
 # QFN (Qwen3.8-Flash-Next) targets. Per-file flags (--use_fast_math) are set in CMakeLists.txt by source path.
 
+set(MFLASHKV_ROOT "${PROJECT_SOURCE_DIR}/third_party/mflashkv")
+add_library(mflashkv_cuda STATIC
+  ${MFLASHKV_ROOT}/src/cuda/batch_kernels.cu
+  ${MFLASHKV_ROOT}/src/cuda/local_host.cc)
+target_include_directories(mflashkv_cuda PUBLIC ${MFLASHKV_ROOT}/include ${_gpu_include_directories})
+target_compile_definitions(mflashkv_cuda PRIVATE MFLASHKV_CUDA_LOCAL_ONLY)
+target_compile_definitions(mflashkv_cuda PUBLIC MFLASHKV_IO_DEPTH=128)
+target_link_libraries(mflashkv_cuda PUBLIC CUDA::cudart)
+
 # The model's CUDA kernels: GDN, gated residual, QSA, heads, router, shared expert, verify, KV, control vectors.
 add_library(model_qwen4exp_kernels STATIC
   src/models/qwen4exp/kernels/dims.cpp
@@ -57,6 +66,7 @@ target_link_libraries(model_qwen4exp_kernels PUBLIC kernels)
 # The composed layer: layer and session, the verify windows, the MTP drafter, the conversation state.
 add_library(model_qwen4exp_engine STATIC src/models/qwen4exp/decode/layer.cpp src/models/qwen4exp/decode/expert_dispatch.cpp
   src/models/qwen4exp/decode/session.cpp
+  src/models/qwen4exp/decode/mflashkv.cu
   src/models/qwen4exp/decode/kv_arena.cpp
   src/models/qwen4exp/decode/layout.cpp
   src/models/qwen4exp/decode/native_head.cpp
@@ -101,7 +111,7 @@ add_library(model_qwen4exp_engine STATIC src/models/qwen4exp/decode/layer.cpp sr
   src/models/qwen4exp/conversation/conversation_snapshot.cpp
   src/models/qwen4exp/conversation/conversation_state.cpp)
 target_include_directories(model_qwen4exp_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(model_qwen4exp_engine PUBLIC core model tiers model_qwen4exp_kernels kernels_cpu ${_gpu_runtime_target})
+target_link_libraries(model_qwen4exp_engine PUBLIC core model tiers model_qwen4exp_kernels kernels_cpu ${_gpu_runtime_target} mflashkv_cuda)
 
 # The prompt path: batched prompt processing (tensor-core GEMMs through cuBLAS).
 add_library(model_qwen4exp_prefill STATIC src/models/qwen4exp/prefill/gemm.cu src/models/qwen4exp/prefill/kernels.cu

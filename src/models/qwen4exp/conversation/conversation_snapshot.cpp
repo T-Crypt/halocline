@@ -1,4 +1,5 @@
 #include "halo/models/qwen4exp/decode/conversation_snapshot.hpp"
+#include "halo/models/qwen4exp/decode/mflashkv.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q4.hpp"
 #include "halo/models/qwen4exp/decode/kv_arena.hpp"
 #include "conversation_checked.hpp"
@@ -7,6 +8,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace halo::core {
 namespace {
@@ -124,6 +126,228 @@ bool transfer(void* dst, const void* src, size_t n, std::string& error) {
     error = std::string("conversation snapshot copy: ") + cudaGetErrorString(e);
     return false;
 }
+
+struct MflashTemp {
+    std::vector<void*> allocations;
+    int64_t chunk_blocks = 0;
+    uint16_t* k_pool = nullptr;
+    uint16_t* v_pool = nullptr;
+    int8_t* k_q = nullptr;
+    int8_t* v_q = nullptr;
+    uint16_t* k_scale = nullptr;
+    uint16_t* v_scale = nullptr;
+    uint8_t* k_q4 = nullptr;
+    uint8_t* v_q4 = nullptr;
+    int32_t* table = nullptr;
+
+    ~MflashTemp() {
+        for (void* p : allocations) (void) cudaFree(p);
+    }
+
+    template <typename T> T* alloc(size_t n, std::string& error, const char* what) {
+        T* p = nullptr;
+        if (cudaMalloc(&p, n * sizeof(T)) != cudaSuccess) {
+            error = std::string("conversation snapshot: ") + what + " allocation failed";
+            return nullptr;
+        }
+        allocations.push_back(p);
+        return p;
+    }
+
+    bool init(const QsaState& st, const ModelGeometry& g, const halo::kernels::QsaShapes& s, int64_t chunk,
+              int64_t total, std::string& error) {
+        chunk_blocks = chunk;
+        const uint64_t rows = (uint64_t) chunk * g.n_head_kv * s.page_size;
+        if (st.kv_q4) {
+            const uint64_t n = rows * halo::kernels::kv_q4_bytes_per_head((int) g.head_dim);
+            k_q4 = alloc<uint8_t>((size_t) n, error, "K");
+            v_q4 = alloc<uint8_t>((size_t) n, error, "V");
+        } else if (st.kv_int8) {
+            const uint64_t codes = rows * (uint64_t) g.head_dim;
+            const uint64_t scales = rows * (uint64_t) (g.head_dim / 64);
+            k_q = alloc<int8_t>((size_t) codes, error, "K");
+            v_q = alloc<int8_t>((size_t) codes, error, "V");
+            k_scale = alloc<uint16_t>((size_t) scales, error, "K scale");
+            v_scale = alloc<uint16_t>((size_t) scales, error, "V scale");
+        } else {
+            const uint64_t n = rows * (uint64_t) g.head_dim;
+            k_pool = alloc<uint16_t>((size_t) n, error, "K");
+            v_pool = alloc<uint16_t>((size_t) n, error, "V");
+        }
+        const bool ok = st.kv_q4 ? (k_q4 && v_q4)
+                       : st.kv_int8 ? (k_q && v_q && k_scale && v_scale)
+                                    : (k_pool && v_pool);
+        if (!ok) return false;
+        table = alloc<int32_t>((size_t) total, error, "page table");
+        if (!table) return false;
+        std::vector<int32_t> host((size_t) total);
+        for (int64_t i = 0; i < total; ++i) host[(size_t) i] = (int32_t) (i % chunk);
+        if (cudaMemcpy(table, host.data(), host.size() * sizeof(int32_t), cudaMemcpyHostToDevice) != cudaSuccess) {
+            error = "conversation snapshot: page table copy failed";
+            return false;
+        }
+        return true;
+    }
+
+    halo::kernels::QsaAttnPools pools() const {
+        halo::kernels::QsaAttnPools p;
+        p.k_pool = k_pool;
+        p.v_pool = v_pool;
+        p.k_q = k_q;
+        p.v_q = v_q;
+        p.k_scale = k_scale;
+        p.v_scale = v_scale;
+        p.k_q4 = k_q4;
+        p.v_q4 = v_q4;
+        p.page_table = table;
+        return p;
+    }
+
+    halo::kernels::KvHostPools host() const {
+        halo::kernels::KvHostPools h;
+        h.k_pool = k_pool;
+        h.v_pool = v_pool;
+        h.k_q = k_q;
+        h.v_q = v_q;
+        h.k_scale = k_scale;
+        h.v_scale = v_scale;
+        h.k_q4 = k_q4;
+        h.v_q4 = v_q4;
+        return h;
+    }
+};
+
+halo::kernels::QsaShapes shapes_of(const ModelGeometry& g) {
+    auto s = halo::kernels::qsa_real_shapes();
+    s.n_head = g.n_head;
+    s.n_head_kv = g.n_head_kv;
+    s.head_dim = g.head_dim;
+    s.idx_n_head = g.idx_q_heads;
+    s.idx_dim = g.idx_key_dim;
+    return s;
+}
+
+bool mflash_save_image(ConversationKv& image, const QsaState& st, const ModelGeometry& g, const Layout& l,
+                       const std::array<size_t, 5>& sizes, const std::array<ConversationBuffer*, 5>& dst,
+                       std::string& error, int64_t unchanged_tokens, size_t* reused_bytes) {
+    (void) image;
+    (void) unchanged_tokens;
+    if (st.kv_hybrid) {
+        error = "conversation snapshot: MFlashKV does not support hybrid K8V4";
+        return false;
+    }
+    for (size_t i = 0; i < dst.size(); ++i) dst[i]->resize_for_overwrite(sizes[i]);
+    if (reused_bytes) *reused_bytes = 0;
+    if (sizes[4] && !dst[4]->visit(0, sizes[4], [&](uint8_t* p, size_t n, size_t at) {
+            return transfer(p, reinterpret_cast<const uint8_t*>(st.idx_pooled) + at, n, error);
+        })) return false;
+    const int64_t blocks = l.cells / l.page_size;
+    if (blocks == 0) return true;
+    const int64_t chunk = std::min<int64_t>(st.n_slots, blocks);
+    MflashTemp temp;
+    if (!temp.init(st, g, shapes_of(g), chunk, blocks, error)) return false;
+    const size_t data = l.data / (size_t) blocks;
+    const size_t value = l.value_data / (size_t) blocks;
+    const size_t scales = l.scales / (size_t) blocks;
+    const size_t value_scales = l.value_scales / (size_t) blocks;
+    const void* kdev = temp.k_q4 ? static_cast<const void*>(temp.k_q4)
+                     : temp.k_q ? static_cast<const void*>(temp.k_q) : static_cast<const void*>(temp.k_pool);
+    const void* vdev = temp.v_q4 ? static_cast<const void*>(temp.v_q4)
+                     : temp.v_q ? static_cast<const void*>(temp.v_q) : static_cast<const void*>(temp.v_pool);
+    for (int64_t first = 0; first < blocks; first += chunk) {
+        const int64_t n = std::min<int64_t>(chunk, blocks - first);
+        mflashkv_read_range(st, shapes_of(g), first, n, temp.pools(), nullptr);
+        if (cudaDeviceSynchronize() != cudaSuccess) {
+            error = "conversation snapshot: MFlashKV read failed";
+            return false;
+        }
+        auto copy = [&](int index, const void* dev, size_t per_block) {
+            if (!per_block) return true;
+            return dst[index]->visit((size_t) first * per_block, (size_t) n * per_block,
+                                     [&](uint8_t* p, size_t len, size_t at) {
+                const size_t off = at - (size_t) first * per_block;
+                return transfer(p, static_cast<const uint8_t*>(dev) + off, len, error);
+            });
+        };
+        if (!copy(0, kdev, data) || !copy(1, vdev, value) || !copy(2, temp.k_scale, scales) ||
+            !copy(3, temp.v_scale, value_scales))
+            return false;
+    }
+    return true;
+}
+
+bool mflash_restore_image(const ConversationKv& image, const QsaState& st, const ModelGeometry& g, const Layout& l,
+                          const std::array<const ConversationBuffer*, 5>& src, std::string& error) {
+    (void) image;
+    if (st.kv_hybrid) {
+        error = "conversation snapshot: MFlashKV does not support hybrid K8V4";
+        return false;
+    }
+    if (src[4]->size() && !src[4]->visit(0, src[4]->size(), [&](const uint8_t* p, size_t n, size_t at) {
+            return transfer(reinterpret_cast<uint8_t*>(st.idx_pooled) + at, p, n, error);
+        })) return false;
+    const int64_t blocks = l.cells / l.page_size;
+    if (blocks == 0) return true;
+    const int64_t chunk = std::min<int64_t>(st.n_slots, blocks);
+    MflashTemp temp;
+    if (!temp.init(st, g, shapes_of(g), chunk, blocks, error)) return false;
+    const size_t data = l.data / (size_t) blocks;
+    const size_t value = l.value_data / (size_t) blocks;
+    const size_t scales = l.scales / (size_t) blocks;
+    const size_t value_scales = l.value_scales / (size_t) blocks;
+    void* kdev = temp.k_q4 ? static_cast<void*>(temp.k_q4)
+               : temp.k_q ? static_cast<void*>(temp.k_q) : static_cast<void*>(temp.k_pool);
+    void* vdev = temp.v_q4 ? static_cast<void*>(temp.v_q4)
+               : temp.v_q ? static_cast<void*>(temp.v_q) : static_cast<void*>(temp.v_pool);
+    for (int64_t first = 0; first < blocks; first += chunk) {
+        const int64_t n = std::min<int64_t>(chunk, blocks - first);
+        auto load = [&](int index, void* dev, size_t per_block) {
+            if (!per_block) return true;
+            return src[index]->visit((size_t) first * per_block, (size_t) n * per_block,
+                                     [&](const uint8_t* p, size_t len, size_t at) {
+                const size_t off = at - (size_t) first * per_block;
+                return transfer(static_cast<uint8_t*>(dev) + off, p, len, error);
+            });
+        };
+        if (!load(0, kdev, data) || !load(1, vdev, value) || !load(2, temp.k_scale, scales) ||
+            !load(3, temp.v_scale, value_scales))
+            return false;
+        mflashkv_write_range(st, shapes_of(g), temp.host(), 0, first, n, nullptr);
+        if (cudaDeviceSynchronize() != cudaSuccess) {
+            error = "conversation snapshot: MFlashKV write failed";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool mflash_copy_state(const QsaState& from, const QsaState& to, const ModelGeometry& g, const Layout& l,
+                       std::string& error) {
+    if (!from.mflashkv || !to.mflashkv) {
+        error = "conversation snapshot: MFlashKV copy requires both sessions to use MFlashKV";
+        return false;
+    }
+    if (l.pooled && !transfer(to.idx_pooled, from.idx_pooled, l.pooled, error)) return false;
+    const int64_t blocks = l.cells / l.page_size;
+    if (blocks == 0) return true;
+    const int64_t chunk = std::min<int64_t>(std::min<int64_t>(from.n_slots, to.n_slots), blocks);
+    MflashTemp temp;
+    if (!temp.init(from, g, shapes_of(g), chunk, blocks, error)) return false;
+    for (int64_t first = 0; first < blocks; first += chunk) {
+        const int64_t n = std::min<int64_t>(chunk, blocks - first);
+        mflashkv_read_range(from, shapes_of(g), first, n, temp.pools(), nullptr);
+        if (cudaDeviceSynchronize() != cudaSuccess) {
+            error = "conversation snapshot: MFlashKV read failed";
+            return false;
+        }
+        mflashkv_write_range(to, shapes_of(g), temp.host(), 0, first, n, nullptr);
+        if (cudaDeviceSynchronize() != cudaSuccess) {
+            error = "conversation snapshot: MFlashKV write failed";
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 bool conversation_kv_capture_bytes(const ConversationKv& image, const QsaState& st, const ModelGeometry& g,
@@ -167,9 +391,11 @@ bool conversation_kv_save(ConversationKv& image, const QsaState& st, const Model
     image.page_size = l.page_size;
     image.pooled_rows = l.pooled_rows;
     image.idx_dim = g.idx_key_dim;
-    const auto src = pools(st);
     const std::array<size_t,5> sizes = {l.data, l.value_data, l.scales, l.value_scales, l.pooled};
     const std::array<ConversationBuffer*,5> dst = {&image.k, &image.v, &image.k_scale, &image.v_scale, &image.pooled};
+    if (st.mflashkv)
+        return mflash_save_image(image, st, g, l, sizes, dst, error, unchanged_tokens, reused_bytes);
+    const auto src = pools(st);
     for (size_t i = 0; i < dst.size(); ++i) {
         // Recopy the partial page and the indexer's moving spare row. Completed
         // pages/rows strictly before the first rewritten token remain identical.
@@ -232,6 +458,10 @@ bool conversation_kv_restore(const ConversationKv& image, const QsaState& st, co
     Layout l{};
     if (!layout(st, g, upto, index, l, error) || !backed(st, l, error)) return false;
     const std::array<const ConversationBuffer*,5> src = {&image.k, &image.v, &image.k_scale, &image.v_scale, &image.pooled};
+    if (st.mflashkv) {
+        if (!mflash_restore_image(image, st, g, l, src, error)) return false;
+        return settle_resident(st, g, upto, error);
+    }
     const auto dst = pools(st);
     for (size_t i = 0; i < src.size(); ++i)
         if (!src[i]->visit(0, src[i]->size(), [&](const uint8_t* p, size_t n, size_t at) {
@@ -251,6 +481,10 @@ bool conversation_kv_copy(const QsaState& from, const QsaState& to, const ModelG
         a.value_scales != b.value_scales) {
         error = "conversation snapshot: the two sessions' K/V layouts differ";
         return false;
+    }
+    if (from.mflashkv || to.mflashkv) {
+        if (!mflash_copy_state(from, to, g, a, error)) return false;
+        return settle_resident(to, g, upto, error);
     }
     const auto src = pools(from);
     const auto dst = pools(to);
@@ -281,6 +515,52 @@ bool conversation_kv_verify(const ConversationKv& image, const QsaState& st, con
         return true;
     };
     const std::array<const ConversationBuffer*, 5> saved = {&image.k, &image.v, &image.k_scale, &image.v_scale, &image.pooled};
+    if (st.mflashkv) {
+        if (st.kv_hybrid) {
+            error = "conversation snapshot: MFlashKV does not support hybrid K8V4";
+            return false;
+        }
+        Layout l{};
+        if (!layout(st, g, upto, index, l, error)) return false;
+        const int64_t blocks = l.cells / l.page_size;
+        if (saved[4]->size() && !saved[4]->visit(0, saved[4]->size(), [&](const uint8_t* p, size_t n, size_t at) {
+                return compare(reinterpret_cast<const uint8_t*>(st.idx_pooled) + at, p, n, true);
+            })) return false;
+        if (blocks > 0) {
+            const int64_t chunk = std::min<int64_t>(st.n_slots, blocks);
+            MflashTemp temp;
+            if (!temp.init(st, g, shapes_of(g), chunk, blocks, error)) return false;
+            const size_t data = l.data / (size_t) blocks;
+            const size_t value = l.value_data / (size_t) blocks;
+            const size_t scales = l.scales / (size_t) blocks;
+            const size_t value_scales = l.value_scales / (size_t) blocks;
+            const void* kdev = temp.k_q4 ? static_cast<const void*>(temp.k_q4)
+                             : temp.k_q ? static_cast<const void*>(temp.k_q) : static_cast<const void*>(temp.k_pool);
+            const void* vdev = temp.v_q4 ? static_cast<const void*>(temp.v_q4)
+                             : temp.v_q ? static_cast<const void*>(temp.v_q) : static_cast<const void*>(temp.v_pool);
+            for (int64_t first = 0; first < blocks; first += chunk) {
+                const int64_t n = std::min<int64_t>(chunk, blocks - first);
+                mflashkv_read_range(st, shapes_of(g), first, n, temp.pools(), nullptr);
+                if (cudaDeviceSynchronize() != cudaSuccess) {
+                    error = "conversation snapshot: MFlashKV read failed";
+                    return false;
+                }
+                auto cmp = [&](int idx, const void* dev, size_t per_block) {
+                    if (!per_block) return true;
+                    return saved[idx]->visit((size_t) first * per_block, (size_t) n * per_block,
+                                             [&](const uint8_t* p, size_t len, size_t at) {
+                        const size_t off = at - (size_t) first * per_block;
+                        return compare(static_cast<const uint8_t*>(dev) + off, p, len, true);
+                    });
+                };
+                if (!cmp(0, kdev, data) || !cmp(1, vdev, value) || !cmp(2, temp.k_scale, scales) ||
+                    !cmp(3, temp.v_scale, value_scales))
+                    return false;
+            }
+        }
+        fingerprint = hash;
+        return true;
+    }
     const auto authoritative = pools(st);
     for (size_t i = 0; i < saved.size(); ++i)
         if (!saved[i]->visit(0, saved[i]->size(), [&](const uint8_t* p, size_t n, size_t at) {

@@ -1,0 +1,7 @@
+only in new: CMakeFiles/mflashkv_cuda.dir/third_party/mflashkv/src/cuda/batch_kernels.cu.o
+only in new: CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mflashkv.cu.o
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q4.cu.o 50c0a6b6efb27e24 -> 23f3243ecd246e3b
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_q8.cu.o 2d08fed793801251 -> d411028521ba619b
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/kv_stream.cu.o f8aeb7e226852482 -> 28c55d84d376994a
+DIFFERS: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/qsa.cu.o 31fac7646d69ff9a -> 28011bab621803c6
+103 identical, 4 differ, 0 gone, 2 new
