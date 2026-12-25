@@ -1,0 +1,6 @@
+The retained sm_89 build ran the GPU suite in three serial groups on the RTX 4090 at 450 W.
+The host files contain the engine and layout hashes, load averages and lease records.
+The names files partition the GPU selection. Each XML file contains the results for one group.
+All 130 registered names occur once. The suite passed 126 tests and skipped four.
+Two tests needed a 27B pack. The generation test needed its model. The two-GPU test needed another card.
+The nvfp4, mixed, kquant and q2 layouts each passed 448 cases. The layout fixtures do not test weight products.

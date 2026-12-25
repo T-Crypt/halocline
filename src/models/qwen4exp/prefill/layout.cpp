@@ -258,11 +258,8 @@ bool Prefill::carve(size_t T, void* alloc) {
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
-        const MmqPlan& mp = mmq_plan();
         m.ids_identity = o.take<int32_t>(T * K, ok);
         m.bounds_dev = o.take<int32_t>((size_t) (2 * (m.g->n_expert + m.g->n_expert / MMQ_GROUP + 2)), ok);
-        m.grp_gu = o.take<uint8_t>(MMQ_GROUP * mp.gu_max + MMQ_TAIL, ok);
-        m.grp_d = o.take<uint8_t>(MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES, ok);
         // (written at every run's start, not here: when serving, these are live expert-cache slots until a request
         // lends them - a write now would corrupt a resident expert)
         if (!m.mmq_ctx) m.mmq_ctx = std::make_unique<mmq::Context>();
@@ -297,9 +294,10 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
     o.base = (uint8_t*) borrow;
     o.cap = borrow_bytes;
     o.owned = &m.owned;
-    uint16_t* gs = o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
+    const int64_t elems = gemm_scratch_elems(*m.g);
+    m.weights = take_weights(o, elems, mmq_plan(), ok);
     void* ws = o.take<uint8_t>(GEMM_WS, ok);
-    if (ok) m.gemm.rebind(gs, GEMM_SCRATCH, ws, GEMM_WS);
+    if (ok) m.gemm.rebind(m.weights.dense, elems, ws, GEMM_WS);
     if (!ok || !carve((size_t) chunk, &o)) {
         err = "prefill: device buffers for a chunk of " + std::to_string(chunk) + " tokens do not fit";
         return false;
@@ -326,7 +324,7 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     bool ok = true;
     Alloc o;
     o.count_only = true;
-    o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
+    take_weights(o, gemm_scratch_elems(g), mmq_plan(), ok);
     o.take<uint8_t>(GEMM_WS, ok);
     auto f = [&](size_t n) { o.take<float>(n, ok); };
     // `carve`'s order, buffer for buffer: R, inj, mixed, mixed_bf, mixed_h, bo (the hyper-connection rows live in the region).
@@ -343,11 +341,8 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
                                        hc_set_bytes(T)}), ok);
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
-        const MmqPlan& mp = mmq_plan();
         o.take<int32_t>(T * K, ok);
         o.take<int32_t>((size_t) (2 * (g.n_expert + g.n_expert / MMQ_GROUP + 2)), ok);
-        o.take<uint8_t>(MMQ_GROUP * mp.gu_max + MMQ_TAIL, ok);
-        o.take<uint8_t>(MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES, ok);
     }
     for (int i = 0; i < ring_slots(T); ++i) o.take<uint8_t>((size_t) MAXBLOB(), ok);
     if (ss.ple.ready()) {
@@ -373,8 +368,14 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     o.base = reinterpret_cast<uint8_t*>(uint64_t{1} << 20);   // never dereferenced
     o.cap = cap;
     o.owned = &m.owned;
-    o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
-    o.take<uint8_t>(GEMM_WS, ok);
+    const MmqPlan& mp = mmq_plan();
+    m.weights = take_weights(o, gemm_scratch_elems(g), mp, ok);
+    auto* ws = o.take<uint8_t>(GEMM_WS, ok);
+    if (mp.any) {
+        ok = ok && m.weights.gu == reinterpret_cast<uint8_t*>(m.weights.dense) &&
+             m.weights.down >= m.weights.gu + MMQ_GROUP * mp.gu_max + MMQ_TAIL &&
+             m.weights.down + MMQ_GROUP * mp.d_max + MMQ_TAIL + MMQ_SCALES <= ws;
+    }
     ok = p.carve((size_t) chunk, &o) && ok;
     if (used) *used = o.used;
     if (capacity) *capacity = cap;

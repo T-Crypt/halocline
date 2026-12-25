@@ -15,6 +15,8 @@
 
 #include <cuda_runtime.h>
 
+#include "layout.hpp"
+
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -43,9 +45,44 @@ bool load_layout(const std::string& mode, int64_t layers, std::string& err) {
     }
     return cpu::expert_layout_load_text(t.str(), layers, 512, err, 2560, 640);
 }
+
+bool weight_case(bool any, size_t elems, size_t expected) {
+    using namespace halo::prefill::detail;
+    MmqPlan plan;
+    plan.any = any;
+    plan.gu_max = 17;
+    plan.d_max = 32;
+    bool ok = true;
+    Alloc count;
+    count.count_only = true;
+    const auto empty = take_weights(count, elems, plan, ok);
+    if (!ok || count.used != expected || empty.dense || empty.gu || empty.down) return false;
+
+    alignas(256) uint8_t storage[16640];
+    Alloc exact;
+    exact.base = storage;
+    exact.cap = expected;
+    const auto w = take_weights(exact, elems, plan, ok);
+    if (!ok || exact.used != expected || reinterpret_cast<uint8_t*>(w.dense) != storage) return false;
+    if (w.gu != (any ? storage : nullptr) || w.down != (any ? storage + 4608 : nullptr)) return false;
+
+    Alloc small;
+    small.base = storage;
+    small.cap = expected - 1;
+    const auto refused = take_weights(small, elems, plan, ok);
+    return !ok && small.used == 0 && !refused.dense && !refused.gu && !refused.down;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "weights") == 0) {
+        // GU rounds from 16*17 + 4096 to 4608. Down adds 16*32 + 4096 + 256.
+        // The allocator adds one 256-byte guard to the larger span.
+        if (!weight_case(false, 512, 1280)) { std::puts("FAIL dense only"); return 1; }
+        if (!weight_case(true, 512, 9728)) { std::puts("FAIL MMQ larger"); return 1; }
+        if (!weight_case(true, 8192, 16640)) { std::puts("FAIL dense larger"); return 1; }
+        return 0;
+    }
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) {
         std::printf("no CUDA device: skipped\n");

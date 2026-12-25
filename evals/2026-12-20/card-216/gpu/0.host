@@ -1,0 +1,24 @@
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+pre ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.13 ['/usr/bin/kwin_wayland'] 57.74642562866211 (0.21923828125, 4.142578125, 5.45947265625)
+Running as unit: halocline-matched-655017.service
+berth: granted calibrate-worker-1984
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+arm ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.13 ['/usr/bin/kwin_wayland'] 57.717185974121094 (0.21923828125, 4.142578125, 5.45947265625)
+['ctest', '--test-dir', '/home/sam/halo-review-796/qwen/216/build-216', '-L', 'gpu', '-j1', '--no-tests=error', '--tests-from-file', '/home/sam/halo-review-796/evidence/gpu216b/0.names', '-V', '--output-junit', '/home/sam/halo-review-796/evidence/gpu216b/0.xml']
+0 40 []
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 2min 973ms
+             CPU time consumed: 11ms
+                   Memory peak: 11.4M (swap: 0B)
+/home/sam/halo-review-796/qwen/216/build-216/bin/halocline 7b6baa1308d33b7ac53b3a2f1def70133d88c4df0e8e33fc6582e7b0658f86dd
+/home/sam/halo-review-796/qwen/216/build-216/prefill_layout_test 7e566d37520699666d061924e27a8a20147062b56982fc285f814ff361ace60d
+released ActiveState=inactive
+ActiveEnterTimestamp=Sun 2026-12-20 13:40:07 EST
+NRestarts=0 NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 483, 0, 46.45 ['/usr/bin/kwin_wayland'] 57.64643478393555 (1.00390625, 3.10498046875, 4.90185546875)
