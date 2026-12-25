@@ -35,6 +35,22 @@ std::vector<ImgKey> Runtime::imgs_below(const std::vector<ImgKey>& all, int64_t 
 
 bool Runtime::batch_on() { for (const BSlot& b : bs) if (b.active) return true; return false; }
 
+void Runtime::take_batch_controls(int& yield_slot) {
+    std::lock_guard<std::mutex> lk(in_mu);
+    for (auto it = in_lines.begin(); it != in_lines.end();) {
+        if (it->rfind("BSTOP ", 0) == 0) {
+            const int b = std::atoi(it->c_str() + 6);
+            if (b >= 0 && b < (int) bs.size()) bs[(size_t) b].stop = true;
+            it = in_lines.erase(it);
+        } else if (it->rfind("BYIELD ", 0) == 0) {
+            if (yield_slot < 0) yield_slot = std::atoi(it->c_str() + 7);
+            it = in_lines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 Flow Runtime::dispatch() {
     if (batch_on()) {
         if (!try_next_line(line)) {

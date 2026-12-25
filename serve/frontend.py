@@ -244,7 +244,6 @@ VISION_TAGS = {"<|vision_start|>": "\U000F0E03", "<|image_pad|>": "\U000F0E04", 
 TOOL_LITERAL_TAGS = {"</tool_call>": "\U000F0E07", "<tool_call>": "\U000F0E08", "<tool_response>": "\U000F0E09",
                      "</tool_response>": "\U000F0E0A"}
 LITERAL_TAGS = {**THINK_TAGS, **VISION_TAGS, **TOOL_LITERAL_TAGS}
-THINK_MARKS = {v: k for k, v in LITERAL_TAGS.items()}
 CONTROL_MARK0 = 0xF0E10      # control-token marks start here
 
 
@@ -255,20 +254,79 @@ def literal_tags(controls) -> dict[str, str]:
     return dict(sorted(tags.items(), key=lambda t: -len(t[0])))
 
 
+class _TagPlan:
+    """A literal set's compiled single-pass mark and unmark patterns."""
+
+    __slots__ = ("marks", "mark_re", "unmarks", "unmark_re", "_own")
+
+    def __init__(self, items: tuple[tuple[str, str], ...]):
+        self.marks = dict(items)
+        order = sorted(self.marks, key=len, reverse=True)
+        self.mark_re = re.compile("|".join(map(re.escape, order))) if order else None
+        self.unmarks = {mark: tag for tag, mark in items}
+        self.unmark_re = re.compile("|".join(map(re.escape, self.unmarks))) if self.unmarks else None
+        self._own: _TagPlan | None = None
+
+    def mark(self, text: str) -> str:
+        return self.mark_re.sub(self._replace, text) if self.mark_re is not None else text
+
+    def _replace(self, match: re.Match) -> str:
+        return self.marks[match.group(0)]
+
+    def has(self, text: str) -> bool:
+        return self.mark_re is not None and self.mark_re.search(text) is not None
+
+    def own(self) -> "_TagPlan":
+        if self._own is None:
+            items = tuple((tag, mark) for tag, mark in self.marks.items() if tag not in TOOL_LITERAL_TAGS)
+            self._own = self if len(items) == len(self.marks) else _TagPlan(items)
+        return self._own
+
+
+_TAG_PLANS: "OrderedDict[tuple[tuple[str, str], ...], _TagPlan]" = OrderedDict()
+_TAG_PLAN_IDS: "OrderedDict[int, tuple[dict[str, str], _TagPlan]]" = OrderedDict()
+_TAG_PLANS_LOCK = threading.Lock()
+_TAG_PLANS_MAX = 16
+
+
+def _tag_plan(tags: dict[str, str]) -> _TagPlan:
+    key = id(tags)
+    with _TAG_PLANS_LOCK:
+        cached = _TAG_PLAN_IDS.get(key)
+        if cached is not None and cached[0] is tags:
+            _TAG_PLAN_IDS.move_to_end(key)
+            return cached[1]
+        items = tuple(tags.items())
+        plan = _TAG_PLANS.get(items)
+        if plan is None:
+            plan = _TagPlan(items)
+            _TAG_PLANS[items] = plan
+            if len(_TAG_PLANS) > _TAG_PLANS_MAX:
+                _TAG_PLANS.popitem(last=False)
+        else:
+            _TAG_PLANS.move_to_end(items)
+        _TAG_PLAN_IDS[key] = (tags, plan)
+        if len(_TAG_PLAN_IDS) > _TAG_PLANS_MAX:
+            _TAG_PLAN_IDS.popitem(last=False)
+        return plan
+
+
 def _mark(text: str, tags: dict[str, str] = LITERAL_TAGS) -> str:
-    for tag, mark in tags.items():
-        text = text.replace(tag, mark)
-    return text
+    return _tag_plan(tags).mark(text)
+
+
+def _mark_deep_plan(v, plan: _TagPlan):
+    if isinstance(v, str):
+        return plan.mark(v)
+    if isinstance(v, dict):
+        return {k: x if _is_source(v, k) else _mark_deep_plan(x, plan) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_mark_deep_plan(x, plan) for x in v]
+    return v
 
 
 def _mark_deep(v, tags: dict[str, str] = LITERAL_TAGS):
-    if isinstance(v, str):
-        return _mark(v, tags)
-    if isinstance(v, dict):
-        return {k: x if _is_source(v, k) else _mark_deep(x, tags) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_mark_deep(x, tags) for x in v]
-    return v
+    return _mark_deep_plan(v, _tag_plan(tags))
 
 
 def _is_source(item: dict, key: str) -> bool:
@@ -277,20 +335,24 @@ def _is_source(item: dict, key: str) -> bool:
     return key == "source" and item.get("type") in ("image", "video")
 
 
-def _has_tag(v, tags: dict[str, str] = LITERAL_TAGS) -> bool:
+def _has_tag_plan(v, plan: _TagPlan) -> bool:
     if isinstance(v, str):
-        return any(tag in v for tag in tags)
+        return plan.has(v)
     if isinstance(v, dict):
-        return any(_has_tag(x, tags) for k, x in v.items() if not _is_source(v, k))
+        return any(_has_tag_plan(x, plan) for k, x in v.items() if not _is_source(v, k))
     if isinstance(v, list):
-        return any(_has_tag(x, tags) for x in v)
+        return any(_has_tag_plan(x, plan) for x in v)
     return False
+
+
+def _has_tag(v, tags: dict[str, str] = LITERAL_TAGS) -> bool:
+    return _has_tag_plan(v, _tag_plan(tags))
 
 
 _TOOL_RESULT_OPEN, _TOOL_RESULT_CLOSE = "<tool_response>", "</tool_response>"
 
 
-def _keep_tool_result_wrap(content, tags: dict[str, str]):
+def _keep_tool_result_wrap(content, plan: _TagPlan):
     """A user message whose whole text is <tool_response>...</tool_response> (a client that formats a tool result the way
     the template does) keeps that outer pair as the markers, since the template tells such a turn from a question by
     exactly that pair; only the text inside is marked. None: not such a message."""
@@ -303,9 +365,9 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
     def wrap(text: str, first: bool, last: bool) -> str:
         i = text.index(o) + len(o) if first else 0
         j = text.rindex(c) if last else len(text)
-        head = _mark(text[:i - len(o)], tags) + o if first else ""
-        tail = c + _mark(text[j + len(c):], tags) if last else ""
-        return head + _mark(text[i:j], tags) + tail
+        head = plan.mark(text[:i - len(o)]) + o if first else ""
+        tail = c + plan.mark(text[j + len(c):]) if last else ""
+        return head + plan.mark(text[i:j]) + tail
 
     if isinstance(content, str):
         return wrap(content, True, True) if wrapped(content) else None
@@ -317,49 +379,53 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
         return None          # the pair is split inside a part: mark it all
     if len(content) == 1:
         return [{**content[0], "text": wrap(texts[0], True, True)}]
-    return ([{**content[0], "text": wrap(texts[0], True, False)}] + [_mark_deep(x, tags) for x in content[1:-1]] +
+    return ([{**content[0], "text": wrap(texts[0], True, False)}] + [_mark_deep_plan(x, plan) for x in content[1:-1]] +
             [{**content[-1], "text": wrap(texts[-1], False, True)}])
 
 
 def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: dict[str, str] = LITERAL_TAGS):
     """(messages, tools, changed) with literal tags in their text swapped for `tags`' marks; unchanged objects come
     back when there are none. An assistant message opening with a whole <think>...</think> block keeps it."""
-    if not _has_tag(messages, tags) and not _has_tag(tools, tags):
+    plan = _tag_plan(tags)
+    if not _has_tag_plan(messages, plan) and not _has_tag_plan(tools, plan):
         return messages, tools, False
     out = []
-    own = {t: v for t, v in tags.items() if t not in TOOL_LITERAL_TAGS}     # what an assistant message keeps as written
+    own = None
     for m in messages:
         m = dict(m)
         content = m.get("content")
-        mine = own if m.get("role") == "assistant" else tags
+        if m.get("role") == "assistant":
+            if own is None:
+                own = plan.own()
+            mine = own
+        else:
+            mine = plan
         for k, v in m.items():
             if k != "role":
-                m[k] = _mark_deep(v, mine)
+                m[k] = _mark_deep_plan(v, mine)
         if m.get("role") == "user":
-            kept = _keep_tool_result_wrap(content, tags)
+            kept = _keep_tool_result_wrap(content, plan)
             if kept is not None:
                 m["content"] = kept
         if m.get("role") == "assistant" and isinstance(content, str) and content.lstrip().startswith("<think>") \
                 and "</think>" in content:
             i, j = content.index("<think>") + len("<think>"), content.index("</think>")
-            m["content"] = (content[:i] + _mark(content[i:j], own) + "</think>" +
-                            _mark(content[j + len("</think>"):], own))
+            m["content"] = (content[:i] + own.mark(content[i:j]) + "</think>" +
+                            own.mark(content[j + len("</think>"):]))
         out.append(m)
-    return out, _mark_deep(tools, tags), True
-
-
-_THINK_MARK_RE = re.compile("|".join(THINK_MARKS))
+    return out, _mark_deep_plan(tools, plan), True
 
 
 def unmark_think_literals(prompt: str, tags: dict[str, str] = LITERAL_TAGS) -> tuple[str, list[tuple[int, int]]]:
     """The prompt with marks restored to tag text, and those tags' (start, end) spans to encode as plain text."""
-    marks = THINK_MARKS if tags is LITERAL_TAGS else {v: k for k, v in tags.items()}
-    mark_re = _THINK_MARK_RE if tags is LITERAL_TAGS else re.compile("|".join(map(re.escape, marks)))
+    plan = _tag_plan(tags)
+    if plan.unmark_re is None:
+        return prompt, []
     out, spans, pos, n = [], [], 0, 0
-    for m in mark_re.finditer(prompt):
+    for m in plan.unmark_re.finditer(prompt):
         out.append(prompt[pos:m.start()])
         n += m.start() - pos
-        tag = marks[m.group(0)]
+        tag = plan.unmarks[m.group(0)]
         out.append(tag)
         spans.append((n, n + len(tag)))
         n += len(tag)

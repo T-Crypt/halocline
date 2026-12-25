@@ -602,7 +602,7 @@ int main() {
             constexpr int kCells = 48, kWindow = 32;
             int cell = 55;
             check(cudaMemcpy(cell_dev, &cell, 4, cudaMemcpyHostToDevice) == cudaSuccess, "ring cell");
-            mtp_indexer_scores_fp8_ring_dyn(q, w, ik_old, cell_dev, 0, kWindow, kCells, sc_new, nullptr);
+            mtp_indexer_scores_fp8_ring_dyn(q, w, ik_old, cell_dev, 0, kWindow, kCells, sc_new, nullptr, nullptr);
             const int start = cell + 1 - kWindow;
             const int slot_start = start % kCells;
             std::vector<float> got(kCells), ref(kCells);
@@ -616,12 +616,10 @@ int main() {
             check(cudaMemcpy(ref.data(), sc_old, kCells * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess,
                   "ring reference readback");
             bool ok = true;
-            for (int s = 0; s < kCells; ++s) {
-                const int rel = (s - slot_start + kCells) % kCells;
-                if (rel < kWindow)
-                    ok = ok && std::memcmp(&got[s], &ref[s], sizeof(float)) == 0;
-                else
-                    ok = ok && std::isinf(got[s]) && got[s] < 0.f;
+            const int n_pos = std::min(cell + 1, kWindow);
+            for (int rel = 0; rel < n_pos; ++rel) {
+                const int s = (slot_start + rel) % kCells;
+                ok = ok && std::memcmp(&got[rel], &ref[s], sizeof(float)) == 0;
             }
             check(ok, "ring score mask and parity");
             check(cudaMemset(ik_new, 0, (size_t) kIdxRows * 132) == cudaSuccess &&

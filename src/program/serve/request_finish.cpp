@@ -71,6 +71,7 @@ Flow Request::complete() {
         return Flow::error;
     }
     if (runtime_.admit_slot >= 0) {   // --batch: BADM <slot> <1 = continues in the batch windows | 0 = done>
+        const bool pending_stop = runtime_.bs[(size_t) runtime_.admit_slot].stop;
         bool cont = ram_out ? false : in_slot ? !cancelled && (int64_t) runtime_.live.size() == p
                             : !cancelled && produced_n == 1 && runtime_.admit_max_new > 1 && std::strcmp(finish, "length") == 0 &&
                               (int64_t) runtime_.live.size() == p;
@@ -97,6 +98,7 @@ Flow Request::complete() {
             BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
             sl = BSlot{};
             sl.active = true;
+            sl.stop = pending_stop;
             sl.pen_n = req_sp.penalty_last_n;
             slot_init(sl);
             sl.x = x;

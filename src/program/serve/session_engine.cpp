@@ -336,7 +336,7 @@ public:
     bool copy_from_slot(int, const ConvCheckpoint*, std::string& e) override { e = "this model's slots copy no cells"; return false; }
     // slot 0 is the solo session, the only way a request reaches this with its state elsewhere
     bool copy_to_slot(int b, const std::vector<int32_t>&, std::string& e) override {
-        if (b == 0) return true;
+        if (b == 0 || b == active_) return true;
         e = "this model's slots copy no cells";
         return false;
     }
@@ -625,6 +625,11 @@ public:
     void decode_end() {}
 
 private:
+    // Keep full 4096-row prompt blocks while reading alone; halve the chunk while active batch
+    // slots decode, with decode windows run for half the chunk's wall time so neither side starves.
+    static constexpr int64_t kPromptChunk = 4096;
+    static constexpr int64_t kDecodeChunk = 2048;
+    static constexpr double kDecodeShare = 0.5;
     Flow prepare_image() override;
     Flow decode() override { return decode_loop(*this); }
     bool release_room() override { return true; }
@@ -644,6 +649,15 @@ private:
     }
     Flow read_to(int64_t to) override;
     halo::model::Result read_short_span(int64_t end);
+    bool can_yield(int64_t q, int ys) const;
+    bool park_read(int64_t q, int ys, std::string& e, int64_t chunk);
+    bool prompt_begin() override {
+        il_chunks_ = 0;
+        il_windows_ = 0;
+        il_ms_ = 0.0;
+        if (in_slot) rt_.set_active(slot_b);
+        return true;
+    }
     Flow slot_bind() override { rt_.set_active(slot_b); return Flow::proceed; }
     void set_cvec() override { if (halo::kernels::cvec().loaded()) halo::kernels::cvec_set_enabled(want_cvec); }
     // a slot's prompt lookup history: the conversation, then the token its first window feeds
@@ -655,13 +669,13 @@ private:
         sl.sfx->append(x);
     }
     Flow restore_image() override {
-        const int64_t positions = (int64_t) incoming->live.ids.size();
+        const int64_t positions = in_live ? (int64_t) incoming->live.ids.size() : in_tokens;
         // a conversation stored by a build whose running state had another layout is read again, not mounted
         bool sized = incoming->live.state_a.size() == rt_.session().running_bytes();
         for (const ConvCheckpoint& c : incoming->checkpoints) sized = sized && c.state_a.size() == rt_.session().running_bytes();
         halo::model::Result r = sized ? rt_.session().restore_cells(incoming->kv, positions)
                                         : halo::model::Result{halo::model::Status::Error, "its running state has another size"};
-        if (r.ok()) r = rt_.restore_running_from(incoming->live.state_a, positions);
+        if (r.ok() && in_live) r = rt_.restore_running_from(incoming->live.state_a, positions);
         if (r.ok()) r = rt_.session().set_history(incoming->live.ids.data(), positions);
         if (!r.ok()) {
             halo::log::warn("halo serve", "conversation cache: restoring a parked conversation failed (%s); reading the prompt from the start", r.message.c_str());
@@ -678,7 +692,11 @@ private:
     bool slot_leave() override { rt_.set_active(0); return true; }
     void slot_set_sampling(int slot) override { rt_.set_slot_sampling(slot, req_sp); }
     Flow prompt_end() override {
+        if (in_slot) rt_.set_active(slot_b);
         rt_.session().end_prompt();
+        if (il_windows_ > 0)
+            halo::log::info("halo batch", "prompt read shared the GPU: %lld chunks, %lld decode windows (%.1f ms)",
+                            (long long) il_chunks_, (long long) il_windows_, il_ms_);
         return Flow::proceed;
     }
     bool turn_checkpoint_at_last_token() const override { return true; }
@@ -694,6 +712,7 @@ private:
     void report_request(const DoneCounts& dc) override { report_expert_counts(dc); }
 
     void progress_line(const char* tag, int64_t at_pos) {
+        runtime_.pp_reached = std::max(runtime_.pp_reached, at_pos);
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
         halo::protocol::emit("%s %lld %lld %.0f %.1f\n", tag, (long long) at_pos, (long long) n, ms,
                                ms > 0.0 ? 1000.0 * (double) (at_pos - resume) / ms : 0.0);
@@ -719,6 +738,9 @@ private:
     std::string error_;
     size_t next_block_ = 0;
     double live_ms_ = -1e9;
+    int64_t il_chunks_ = 0;
+    int64_t il_windows_ = 0;
+    double il_ms_ = 0.0;
 };
 
 // A slot's window of one round: what it feeds, what it drew, and the penalty history rows of its draws.
@@ -892,6 +914,7 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
                     std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count(),
                     (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
         sl.active = false;
+        sl.stop = false;
         sl.cached = o.prompt_cache > 0;
         sl.idle_busy = busy_now();
         sl.guard.reset();
@@ -1135,12 +1158,77 @@ Flow SessionRequest::prepare_image() {
     return Flow::proceed;
 }
 
+bool SessionRequest::can_yield(int64_t q, int ys) const {
+    return ys >= 0 && ys < (int) rt_.bs.size() && !rt_.bs[(size_t) ys].active &&
+           n + request_max + 8 <= runtime_.slot_context(ys) &&
+           (runtime_.admit_slot < 0 || ys == runtime_.admit_slot) &&
+           runtime_.req_imgs.empty() && runtime_.o.prompt_cache > 0 &&
+           slot_b >= 0 && ys == slot_b && !runtime_.halted() &&
+           n - 1 - q > std::max<int64_t>(runtime_.batch_on() ? kDecodeChunk : kPromptChunk, runtime_.o.short_read);
+}
+
+bool SessionRequest::park_read(int64_t q, int ys, std::string& e, int64_t chunk) {
+    if (in_slot) rt_.set_active(slot_b);
+    runtime_.ckd_finish();
+    std::vector<int32_t> pre(ids.begin(), ids.begin() + q);
+    if (!runtime_.copy_to_slot(ys, pre, e)) return false;
+    BSlot& sl = rt_.bs[(size_t) ys];
+    const bool pending_stop = sl.stop;
+    sl = BSlot{};
+    sl.stop = pending_stop;
+    sl.ids = std::move(pre);
+    sl.cached = true;
+    sl.partial = true;
+    sl.partial_from0 = read_from == 0 || resumed_from0;
+    sl.partial_chunk = chunk;
+    sl.cvec = runtime_.cvec_cached;
+    for (const ConvCheckpoint& c : runtime_.checks)
+        if ((int64_t) c.ids.size() <= q &&
+            halo::core::conversation_ids_equal(c.ids.data(), c.ids.size(), ids32.data()))
+            sl.checks.push_back(c);
+    yielded_at = q;
+    yielded_slot = ys;
+    return true;
+}
+
 // Positions at..to: text through the model's prompt path, pictures as rows, then the checkpoint of a turn or root part.
 Flow SessionRequest::read_to(int64_t to) {
     if (at == read_from)
         for (next_block_ = 0; next_block_ < blocks_.size() && blocks_[next_block_].end() <= at;) ++next_block_;
     auto text_span = [&](int64_t end) -> halo::model::Result {
+        auto try_yield = [&](int ys) -> bool {
+            if (ys < 0) return false;
+            if (!can_yield(at, ys)) {
+                halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld", ys, (long long) at, (long long) n);
+                return false;
+            }
+            if (at == to && part_checkpoint(to)) {
+                if (in_slot) rt_.set_active(slot_b);
+                if (!rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
+                    halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld: %s", ys, (long long) at,
+                                    (long long) n, runtime_.err.c_str());
+                    return false;
+                }
+            }
+            std::string ye;
+            const auto ty = Clock::now();
+            if (!park_read(at, ys, ye, runtime_.batch_on() ? kDecodeChunk : kPromptChunk)) {
+                halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld: %s", ys, (long long) at,
+                                (long long) n, ye.c_str());
+                return false;
+            }
+            cancelled = true;
+            halo::log::info("halo batch", "the prompt read gives way at %lld of %lld tokens; slot %d holds it "
+                             "(copied in %.1f ms)", (long long) at, (long long) n, ys,
+                             std::chrono::duration<double, std::milli>(Clock::now() - ty).count());
+            return true;
+        };
         while (at < end) {
+            if (in_slot) rt_.set_active(slot_b);
+            if (runtime_.halted()) {
+                cancelled = true;
+                return {};
+            }
             int64_t step_end = end;
             const int64_t span_hint = rt_.session().prefill_span_tokens();
             if (span_hint > 0) {
@@ -1152,6 +1240,10 @@ Flow SessionRequest::read_to(int64_t to) {
                 step_end = std::min(end, next);
                 if (step_end <= at) step_end = std::min(end, at + 1);
             }
+            if (runtime_.o.batch > 0) {
+                const int64_t chunk = runtime_.batch_on() ? kDecodeChunk : kPromptChunk;
+                if (step_end > at + chunk) step_end = at + chunk;
+            }
             halo::model::PrefillRequest pr;
             pr.tokens = ids32.data() + at;
             pr.n_tokens = (int) (step_end - at);
@@ -1160,7 +1252,12 @@ Flow SessionRequest::read_to(int64_t to) {
             pr.rows_after = to - step_end;
             pr.more = step_end < n - 1;
             const int64_t base = at;
-            pr.progress = [this, base](int k) { progress_line("PP", base + k); halo::core::progress_beat(); };
+            int64_t reached = -1;
+            pr.progress = [this, base, &reached](int k) {
+                reached = k;
+                progress_line("PP", base + k);
+                halo::core::progress_beat();
+            };
             pr.live = [this, base](int k) {
                 halo::core::progress_beat();
                 const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
@@ -1169,9 +1266,24 @@ Flow SessionRequest::read_to(int64_t to) {
                 progress_line("PL", base + k);
             };
             pr.stop = [this] { return runtime_.halted(); };
+            const auto tq = Clock::now();
             const halo::model::Result r = rt_.session().prefill_chunk(pr);
             if (!r.ok()) return r;
-            at = step_end;
+            if (reached < 0) {
+                if (runtime_.halted()) {
+                    cancelled = true;
+                    return {};
+                }
+                at = step_end;
+            } else {
+                at = base + std::min<int64_t>(reached, step_end - base);
+                if (runtime_.halted()) {
+                    cancelled = true;
+                    return {};
+                }
+                if (at != step_end)
+                    return {halo::model::Status::Error, "mistral5: prompt prefill stopped before the chunk end"};
+            }
             if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
                 rt_.session().supports_periodic_checkpoints() &&
                 at >= runtime_.pp_next_check) {
@@ -1181,6 +1293,36 @@ Flow SessionRequest::read_to(int64_t to) {
                 }
                 runtime_.pp_next_check = at + runtime_.o.prompt_cache_every;
             }
+            int ys = -1;
+            runtime_.take_batch_controls(ys);
+            if (try_yield(ys)) return {};
+            if (!runtime_.batch_on()) continue;
+            const double chunk_ms = std::chrono::duration<double, std::milli>(Clock::now() - tq).count();
+            const double budget = kDecodeShare * chunk_ms;
+            const auto td = Clock::now();
+            bool yielded = false;
+            do {
+                if (!runtime_.next_batch_window()) {
+                    return {halo::model::Status::Error, "a batch window failed"};
+                }
+                ++il_windows_;
+                if (runtime_.halted()) {
+                    cancelled = true;
+                    yielded = true;
+                    break;
+                }
+                int y2 = -1;
+                runtime_.take_batch_controls(y2);
+                if (try_yield(y2)) {
+                    yielded = true;
+                    break;
+                }
+            } while (runtime_.batch_on() &&
+                     std::chrono::duration<double, std::milli>(Clock::now() - td).count() < budget);
+            il_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - td).count();
+            ++il_chunks_;
+            if (in_slot) rt_.set_active(slot_b);
+            if (yielded) return {};
         }
         return {};
     };
@@ -1211,6 +1353,7 @@ Flow SessionRequest::read_to(int64_t to) {
                         if (it != b.positions.end()) end = std::min(end, *it);
                         if (end <= at) end = at + 1;
                         r = text_span(end);
+                        if (yielded_at >= 0) { cancelled = true; return Flow::quit; }
                     }
                     if (!r.ok() || runtime_.halted()) break;
                     progress_line("PP", at);
@@ -1228,6 +1371,7 @@ Flow SessionRequest::read_to(int64_t to) {
                 r = text_span(end);
             }
         }
+        if (yielded_at >= 0) { cancelled = true; return Flow::quit; }
         if (!r.ok()) {
             halo::log::error("halo serve", "%s", r.message.c_str());
             std::printf("ERR %s\n", r.message.c_str());
@@ -1236,6 +1380,7 @@ Flow SessionRequest::read_to(int64_t to) {
         if (runtime_.halted()) { cancelled = true; return Flow::quit; }
         progress_line("PP", at);
     }
+    if (in_slot) rt_.set_active(slot_b);
     if (part_checkpoint(to) &&
         !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
         std::printf("ERR saving a conversation checkpoint failed: %s\n", runtime_.err.c_str());

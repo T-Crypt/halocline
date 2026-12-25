@@ -322,6 +322,8 @@ public:
     bool halted();
     bool batch_on();
     bool try_next_line(std::string& out);
+    /// Takes a pending BYIELD slot and any BSTOP still in the input queue; other lines stay queued.
+    void take_batch_controls(int& yield_slot);
 };
 
 }  // namespace halo::program::serve

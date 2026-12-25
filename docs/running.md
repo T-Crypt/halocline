@@ -20,9 +20,11 @@ Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or 
 drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
 at the non-drafting rate and output is unchanged.
 
-A prompt is read on its own thread beside the decoding slots. A waiting request whose prompt is under half the running
-read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
-reserved slot.
+A prompt read shares the engine with the decoding slots. In batch mode a text prompt is read in 2,048-token chunks
+while active slots decode and in 4,096-token chunks when no slot is active. After each chunk, active slots decode
+for a whole-window budget of half the chunk wall time. A waiting request whose prompt is at most half the running
+read's length takes precedence: the text-only read gives way at its next chunk boundary, at most twice, when prompt
+caching is on and its target slot is free and has room, and continues from the prefix parked in that slot.
 
 ### Session affinity
 

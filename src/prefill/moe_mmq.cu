@@ -227,6 +227,10 @@ void with_type(ggml_type t, F&& f) {
 
 }  // namespace
 
+int q8_1_layout(int type) {
+    return (int) mmq_get_q8_1_ds_layout(static_cast<ggml_type>(type));
+}
+
 bool built() { return true; }
 
 bool supported(int t) {
