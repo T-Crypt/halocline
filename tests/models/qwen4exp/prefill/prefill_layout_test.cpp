@@ -68,6 +68,18 @@ int main(int argc, char** argv) {
         qs.kv_int8 = true;
         qs.n_pages = 1024;
         ss.qsa_states = &qs;
+        // Synthetic carve only: at top-1 the mix starts at Dm, inside the live gated row.
+        auto overlap = g;
+        overlap.n_expert_used = 1;
+        const bool accepted = Prefill::layout_fits(overlap, ss, 1, false, nullptr, nullptr);
+        const bool control = Prefill::layout_fits(g, ss, 1, false, nullptr, nullptr);
+        cases += 2;
+        if (accepted || !control) {
+            fails += static_cast<int>(accepted) + static_cast<int>(!control);
+            std::printf("  FAIL tail layout=%s kv_mode=%d overlap=%d control=%d\n",
+                        mode.c_str(), kv_mode, (int) accepted, (int) control);
+        }
+
         for (int64_t stream_min : {int64_t{1024}, int64_t{6144}}) {
             Prefill::set_stream_all_min(stream_min);
             for (int ring : {9, 40, 256, 384}) {
