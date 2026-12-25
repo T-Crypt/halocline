@@ -1,0 +1,106 @@
+#include "halo/prefill/moe_mmq.hpp"
+#include <cuda_runtime.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace mmq = halo::prefill::mmq;
+constexpr int STAGE = 32, slots = 40, count = 16;
+constexpr size_t gate = (2048 / 256) * 136 * 512, down = (512 / 256) * 144 * 2048;
+constexpr size_t blob = 2 * gate + down;
+void ck(cudaError_t e) {
+    if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e));
+}
+float* grp_scales(uint8_t*) { throw std::runtime_error("unexpected tail"); }
+struct Group {
+    struct State {
+        cudaStream_t cs{};
+        cudaEvent_t copied[slots]{}, used[slots]{};
+        int used_of[slots]{};
+        uint8_t *grp_gu{}, *grp_d{};
+    } m;
+    struct Layout {
+        struct Format { size_t up_off = gate, down_off = 2 * gate, tail = 0, bytes = blob; } fmt[1];
+    } lay;
+    int l = 0, gg_nslots = 0, gg_slots[count]{};
+    size_t mmq_gb = gate, mmq_gub = 2 * gate, mmq_db = down, mmq_ub = gate;
+    bool stream_all = false;
+    mmq::GatherGroup gg;
+    void flush();
+};
+
+PRODUCTION_FLUSH
+
+int main() {
+    Group group;
+    auto& m = group.m;
+    cudaStream_t copy{};
+    ck(cudaStreamCreateWithFlags(&copy, cudaStreamNonBlocking));
+    ck(cudaStreamCreateWithFlags(&m.cs, cudaStreamNonBlocking));
+    uint8_t *stage, *host;
+    ck(cudaMalloc(&stage, slots * blob));
+    ck(cudaMallocHost(&host, slots * blob));
+    ck(cudaMalloc(&m.grp_gu, count * 2 * gate));
+    ck(cudaMalloc(&m.grp_d, count * down));
+    for (int i = 0; i < slots; ++i) {
+        ck(cudaEventCreateWithFlags(&m.copied[i], cudaEventDisableTiming));
+        ck(cudaEventCreateWithFlags(&m.used[i], cudaEventDisableTiming));
+        m.used_of[i] = -1;
+        for (size_t k = 0; k < blob; ++k) host[i * blob + k] = uint8_t(i * 7 + k + k / 256);
+    }
+    std::vector<uint8_t> output(count * blob), expected(count * blob);
+    auto run = [&](const char* label, bool streamed, int first, const std::vector<int>& issued,
+                   const std::vector<int>& routed) {
+        group.stream_all = streamed;
+        group.gg.first = first;
+        group.gg.n = first + (int) routed.size();
+        std::fill(expected.begin(), expected.end(), 0xa5);
+        ck(cudaMemsetAsync(m.grp_gu, 0xa5, count * 2 * gate, m.cs));
+        ck(cudaMemsetAsync(m.grp_d, 0xa5, count * down, m.cs));
+        for (int sl : issued) {
+            if (sl == issued.back())
+                ck(cudaLaunchHostFunc(copy, [](void*) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }, nullptr));
+            ck(cudaMemcpyAsync(stage + sl * blob, host + sl * blob, blob, cudaMemcpyHostToDevice, copy));
+            ck(cudaEventRecord(m.copied[sl], copy));
+        }
+        for (size_t j = 0; j < routed.size(); ++j) {
+            int sl = routed[j];
+            group.gg_slots[group.gg_nslots++] = sl;
+            group.gg.blob[first + j] = stage + sl * blob;
+            std::copy_n(host + sl * blob, 2 * gate, expected.data() + (first + j) * 2 * gate);
+            std::copy_n(host + sl * blob + 2 * gate, down, expected.data() + count * 2 * gate + (first + j) * down);
+        }
+        if (cudaEventQuery(m.copied[issued.back()]) != cudaErrorNotReady) throw std::runtime_error("late copy not pending");
+        group.flush();
+        ck(cudaGetLastError());
+        for (int sl : routed) {
+            if (m.used_of[sl] != routed.back()) throw std::runtime_error("wrong release");
+            ck(cudaStreamWaitEvent(copy, m.used[m.used_of[sl]], 0));
+            ck(cudaMemsetAsync(stage + sl * blob, 0, blob, copy));
+        }
+        ck(cudaMemcpyAsync(output.data(), m.grp_gu, count * 2 * gate, cudaMemcpyDeviceToHost, m.cs));
+        ck(cudaMemcpyAsync(output.data() + count * 2 * gate, m.grp_d, count * down, cudaMemcpyDeviceToHost, m.cs));
+        ck(cudaStreamSynchronize(m.cs));
+        ck(cudaStreamSynchronize(copy));
+        if (output != expected) throw std::runtime_error("gather mismatch");
+        std::printf("%s: %zu slots, last copy %d pending before flush, release %d, bytes match\n",
+                    label, routed.size(), issued.back(), routed.back());
+    };
+    run("mixed", false, 0, {33, 39, 30, 31, 0, 1}, {39, 30, 31, 0, 1, 33});
+    run("ahead", false, 3, {32, 34, 39}, {39, 32, 34});
+    run("streamed", true, 0, {38, 39, 0, 1}, {38, 39, 0, 1});
+    for (int i = 0; i < slots; ++i) {
+        ck(cudaEventDestroy(m.copied[i]));
+        ck(cudaEventDestroy(m.used[i]));
+    }
+    ck(cudaStreamDestroy(copy));
+    ck(cudaStreamDestroy(m.cs));
+    ck(cudaFree(stage));
+    ck(cudaFreeHost(host));
+    ck(cudaFree(m.grp_gu));
+    ck(cudaFree(m.grp_d));
+}

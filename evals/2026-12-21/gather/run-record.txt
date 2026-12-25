@@ -1,0 +1,54 @@
+Native MMQ gather, RTX 4090 at 450 W, driver 620.85.02, CUDA 13.5.79, GNU 16.2.1.
+Each GPU phase held an exclusive Berth lease. The service stayed inactive with MainPID=0 and NRestarts=0.
+ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. See each lease.log.gz for admission, exit and release.
+host.txt records time, load averages and system swap counters before and after each command.
+The PCIe entry in both samples is the starting state. Host load and paging can affect timings, not byte comparisons.
+
+Control and bench: 93fa64f4fbb897049e1126c33fff22696a6f6ce6.
+Candidate: 66c58d45160cdc5201aaaff989e6f9b3f64d062b plus this commit's expert_mmq.cpp and comment in experts.hpp.
+Both model engines use Release sm_89, HALO_MODELS=qwen4exp. The control bench ran both engines.
+The candidate links the new expert_mmq.cpp object before the previous sparse archives. See sparse.link.gz.
+The retained 219/build/bin/halocline is the previous candidate, not the B engine. See command.json and model.json.
+pack.json gives the QFN-UD-IQ4_XS-draft64.halo digest. Each lease checked file identity against that hash run.
+model.json also gives source, engine, profile and fixture digests. The GPU selections have separate pins.json files.
+host-pins.json.gz records the retained host and probe executables after testing.
+
+The strict Release build used both default models and WERROR. All 775 Ninja steps completed without warnings.
+No CUDA kernel changed. This host scheduling change has no new kernel profile or SASS delta claim.
+CPU: 109 passed with CUDA_VISIBLE_DEVICES=-1. GPU selection: 129 GPU cases and the CPU fixture iq_parity_fixtures.
+Of these, 126 passed. Skips: qwen35_checkpoint_round_trip, qwen35_mtp_cache_test, window_gemm_two_gpu and generate_prompt_test.
+See selection.json.gz, cpu.json.gz and the XML results. The tool suite passed 72 cases and skipped the optional real vocabulary.
+0/result.gz: nvfp4, mixed, kquant and q2 each passed 448 layouts. 2/result.gz: A3B grouped gather and K-quant MMQ parity passed.
+
+prefill_gather_schedule_test.py extracts the production walk and MMQ methods into a host fixture with synchronous copies and event recording.
+red.txt.gz and red/native: the previous candidate issued 48 waits for four flushes. It failed the one-wait assertion.
+green.txt and green/: mixed staging waited on slots 12, 28, 12 and 13. The ahead-only case waited on 39.
+Individual unaligned gathers, streamed gaps, ring reuse and Q2 passed the byte and scheduling checks.
+0/probe/result.gz: the extracted flush used two real CUDA streams and the registered test's gather libraries.
+The last copy was pending at entry. Mixed, ahead-only and streamed wrap cases matched host bytes after immediate slot reuse.
+This tests the flush with controlled slot sequences, not an instrumented serving trace.
+
+Greedy identity: all 900 IDs matched across three requests. Draft counts differed on the last request.
+Both engines filled 6411 slots, borrowed 792 slots and used PCIe fraction 0.55 without expert spill.
+Cold ABBA, fresh engine per arm, same placement, 450 W. Every conversation stopped at 957 tokens.
+Each prefill read 16676 tokens without reuse. The bench reports prompt tokens divided by engine prompt time.
+Arm  ms/window  passes/s  prefill tokens/s  windows  accepted/drafted  start load (1 min)
+A1     20.4412   48.9207           2607.46      422           539/789       5.86
+B1     20.4354   48.9347           2599.29      421           540/791       7.19
+B2     20.4261   48.9569           2613.47      421           540/791       7.40
+A2     20.4881   48.8088           2603.51      421           540/791       8.10
+Mean A: 20.46465 ms/window, 48.86475 passes/s, 2605.485 prefill tokens/s.
+Mean B: 20.43075 ms/window, 48.94580 passes/s, 2606.380 prefill tokens/s.
+Absolute differences: 0.03390, 0.08105 and 0.895. Absolute A1 to A2 spans: 0.04690, 0.11190 and 3.950.
+The decode row precedes prefill and uses a 38-token conversation. A1 did one extra window.
+The bench sets the decode seed but randomizes four prefill IDs per process (src/program/bench_main.cpp:1024,1110).
+Prefill replies had 30, 30, 32 and 32 tokens. They do not establish long-context identity.
+Both previous candidate prefill samples fell below both controls (evals/2026-12-20/card-219).
+Here B1 fell below both controls and B2 exceeded both. The mean differences fit the control spans.
+This comparison does not isolate the effect of removing waits or establish a speedup.
+
+Reproduction: use the test Python environment. Build both sparse engines with Ninja and the control halocline-bench.
+Use -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DHALO_MODELS=qwen4exp -DBUILD_TESTING=ON.
+Run bash steps.sh from the candidate root with the arguments in its header. Use the same build directory throughout.
+To reproduce red, run tests/models/qwen4exp/prefill/prefill_gather_schedule_test.py with a compiler and the previous candidate root as arguments.
+To read the archived selections, probe and measurements, run python3 check.py suite cold here.

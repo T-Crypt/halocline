@@ -1,0 +1,78 @@
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+using Clock=std::chrono::steady_clock;
+int ms_since(Clock::time_point){return 0;}
+constexpr int STAGE=32, MMQ_GROUP=16, MMQ_TAIL=16, cudaMemcpyHostToDevice=1;
+alignas(16) uint8_t blobs[64][48],ringbuf[40][64];
+int next_id=0; bool stream_mode=false;
+void cudaStreamWaitEvent(int s,int e,int){assert((s==1)==(e<100));printf("%c %d\n",s==1?'W':'R',e%100);}
+void cudaEventRecord(int e,int s){if(s==1){assert(e>=100);printf("U %d\n",e-100);}else assert(e<100);}
+void cudaMemcpyAsync(void*d,const void*b,size_t n,int,int s){memcpy(d,b,n);if(s==2){int i=0;while(i<40 && d!=ringbuf[i] && d!=ringbuf[i]+1)++i;assert(i<40);printf("C %d %d\n",i,int(*(const uint8_t*)b));}}
+void cudaMemsetAsync(void*d,int v,size_t n,int){memset(d,v,n);}
+void copy_i32(int*,int*,int64_t,int){abort();}
+void gather_rows16(int,int*,int,int,int,int){abort();}
+float scales[64];float*grp_scales(uint8_t*){return scales;}
+namespace mmq {
+constexpr int kGatherGroupMax=16;
+struct GatherGroup{const uint8_t*blob[16]={};int first=0,n=0;};
+struct Product{uint8_t*w;int type,w_rows,w_cols,expert_bytes,n,xq,*bounds,ids,total_rows,max_rows,ld_dst;float*dst;};
+void swiglu(float*,float*,int64_t,int,bool,int,float*,int*,int){}
+void quantize(float*,int*,int,int,int,int,int64_t,int){}
+void gather_native(const uint8_t*b,const uint8_t*u,size_t g,const uint8_t*d,size_t n,uint8_t*a,uint8_t*z,int s,const uint8_t*,float*,size_t up){assert(s==1);printf("I %d\n",int(*b));memcpy(a,b,g);memcpy(a+g,u,up);memcpy(z,d,n);}
+bool gather_native_group(const GatherGroup&gg,size_t u,size_t g,size_t d,size_t n,uint8_t*a,size_t as,uint8_t*z,size_t zs,int s,size_t,float*,size_t up){assert(s==1);for(int i=gg.first;i<gg.n;i++)if(uintptr_t(gg.blob[i])%16)return false;
+ printf("G %d %d\n",gg.first,gg.n-gg.first);for(int i=gg.first;i<gg.n;i++){auto b=gg.blob[i];memcpy(a+i*as,b,g);memcpy(a+i*as+g,b+u,up);memcpy(z+i*zs,b+d,n);}return true;}
+void gather_q2(const uint8_t*b,uint8_t*a,uint8_t*z,int){printf("Q %d\n",int(*b));memcpy(a,b,32);memcpy(z,b+32,16);}
+}
+struct Context{void run(const mmq::Product&p,int){int first=next_id;for(int i=0;i<p.n;i++){
+ if(stream_mode && next_id==3)++next_id;
+ assert(!memcmp(p.w+i*p.expert_bytes,blobs[next_id]+(p.w_rows==2?0:32),p.expert_bytes));++next_id;}if(p.w_rows==2)next_id=first;}};
+struct Source{bool pinned(int,int){return true;}const uint8_t*blob(int,int e){return blobs[e];}const uint8_t*device_slot(int){return blobs[0];}};
+struct Stager{using Job=int;void start(std::vector<int>j){assert(j.empty());}const uint8_t*wait(int){abort();}void issued_one(int,int){abort();}};
+int make_job(Source&,int,int,const uint8_t*,size_t){abort();}
+struct Layout{bool native;struct F{size_t up_off=16,down_off=32,tail=0,bytes=48;}fmt[1];int blob_bytes(int){return 48;}};
+struct State{
+ struct Geo{int n_expert=64;}geo,*g=&geo;
+ Source source,*src=&source,*cache=&source;Context ctx,*mmq_ctx=&ctx;
+ std::unique_ptr<Stager>stager=std::make_unique<Stager>();
+ int res[64]{},*host_res=res,ahead_layer[2]{},ahead_slot[2][64]{},cs=1,copy=2,ring=32,used[40]{},copied[40]{},used_of[40]{},cpu_gev[1]{};
+ bool stage_live[40]{};uint8_t*stage_dev[40]{};
+ int off[64]{},cnt[64]{},bounds_dev[160]{},grp_host[160]{},grp_dev[160]{},grp_tk=0,ids_identity=0,src_dev[64]{},Xq=0,Hq=0,Xs=0,mixed_h=0;
+ std::vector<int>bounds_host;float GU[128]{},H[64]{},Dm[64]{},mixed[64]{};
+ alignas(16) uint8_t grp_gu[528]{},grp_d[272]{};
+};
+struct Group{
+ State m; Layout lay; bool stream_all,use_mmq=true; EXPR
+ Group(bool native,bool stream):lay{native,{}},stream_all(stream){}
+ struct Owner{struct Stats{int experts_resident=0,experts_dma=0,experts_streamed=0,ms_experts_host=0;}stats_;}owner;
+ struct Done{Stager*st=nullptr;}stager_done;
+ struct Entry{int e;};std::vector<Entry>seq;size_t seq_start[2]={0,6},consumed=0;
+ void give_back(size_t i){printf("B %zu\n",i);}void wait_issued(size_t i){assert(i<6);}
+ std::vector<int>order,job_of,stage_of;std::string err;int l=0,ahead_n=0,stage_next=0,gg_nslots=0,gg_slots[16]{},T=49,K=1,N=3,FF=1,rows_local=49;
+ bool cpu_maybe=false,grp_mapped=false;int mmq_gt=1,mmq_ut=1,mmq_dt=1;size_t mmq_gub=32,mmq_gb=16,mmq_db=16,mmq_ub=16;
+ mmq::GatherGroup gg;
+ bool group(){return true;}bool cpu_start(){return true;}bool compute_fp16(size_t,const uint8_t*,int){abort();}
+ bool execute();bool compute(size_t,const uint8_t*,int);bool start_staging();bool stage_one(size_t);bool walk();void prepare_products();void flush();bool compute_mmq(size_t,const uint8_t*,int);
+};
+int main(int argc,char**argv){assert(argc==2);std::string mode=argv[1];stream_mode=mode=="stream";Group x(mode!="q2" && mode!="pruned",stream_mode);auto&m=x.m;
+ if(mode=="pruned"){
+  m.geo.n_expert=10; x.T=10; x.K=1; x.N=3; x.FF=1; x.rows_local=40; x.order.clear();
+  for(int i=0;i<10;i++){x.order.push_back(i); m.off[i]=4*i; m.cnt[i]=4;}
+  x.prepare_products();
+  std::printf("P %zu %d\n", m.bounds_host.size(), m.bounds_host.empty() ? -1 : m.bounds_host.back());
+  return 0;
+ }
+ for(int i=0;i<64;i++){m.res[i]=-1;m.ahead_slot[0][i]=-1;m.cnt[i]=1;for(int j=0;j<48;j++)blobs[i][j]=uint8_t(i+3*j);}
+ for(int i=0;i<40;i++){m.used[i]=100+i;m.copied[i]=i;m.used_of[i]=-1;m.stage_dev[i]=ringbuf[i]+(mode=="unaligned");}
+ if(stream_mode){x.rows_local=x.T=5;for(int i=0;i<6;i++){x.seq.push_back({i});memcpy(m.stage_dev[i],blobs[i],48);if(i!=3)x.order.push_back(i);}}
+ else{m.res[0]=0;for(int i=0;i<49;i++)x.order.push_back(i);if(mode!="q2"){x.ahead_n=8;for(int j=0;j<8;j++){int e=j==1?15:j==7?1:50+j;m.ahead_slot[0][e]=32+j;memcpy(m.stage_dev[32+j],blobs[e],48);}}}
+ if(mode=="ahead"){x.order.resize(3);x.T=x.rows_local=3;m.ahead_slot[0][2]=33;memcpy(m.stage_dev[33],blobs[2],48);}
+ for(size_t j=0;j<x.order.size();j++)m.off[x.order[j]]=int(j);
+ assert(x.execute());assert(next_id==(stream_mode?6:mode=="ahead"?3:49));
+ for(int i=0;i<40;i++)if(m.used_of[i]>=0 && !(stream_mode&&i==3))printf("M %d %d\n",i,m.used_of[i]);
+}

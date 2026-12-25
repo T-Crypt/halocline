@@ -1,0 +1,8 @@
+halocline-bench: starting /home/sam/halo-review-796/qwen/219/build/bin/halocline (log: /home/sam/halo-review-796/evidence/prefill1127/219/B1/engine.log)
+halocline-bench: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-bench: loading cuda0 19.2 / 19.2 GiB done (3 s)
+halocline-bench: loading ram 38.2 / 41.6 GiB (91%)
+halocline-bench: loading ram 41.6 / 41.6 GiB done (8 s)
+halocline-bench: engine ready in 14 s
+  run 1 conv    110.3 tok/s, 957 tokens
+  run 1 pp16384 16676 tokens, 2569 t/s engine, 2538 t/s wall

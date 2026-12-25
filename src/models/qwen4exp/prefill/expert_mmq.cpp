@@ -19,13 +19,14 @@ void Prefill::Run::Chunk::Experts::Group::prepare_products() {
         // each group's rows: absolute bounds (gate/up reads the layer's rows), relative ones (down
         // reads the group's own quantized H)
         const size_t n = order.size(), ng = (n + MMQ_GROUP - 1) / MMQ_GROUP;
-        m.bounds_host.resize(n + 1 + ng * (MMQ_GROUP + 1));
+        // Only the active experts and one end offset per group fit in a pruned pack's mapped table.
+        m.bounds_host.resize(n + 1 + n + ng);
         for (size_t j = 0; j < n; ++j) m.bounds_host[j] = m.off[(size_t) order[j]];
         m.bounds_host[n] = (int32_t) rows_local;
         for (size_t g = 0; g < ng; ++g)
-            for (size_t i = 0; i <= MMQ_GROUP; ++i)
+            for (size_t i = 0; i <= std::min<size_t>(MMQ_GROUP, n - g * MMQ_GROUP); ++i)
                 m.bounds_host[n + 1 + g * (MMQ_GROUP + 1) + i] =
-                    m.bounds_host[std::min(n, g * MMQ_GROUP + i)] - m.bounds_host[g * MMQ_GROUP];
+                    m.bounds_host[g * MMQ_GROUP + i] - m.bounds_host[g * MMQ_GROUP];
         if (grp_mapped) {
             int32_t* bh = m.grp_host + 3 * m.grp_tk;
             std::memcpy(bh, m.bounds_host.data(), m.bounds_host.size() * 4);
@@ -42,8 +43,18 @@ void Prefill::Run::Chunk::Experts::Group::prepare_products() {
 void Prefill::Run::Chunk::Experts::Group::flush() {
     if (gg.n <= gg.first) return;
     const auto& f = lay.fmt[(size_t) l];
-    // every copy: slots copied ahead of the routing need not land in the group's order
-    for (int i = 0; i < gg_nslots; ++i) cudaStreamWaitEvent(m.cs, m.copied[gg_slots[i]], 0);
+    if (gg_nslots > 0) {
+        // One copy stream. Streamed entries follow routing order. In the staged walk, ahead slots
+        // arrive in increasing slot order before any ordinary copies, which follow routing order.
+        int last = gg_slots[gg_nslots - 1];
+        if (!stream_all) {
+            for (int i = gg_nslots - 2; i >= 0 && last >= STAGE; --i) {
+                const int slot = gg_slots[i];
+                if (slot < STAGE || slot > last) last = slot;
+            }
+        }
+        cudaStreamWaitEvent(m.cs, m.copied[last], 0);
+    }
     float* sc = f.tail ? grp_scales(m.grp_d) : nullptr;
     if (!mmq::gather_native_group(gg, f.up_off, mmq_gb, f.down_off, mmq_db, m.grp_gu, mmq_gub,
                                   m.grp_d, mmq_db, m.cs, sc ? f.bytes - f.tail : 0, sc, mmq_ub)) {
@@ -73,16 +84,10 @@ bool Prefill::Run::Chunk::Experts::Group::compute_mmq(size_t j, const uint8_t* b
         if (q + 1 < MMQ_GROUP && j + 1 < order.size()) return true;
         flush();
         gg = mmq::GatherGroup{};
-    } else if (lay.native) {
-        const auto& f = lay.fmt[(size_t) l];
-        mmq::gather_native(blob_dev, blob_dev + f.up_off, mmq_gb, blob_dev + f.down_off,
-                           mmq_db, m.grp_gu + q * mmq_gub, m.grp_d + q * mmq_db, m.cs,
-                           f.tail ? blob_dev + f.bytes - f.tail : nullptr,
-                           grp_scales(m.grp_d) + 4 * q, mmq_ub);
     } else {
         mmq::gather_q2(blob_dev, m.grp_gu + q * mmq_gub, m.grp_d + q * mmq_db, m.cs);
+        if (slot >= 0) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
     }
-    if (slot >= 0 && !group_gather) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
     if (q + 1 < MMQ_GROUP && j + 1 < order.size()) return true;
     // the group's products: gate/up, swiglu, the group's H to q8_1, down
     const size_t j0 = j - q, g = j0 / MMQ_GROUP, n = order.size();

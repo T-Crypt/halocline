@@ -544,6 +544,45 @@ void bench_pair(const Pair& p, cudaStream_t s) {
                     1000 * t_dir / E, t_f16 / t_mmq, fl / (t_mmq * 1e9), fl / (t_f16 * 1e9));
     }
 }
+
+void check_a3b_gather(cudaStream_t s) {
+    constexpr int width = 2048, inner = 512, ring = 32;
+    const size_t gate = ggml_row_size(GGML_TYPE_IQ4_XS, width) * inner, gu = 2 * gate;
+    const size_t down = ggml_row_size(GGML_TYPE_Q4_K, inner) * width;
+    const size_t bytes = GROUP * (gu + down), split = GROUP * gu;
+    Dev slots((ring + 8) * (gu + down)), single(bytes), grouped(bytes);
+    std::vector<uint8_t> expected(bytes), actual(bytes);
+    std::mt19937 rng(37);
+    int next = 0;
+    // Refill the ring across wraps, interleaving ahead slots in reverse order.
+    for (int n : {16, 16, 16, 16, 16, 7, 1, 11}) {
+        mmq::GatherGroup g;
+        g.first = n == 11 ? 3 : 0;
+        g.n = n;
+        std::fill(expected.begin(), expected.end(), 0xa5);
+        ck(cudaMemsetAsync(single.p, 0xa5, bytes, s), "single sentinel");
+        ck(cudaMemsetAsync(grouped.p, 0xa5, bytes, s), "group sentinel");
+        for (int q = g.first; q < g.n; ++q) {
+            const int slot = q == 1 ? ring + 7 : q == 4 ? ring + 1 : next++ % ring;
+            uint8_t* b = slots.as<uint8_t>() + slot * (gu + down);
+            g.blob[q] = b;
+            const size_t a = q * gu, d = split + q * down;
+            std::generate_n(expected.data() + a, gu, [&] { return (uint8_t) rng(); });
+            std::generate_n(expected.data() + d, down, [&] { return (uint8_t) rng(); });
+            ck(cudaMemcpyAsync(b, expected.data() + a, gu, cudaMemcpyHostToDevice, s), "stage gate/up");
+            ck(cudaMemcpyAsync(b + gu, expected.data() + d, down, cudaMemcpyHostToDevice, s), "stage down");
+            mmq::gather_native(b, b + gate, gate, b + gu, down, single.as<uint8_t>() + a, single.as<uint8_t>() + d, s);
+        }
+        if (!mmq::gather_native_group(g, gate, gate, gu, down, grouped.p, gu, grouped.as<uint8_t>() + split, down, s))
+            throw std::runtime_error("A3B grouped gather refused aligned blobs");
+        for (const Dev* dst : {&single, &grouped}) {
+            ck(cudaMemcpyAsync(actual.data(), dst->p, bytes, cudaMemcpyDeviceToHost, s), "gather download");
+            ck(cudaStreamSynchronize(s), "gather sync");
+            if (actual != expected) throw std::runtime_error(dst == &single ? "A3B single mismatch" : "A3B group mismatch");
+        }
+    }
+    std::printf("A3B grouped gather bit-identical\n");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -571,6 +610,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(std::string(p.name) + ": MMQ does not take this pair");
         cudaStream_t s = nullptr;
         ck(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking), "stream");
+        check_a3b_gather(s);
         if (ref)
             for (const Pair& p : pairs)
                 for (bool outliers : {false, true}) run_pair(p, outliers, s);

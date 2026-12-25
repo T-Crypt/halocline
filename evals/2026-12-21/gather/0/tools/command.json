@@ -1,0 +1,19 @@
+[
+  "/home/sam/projects/halocline/.venv/bin/python",
+  "-B",
+  "-m",
+  "unittest",
+  "-v",
+  "tools.test_bench_flags",
+  "tools.test_config_examples",
+  "tools.test_bench_fixtures",
+  "tools.test_serve_launcher",
+  "tools.test_tokenizer",
+  "tools.test_greedy_identity",
+  "tools.test_package_release",
+  "tools.test_halo_card",
+  "tools.test_window_stats",
+  "tools.test_kld_bootstrap",
+  "tools.test_batch_identity",
+  "tools.test_day0_config"
+]

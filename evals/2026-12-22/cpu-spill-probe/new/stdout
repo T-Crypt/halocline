@@ -1,0 +1,15 @@
+speculation              4 rounds of 8, drafts accepted 5 of 11 (0.455), 2.25 tokens per round
+window sizes             T1:1 T2:1 T3:0 T4:0 T5:1 T6:0 T7:1 T8:0  (cumulative draft rule)
+suffix drafts            0 windows, drafts accepted 0 of 0
+accepted per round       0:1 1:2 2:0 3:1 4:0 5:0 6:0 7:0
+verify window            wait for rings 7.057  pool 67.974  host 0.041  commit 0.020 ms/round; CPU experts 19.68 distinct / 29.20 routed per layer
+pool multi               gate/up 74.825  quantize 0.000  down 55.172 ms/round; 34.2 GB/s over the rows phases; CPU pool call 67.955 ms/round
+dispatch                 plan 0.128  activation quantize 0.173  jobs 0.049  run 67.591 ms/round
+resident RAM             20.00 GiB of experts in RAM, 0 exchanged with the VRAM tier, 4684 blob reads from the file
+expert tiers             decode: RAM 2553 blobs, files 1226 blobs, 3027.7 MB read from the files
+pcie experts             0.00 distinct experts per layer read over PCIe (share 141/256 of the misses)
+mtp                      1.341 ms/round drafting (3 rounds), MTP prompt 2.7 ms, 853 MiB of VRAM
+prompt  : 2 7884 3401 11 7779 1647 198 2 198 2 15600 494 3577 1074 2068 13 12061 2572 14 92982 33055 85979 40084 30174 1837 33055 85979 40084 30174 1837 85323 641 198 2 198 2 1478 19708 668 381 3568 383 1622 413 781 599 978 18003 12244 198 2 539 353 37492 321 1429 303 279 1865 29100 466 513 4221 539 264 92755 6129 13 198 2 1368 488 1144 264 6552 1103 314 1429 4947 4338 4433 279 307 2117 6129 13 271 26287 72509 197 197 16 92640 556 197 2 25804 2548 2393 12197 37531 198 2949 197 197 22 92640 198 2949 197 197 22 14 30083 198 73875 197 197 24 92640 197 1838 741 819 198 73875 197 197 24 14 30083 197 1838 741 819 198 82 582 266 197 197 16 16 92640 197 87765 198 1247 1619 197 197 16 18 92640 198 1247 1619 197 197 16 18 14 30083 198 4559 9586 197 197 16 20 92640 198 80 349 67 197 197 16 22 92640 197 197 2855 198 17159 268 197 197 16 24 92640 197 3139 1816 83 267 2450 198 17159 268 197 197 16 24 14 30083 197 3139 1816 83 267 2450 198 24274 13545 197 17 15 92640 198 24274 197 197 17 16 92640 198 88937 197 197 17 16 14 30083 197 1127 87639 198 24724 197 197 17 17 92640 556 197 2 39125 20110 8514 23796 198 22211 4559 197 197
+output  : 17 18 92640 198 38533 197 197 17
+decode                   8 tokens in 339.2 ms  ->  23.59 tok/s
+prefill                  255 tokens in 2194.9 ms  ->  116.18 tok/s  (time to first token 6763.6 ms)

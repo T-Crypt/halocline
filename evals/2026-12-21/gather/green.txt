@@ -1,0 +1,6 @@
+-o /home/sam/halo-review-796/evidence/gather219/green/schedule
+native waits [12, 28, 12, 13] groups ['G 0 16', 'G 0 16', 'G 0 16', 'G 0 1']
+ahead waits [39] groups ['G 0 3']
+unaligned waits [12, 28, 12, 13] groups []
+stream waits [2, 5] groups ['G 0 3', 'G 3 2']
+q2 waits [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] groups []
