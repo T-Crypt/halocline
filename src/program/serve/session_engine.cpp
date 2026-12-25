@@ -44,8 +44,10 @@ struct Block {
 
 class SessionRuntime final : public Runtime {
 public:
-    SessionRuntime(CommonOptions& options, halo::core::ModelFile& file, std::string& error, halo::model::LoadedModel& model)
-        : Runtime(options, file, error, model.desc().n_vocab, vocab_), model_(model) {}
+    SessionRuntime(CommonOptions& options, halo::core::ModelFile& file, std::string& error,
+                   halo::model::LoadedModel& model, const halo::model::TokenNames& names)
+        : Runtime(options, file, error, model.desc().n_vocab, vocab_), model_(model),
+          think_open_(names.think_open), think_close_(names.think_close) {}
 
     int init_before_input() override {
         const int slots = std::max(o.batch, 1);
@@ -101,7 +103,8 @@ public:
                 !halo::core::read_range(model_file.range("tokenizer/token_type.json"), tj, gerr) ||
                 !halo::program::grammar::vocab_from_pack(std::string_view((const char*) vj.data(), vj.size()),
                                                            std::string_view((const char*) tj.data(), tj.size()),
-                                                           (size_t) n_vocab, ends, pv, gerr)) {
+                                                           (size_t) n_vocab, ends, pv, gerr, think_open_,
+                                                           think_close_)) {
                 halo::log::error("halo serve", "--grammar on: %s", gerr.c_str());
                 return 2;
             }
@@ -535,6 +538,7 @@ private:
     std::optional<halo::program::grammar::PackVocab> vocab_;
     Clock::time_point profile_saved_at = Clock::now();
     halo::model::LoadedModel& model_;
+    std::string think_open_, think_close_;
     std::vector<std::unique_ptr<halo::model::ModelSession>> sessions_;
     std::vector<halo::kernels::SamplerParams> slot_sampling_;
     int active_ = 0;
@@ -1677,7 +1681,7 @@ void SessionRuntime::enc_command(const std::string& cmd) {
 int run_session(CommonOptions& o, halo::core::ModelFile& file, const halo::model::ModelAdapter& adapter,
                 halo::model::LoadedModel& model) {
     std::string err;
-    SessionRuntime runtime(o, file, err, model);
+    SessionRuntime runtime(o, file, err, model, adapter.token_names());
     runtime.pre_ = adapter.pretokenizer();
     return runtime.execute();
 }

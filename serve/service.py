@@ -1568,7 +1568,7 @@ class Service:
                                 windows = None
                                 if meta and window_stats is not None:
                                     windows = window_stats()
-                                if par:                 # request-local status and rate: snapshots copy under the lock
+                                with status_lock:
                                     st["generated"] = n
                                     if meta and window_stats is not None:
                                         st["windows"], st["window_tokens"] = windows
@@ -1582,26 +1582,10 @@ class Service:
                                     if meta and tail_buf:
                                         st["tail"] = ((st.get("tail") or "") + "".join(tail_buf))[-600:]
                                         tail_buf.clear()
-                                else:
-                                    with status_lock:
-                                        st["generated"] = n
-                                        if meta and window_stats is not None:
-                                            st["windows"], st["window_tokens"] = windows
-                                        if st.get("first_token") is None:
-                                            st["first_token"] = now
-                                        rate_append((now, n))
-                                        if phase is not None:
-                                            st["phase"] = phase
-                                        if tool is not None:
-                                            st["tool"] = tool
-                                        if meta and tail_buf:
-                                            st["tail"] = ((st.get("tail") or "") + "".join(tail_buf))[-600:]
-                                            tail_buf.clear()
-                                if st.get("reused") is None:    # the prefix reuse, once the engine reports it
-                                    run_last = getattr(self.engine, "last", None)
-                                    if isinstance(run_last, dict) and run_last is not engine_last0 \
-                                            and run_last.get("reused") is not None:
-                                        with status_lock:
+                                    if st.get("reused") is None:    # the prefix reuse, once the engine reports it
+                                        run_last = getattr(self.engine, "last", None)
+                                        if isinstance(run_last, dict) and run_last is not engine_last0 \
+                                                and run_last.get("reused") is not None:
                                             st["reused"] = min(int(run_last["reused"]), len(ids))
                                 if meta:
                                     last_print = self._progress(last_print, st=st, now=now)

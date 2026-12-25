@@ -251,11 +251,24 @@ inline std::optional<int> validate_common_options(CommonOptions& o, int min_vram
 
 /// Parse the flags whose meaning and representation are shared by every model.
 inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, CommonOptions& o, int& code) {
+    (void) code;
     if (a == "--kv") o.kv = args.next("--kv");
     else if (a == "--spec") { o.spec = std::atoi(args.next("--spec")); o.spec_given = true; }
     else if (a == "--draft-vocab") o.draft_vocab = args.next("--draft-vocab");
     else if (a == "--draft-log") halo::core::diagnostics().draft_log = args.next("--draft-log");
-    else if (a == "--mmap-experts") o.mmap_experts = true;
+    else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
+    else if (a == "--mtp-window") {
+        o.mtp_window = std::atoll(args.next("--mtp-window"));
+        o.mtp_window_given = true;
+    }
+    else return false;
+    return true;
+}
+
+/// Parse the expert-cache, prompt-chunking and control-vector flags shared by the expert models
+/// (qwen4exp and mistral5). The dense qwen35 stack rejects these flags.
+inline bool parse_expert_flag(const std::string& a, model::FlagArgs& args, CommonOptions& o, int& code) {
+    if (a == "--mmap-experts") o.mmap_experts = true;
     else if (a == "--resident-cpu-experts") { o.resident_cpu_experts = true; o.resident_headroom = 0; }
     else if (a == "--resident-experts") {
         o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
@@ -288,12 +301,7 @@ inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, Commo
     else if (a == "--expert-profile-save") o.expert_profile_save = args.next("--expert-profile-save");
     else if (a == "--expert-profile-save-every")
         o.expert_profile_save_min = std::atof(args.next("--expert-profile-save-every"));
-    else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
     else if (a == "--mtp-max-t") o.mtp_max_t = std::max(0, std::atoi(args.next("--mtp-max-t")));
-    else if (a == "--mtp-window") {
-        o.mtp_window = std::atoll(args.next("--mtp-window"));
-        o.mtp_window_given = true;
-    }
     else if (a == "--control-vector") o.cvec_files.push_back({args.next("--control-vector"), 1.0f});
     else if (a == "--control-vector-scaled") {
         std::stringstream list(args.next("--control-vector-scaled"));

@@ -35,8 +35,10 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     def groups():
         yield [chunk({"role": "assistant", "content": ""})]
         calls = 0
+        streamed: dict[str, int] = {}
+        finished: set[str] = set()
         for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force, session=session, live=live,
-                               stream_tools=False):
+                               stream_tools=svc.dialect.stream_openai_tool_args):
             out = []
             if kind == "ping":
                 out.append(None)
@@ -54,6 +56,17 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
                     out.append(chunk({"reasoning_content": ev.text}))
                 elif ev.kind == "content" and ev.text:
                     out.append(chunk({"content": ev.text}))
+                elif ev.kind == "tool_start":
+                    streamed[ev.call.id] = calls
+                    calls += 1
+                    out.append(chunk({"tool_calls": [{"index": streamed[ev.call.id], "id": ev.call.id,
+                                                      "type": "function",
+                                                      "function": {"name": ev.call.name, "arguments": ""}}]}))
+                elif ev.kind == "tool_args":
+                    out.append(chunk({"tool_calls": [{"index": streamed[ev.call.id],
+                                                      "function": {"arguments": ev.text}}]}))
+                elif ev.kind == "tool_call" and ev.call.id in streamed:
+                    finished.add(ev.call.id)
                 elif ev.kind == "tool_call":
                     out.append(chunk({"tool_calls": [{"index": calls, "id": ev.call.id, "type": "function",
                                                       "function": {"name": ev.call.name,
@@ -62,7 +75,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
             else:
                 if lps or lps_reasoning or lps_tools:  # tokens whose text a stop string or the end held back
                     out.append(chunk({}))
-                finish = "tool_calls" if calls and x["finish"] == "stop" else {"cancel": "stop"}.get(x["finish"], x["finish"])
+                whole = calls and streamed.keys() <= finished
+                finish = "tool_calls" if whole and x["finish"] == "stop" else {"cancel": "stop"}.get(x["finish"], x["finish"])
                 last = chunk({}, finish)
                 last["usage"] = {"prompt_tokens": len(ids), "completion_tokens": x["completion_tokens"],
                                  "total_tokens": len(ids) + x["completion_tokens"],

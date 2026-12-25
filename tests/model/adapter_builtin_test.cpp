@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -224,9 +225,31 @@ int main() {
                 }
                 model::LoadRequest lr;
                 m->fill_load_request(*mistral_only, lr);
-                check(lr.kv_resident == 5120 && lr.diag_no_gdp_graphs && lr.diag_mistral_timing &&
-                          lr.runtime_bf16x == 1 && !lr.runtime_mxfp8,
+                const auto* mo = dynamic_cast<const models::mistral5::LoadOptions*>(lr.model_options.get());
+                check(lr.kv_resident == 5120 && mo != nullptr && mo->diag_no_gdp_graphs && mo->diag_mistral_timing &&
+                          mo->runtime_bf16x == 1 && !mo->runtime_mxfp8,
                       "Mistral copies its model-only options into the load request");
+                {
+                    auto dopt = m->make_options();
+                    std::vector<std::string> words = {"--diag-mistral-layer-major", "--diag-mistral-moe-terms", "2"};
+                    std::vector<char*> av;
+                    for (auto& w : words) av.push_back(w.data());
+                    int ai = 0, ac = 0;
+                    bool parsed = true;
+                    while (ai < (int) av.size()) {
+                        model::FlagArgs fa((int) av.size(), av.data(), ai);
+                        if (!m->parse_flag(av[ai], fa, *dopt, ac) || ac != 0) {
+                            parsed = false;
+                            break;
+                        }
+                        ++ai;
+                    }
+                    model::LoadRequest dlr;
+                    m->fill_load_request(*dopt, dlr);
+                    const auto* dlo = dynamic_cast<const models::mistral5::LoadOptions*>(dlr.model_options.get());
+                    check(parsed && dlo != nullptr && dlo->layer_major && dlo->moe_terms == 2,
+                          "Mistral copies diagnostic layer-major and MoE-term controls into load options");
+                }
                 {
                     auto plain = m->make_options();
                     char flag[] = "--trunk", value[] = "bf16";
@@ -236,7 +259,8 @@ int main() {
                     check(m->parse_flag(flag, fa, *plain, ac) && ac == 0, "Mistral accepts --trunk bf16");
                     model::LoadRequest plr;
                     m->fill_load_request(*plain, plr);
-                    check(plr.runtime_bf16x == 0 && !plr.runtime_mxfp8,
+                    const auto* pmo = dynamic_cast<const models::mistral5::LoadOptions*>(plr.model_options.get());
+                    check(pmo != nullptr && pmo->runtime_bf16x == 0 && !pmo->runtime_mxfp8,
                           "Mistral --trunk bf16 selects the stored BF16 trunk");
                 }
                 {
@@ -370,6 +394,24 @@ int main() {
         check(rc == 0 && same->kv == "q4_0", "qwen35 --long-context with --kv q4_0 is the same choice");
         (void) finish({"--long-context", "--kv", "k8v4"}, rc);
         check(rc == 2, "qwen35 --long-context refuses a different --kv");
+        const auto rejects = [&](const char* flag, const char* value = nullptr) {
+            char program_name[] = "halo";
+            std::vector<char> f(flag, flag + std::strlen(flag) + 1);
+            std::vector<char> v;
+            std::vector<char*> argv = {program_name, f.data()};
+            if (value != nullptr) {
+                v.assign(value, value + std::strlen(value) + 1);
+                argv.push_back(v.data());
+            }
+            int code = 0, at = 1;
+            model::FlagArgs args((int) argv.size(), argv.data(), at);
+            auto o = q->make_options();
+            return !q->parse_flag(flag, args, *o, code);
+        };
+        check(rejects("--prefill", "4096") && rejects("--mmap-experts") && rejects("--vram-elastic") &&
+                  rejects("--vision-weights", "on-demand") && rejects("--control-vector", "/tmp/cv.gguf") &&
+                  rejects("--diag-mistral-layer-major") && rejects("--diag-mistral-moe-terms", "2"),
+              "qwen35 rejects expert-model and Mistral-only flags");
     }
     return failures ? 1 : 0;
 }

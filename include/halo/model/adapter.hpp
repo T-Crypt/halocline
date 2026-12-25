@@ -73,6 +73,11 @@ struct Result {
     bool ok() const { return status == Status::Ok; }
 };
 
+/// Model-owned load options carried by `LoadRequest::model_options`.
+struct ModelLoadOptions {
+    virtual ~ModelLoadOptions() = default;
+};
+
 struct LoadRequest {
     std::vector<std::string> paths;   ///< pack or GGUF shards
     int64_t max_context = 0;          ///< --max-context, or the default every model shares
@@ -96,7 +101,6 @@ struct LoadRequest {
     bool prefill_auto_fit = false;    ///< bare --prefill auto
     double prefill_cpu_share = 0.6;   ///< --prefill-cpu-share
     bool prefill_cpu_share_given = false;   ///< --prefill-cpu-share was given
-    bool prefill_tc = false;         ///< --prefill-tc: single-term BF16 prefill (lossy, opt-in)
     int adapt_every = 4;              ///< adaptive expert tier: a round every N decode windows (0: off)
     int adapt_swaps = 16;             ///< adaptive expert tier: most experts one round moves across layers (0: off)
     float adapt_decay = 0.7f;         ///< adaptive expert tier: usage multiplier after each round
@@ -107,12 +111,8 @@ struct LoadRequest {
     int64_t vram_segment_mib = 512;   ///< --vram-segment-mib: segment size for the elastic cache
     int spec = 0;                     ///< rows a decode window may hold (0 or 1: one)
     bool draft = false;               ///< run the drafter the pack carries, if any
-    bool diag_mistral_timing = false; ///< --diag-mistral-timing (mistral5): teardown timing and counter lines
-    bool diag_no_gdp_graphs = false;  ///< --diag-no-gdp-graphs: the mistral5 session runs the GDP mixer direct (eval control arm)
-    std::string diag_sparse_force;    ///< --diag-sparse-force: "full" or "bypass"; empty: the model's shipped default
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
-    bool runtime_mxfp8 = false;       ///< opt-in: quantize BF16 trunk pairs with qscale companions to MXFP8 at load
-    int runtime_bf16x = 0;            ///< Mistral5 trunk: 0 off, 1 BF16X 11.5 bpw, 2 BF16X + lossless overflow table
+    std::shared_ptr<const ModelLoadOptions> model_options;   ///< model-owned load options set by the adapter
     RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
     int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
     std::string mtp_kv;               ///< --mtp-kv: the dense drafter's own K/V ("fp16" or "int8"; empty: the model's default)
@@ -321,6 +321,8 @@ struct TokenNames {
     std::string video_pad;
     /// The role word after `turn` that opens the model's own reply (empty: the turn token opens no reply).
     std::string reply_role;
+    std::string think_open = "<think>";
+    std::string think_close = "</think>";
 };
 
 class FlagArgs;

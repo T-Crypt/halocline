@@ -11,6 +11,7 @@
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/model/adapter.hpp"
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/models/mistral5/options.hpp"
 
 #include <cuda_runtime.h>
 
@@ -160,7 +161,9 @@ std::vector<int32_t> engine_section(const std::string& pack, const char* force) 
     const std::unique_ptr<halo::model::ModelAdapter> a = halo::models::mistral5::make_adapter();
     halo::model::LoadRequest req;
     req.paths = {pack};
-    req.diag_sparse_force = force;
+    auto options = std::make_shared<halo::models::mistral5::LoadOptions>();
+    options->diag_sparse_force = force;
+    req.model_options = options;
     req.max_context = 4096;
     req.draft = false;
     req.spec = 0;

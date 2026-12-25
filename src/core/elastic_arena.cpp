@@ -61,8 +61,10 @@ uint64_t ElasticArena::total_mapped_bytes() const {
 uint64_t ElasticArena::grow_bytes_for(uint64_t bytes) const {
     if (arrays_.empty()) return 0;
     const uint64_t want = std::min(reserved_, round_up(bytes, gran_));
-    if (want <= arrays_[0].mapped) return 0;
-    return (want - arrays_[0].mapped) * (uint64_t) arrays_.size();
+    uint64_t total = 0;
+    for (const Array& a : arrays_)
+        if (want > a.mapped) total += want - a.mapped;
+    return total;
 }
 
 bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
@@ -71,8 +73,22 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
         return false;
     }
     const uint64_t want = std::min(reserved_, round_up(bytes, gran_));
-    const uint64_t before = arrays_[0].mapped;
+    const uint64_t before = mapped_bytes();
     const uint64_t chunk = std::max<uint64_t>(gran_, (512ull << 20) / gran_ * gran_);
+    std::vector<size_t> before_extents;
+    before_extents.reserve(arrays_.size());
+    for (const Array& a : arrays_) before_extents.push_back(a.extents.size());
+    const auto rollback = [&] {
+        for (size_t i = 0; i < arrays_.size(); ++i) {
+            Array& a = arrays_[i];
+            while (a.extents.size() > before_extents[i]) {
+                const Extent x = a.extents.back();
+                if (!vmm::unmap(a.base + x.off, x.bytes, x.handle)) break;
+                a.extents.pop_back();
+                a.mapped = a.extents.empty() ? 0 : a.extents.back().off + a.extents.back().bytes;
+            }
+        }
+    };
     bool any = false;
     for (Array& a : arrays_) {
         if (want <= a.mapped) continue;
@@ -82,6 +98,7 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
             if (h == 0) {
                 (void) cudaGetLastError();
                 err = "ElasticArena: the driver has no VRAM for another mapping";
+                rollback();
                 return false;
             }
             a.extents.push_back({a.mapped, len, h});
@@ -94,12 +111,14 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
             if (cudaMemset(a.base + before, 0, (size_t) (want - before)) != cudaSuccess) {
                 err = std::string("ElasticArena: zeroing new bytes failed: ") +
                       cudaGetErrorString(cudaGetLastError());
+                rollback();
                 return false;
             }
         }
         if (cudaDeviceSynchronize() != cudaSuccess) {
             err = std::string("ElasticArena: zeroing new bytes failed: ") +
                   cudaGetErrorString(cudaGetLastError());
+            rollback();
             return false;
         }
     }
@@ -110,6 +129,7 @@ bool ElasticArena::unmap(uint64_t keep_bytes, std::string& err) {
     if (arrays_.empty()) return true;
     const uint64_t keep = std::min(reserved_, round_up(keep_bytes, gran_));
     bool synced = false;
+    bool ok = true;
     for (Array& a : arrays_) {
         while (!a.extents.empty() && a.extents.back().off >= keep) {
             if (!synced) {
@@ -122,14 +142,15 @@ bool ElasticArena::unmap(uint64_t keep_bytes, std::string& err) {
             }
             const Extent x = a.extents.back();
             if (!vmm::unmap(a.base + x.off, x.bytes, x.handle)) {
-                err = "ElasticArena: the driver refused to release a mapping";
-                return false;
+                if (ok) err = "ElasticArena: the driver refused to release a mapping";
+                ok = false;
+                break;
             }
             a.extents.pop_back();
-            a.mapped = a.extents.empty() ? 0 : x.off;
+            a.mapped = a.extents.empty() ? 0 : a.extents.back().off + a.extents.back().bytes;
         }
     }
-    return true;
+    return ok;
 }
 
 }  // namespace halo::core

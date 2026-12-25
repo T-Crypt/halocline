@@ -774,7 +774,7 @@ class ToolCallTerminators(unittest.TestCase):
 
 
 class UnfinishedToolCall(unittest.TestCase):
-    """A call the output ends inside stays plain content in OpenAI streams and carries no tool_calls finish."""
+    """A call the output ends inside is not reported as whole: no closed JSON, no tool_calls/tool_use finish."""
     CALL = ("</think>\n\n<tool_call>\n<function=write>\n<parameter=path>\nnotes.txt\n</parameter>\n"
             "<parameter=content>\n")
     CUT = CALL + "first half of the fi"                            # the model's turn ends here
@@ -850,12 +850,11 @@ class UnfinishedToolCall(unittest.TestCase):
         return out
 
     def test_a_cut_call(self):
-        cut = self.CUT.split("</think>\n\n", 1)[1]
-        cut_args = '{"path":"notes.txt","content":"first half of the fi'
-        self.assertEqual(self.answers(self.CUT, contents=True), {
-            ("openai", False): ("stop", [], cut), ("openai", True): ("stop", "", cut),
+        cut = '{"path":"notes.txt","content":"first half of the fi'
+        self.assertEqual(self.answers(self.CUT), {
+            ("openai", False): ("stop", []), ("openai", True): ("stop", cut),
             ("anthropic", False): ("end_turn", []),                      # call out: it has no arguments to give
-            ("anthropic", True): ("end_turn", cut_args)})
+            ("anthropic", True): ("end_turn", cut)})
 
     def test_a_call_cut_at_the_token_limit(self):
         """The same cut by max_tokens: "length" / "max_tokens"; whole answers leave the call out in both APIs."""

@@ -35,7 +35,8 @@ const std::unordered_map<uint32_t, uint8_t>& char_to_byte() {
 }  // namespace
 
 bool vocab_from_pack(std::string_view vocab_json, std::string_view types_json, size_t n_vocab,
-                     const std::vector<int32_t>& end_ids, PackVocab& out, std::string& err) {
+                     const std::vector<int32_t>& end_ids, PackVocab& out, std::string& err,
+                     std::string_view think_open, std::string_view think_close) {
     std::vector<int8_t> types(n_vocab, -1);
     {
         Scan sc{types_json};
@@ -65,9 +66,9 @@ bool vocab_from_pack(std::string_view vocab_json, std::string_view types_json, s
             std::string& b = bytes[(size_t) id];
             if (ty == 5 || ty == 6) continue;   // unused and byte entries never appear as text
             if (ty == 3 || ty == 4) {          // control and added tokens keep their literal text
-                b = key;                       // (Mistral emits [TOOL_CALLS] and [ARGS] as control tokens)
-                if (key == "<think>" || key == "[THINK]") out.think_open = (int32_t) id;
-                else if (key == "</think>" || key == "[/THINK]") out.think_close = (int32_t) id;
+                b = key;
+                if (std::string_view(key) == think_open) out.think_open = (int32_t) id;
+                else if (std::string_view(key) == think_close) out.think_close = (int32_t) id;
                 continue;
             }
             for (size_t i = 0; i < key.size();) {

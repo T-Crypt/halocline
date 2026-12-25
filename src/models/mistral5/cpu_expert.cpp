@@ -1217,11 +1217,7 @@ bool host_avx512_bf16_ok() {
 }
 
 bool cpu_bf16_w1_on() {
-    static const bool on = [] {
-        const char* e = std::getenv("HALO_MISTRAL_CPU_BF16_W1");
-        return !(e != nullptr && *e != '\0' && std::strcmp(e, "0") == 0);
-    }();
-    return on;
+    return true;
 }
 
 constexpr int kNativeMaxTok = 8;
@@ -1555,8 +1551,7 @@ struct CpuExpertPool::Impl {
 
 
 CpuExpertPool::CpuExpertPool(int workers, bool enabled) : impl_(std::make_unique<Impl>()) {
-    const char* off = std::getenv("HALO_MISTRAL_CPU");
-    if (!enabled || (off != nullptr && *off != '\0' && std::strcmp(off, "0") == 0)) return;
+    if (!enabled) return;
     if (!host_avx512_ok()) return;
     const int count = std::max(1, std::min(workers, 64));
     impl_->workers = count;

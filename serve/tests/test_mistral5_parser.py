@@ -147,8 +147,12 @@ class OpenAIStreamContract(unittest.TestCase):
         parser = Mistral5Parser(thinking=True, tools=SCHEMA, stream_tools=False)
         events = parser.feed(text) + parser.finish()
 
+        class FakeDialect:
+            stream_openai_tool_args = False
+
         class FakeService:
             model = "m"
+            dialect = FakeDialect()
 
             def run(self_, *args, **options):
                 self.assertEqual(options.get("stream_tools"), False)

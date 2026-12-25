@@ -328,9 +328,10 @@ class ParallelOption(unittest.TestCase):
     def parse(self, *argv):
         return model_settings(build_parser(), list(argv))[0]
 
-    def test_default_is_four_and_adds_the_engine_flag(self):
+    def test_default_is_one_and_adds_no_engine_flag(self):
         a, _, file_engine, cli_engine = self.parse("--mock-engine")
-        self.assertEqual((a.parallel, file_engine, cli_engine), (4, ["--batch", "4"], []))
+        self.assertFalse(a.parallel)
+        self.assertNotIn("--batch", file_engine + cli_engine)
         _, _, _, cli_engine = self.parse("--mock-engine", "--parallel", "1")
         self.assertNotIn("--batch", cli_engine)
 

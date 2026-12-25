@@ -137,6 +137,42 @@ class StatusUpdates(unittest.TestCase):
         self.assertEqual(queue, [{"api": "openai", "model": "halo", "prompt_tokens": 7, "waited_s": 1.5}])
         self.assertEqual(rows[0]["state"], "prefill")
 
+    def test_parallel_status_updates_are_safe_against_readers(self):
+        tok = ByteTokenizer()
+        engine = MockEngine(tok, "y" * 120, max_context=4096, delay_s=0.0005, batch=4)
+        svc, _ = self.service(engine)
+        svc._progress = lambda last_print, *args, **kwargs: last_print
+        stop, errors = threading.Event(), []
+
+        def reader():
+            while not stop.is_set():
+                try:
+                    svc.metrics()
+                    svc.slot_table()
+                    svc._tok_s()
+                except Exception as exc:       # noqa: BLE001 - the test reports the exact snapshot failure
+                    errors.append(exc)
+                    return
+
+        def request():
+            try:
+                list(svc.run(tok.encode("hi"), False, None, 120, {}, threading.Event()))
+            except Exception as exc:           # noqa: BLE001
+                errors.append(exc)
+
+        readers = [threading.Thread(target=reader) for _ in range(2)]
+        requests = [threading.Thread(target=request) for _ in range(4)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            for thread in readers + requests:
+                thread.start()
+            for thread in requests:
+                thread.join(timeout=10)
+            stop.set()
+            for thread in readers:
+                thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(svc.live_reqs, {})
+
 
 if __name__ == "__main__":
     unittest.main()

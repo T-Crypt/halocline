@@ -23,18 +23,19 @@ namespace {
 class Loaded final : public model::LoadedModel {
 public:
     Loaded(std::shared_ptr<Model> m, model::ModelDesc d, int64_t max_context, int spec, int64_t mtp_window, bool draft,
-           bool kv_fp8, int64_t kv_resident, bool no_gdp_graphs, std::string sparse_force, bool diag_mistral_timing)
+           bool kv_fp8, int64_t kv_resident, bool no_gdp_graphs, std::string sparse_force, bool diag_mistral_timing,
+           bool layer_major)
         : m_(std::move(m)), d_(std::move(d)), ctx_(max_context), spec_(spec), mtp_window_(mtp_window), draft_(draft),
           kv_fp8_(kv_fp8), kv_resident_(kv_resident),
           no_gdp_graphs_(no_gdp_graphs), sparse_force_(std::move(sparse_force)),
-          diag_mistral_timing_(diag_mistral_timing) {}
+          diag_mistral_timing_(diag_mistral_timing), layer_major_(layer_major) {}
 
     const model::ModelDesc& desc() const override { return d_; }
 
     model::Result make_session(std::unique_ptr<model::ModelSession>& out) override {
         std::string err;
         out = mistral5::make_session(m_, ctx_, spec_, mtp_window_, draft_, kv_fp8_, kv_resident_, no_gdp_graphs_,
-                                     sparse_force_, diag_mistral_timing_, err);
+                                     sparse_force_, diag_mistral_timing_, layer_major_, err);
         if (!out) return {model::Status::Error, err};
         return {};
     }
@@ -51,6 +52,7 @@ private:
     bool no_gdp_graphs_ = false;
     std::string sparse_force_;
     bool diag_mistral_timing_ = false;
+    bool layer_major_ = false;
 };
 
 class Adapter final : public model::ModelAdapter {
@@ -138,6 +140,10 @@ public:
                              "--adapt-every/--adapt-swaps must be >= 0 and --adapt-decay must be in (0, 1]");
             return 2;
         }
+        if (o.diag_moe_terms != 1 && o.diag_moe_terms != 2) {
+            halo::log::error("halo mistral5", "--diag-mistral-moe-terms must be 1 or 2");
+            return 2;
+        }
         if (!o.adapt_every_given && o.serve) o.adapt_every = 1;
         if (!o.adapt_decay_set) o.adapt_decay = o.serve ? 0.85f : 0.7f;
         if (o.suffix_draft > 0 && o.spec >= 2 && o.mtp_max_t == 0) {
@@ -161,6 +167,7 @@ public:
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& common, int& code) const override {
         Options& o = static_cast<Options&>(common);
         if (program::parse_common_flag(a, args, o, code)) {
+        } else if (program::parse_expert_flag(a, args, o, code)) {
         } else if (a == "--draft-window") {
             const std::string text = args.next("--draft-window");
             char* end = nullptr;
@@ -181,6 +188,18 @@ public:
             o.diag_no_gdp_graphs = true;
         } else if (a == "--diag-sparse-force") {
             o.diag_sparse_force = args.next("--diag-sparse-force");
+        } else if (a == "--diag-mistral-layer-major") {
+            o.diag_layer_major = true;
+        } else if (a == "--diag-mistral-moe-terms") {
+            const std::string text = args.next("--diag-mistral-moe-terms");
+            if (text != "1" && text != "2") {
+                halo::log::error("halo mistral5", "--diag-mistral-moe-terms %s: expected 1 or 2", text.c_str());
+                code = 2;
+                return true;
+            }
+            o.diag_moe_terms = std::atoi(text.c_str());
+        } else if (a == "--profile") {
+            halo::core::diagnostics().profile = true;
         } else if (a == "--adapt-every") {
             const std::string text = args.next("--adapt-every");
             char* end = nullptr;
@@ -244,13 +263,21 @@ public:
             return {model::Status::Error, "mistral5: --kv " + req.kv + " is not supported; choices are bf16 (default, stores as stored), fp16 (same BF16 rows), and fp8 (reference FP8 KV 528-byte rows + FP8 indexer 132-byte rows, BF16 MTP KV + FP8 MTP indexer)"};
         if (req.spec > 8) return {model::Status::Error, "mistral5: --spec " + std::to_string(req.spec) + " is above the 8-row MTP window"};
         if (req.mtp_window < 0) return {model::Status::Error, "mistral5: --mtp-window must be 0 or more"};
+        const LoadOptions* options = nullptr;
+        if (req.model_options) {
+            options = dynamic_cast<const LoadOptions*>(req.model_options.get());
+            if (options == nullptr) return {model::Status::Error, "mistral5: wrong model load options"};
+        }
+        static const LoadOptions defaults;
+        const LoadOptions& lo = options != nullptr ? *options : defaults;
         std::string err;
-        auto m = load_model(req.paths.front(), req, err);
+        auto m = load_model(req.paths.front(), req, lo, err);
         if (!m) return {model::Status::Error, err};
         model::ModelDesc d = describe_model();
         out = std::make_unique<Loaded>(std::move(m), std::move(d), req.max_context > 0 ? req.max_context : 8192,
                                        req.spec, req.mtp_window, req.draft, req.kv == "fp8", req.kv_resident,
-                                       req.diag_no_gdp_graphs, req.diag_sparse_force, req.diag_mistral_timing);
+                                       lo.diag_no_gdp_graphs, lo.diag_sparse_force, lo.diag_mistral_timing,
+                                       lo.layer_major);
         return {};
     }
 
@@ -266,14 +293,18 @@ public:
         req.cvec_mode = o.cvec_mode;
         req.cvec_single = o.cvec_single;
         req.kv_resident = o.kv_resident;
-        req.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
-        req.diag_sparse_force = o.diag_sparse_force;
-        req.diag_mistral_timing = o.diag_mistral_timing;
-        req.runtime_mxfp8 = o.trunk == "mxfp8";
-        req.runtime_bf16x = 1;
-        if (o.trunk == "bf16" || o.trunk == "mxfp8") req.runtime_bf16x = 0;
-        else if (o.trunk == "bf16x-lossless") req.runtime_bf16x = 2;
-        req.prefill_tc = o.prefill_tc;
+        auto lo = std::make_shared<LoadOptions>();
+        lo->diag_no_gdp_graphs = o.diag_no_gdp_graphs;
+        lo->diag_sparse_force = o.diag_sparse_force;
+        lo->diag_mistral_timing = o.diag_mistral_timing;
+        lo->runtime_mxfp8 = o.trunk == "mxfp8";
+        lo->runtime_bf16x = 1;
+        if (o.trunk == "bf16" || o.trunk == "mxfp8") lo->runtime_bf16x = 0;
+        else if (o.trunk == "bf16x-lossless") lo->runtime_bf16x = 2;
+        lo->prefill_tc = o.prefill_tc;
+        lo->layer_major = o.diag_layer_major;
+        lo->moe_terms = o.diag_moe_terms;
+        req.model_options = std::move(lo);
     }
 
     std::unique_ptr<program::CommonOptions> make_options() const override {
@@ -285,7 +316,7 @@ public:
     PreTokenizer pretokenizer() const override { return {"mistral", program::tokenizer::pretok_mistral}; }
 
     model::TokenNames token_names() const override {
-        return {{"</s>"}, "", "[IMG]", "", ""};
+        return {{"</s>"}, "", "[IMG]", "", "", "[THINK]", "[/THINK]"};
     }
 
     program::grammar::ToolForm tool_form() const override { return program::mistral5_tool_form(); }

@@ -6,6 +6,7 @@
 // arguments remain valid across map/unmap.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -30,18 +31,25 @@ public:
     }
 
     uint64_t max_bytes() const { return max_bytes_; }
-    /// Backed bytes of one array; every array is mapped to the same size.
-    uint64_t mapped_bytes() const { return arrays_.empty() ? 0 : arrays_[0].mapped; }
+    /// The common backed prefix of every array.
+    uint64_t mapped_bytes() const {
+        if (arrays_.empty()) return 0;
+        uint64_t n = arrays_[0].mapped;
+        for (const Array& a : arrays_) n = std::min(n, a.mapped);
+        return n;
+    }
     /// VRAM backing all arrays now.
     uint64_t total_mapped_bytes() const;
     /// VRAM that map(bytes) would add across all arrays (0 when covered already).
     uint64_t grow_bytes_for(uint64_t bytes) const;
 
     /// Backs at least the first `bytes` of every array.  `zero` zeroes the newly backed range and waits for it,
-    /// as a fresh cache page must read as zero.  On failure, earlier mappings stay and `err` says why.
+    /// as a fresh cache page must read as zero.  On failure, this call's new mappings are rolled back and `err`
+    /// says why.
     bool map(uint64_t bytes, bool zero, std::string& err);
     /// Releases every backing extent that starts at or after `keep_bytes` (rounded up to a granule).
-    /// Waits for the device before releasing.
+    /// Waits for the device before releasing.  On a driver failure, the other arrays still release what they can
+    /// and mapped_bytes() reports the common backed prefix.
     bool unmap(uint64_t keep_bytes, std::string& err);
 
 private:

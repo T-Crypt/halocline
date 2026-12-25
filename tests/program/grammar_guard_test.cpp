@@ -147,7 +147,7 @@ int main() {
         set_tool_form(halo::program::mistral5_tool_form());
         PackVocab mpv;
         std::string merr;
-        CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, mpv, merr));
+        CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, mpv, merr, "[THINK]", "[/THINK]"));
         CHECK(mpv.vocab->bytes(0) == "[TOOL_CALLS]" && mpv.vocab->bytes(1) == "[ARGS]");
         CHECK(mpv.think_open == 13 && mpv.think_close == 14);
         Guard g(mpv);

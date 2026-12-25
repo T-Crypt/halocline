@@ -5,7 +5,7 @@
 // fragments per warp, and multiplied with BF16 activations on the tensor cores.  A task is one expert and
 // up to 96 routed rows; one work item is that task against 256 output rows.  The activation rows are
 // converted once per K stage into shared memory. The default path carries one BF16 term, the
-// HALO_MISTRAL_MOE_TERMS=2 fallback carries two, and the precise reference path carries three.
+// --diag-mistral-moe-terms 2 fallback carries two, and the precise reference path carries three.
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"

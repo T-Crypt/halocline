@@ -23,6 +23,7 @@ constexpr float kRoutePriorDefault = 0.5f;
 bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& code) {
     if (model::parse_rope_flag(a, args, o.rope)) {}
     else if (halo::program::parse_common_flag(a, args, o, code)) {}
+    else if (halo::program::parse_expert_flag(a, args, o, code)) {}
     else if (a == "--dump-residual") o.dump_residual = args.next("--dump-residual");
     else if (a == "--dump-mixed") o.dump_mixed = args.next("--dump-mixed");
     else if (a == "--dump-routing") o.dump_routing = args.next("--dump-routing");

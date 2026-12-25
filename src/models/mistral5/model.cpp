@@ -32,6 +32,7 @@
 #include "halo/models/mistral5/fp8_cache.hpp"
 #include "halo/models/mistral5/host_kv.hpp"
 #include "halo/models/mistral5/kv_union.hpp"
+#include "halo/models/mistral5/options.hpp"
 #include "halo/platform/file.hpp"
 #include "halo/platform/cpu.hpp"
 #include "halo/platform/mapped_file.hpp"
@@ -96,7 +97,7 @@ constexpr int kSwapSpares = 64;
 constexpr int kMaxRows = 8;      // decode/spec window rows and old-path capacity
 constexpr int kMinPrefillRows = 256;   // smallest automatic prefill block
 constexpr int kMaxPrefillRows = 2048;
-constexpr int kMaxPrefillRowsEnv = 16384;  // cap for HALO_MISTRAL_PREFILL_ROWS overrides
+constexpr int kMaxPrefillRowsCap = 16384;   // largest prompt block
 constexpr int kMoePrefillTaskRows = 96;
 constexpr int kMoePrefillTaskMax = 640;
 constexpr int kLayerMajorSpanTokens = 65536;
@@ -555,7 +556,7 @@ struct CpuWaitGuard {
 };
 
 
-// Opt-in (?HALO_MISTRAL_PROFILE=1) phase profiler.  Every phase instance records a CUDA event pair
+// Opt-in (--profile) phase profiler.  Every phase instance records a CUDA event pair
 // around its kernels and a host steady_clock span around the enqueueing code; finish_block syncs once
 // (profiling only) and accumulates GPU and host-wall milliseconds per phase and layer bucket.
 enum ProfPhase : int {
@@ -795,6 +796,7 @@ struct Model {
     double prefill_cpu_share = 0.70;
     bool prefill_cpu_share_given = false;
     bool prefill_tc = false;
+    int moe_terms = 1;
     bool prefill_auto_rows = false;
     bool no_pool = false;
     bool cache_ready = false;
@@ -1560,8 +1562,6 @@ bool Model::prepare_resident_experts(int planned_layers, std::string& err) {
 bool Model::enable_colmajor_down(std::string& err) {
     if (colmajor_down_) return true;
     if (native_experts) return true;
-    const char* env = std::getenv("HALO_MISTRAL_SPARSE_DOWN");
-    if (env != nullptr && std::strcmp(env, "0") == 0) return true;
     if (!cpu_expert_usable() || !cpu_pool || !cpu_pool->usable()) return true;
     if (planned_cache_layers <= 0 || !expert_cache.valid() ||
         slot_expert.size() != slot_layer.size())
@@ -1644,10 +1644,14 @@ bool Model::enable_colmajor_down(std::string& err) {
 bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
     const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
     std::vector<core::ExpertHomePlace> places;
+    std::vector<uint8_t> had_home;
     for (int l = 0; l < planned_cache_layers; ++l)
         for (int e = 0; e < kExperts; ++e) {
             const int32_t slot = expert_cache.slot_of(l, e);
-            if (slot >= 0 && !expert_cache.slot_backed_within(slot, live)) places.push_back({l, e, slot});
+            if (slot >= 0 && !expert_cache.slot_backed_within(slot, live)) {
+                places.push_back({l, e, slot});
+                had_home.push_back(expert_source.has_resident(l, e) ? 1 : 0);
+            }
         }
     size_t moved = 0;
     const auto bytes = [this](int32_t layer) { return (uint64_t) expert_blob_bytes(layer); };
@@ -1659,7 +1663,22 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
         halo::log::info("halo mistral5", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", moved,
                         (double) expert_source.homes_bytes() / 1048576.0);
     if (!expert_cache.shrink(keep_bytes, err)) {
-        for (const auto& p : places) expert_source.home_release(p.layer, p.expert);
+        for (size_t i = 0; i < places.size(); ++i) {
+            const auto& p = places[i];
+            const int32_t slot = expert_cache.slot_of(p.layer, p.expert);
+            if (slot < 0) continue;
+            if (!expert_cache.slot_backed(slot)) {
+                // A partial shrink already unmapped this slot: its RAM home is now the only copy.
+                vram_evicted.push_back({p.layer, p.expert, slot});
+                expert_cache.evict(p.layer, p.expert);
+                if ((size_t) slot < slot_expert.size()) {
+                    slot_expert[(size_t) slot] = -1;
+                    slot_layer[(size_t) slot] = -1;
+                }
+            } else if (had_home[i] == 0) {
+                expert_source.home_release(p.layer, p.expert);
+            }
+        }
         (void) expert_source.homes_reclaim();
         err = "mistral5: " + err;
         return false;
@@ -2322,11 +2341,13 @@ void load_mtp_weights(Model& m) {
     m.mtp_present = true;
 }
 
-std::shared_ptr<Model> build_model(const std::string& path, const model::LoadRequest& req, std::string& err) {
+std::shared_ptr<Model> build_model(const std::string& path, const model::LoadRequest& req, const LoadOptions& options,
+                                   std::string& err) {
     auto m = std::make_shared<Model>();
     m->path = path;
     m->sessions = std::max(req.sessions, 1);
-    m->runtime_bf16x = req.runtime_bf16x;
+    m->runtime_bf16x = options.runtime_bf16x;
+    m->moe_terms = options.moe_terms;
     m->resident_requested = req.resident_cpu_experts;
     m->resident_pin = req.resident_pin;
     m->resident_soft = req.resident_soft;
@@ -2345,7 +2366,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         req.prefill_given && req.prefill_auto ? std::clamp<int64_t>(req.prefill_auto_max, 8, 16384) : 16384;
     m->prefill_cpu_share = req.prefill_cpu_share_given ? req.prefill_cpu_share : 0.70;
     m->prefill_cpu_share_given = req.prefill_cpu_share_given;
-    m->prefill_tc = req.prefill_tc;
+    m->prefill_tc = options.prefill_tc;
     m->adapt_every = std::max(0, req.adapt_every);
     m->adapt_swaps = std::max(0, req.adapt_swaps);
     m->adapt_decay = std::clamp(req.adapt_decay, 0.001f, 1.0f);
@@ -2549,7 +2570,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
     };
     std::map<std::string, RuntimeMxSrc> runtime_mx_src;
     uint64_t max_mx_wbytes = 0, max_mx_qbytes = 0;
-    if (req.runtime_mxfp8) {
+    if (options.runtime_mxfp8) {
         for (const auto& [name, t] : m->infos) {
             if (t.type != 30) continue;
             std::string qn;
@@ -2579,12 +2600,12 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             runtime_mx_src.emplace(name, src);
         }
     }
-    if (req.runtime_mxfp8 && req.runtime_bf16x != 0) {
+    if (options.runtime_mxfp8 && options.runtime_bf16x != 0) {
         err = "mistral5: --trunk selects one runtime trunk format";
         return nullptr;
     }
-    const bool want_bf16x = req.runtime_bf16x != 0;
-    const bool bf16x_lossless = req.runtime_bf16x == 2;
+    const bool want_bf16x = options.runtime_bf16x != 0;
+    const bool bf16x_lossless = options.runtime_bf16x == 2;
     std::map<std::string, bf16x::HostTensor> bf16x_built;
     if (want_bf16x) {
         for (auto& [name, t] : m->infos) {
@@ -2902,25 +2923,23 @@ struct Tok {
 class Session final : public model::ModelSession, public core::ConversationCellReuse {
 public:
     Session(std::shared_ptr<Model> m, int64_t max_context, int spec, int64_t mtp_window, bool draft, bool kv_fp8,
-            int64_t kv_resident, bool no_gdp_graphs, const std::string& sparse_force, bool diag_mistral_timing)
+            int64_t kv_resident, bool no_gdp_graphs, const std::string& sparse_force, bool diag_mistral_timing,
+            bool layer_major)
         : m_(std::move(m)), max_ctx_(max_context), mtp_window_(mtp_window),
           mtp_cells_(draft ? [&] { const int64_t ring = mtp_ring_cap(max_context, mtp_window);
                                    return ring > 0 ? ring : max_context; }()
                             : max_context),
           spec_(spec), kv_fp8_(kv_fp8), kv_resident_(kv_resident),
           dirty_target_(max_ctx_), dirty_drafter_(mtp_cells_), sparse_force_flag_(sparse_force),
-          diag_mistral_timing_(diag_mistral_timing) {
+          diag_mistral_timing_(diag_mistral_timing), layer_major_(layer_major) {
         // --diag-no-gdp-graphs: the direct arm for the eval; the session never captures or replays.
         if (no_gdp_graphs) {
             graph_poisoned_ = true;
             mtp_graph_poisoned_ = true;
         }
         draft_ = draft && m_->mtp_present;
-        const char* prof_env = std::getenv("HALO_MISTRAL_PROFILE");
-        profile_ = prof_env != nullptr && *prof_env != '\0' && std::strcmp(prof_env, "0") != 0;
-        const char* prof_all = std::getenv("HALO_MISTRAL_PROFILE_ALL");
-        profile_all_blocks_ = profile_ && prof_all != nullptr && *prof_all != '\0' && std::strcmp(prof_all, "0") != 0;
-        if (profile_) halo::log::info("halo mistral5", "profiling enabled (HALO_MISTRAL_PROFILE); each block syncs for event timing");
+        profile_ = halo::core::diagnostics().profile;
+        if (profile_) halo::log::info("halo mistral5", "profiling enabled (--profile); each block syncs for event timing");
     }
     ~Session() override {
         stop_dev_service();
@@ -3851,7 +3870,7 @@ public:
         if (profile_) {
             const double wall_total =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prof_wall0).count();
-            profiler_.finish_block((cudaStream_t) stream_, total, wall_total, profile_all_blocks_);
+            profiler_.finish_block((cudaStream_t) stream_, total, wall_total, false);
         }
         if (dev_tail) {
             if (!svc.wait_ok()) {
@@ -4108,14 +4127,7 @@ public:
             err = "mistral5: cannot initialize tensor prefill streams";
             return false;
         }
-        {
-            const char* e = std::getenv("HALO_MISTRAL_PREFILL_Q8");
-            q8_prefill_ = !(e != nullptr && *e != '\0' && std::strcmp(e, "0") == 0);
-        }
-        {
-            const char* e = std::getenv("HALO_MISTRAL_MOE_TERMS");
-            moe_terms_ = (e != nullptr && std::strcmp(e, "2") == 0) ? 2 : 1;
-        }
+        moe_terms_ = m_->moe_terms;
         q8_supported_ = mmq::built() && mmq::fits(GGML_TYPE_Q8_0, 128) && mmq::fits(GGML_TYPE_Q8_0, 24);
         const bool native_trunk = !m_->native_weights.empty();
         if (q8_prefill_ && q8_supported_) prepare_q8_mmq();
@@ -4211,19 +4223,7 @@ public:
                                                                           q8_prefill_ && q8_supported_),
                                                gran) <= borrow_budget;
             };
-            int chosen = 0;
-            const char* env_rows = std::getenv("HALO_MISTRAL_PREFILL_ROWS");
-            if (env_rows != nullptr && *env_rows != '\0') {
-                char* end = nullptr;
-                const long v = std::strtol(env_rows, &end, 10);
-                if (end != env_rows && *end == '\0' && v >= 8 && v <= kMaxPrefillRowsEnv) {
-                    chosen = (int) v;
-                } else {
-                    halo::log::warn("halo mistral5", "HALO_MISTRAL_PREFILL_ROWS=%s ignored (want 8..%d)", env_rows,
-                                    kMaxPrefillRowsEnv);
-                }
-            }
-            if (chosen == 0 && m_->prefill_rows_requested > 0) chosen = (int) m_->prefill_rows_requested;
+            int chosen = m_->prefill_rows_requested > 0 ? (int) m_->prefill_rows_requested : 0;
             if (chosen == 0) {
                 chosen = kMinPrefillRows;
                 const int candidates[] = {16384, 8192, 4096, kMaxPrefillRows, 1024, 512, kMinPrefillRows};
@@ -4236,8 +4236,7 @@ public:
                     }
                 }
             }
-            m_->prefill_auto_rows = chosen == 0 || (m_->prefill_rows_requested <= 0 &&
-                                                    (env_rows == nullptr || *env_rows == '\0'));
+            m_->prefill_auto_rows = m_->prefill_rows_requested <= 0;
             m_->planned_prefill_rows = chosen;
             m_->planned_cache_layers = cache_layers_;
             m_->planned_cache_slots = (int) cache_slots;
@@ -4251,17 +4250,9 @@ public:
         }
         prefill_rows_ = m_->planned_prefill_rows;
         prefill_auto_rows_ = m_->prefill_auto_rows;
-        {
-            const char* env_rows = std::getenv("HALO_MISTRAL_PREFILL_ROWS");
-            if (env_rows != nullptr && *env_rows != '\0') {
-                char* end = nullptr;
-                const long v = std::strtol(env_rows, &end, 10);
-                if (end != env_rows && *end == '\0' && v == prefill_rows_) rows_source = "env";
-            }
-            if (rows_source == "auto" && m_->prefill_rows_requested > 0 &&
-                prefill_rows_ == m_->prefill_rows_requested)
-                rows_source = "cli";
-        }
+        if (rows_source == "auto" && m_->prefill_rows_requested > 0 &&
+            prefill_rows_ == m_->prefill_rows_requested)
+            rows_source = "cli";
         {
             const SparseForceMode parsed_force = parse_sparse_force(sparse_force_flag_.c_str());
             if (parsed_force == SparseForceMode::Invalid) {
@@ -4361,7 +4352,7 @@ public:
                  salloc(kernels::indexer_topk_workspace_bytes(), &sh.topk_ws) &&
                  salloc(kernels::gdp_scan_tc_scratch_bytes(), &sh.gdp_tc_scratch) &&
                  salloc(kQ8WeightBytes, (void**) &sh.q8_weight) &&
-                 SA((size_t) kMaxPrefillRowsEnv, sizeof(int32_t), sh.q8_iota);
+                 SA((size_t) kMaxPrefillRowsCap, sizeof(int32_t), sh.q8_iota);
             if (ok && m_->native_experts)
                 ok = ok && SA((size_t) mmq::kBlobGroupMax * native_batch_slot_bytes(m_->expert_slot_bytes_), 1,
                               sh.native_batch_stage);
@@ -4443,7 +4434,7 @@ public:
             group_blob_host_ = sh.group_blob_host;
             q8_weight_ = sh.q8_weight;
             q8_iota_ = sh.q8_iota;
-            if (q8_iota_ != nullptr) mmq::iota(q8_iota_, kMaxPrefillRowsEnv, stream_);
+            if (q8_iota_ != nullptr) mmq::iota(q8_iota_, kMaxPrefillRowsCap, stream_);
             if (kv_scratch_fp8_ != nullptr)
                 set_l2_persisting_window(stream_, kv_scratch_fp8_,
                                          (size_t) kMaxWindow * kSparseTopK * (size_t) f8::kKvRowBytes);
@@ -4856,8 +4847,7 @@ public:
                 halo::log::info("halo mistral5", "prefill prompt: %d tokens, block %d rows", r.n_tokens, want_rows);
             if (!map_prompt_scratch(want_rows, stage_cells, block_rows, e)) return fail(e);
         }
-        const char* lm_env = std::getenv("HALO_MISTRAL_LAYER_MAJOR");
-        const bool lm_wanted = !m_->native_experts && lm_env != nullptr && std::strcmp(lm_env, "1") == 0 &&
+        const bool lm_wanted = !m_->native_experts && layer_major_ &&
                                r.n_tokens > 2 * block_rows;
         if (lm_wanted) {
             const int cap_tokens = std::min(r.n_tokens, kLayerMajorSpanTokens);
@@ -4984,8 +4974,7 @@ public:
     bool supports_short_read() const override { return true; }
     bool supports_periodic_checkpoints() const override { return true; }
     int64_t prefill_span_tokens() const override {
-        const char* e = std::getenv("HALO_MISTRAL_LAYER_MAJOR");
-        return e != nullptr && std::strcmp(e, "1") == 0 ? kLayerMajorSpanTokens : 0;
+        return layer_major_ ? kLayerMajorSpanTokens : 0;
     }
     bool copy_drafts() const override { return max_window() > 1; }
     int batch_rows() const override { return kMaxRows; }
@@ -6749,7 +6738,7 @@ private:
         }
         native_act_valid_ = false;
         if (!mmq::built() || !mmq::supported(l.type) || q8_bounds_ == nullptr || q8_iota_ == nullptr ||
-            n_tok > kMaxPrefillRowsEnv || n_in > kDenseHidden || (n_in & 255) != 0)
+            n_tok > kMaxPrefillRowsCap || n_in > kDenseHidden || (n_in & 255) != 0)
             return false;
         const size_t need = mmq::q8_bytes(n_tok, n_in);
         if (need > native_act_bytes_) return false;
@@ -7220,11 +7209,6 @@ private:
     }
 
     bool dev_tail_mtp_eligible() const {
-        static const bool enabled = []() {
-            const char* e = std::getenv("HALO_MISTRAL_MTP_DEV");
-            return !(e != nullptr && *e != '\0' && std::strcmp(e, "0") == 0);
-        }();
-        if (!enabled) return false;
         return dev_tail_usable() && m_->expert_layers > kMtpLayer && !m_->native_layer(kMtpLayer) &&
                layer_slots(kMtpLayer) > 0;
     }
@@ -7867,12 +7851,9 @@ private:
             const int share_take = T > kMaxWindow
                                        ? (int) std::lround((double) n_stream * share)
                                        : std::numeric_limits<int>::max();
-            const char* ms_env = std::getenv("HALO_MISTRAL_CPU_MS");
-            const double budget = ms_env != nullptr
-                                      ? std::atof(ms_env)
-                                      : (T <= kMaxWindow ? 64.0
-                                                         : std::clamp(600.0 + 0.0933 * ((double) T - 384.0),
-                                                                      600.0, 1950.0));
+            const double budget = T <= kMaxWindow ? 64.0
+                                                  : std::clamp(600.0 + 0.0933 * ((double) T - 384.0),
+                                                               600.0, 1950.0);
             double used = 0.0;
             int cpu_experts = 0;
             for (const Cand& c : cand) {
@@ -9757,7 +9738,7 @@ private:
         if (profile_) {
             const double wall_total =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prof_wall0).count();
-            profiler_.finish_block((cudaStream_t) stream_, T, wall_total, T > kMaxRows || profile_all_blocks_);
+            profiler_.finish_block((cudaStream_t) stream_, T, wall_total, T > kMaxRows);
         }
         if (is_decode) m_->finish_adapt_round();
         timing_total_ms_ += 0.0;
@@ -9968,7 +9949,8 @@ private:
     int64_t scratch_uploads_ = 0;  // scratch uploads with the persistent slot cache (LAYERWISE-PREFILL.md)
     int64_t scratch_bytes_ = 0;    // scratch upload bytes with the persistent slot cache
     int64_t scratch_rebinds_ = 0;  // cross-chunk slot rebinds
-    bool profile_ = false, profile_all_blocks_ = false;
+    bool profile_ = false;
+    bool layer_major_ = false;
     MistralProfiler profiler_;
     int32_t* h_picks_ = nullptr;
     // MTP drafter state
@@ -10023,8 +10005,9 @@ model::ModelDesc describe_model() {
     return d;
 }
 
-std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequest& req, std::string& err) {
-    auto m = build_model(path, req, err);
+std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequest& req, const LoadOptions& options,
+                                  std::string& err) {
+    auto m = build_model(path, req, options, err);
     if (!m) return nullptr;
     if (req.max_context > 1048576) {
         err = "mistral5: --max-context is beyond the model's 1048576 cells";
@@ -10111,10 +10094,10 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
 std::unique_ptr<model::ModelSession> make_session(std::shared_ptr<Model> model, int64_t max_context, int spec,
                                                   int64_t mtp_window, bool draft, bool kv_fp8, int64_t kv_resident,
                                                   bool no_gdp_graphs, const std::string& sparse_force,
-                                                  bool diag_mistral_timing, std::string& err) {
+                                                  bool diag_mistral_timing, bool layer_major, std::string& err) {
     const int64_t ctx = max_context > 0 ? max_context : 8192;
     auto s = std::make_unique<Session>(std::move(model), ctx, spec, mtp_window, draft, kv_fp8, kv_resident, no_gdp_graphs,
-                                       sparse_force, diag_mistral_timing);
+                                       sparse_force, diag_mistral_timing, layer_major);
     if (!s->init(err)) return nullptr;
     return s;
 }
