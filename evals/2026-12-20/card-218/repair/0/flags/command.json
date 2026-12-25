@@ -1,0 +1,8 @@
+[
+  "/home/sam/projects/halocline/.venv/bin/python",
+  "-B",
+  "-m",
+  "unittest",
+  "-v",
+  "tools.test_bench_flags"
+]

@@ -154,7 +154,13 @@ bool fused_layout(size_t T, bool src) {
 }
 // The MoE buffers MMQ and the fused path share: GU and H in floats, Xq and Hq in bytes.  Without `fused` (the
 // default): MMQ's, for T tokens.
-struct MoeBufs { size_t gu, h, xq, hq; };
+struct MoeBufs {
+    size_t gu, h, xq, hq;
+    // Only A3B rules out fused experts on every layer. Include the MMQ reader's guard in hq.
+    bool share() const {
+        return halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B && FF <= N && hq <= gu * sizeof(float);
+    }
+};
 // Rows of GU and H a group's products hold at once: MMQ indexes them by the layer's absolute row.
 size_t group_rows_cap(size_t T) { return T * K; }
 MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
@@ -168,9 +174,9 @@ MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
             std::max(mmq::q8_bytes((int64_t) (ts * K), N), fused::act_bytes((int64_t) T, N)),
             mmq::q8_bytes((int64_t) (ts * K), FF)};
 }
-uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused) {
+struct MoeBytes { uint64_t physical, draft; };
+MoeBytes moe_set_bytes(size_t T, int64_t n_expert, const MoeBufs& mb) {
     const MmqPlan& mp = mmq_plan();
-    const MoeBufs mb = moe_bufs(T, n_expert, fused);
     Alloc a; a.count_only = true; bool ok = true;
     a.take<float>(T * n_expert, ok); a.take<float>(T * K, ok); a.take<int32_t>(T * K, ok); a.take<int32_t>(T * K, ok);
     a.take<int32_t>(T * K, ok);
@@ -179,12 +185,15 @@ uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused) {
     if (mp.fallback) a.take<uint16_t>(T * K * FF, ok);
     a.take<float>(T * K * N, ok); a.take<float>(T * FF, ok);
     a.take<float>(T * FF, ok); a.take<uint16_t>(T * FF, ok); a.take<float>(T * N, ok); a.take<float>(T, ok);
+    if (mp.any) a.take<uint8_t>(mb.xq, ok);
+    const uint64_t compact = a.used;
     if (mp.any) {
-        a.take<uint8_t>(mb.xq, ok);
         a.take<float>(mb.h, ok);
         a.take<uint8_t>(mb.hq, ok);
     }
-    return a.used;
+    const uint64_t physical = mb.share() ? compact : a.used;
+    // Keep the unshared count for draft K/V so a smaller allocation cannot repartition a projection.
+    return {physical, a.used};
 }
 
 }
@@ -209,12 +218,14 @@ bool Prefill::carve(size_t T, void* alloc) {
         // one region for the attention half's and the MoE half's scratch (see gdn_set_bytes)
         const bool fz = fused_layout(T, m.src != nullptr);
         const MoeBufs mb = moe_bufs(T, m.g->n_expert, fz);
+        const MoeBytes moe = moe_set_bytes(T, m.g->n_expert, mb);
         const uint64_t region = std::max({gdn_set_bytes(T), qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch,
-                                                                           m.attn_batch, s), moe_set_bytes(T, m.g->n_expert, fz),
+                                                                           m.attn_batch, s), moe.physical,
                                           hc_set_bytes(T)});
         uint8_t* base = o.take<uint8_t>((size_t) region, ok);
         m.region = base;
         m.region_bytes = region;
+        m.draft_budget = std::max(region, moe.draft);
         {
             // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
             // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
@@ -251,9 +262,15 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.shared = c.take<float>(T * N, ok); m.sg = c.take<float>(T, ok);
         if (mp.any) {
             m.Xq = c.take<uint8_t>(mb.xq, ok);
-            m.H = c.take<float>(mb.h, ok);
-            m.Hq = c.take<uint8_t>(mb.hq, ok);
+            if (mb.share()) {
+                m.H = nullptr;
+                m.Hq = m.GU;
+            } else {
+                m.H = c.take<float>(mb.h, ok);
+                m.Hq = c.take<uint8_t>(mb.hq, ok);
+            }
         }
+        if (c.used != moe.physical) return false;
         if (base == nullptr) ok = false;
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
@@ -338,8 +355,9 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     s.idx_dim = g.idx_key_dim;
     const int64_t cap = halo::kernels::qsa_selection_width(halo::kernels::kTopkMaxCells, s);
     const int64_t max_blocks = ss.qsa_states[ss.qsa_primary()].max_cells / s.idx_block + 2;
+    const MoeBufs mb = moe_bufs(T, g.n_expert, fused_layout(T, true));
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
-                                       moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
+                                       moe_set_bytes(T, g.n_expert, mb).physical,
                                        hc_set_bytes(T)}), ok);
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
@@ -376,6 +394,9 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
     o.take<uint8_t>(GEMM_WS, ok);
     ok = p.carve((size_t) chunk, &o) && ok;
+    if (mmq_plan().any && halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) {
+        ok = ok && !m.H && m.Hq == m.GU && m.draft_budget >= m.region_bytes;
+    }
     if (used) *used = o.used;
     if (capacity) *capacity = cap;
     return ok && o.used <= cap;
