@@ -526,7 +526,7 @@ def main(argv=None) -> int:
         if name == "invariance":
             p.add_argument("--widths", default="1,3,8")
         if name == "resident":
-            p.add_argument("--resident", type=int, default=20480, help="cells kept in VRAM (the engine's floor is 20,480)")
+            p.add_argument("--resident", type=int, default=20480, help="cells kept in VRAM (QSA minimum: 5,120)")
     p = engine_cmd("loops", "seeded long generations from each base's prefix")
     p.add_argument("--bases", nargs="+", required=True)
     p.add_argument("--chunks", type=int, default=8)

@@ -1,0 +1,13 @@
+Candidate: 1c3acfa5e94ec3a5bb39afb4706481110ed6b114; reference: f0800af1cf630fe00b64333ba645db7a56ff484a.
+Binaries: reference SHA-256 842e469da4a5ed261228e178c5996859e895bca9942362acc4c6195b8703ca1b;
+candidate SHA-256 f0af0c195825185c9ad1160435f9ba6b4f87baa47cd93717e7fcf365829a6ea8.
+RTX 4090, 450 W, swap off, under separate Berth calibrate-worker leases per binary.
+Command: tools/batch_identity.py ENGINE --model QFN-UD-IQ4_XS-draft64.halo --slots 2 --tokens 300
+--fixtures streamed-identity/fixtures --out tokens.json --log-dir . -- --gpu 0 --spec 7
+--adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof --kv int8 --expert-cache 5500
+--prefill 4096 --resident-experts --resident-budget-gib 35 --max-context 65536 --kv-resident 5120.
+Each binary ran its solo reference and 2-slot batched engine; both printed `BATCH IDENTICAL`
+(slot 0 conv IDENTICAL, slot 1 struct IDENTICAL, 600 tokens together). Comparing the two tokens.json
+files shows identical reference, alone and together arrays for every slot. Candidate logs report
+`KV streaming: 5120 of 65536 cells`; reference clamps to `20480 of 65536`. Logs are batch_identity.ref.log.gz
+and batch_identity.2.log.gz in both directories; commands and host records are in command.json and host.txt.

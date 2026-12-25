@@ -144,6 +144,10 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `rope-freq-base`, `rope-freq-scale` | engine | number | 0 (model's own) | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. |
 | `yarn-orig-ctx`, `yarn-ext-factor`, `yarn-attn-factor`, `yarn-beta-fast`, `yarn-beta-slow` | engine | number | 0 (the model's trained context), -1 (auto), 1, 32, 1 | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. |
 
+`kv-resident` changed, 2026-12-19: the QSA minimum is now 5,120 cells (was 20,480). With `vram-elastic` off, each
+streamed slot's FP32 attention index grows with its prefix and can take space from the expert cache; the K/V pool
+stays fixed, and wide selections use multiple attention passes without shortening the verification window.
+
 ## Expert cache and memory
 
 | Setting | Where | Type, values | Default | What it does |
