@@ -7,10 +7,13 @@ GGUF contributes `mtp_*` dense tensors and an MXFP4 expert layer in the pack's e
 The pack therefore keeps the GGUF's size rather than expanding the trunk to BF16 or padding target
 experts to MXFP4 slots.
 
-    python3 tools/convert/mistral5_gguf.py --gguf MODEL.gguf --mtp-source MTP.gguf --out PACK.halo
+    python3 tools/convert/mistral5_gguf.py --gguf MODEL.gguf --mtp-source MTP.gguf \
+        --mmproj MMPROJ.gguf --out PACK.halo
 
 `--verify` hashes every section after writing.  The pack carries the tokenizer reconstructed from
 the GGUF's Tekken BPE metadata; no template pack is required.
+`--mmproj` accepts the BF16 Pixtral projector GGUF, maps llama.cpp's clip tensor names to the
+Mistral5 pack names, converts F32 tensors to BF16, and writes `vision/mmproj`.
 """
 from __future__ import annotations
 
@@ -322,6 +325,180 @@ def _ssm_a_to_log(a: np.ndarray) -> np.ndarray:
     return np.log(-a).astype(np.float32)
 
 
+MMPROJ_BASE = {
+    "mm.patch_merger.weight": ("patch_merger.merging_layer.weight", [8192, 2048]),
+    "mm.input_norm.weight": ("pre_mm_projector_norm.weight", [2048]),
+    "v.pre_ln.weight": ("vision_encoder.ln_pre.weight", [2048]),
+    "v.patch_embd.weight": ("vision_encoder.patch_conv.weight", [14, 14, 3, 2048]),
+    "mm.1.weight": ("vision_language_adapter.w_in.weight", [2048, 3072]),
+    "mm.2.weight": ("vision_language_adapter.w_out.weight", [3072, 3072]),
+}
+MMPROJ_LAYERS = {
+    "attn_q": ("attention.wq", [2048, 2048]),
+    "attn_k": ("attention.wk", [2048, 2048]),
+    "attn_v": ("attention.wv", [2048, 2048]),
+    "attn_out": ("attention.wo", [2048, 2048]),
+    "ln1": ("attention_norm", [2048]),
+    "ln2": ("ffn_norm", [2048]),
+    "ffn_gate": ("feed_forward.w1", [2048, 6144]),
+    "ffn_down": ("feed_forward.w2", [6144, 2048]),
+    "ffn_up": ("feed_forward.w3", [2048, 6144]),
+}
+MMPROJ_LAYER_RE = re.compile(r"v\.blk\.(\d+)\.(" + "|".join(MMPROJ_LAYERS) + r")\.weight")
+MMPROJ_IGNORED = {"v.token_embd.img_break": ([3072], "F32")}
+MMPROJ_METADATA = {
+    "clip.vision.image_size": 1540,
+    "clip.vision.patch_size": 14,
+    "clip.vision.embedding_length": 2048,
+    "clip.vision.feed_forward_length": 6144,
+    "clip.vision.block_count": 30,
+    "clip.vision.attention.head_count": 16,
+    "clip.vision.spatial_merge_size": 2,
+    "clip.vision.projection_dim": 3072,
+}
+MMPROJ_HPARAMS = {
+    "image_size": 1540, "patch_size": 14, "embedding_length": 2048, "feed_forward_length": 6144,
+    "block_count": 30, "attention_head_count": 16, "spatial_merge_size": 2, "projection_dim": 3072,
+    "layer_norm_epsilon": 1e-5, "rope_theta": 10000.0, "image_token_id": 10,
+    "image_break_token_id": 12, "image_end_token_id": 13, "gelu_tanh_approximate": True,
+}
+
+
+def _mmproj_target(name: str) -> tuple[str, list[int]] | None:
+    if name in MMPROJ_BASE:
+        return MMPROJ_BASE[name]
+    m = MMPROJ_LAYER_RE.fullmatch(name)
+    if m is not None:
+        layer = int(m.group(1))
+        if layer < 30:
+            suffix, shape = MMPROJ_LAYERS[m.group(2)]
+            return f"vision_encoder.transformer.layers.{layer}.{suffix}.weight", shape
+    return None
+
+
+def _mmproj_expected() -> dict[str, list[int]]:
+    out = {name: shape for name, shape in MMPROJ_BASE.values()}
+    for layer in range(30):
+        for suffix, shape in MMPROJ_LAYERS.values():
+            out[f"vision_encoder.transformer.layers.{layer}.{suffix}.weight"] = shape
+    return out
+
+
+class VisionPlan:
+    """The Pixtral vision/mmproj section built from a llama.cpp clip projector GGUF."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        if SPLIT_SHARD_RE.search(self.path.name):
+            raise ConvertError("a nemochonk mmproj GGUF is one file")
+        try:
+            self.gg = GGUFFile(self.path)
+        except (OSError, ValueError, KeyError, IndexError, OverflowError, struct.error) as e:
+            raise ConvertError(f"{self.path}: {e}") from None
+        md = self.gg.metadata
+        if md.get("general.architecture") != "clip" or md.get("clip.projector_type") != M5.VISION_PROJECTOR:
+            raise ConvertError("mmproj is not a Pixtral clip projector GGUF")
+        for key, want in MMPROJ_METADATA.items():
+            if md.get(key) != want:
+                raise ConvertError(f"mmproj {key} is {md.get(key)!r}, expected {want!r}")
+        eps = md.get("clip.vision.attention.layer_norm_epsilon")
+        if not _is_number(eps) or abs(float(eps) - 1e-5) > 1e-9:
+            raise ConvertError("mmproj layer-norm epsilon does not match Pixtral")
+        for key, want in (("clip.vision.image_mean", (0.48145466, 0.4578275, 0.40821073)),
+                          ("clip.vision.image_std", (0.26862954, 0.26130258, 0.27577711))):
+            got = md.get(key)
+            if not isinstance(got, (list, tuple)) or len(got) != 3 or any(
+                    not _is_number(v) or abs(float(v) - w) > 1e-6 for v, w in zip(got, want)):
+                raise ConvertError(f"mmproj {key} does not match Pixtral")
+        if "clip.vision.rope_theta" in md and (
+                not _is_number(md["clip.vision.rope_theta"]) or abs(float(md["clip.vision.rope_theta"]) - 10000.0) > 1e-6):
+            raise ConvertError("mmproj rope_theta does not match Pixtral")
+        if "clip.projector.gelu_tanh_approximate" in md and md["clip.projector.gelu_tanh_approximate"] is not True:
+            raise ConvertError("mmproj must use the tanh-approximate GELU projector")
+        if "clip.vision.image_min_pixels" in md and md["clip.vision.image_min_pixels"] != 0:
+            raise ConvertError("mmproj image_min_pixels must be 0")
+        src = {t.name: t for t in self.gg.tensors}
+        if len(src) != len(self.gg.tensors):
+            raise ConvertError("duplicate tensor name in the mmproj GGUF")
+        _validate_tensor_ranges(self.path, self.gg.data_start, src, "mmproj")
+        expected = _mmproj_expected()
+        tensors: list[dict] = []
+        seen: set[str] = set()
+        for info in self.gg.tensors:
+            ignored = MMPROJ_IGNORED.get(info.name)
+            if ignored is not None:
+                if list(info.shape) != ignored[0] or info.type_name != ignored[1]:
+                    raise ConvertError(f"mmproj ignored tensor {info.name} has an unexpected shape or type")
+                continue
+            mapped = _mmproj_target(info.name)
+            if mapped is None:
+                raise ConvertError(f"mmproj tensor {info.name} is not part of the Pixtral projector")
+            target, shape = mapped
+            if info.type_name not in ("BF16", "F32"):
+                raise ConvertError(f"mmproj tensor {info.name} is {info.type_name}; use the BF16 projector")
+            if list(info.shape) != shape:
+                raise ConvertError(f"mmproj tensor {info.name} has shape {info.shape}, expected {shape}")
+            if target in seen:
+                raise ConvertError(f"duplicate mmproj tensor target {target}")
+            seen.add(target)
+            source_bytes = info.expected_bytes()
+            if source_bytes is None:
+                raise ConvertError(f"mmproj tensor {info.name} has an unsupported type {info.type_name}")
+            tensors.append({
+                "name": target, "source": info.name, "shape": shape, "source_type": info.type_name,
+                "source_offset": info.offset, "source_bytes": source_bytes, "bytes": _prod(shape) * 2,
+            })
+        missing = sorted(set(expected) - seen)
+        if missing:
+            raise ConvertError(f"mmproj is missing tensor {missing[0]}")
+        entries = []
+        cur = 0
+        for t in tensors:
+            cur = (cur + 31) // 32 * 32
+            entries.append({**t, "offset": cur})
+            cur += t["bytes"]
+        kv = dict(M5.VISION_HYPER)
+        header = b"GGUF" + struct.pack("<IQQ", 3, len(entries), len(kv))
+        header += b"".join(M5._vision_kv_bytes(k, kind, value) for k, (kind, value) in kv.items())
+        directory = bytearray()
+        for e in entries:
+            directory += M5._gguf_str(e["name"]) + struct.pack("<I", len(e["shape"]))
+            directory += struct.pack("<" + "Q" * len(e["shape"]), *e["shape"])
+            directory += struct.pack("<IQ", 30, e["offset"])
+        data_offset = (len(header) + len(directory) + 31) // 32 * 32
+        self.head = header + bytes(directory) + b"\0" * (data_offset - len(header) - len(directory))
+        self.data_offset = data_offset
+        self.bytes = data_offset + cur
+        self.tensors = entries
+        self.src_lookup = src
+        self.hparams = dict(MMPROJ_HPARAMS)
+        self.metadata = {k: (list(v) if isinstance(v, tuple) else v) for k, (_, v) in kv.items()}
+
+    def chunks(self):
+        yield self.head
+        pos = len(self.head)
+        with open(self.path, "rb") as fh:
+            for e in self.tensors:
+                pad = e["offset"] + self.data_offset - pos
+                if pad > 0:
+                    yield b"\0" * pad
+                    pos += pad
+                t = self.src_lookup[e["source"]]
+                off = self.gg.data_start + t.offset
+                if e["source_type"] == "BF16":
+                    for b in _file_chunks(self.path, off, e["source_bytes"], fh=fh):
+                        yield b
+                else:
+                    raw = _read_bytes(self.path, off, e["source_bytes"])
+                    b = _bf16_bytes(np.frombuffer(raw, dtype="<f4"))
+                    if len(b) != e["bytes"]:
+                        raise ConvertError(f"mmproj tensor {e['name']}: converted size differs")
+                    yield b
+                pos += e["bytes"]
+        if pos != self.bytes:
+            raise ConvertError(f"mmproj section is {pos} bytes, expected {self.bytes}")
+
+
 def _conv_bf16(values: np.ndarray, op: str) -> bytes:
     if op == "conv_q":
         return _bf16_bytes(values[:4 * 3072])
@@ -591,9 +768,10 @@ def build_gguf_kv(md: dict, blocks: list[Block], pattern: str, info: dict,
 
 
 class Plan:
-    def __init__(self, gguf_path: Path, mtp_path: Path | None = None):
+    def __init__(self, gguf_path: Path, mtp_path: Path | None = None, mmproj_path: Path | None = None):
         self.gguf_path = Path(gguf_path)
         self.mtp_path = Path(mtp_path) if mtp_path is not None else None
+        self.mmproj_path = Path(mmproj_path) if mmproj_path is not None else None
         if SPLIT_SHARD_RE.search(self.gguf_path.name):
             raise ConvertError("a nemochonk GGUF is one file")
         try:
@@ -611,6 +789,7 @@ class Plan:
         self.mtp_src: dict[str, object] = {}
         self.mtp_consumed: set[str] = set()
         self.consumed: set[str] = set()
+        self.vision: VisionPlan | None = None
         self._validate_metadata()
         self.blocks, self.pattern = blocks_from_metadata(self.meta)
         self.src = {t.name: t for t in self.gg.tensors}
@@ -628,6 +807,8 @@ class Plan:
             if len(self.mtp_src) != len(self.mtp.tensors):
                 raise ConvertError("duplicate tensor name in the MTP GGUF")
             _validate_tensor_ranges(self.mtp_path, self.mtp.data_start, self.mtp_src, "MTP")
+        if self.mmproj_path is not None:
+            self.vision = VisionPlan(self.mmproj_path)
         self._build()
         if self.mtp is not None:
             self._build_mtp()
@@ -1184,6 +1365,10 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
         kv["mistral5.mtp.linear_tensor"] = "mtp_linear.weight"
         kv["mistral5.mtp.experts_prefix"] = "mtp_layers.0.experts"
         kv["mistral5.mtp.experts_ordinal"] = MTP_ORDINAL
+    vision = getattr(plan, "vision", None)
+    if vision is not None:
+        kv["mistral5.vision.present"] = True
+        kv["mistral5.vision.packed"] = True
     tok_meta = {}
     for sec, data in tok_sections.items():
         tok_meta[sec] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -1195,6 +1380,10 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
         sources.append({"path": plan.mtp_path.name, "role": "mtp",
                         "size": plan.mtp_path.stat().st_size,
                         "fingerprint_sha256_first_last_64mib_and_size": _fingerprint(plan.mtp_path)})
+    if vision is not None:
+        sources.append({"path": plan.mmproj_path.name, "role": "mmproj",
+                        "size": plan.mmproj_path.stat().st_size,
+                        "fingerprint_sha256_first_last_64mib_and_size": _fingerprint(plan.mmproj_path)})
     layer_blob_bytes = [e.blob_bytes for e in plan.experts]
     if mtp is not None:
         layer_blob_bytes.append(mtp.blob_bytes)
@@ -1225,7 +1414,15 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
         "tensors": _tensor_records(plan, gguf_offsets),
         "trunk": {"format": "native_gguf_iq", "note": "quantized matrices stay in their GGUF bytes"},
         "layers": _weight_layer_map(plan.pattern),
-        "vision": {"present": False, "packed": False},
+        "vision": {"present": False, "packed": False} if vision is None else {
+            "present": True, "packed": True, "section": "vision/mmproj",
+            "format": "gguf_v3_clip_bf16", "architecture": "clip", "projector": M5.VISION_PROJECTOR,
+            "bytes": vision.bytes, "tensor_count": len(vision.tensors),
+            "data_offset": vision.data_offset, "hparams": vision.hparams,
+            "metadata": vision.metadata,
+            "tensors": {e["name"]: {k: v for k, v in e.items() if k not in ("name", "offset")}
+                        for e in vision.tensors},
+        },
         "tokenizer": {
             "mode": "tekken", "version": token_info["version"], "vocab_size": token_info["total"],
             "n_special_tokens": token_info["n_special"], "sections": tok_meta,
@@ -1254,10 +1451,12 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
 
 
 def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
-            dry_run: bool = False, verify: bool = False, mtp_source: Path | None = None) -> Plan:
+            dry_run: bool = False, verify: bool = False, mtp_source: Path | None = None,
+            mmproj_source: Path | None = None) -> Plan:
     gguf = Path(gguf)
     out = Path(out)
-    plan = Plan(gguf, mtp_source)
+    plan = Plan(gguf, mtp_source, mmproj_source)
+    vision = getattr(plan, "vision", None)
     name = name or f"{plan.meta.get('general.name', 'NemoChonk')} (GGUF native)"
     if out.exists() and not force and not dry_run:
         raise ConvertError(f"{out} exists (use --force to overwrite)")
@@ -1269,12 +1468,20 @@ def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
     print(f"source: {gguf} ({gguf.stat().st_size:,} bytes, {len(plan.src)} tensors)")
     if plan.mtp_path is not None:
         print(f"source MTP: {plan.mtp_path} ({plan.mtp_path.stat().st_size:,} bytes, {len(plan.mtp_src)} tensors)")
+    if vision is not None:
+        print(f"source mmproj: {vision.path} ({vision.path.stat().st_size:,} bytes, "
+              f"{len(vision.gg.tensors)} tensors -> {len(vision.tensors)} packed)")
     n_expert_layers = len(plan.experts) + (1 if plan.mtp_expert is not None else 0)
     print(f"plan: {len(plan.tensors)} gguf tensors, {n_expert_layers} expert layers "
           f"({plan.expert_total:,} bytes), max expert blob {plan.max_expert_bytes:,}")
     if dry_run:
-        print(f"dry run: gguf section {gguf_len:,} bytes, experts {plan.expert_total:,} bytes, "
-              f"estimated pack {gguf_len + plan.expert_total:,} bytes")
+        if vision is None:
+            print(f"dry run: gguf section {gguf_len:,} bytes, experts {plan.expert_total:,} bytes, "
+                  f"estimated pack {gguf_len + plan.expert_total:,} bytes")
+        else:
+            print(f"dry run: gguf section {gguf_len:,} bytes, experts {plan.expert_total:,} bytes, "
+                  f"vision section {vision.bytes:,} bytes, "
+                  f"estimated pack {gguf_len + plan.expert_total + vision.bytes:,} bytes")
         return plan
     if out.parent and not out.parent.exists():
         raise ConvertError(f"output directory does not exist: {out.parent}")
@@ -1296,6 +1503,11 @@ def convert(gguf: Path, out: Path, name: str | None = None, force: bool = False,
                   f"{plan.expert_total / (1 << 30):6.2f} GiB", flush=True)
             writer.add_chunks("experts", plan.experts_chunks())
             writer.add_bytes("experts.layout", _experts_layout(plan))
+            if vision is not None:
+                print(f"  vision section    {vision.bytes:>14,} bytes  "
+                      f"{vision.bytes / (1 << 30):6.2f} GiB", flush=True)
+                if writer.add_chunks("vision/mmproj", vision.chunks()) != vision.bytes:
+                    raise ConvertError("vision/mmproj section size differs from the plan")
             meta = _new_meta(plan, offsets, gguf_bytes, name, tok_sections, plan.token_info, chat_template)
             writer.add_bytes("meta", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         finally:
@@ -1324,9 +1536,13 @@ def build(a, Job, fingerprint, die, export_tokenizer) -> None:
     mtp = getattr(a, "mtp_source", None)
     if mtp and not Path(mtp).is_file():
         die(f"missing MTP GGUF: {mtp}")
+    mmproj = getattr(a, "mmproj", None)
+    if mmproj and not Path(mmproj).is_file():
+        die(f"missing mmproj GGUF: {mmproj}")
     try:
         convert(Path(a.gguf[0]), Path(a.out), name=a.name, force=a.force,
-                dry_run=getattr(a, "dry_run", False), mtp_source=Path(mtp) if mtp else None)
+                dry_run=getattr(a, "dry_run", False), mtp_source=Path(mtp) if mtp else None,
+                mmproj_source=Path(mmproj) if mmproj else None)
     except ConvertError as e:
         die(str(e))
 
@@ -1335,6 +1551,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gguf", required=True, help="NemoChonk GGUF file")
     ap.add_argument("--mtp-source", help="companion NemoChonk MTP GGUF file")
+    ap.add_argument("--mmproj", help="NemoChonk Pixtral BF16 mmproj GGUF file")
     ap.add_argument("--out", help="output .halo pack")
     ap.add_argument("--name", help="model name recorded in the pack")
     ap.add_argument("--force", action="store_true", help="overwrite an existing output")
@@ -1347,9 +1564,12 @@ def main(argv=None) -> int:
         ap.error(f"missing input: {a.gguf}")
     if a.mtp_source and not Path(a.mtp_source).is_file():
         ap.error(f"missing MTP input: {a.mtp_source}")
+    if a.mmproj and not Path(a.mmproj).is_file():
+        ap.error(f"missing mmproj input: {a.mmproj}")
     try:
         convert(Path(a.gguf), Path(a.out) if a.out else Path("-"), a.name, a.force, a.dry_run, a.verify,
-                mtp_source=Path(a.mtp_source) if a.mtp_source else None)
+                mtp_source=Path(a.mtp_source) if a.mtp_source else None,
+                mmproj_source=Path(a.mmproj) if a.mmproj else None)
     except ConvertError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

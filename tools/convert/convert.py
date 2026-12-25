@@ -12,10 +12,10 @@
     python3 tools/convert/convert.py --gguf QWEN35.gguf --out MODEL.halo [--mmproj MMPROJ.gguf | --no-vision] [--name NAME] [--force]
         (a dense qwen35 GGUF: every tensor copied as stored, tools/convert/gguf_qwen35.py; check with
          python3 tools/convert/gguf_qwen35.py verify MODEL.halo QWEN35.gguf)
-    python3 tools/convert/convert.py --gguf NEMOCHONK.gguf [--mtp-source MTP.gguf] --out MODEL.halo \\
+    python3 tools/convert/convert.py --gguf NEMOCHONK.gguf [--mtp-source MTP.gguf] [--mmproj MMPROJ.gguf] --out MODEL.halo \\
         [--name NAME] [--force] [--dry-run]
-        (one NemoChonk GGUF, text only: quantized trunk and native IQ experts kept compact, plus an optional
-         companion MTP GGUF; tools/convert/mistral5_gguf.py; no --sections-from, --mmproj, --no-vision or drafter)
+        (one NemoChonk GGUF, compact: quantized trunk and native IQ experts, plus optional companion MTP and mmproj
+         GGUFs; tools/convert/mistral5_gguf.py; no --sections-from, --no-vision or drafter)
 
 Inputs
   --gguf FILE        the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard,
@@ -78,7 +78,7 @@ Options
   --name NAME        the model's name, reported by the server
   --compat-bf16      convert small projections stored in another form to BF16 (round-to-nearest-even, recorded in
                      meta.conversions)
-  --no-vision        leave out the vision projector (a NemoChonk GGUF has none and rejects the option)
+  --no-vision        leave out the vision projector (a NemoChonk pack omits it without --mmproj; this option is refused)
   --force            overwrite --out
 
 Every mode writes a version 2 file. A pack whose model has hyper-connection matrices carries an `hc8` section
@@ -784,7 +784,7 @@ def main():
     ap.add_argument("--gguf", action="append", metavar="FILE",
                     help="the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard, "
                          "or one NemoChonk file")
-    ap.add_argument("--mmproj", help="vision projector GGUF (required unless --no-vision)")
+    ap.add_argument("--mmproj", help="vision projector GGUF (qwen: required unless --no-vision; NemoChonk: optional BF16 Pixtral)")
     ap.add_argument("--dspark", metavar="FILE", help="deepseek41: the DSpark drafter GGUF, stored whole as dspark/gguf")
     ap.add_argument("--into", metavar="PACK.halo", help="with --dspark: add it to this pack, whose other sections stay as they are")
     ap.add_argument("--undo-dir", metavar="DIR", help="with --into: a new directory for what --roll-back restores")
@@ -801,7 +801,7 @@ def main():
     ap.add_argument("--compat-bf16", action="store_true",
                     help="convert small projections stored in another form to BF16 (rounds)")
     ap.add_argument("--no-vision", action="store_true",
-                    help="leave out the vision projector (a NemoChonk GGUF is text only and rejects the option)")
+                    help="leave out the vision projector (a NemoChonk pack omits it when --mmproj is not given)")
     ap.add_argument("--requant-dense-q6k", metavar="PACK.halo",
                     help="copy PACK with its Q8_0 dense projections requantized to Q6_K")
     ap.add_argument("--checkpoint", metavar="DIR",
@@ -871,9 +871,9 @@ def main():
         import gguf_qwen35
         gguf_qwen35.build(a, Job, fingerprint, die, export_tokenizer)
         return
-    if source_arch == "nemochonk":   # text-only Mistral5 pack from one GGUF plus optional MTP GGUF
+    if source_arch == "nemochonk":   # compact Mistral5 pack from one GGUF plus optional MTP and mmproj GGUFs
         bad = [opt for opt, given in (
-            ("--sections-from", a.sections_from), ("--mmproj", a.mmproj),
+            ("--sections-from", a.sections_from),
             ("--mtp-dense", a.mtp_dense),
             ("--draft-vocab", a.draft_vocab), ("--drop-nextn", a.drop_nextn),
             ("--compat-bf16", a.compat_bf16), ("--dspark", a.dspark),
@@ -881,8 +881,8 @@ def main():
             ("--drafter", a.drafter), ("--head", a.head),
         ) if given]
         if bad:
-            ap.error("a nemochonk --gguf writes a text-only pack from one GGUF and takes only --name, --out, "
-                     f"--force, --dry-run and --mtp-source; not {', '.join(bad)}")
+            ap.error("a nemochonk --gguf takes only --name, --out, --force, --dry-run, --mtp-source and --mmproj; "
+                     f"not {', '.join(bad)}")
         import mistral5_gguf
         mistral5_gguf.build(a, Job, fingerprint, die, export_tokenizer)
         return

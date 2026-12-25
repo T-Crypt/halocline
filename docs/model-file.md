@@ -54,13 +54,15 @@ section unless the entry names another `section`; the reader checks that a tenso
 tensors do not overlap. `meta.arch` is informational: the adapter is picked from `general.architecture` in `gguf_kv`
 ([registry.cpp](../src/model/registry.cpp)).
 
-A native `mistral5` pack (2026-12-24) adds `trunk` (`format: native_gguf_iq`), `experts` (section and layout names,
+A native `mistral5` pack (2026-12-25) adds `trunk` (`format: native_gguf_iq`), `experts` (section and layout names,
 layout version 2, `format: native_gguf_iq` or `mixed_native_iq_mxfp4`, `n_layers`, `target_layers`, `mtp_layers`,
 `n_expert`, `bytes`, `max_blob_bytes`, `layer_blob_bytes`) and `native_experts` (per layer `format`, plus for
 `native_gguf_iq` layers `w1_type`, `w1_type_id`, `w1_bytes`, `w2_type`, `w2_type_id`, `w2_bytes`, and for the
 `mxfp4_e2m1_ue8m0` MTP layer `blob_bytes`). Its `gguf` record holds `section`, `tensor_count`, `bytes`, `shape_order`,
-`bytes_as_stored` and `metadata`; its `vision` record holds `present` and `packed`. An MTP-included pack carries an
-`mtp` record and `mtp_*` tensors in `gguf`; a pack built without the companion MTP GGUF has no `mtp` key. Its
+`bytes_as_stored` and `metadata`; its `vision` record holds `present` and `packed`, plus the section, format, byte
+count, tensor count, data offset, hparams, metadata and tensor records when packed. `sources` records the main GGUF
+and the optional MTP and mmproj GGUFs by role. An MTP-included pack carries an `mtp` record and `mtp_*` tensors in
+`gguf`; a pack built without the companion MTP GGUF has no `mtp` key. Its
 `converter` names `tools/convert/mistral5_gguf.py`. Its `gguf_kv` is remapped to `mistral5.*` keys with the tokenizer
 keys and sampling defaults.
 
@@ -111,17 +113,20 @@ has no vision section because it was built without a projector, and no `mtp/draf
 
 ### NemoChonk native pack
 
-A sparse `mistral5` pack from a NemoChonk GGUF (2026-12-24) holds nine sections: `meta`, `tokenizer/chat_template.jinja`,
+A sparse `mistral5` pack from a NemoChonk GGUF (2026-12-25) holds `meta`, `tokenizer/chat_template.jinja`,
 `tokenizer/tekken.json`, `tokenizer/token_type.json`, `tokenizer/tokenizer.json`, `tokenizer/vocab.json`, `gguf`,
-`experts` and `experts.layout`. The converter takes one main GGUF and an optional companion MTP GGUF, plus `--out`,
-`--name`, `--force` and `--dry-run`; the pack is text-only and rejects `--no-vision` and all vision, section-copy and
-other drafter flags. It carries no `dense`, `dense.index`, `mtp/*`, `hc8` or vision section. Its quantized trunk
-tensors, small converted tensors and optional `mtp_*` dense tensors sit in `gguf`; its per-layer expert blobs keep
-their source encodings in `experts` (`native_gguf_iq` for the 28 target layers, `mxfp4_e2m1_ue8m0` for the optional
-MTP layer), and `experts.layout` is JSON (`version` 2), not the text layout above.
-`NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` is 38,726,217,025 bytes: its `gguf` section is 4,243,050,496
-bytes (1,081 tensors, 25 under `mtp_*`) and its `experts` section is 34,452,013,056 bytes (29 layers of 512 experts:
-28 native IQ target layers and the MXFP4 MTP layer).
+`experts` and `experts.layout` (nine sections), and adds `vision/mmproj` when converted with `--mmproj` (ten sections).
+The converter takes one main GGUF and optional companion MTP and BF16 Pixtral mmproj GGUFs, plus `--out`, `--name`,
+`--force` and `--dry-run`; it rejects `--no-vision`, section-copy and other drafter flags. It carries no `dense`,
+`dense.index`, `mtp/*` or `hc8` section. Its quantized trunk tensors, small converted tensors and optional `mtp_*`
+dense tensors sit in `gguf`; its per-layer expert blobs keep their source encodings in `experts` (`native_gguf_iq`
+for the 28 target layers, `mxfp4_e2m1_ue8m0` for the optional MTP layer), and `experts.layout` is JSON (`version` 2),
+not the text layout above. With `--mmproj`, the converter maps the llama.cpp `clip` Pixtral tensor names to the pack
+names, converts F32 projector tensors to BF16, and writes the 276-tensor BF16 `vision/mmproj` section.
+`NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` is 45,021,923,566 bytes: its `gguf` section is 4,330,037,248
+bytes (1,081 tensors, 25 under `mtp_*`), its `experts` section is 37,320,916,992 bytes (29 layers of 512 experts:
+28 native IQ target layers and the MXFP4 MTP layer), and its `vision/mmproj` section is 3,339,257,984 bytes (276
+BF16 tensors).
 
 ## Drafters
 
@@ -226,11 +231,11 @@ python3 tools/convert/convert.py --checkpoint DIR [--drafter DFLASH2] --out MODE
 python3 tools/convert/mtp_fetch.py fetch --out DIR
 python3 tools/convert/convert.py --gguf MODEL-00001-of-0000N.gguf --mmproj MMPROJ.gguf --mtp-source DIR --out MODEL.halo
 
-# a NemoChonk GGUF: one main file plus optional companion MTP GGUF, text-only
-python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --out MODEL.halo
+# a NemoChonk GGUF: one main file plus optional companion MTP and mmproj GGUFs
+python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --mmproj MMPROJ.gguf --out MODEL.halo
 ```
 
-For the qwen routes without a projector, pass `--no-vision`. A NemoChonk GGUF route takes one main GGUF and an
-optional `--mtp-source` companion GGUF, plus `--out`, `--name`, `--force` and `--dry-run`; it is text-only and
-rejects `--no-vision`, the projector, section-copy, `--mtp-dense` and `--draft-vocab`. `--sections-from BASE.halo`
+For the qwen routes without a projector, pass `--no-vision`. A NemoChonk GGUF route takes one main GGUF and optional
+`--mtp-source` and `--mmproj` companions, plus `--out`, `--name`, `--force` and `--dry-run`; without `--mmproj` it is
+text-only, and `--no-vision`, section-copy, `--mtp-dense` and `--draft-vocab` are rejected. `--sections-from BASE.halo`
 copies the drafter and vision sections of a pack byte for byte and regenerates `vision/text_vocab`.

@@ -32,24 +32,27 @@ Use the measurements here for the integrated build.
 | `m5-consolidated` | Current consolidated source and the new build artifact when validated. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
 | `/home/sam/projects/halocline/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
-| `/home/sam/projects/halocline/models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` | Local text pack, 38,726,217,025 bytes. Source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, with the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices). |
+| `/home/sam/projects/halocline/models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` | Local pack, 45,021,923,566 bytes. IQ3_S source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices), and the BF16 Pixtral projector in `vision/mmproj`. |
 
 Compare future changes against the current build **in the same precision mode**. Do not count the precision change twice.
 
 Build the compact NemoChonk pack with
-`python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --out PACK.halo`. The companion MTP
-GGUF is optional; without it the pack has the 28 target expert layers and needs `--spec 0`. The route takes one main
-GGUF and one optional MTP GGUF, plus `--out`, `--name`, `--force` and `--dry-run`. It is text-only, so it rejects
-`--no-vision`, `--mmproj`, `--sections-from`, `--mtp-dense` and `--draft-vocab`. The converter keeps quantized trunk
-tensors and native IQ target expert blobs in their source GGUF encodings (`native_gguf_iq`), converts the companion
-MTP layer's dense tensors and MXFP4 experts, and reconstructs `tokenizer/tekken.json` from the GGUF BPE metadata. It
-does not expand the trunk to BF16 or pad the target experts to MXFP4 slots: the MTP-included pack is 38,726,217,025
-bytes against the 37,009,231,456-byte main GGUF plus the 3,530,486,464-byte MTP GGUF. Its `gguf` section is
-4,243,050,496 bytes (1,081 tensors) and its `experts` section is 34,452,013,056 bytes (28 native IQ layers plus the
-MXFP4 MTP layer, 512 experts each). The MTP layer gives the pack its drafter; use the default `--spec` or `--spec 0` to
-disable drafting. Native IQ target experts and the MTP layer run on the GPU through the expert cache; the MXFP4 CPU
-expert assist does not apply. `--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices, not the
-source-quantized trunk or experts. Verify the pack with `python3 tools/model_file.py verify PACK.halo`.
+`python3 tools/convert/convert.py --gguf NEMOCHONK.gguf --mtp-source MTP.gguf --mmproj MMPROJ.gguf --out PACK.halo`.
+The companion MTP and BF16 Pixtral mmproj GGUFs are optional; without the MTP GGUF the pack has the 28 target expert
+layers and needs `--spec 0`, and without the mmproj GGUF the pack is text-only. The route takes one main GGUF and
+optional MTP and mmproj GGUFs, plus `--out`, `--name`, `--force` and `--dry-run`. It rejects `--no-vision`,
+`--sections-from`, `--mtp-dense` and `--draft-vocab`. The converter keeps quantized trunk tensors and native IQ target
+expert blobs in their source GGUF encodings (`native_gguf_iq`), converts the companion MTP layer's dense tensors and
+MXFP4 experts, maps the llama.cpp Pixtral projector names and F32 tensors into the pack's BF16 `vision/mmproj` section,
+and reconstructs `tokenizer/tekken.json` from the GGUF BPE metadata. It does not expand the trunk to BF16 or pad the
+target experts to MXFP4 slots: the local IQ3_S pack is 45,021,923,566 bytes against the 39,965,122,144-byte main GGUF,
+3,530,486,464-byte MTP GGUF and 3,375,478,720-byte mmproj GGUF. Its `gguf` section is 4,330,037,248 bytes (1,081
+tensors), its `experts` section is 37,320,916,992 bytes (28 native IQ layers plus the MXFP4 MTP layer, 512 experts
+each), and its `vision/mmproj` section is 3,339,257,984 bytes (276 tensors). The MTP layer gives the pack its drafter;
+use the default `--spec` or `--spec 0` to disable drafting. Native IQ target experts and the MTP layer run on the GPU
+through the expert cache; the MXFP4 CPU expert assist does not apply. `--trunk bf16` and `--trunk bf16x` affect only
+stored BF16 matrices, not the source-quantized trunk or experts. Verify the pack with
+`python3 tools/model_file.py verify PACK.halo`.
 On this pack BF16X covers the host embedding (about 432 MiB host RAM saved) and 134 small BF16 matrices (about
 45 MiB VRAM saved); `--trunk bf16` keeps the stored BF16 weights exact and avoids BF16X decode work when that small
 memory gain is not needed.
@@ -227,13 +230,14 @@ isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts acr
 ## Deployed 1,000,000-token configuration
 
 `/home/sam/projects/halocline/halo_config.json` serves
-`models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` as alias `nemochonk-5-nano` on port 9931 with
+`models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` as alias `nemochonk-5-nano` on port 9931 with
 `--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 6`, `--mtp-window 32768`,
 `--expert-profile-save /home/sam/.cache/halocline/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
 BF16 storage, mostly the 1.50 GiB host token embedding; BF16X would save about 432 MiB host RAM and 45 MiB VRAM at the
 cost of load encoding and decode work, so this pack keeps stored BF16 weights unchanged. Its IQ4_XS output head is
 source-quantized, so the config does not pass `--draft-vocab`; the MTP draft head reads rows 0..32767 of the main head.
+The service enables dynamic image input with `"vision": "dynamic"` and `"vision-weights": "on-demand"`.
 
 The live 1,000,000-token load reports `1081 tensors, 2.45 GiB on the GPU; experts 32.09 GiB (mapped file)`,
 `split-BF16 + Q8_0 MMQ + one-term MoE tensor prefill`, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096 cells`,

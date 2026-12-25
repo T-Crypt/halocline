@@ -7,6 +7,7 @@ import copy
 import hashlib
 import io
 import json
+import struct
 import sys
 import tempfile
 import types
@@ -288,6 +289,31 @@ def _mtp_tensors():
     }
 
 
+def _mmproj_tensors():
+    out = [Tensor("v.token_embd.img_break", [3072], "F32", 0)]
+    for src, (_, shape) in M.MMPROJ_BASE.items():
+        out.append(Tensor(src, shape, "F32" if src in {
+            "mm.patch_merger.weight", "mm.input_norm.weight", "v.pre_ln.weight", "v.patch_embd.weight",
+        } else "BF16", 0))
+    for layer in range(30):
+        for part, (_, shape) in M.MMPROJ_LAYERS.items():
+            out.append(Tensor(f"v.blk.{layer}.{part}.weight", shape, "BF16", 30))
+    return out
+
+
+def _mmproj_metadata():
+    return {
+        "general.architecture": "clip", "clip.projector_type": "pixtral",
+        "clip.vision.image_size": 1540, "clip.vision.patch_size": 14,
+        "clip.vision.embedding_length": 2048, "clip.vision.feed_forward_length": 6144,
+        "clip.vision.block_count": 30, "clip.vision.attention.head_count": 16,
+        "clip.vision.spatial_merge_size": 2, "clip.vision.projection_dim": 3072,
+        "clip.vision.attention.layer_norm_epsilon": 1e-5,
+        "clip.vision.image_mean": [0.48145466, 0.4578275, 0.40821073],
+        "clip.vision.image_std": [0.26862954, 0.26130258, 0.27577711],
+    }
+
+
 class _PatternGeometry:
     pattern = M.PATTERN
     kinds = {"M": "gdp", "*": "sparse_mqa"}
@@ -362,6 +388,86 @@ class TransformTests(unittest.TestCase):
     def test_wrong_permutation_rejected(self):
         with self.assertRaises(M.ConvertError):
             M._head_house_block_order(71)
+
+
+class VisionPlanTests(unittest.TestCase):
+    def _plan(self, metadata=None, tensors=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "mmproj.gguf"
+        path.write_bytes(b"\0" * 8)
+        gg = types.SimpleNamespace(path=path, metadata=metadata if metadata is not None else _mmproj_metadata(),
+                                   tensors=tensors if tensors is not None else _mmproj_tensors(), data_start=0)
+        with mock.patch.object(M, "GGUFFile", return_value=gg), \
+                mock.patch.object(M, "_validate_tensor_ranges"):
+            return M.VisionPlan(path)
+
+    def test_hf_layout_maps_to_pixtral_pack(self):
+        vision = self._plan()
+        self.assertEqual(len(vision.tensors), 276)
+        self.assertEqual({e["name"] for e in vision.tensors}, set(M._mmproj_expected()))
+        self.assertEqual(vision.hparams["gelu_tanh_approximate"], True)
+        self.assertEqual(vision.metadata["clip.projector_type"], "pixtral")
+        kv, tensors, data_off = M5.parse_vision_gguf_head(vision.head)
+        self.assertEqual(kv["clip.vision.block_count"], 30)
+        self.assertEqual(data_off, vision.data_offset)
+        self.assertEqual(len(tensors), 276)
+        self.assertTrue(all(t["type_id"] == 30 for t in tensors))
+        by_source = {e["source"]: e for e in vision.tensors}
+        self.assertEqual(by_source["mm.patch_merger.weight"]["name"], "patch_merger.merging_layer.weight")
+        self.assertEqual(by_source["v.blk.29.ffn_up.weight"]["name"],
+                         "vision_encoder.transformer.layers.29.feed_forward.w3.weight")
+        self.assertNotIn("v.token_embd.img_break", by_source)
+
+    def test_rejects_bad_mmproj(self):
+        cases = []
+        missing = _mmproj_tensors()
+        missing = [t for t in missing if t.name != "v.blk.0.ln1.weight"]
+        cases.append(("missing tensor", _mmproj_metadata(), missing, "missing tensor"))
+        extra = _mmproj_tensors() + [Tensor("v.blk.30.attn_q.weight", [2048, 2048], "BF16", 30)]
+        cases.append(("unknown tensor", _mmproj_metadata(), extra, "not part"))
+        q8 = _mmproj_tensors()
+        for t in q8:
+            if t.name == "v.blk.0.attn_q.weight":
+                t.type_name, t.type_id = "Q8_0", 8
+        cases.append(("quantized tensor", _mmproj_metadata(), q8, "BF16 projector"))
+        wrong_shape = _mmproj_tensors()
+        for t in wrong_shape:
+            if t.name == "v.blk.0.ln1.weight":
+                t.shape = [2047]
+                t.bytes = 2047 * 2
+        cases.append(("wrong shape", _mmproj_metadata(), wrong_shape, "shape"))
+        bad_meta = _mmproj_metadata()
+        bad_meta["clip.vision.image_size"] = 1536
+        cases.append(("wrong image size", bad_meta, _mmproj_tensors(), "image_size"))
+        bad_meta = _mmproj_metadata()
+        bad_meta["general.architecture"] = "llama"
+        cases.append(("wrong architecture", bad_meta, _mmproj_tensors(), "Pixtral clip projector"))
+        for label, metadata, tensors, needle in cases:
+            with self.subTest(label):
+                with self.assertRaises(M.ConvertError) as cm:
+                    self._plan(metadata, tensors)
+                self.assertIn(needle, str(cm.exception))
+
+    def test_chunks_convert_f32_and_preserve_bf16(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "mmproj.gguf"
+        path.write_bytes(struct.pack("<f", 1.0) + struct.pack("<H", 0x3f80))
+        vision = object.__new__(M.VisionPlan)
+        vision.path, vision.gg = path, types.SimpleNamespace(data_start=0)
+        vision.head, vision.data_offset = b"HEAD", 8
+        vision.tensors = [
+            {"name": "f", "source": "f", "shape": [1], "source_type": "F32", "source_offset": 0,
+             "source_bytes": 4, "bytes": 2, "offset": 0},
+            {"name": "b", "source": "b", "shape": [1], "source_type": "BF16", "source_offset": 4,
+             "source_bytes": 2, "bytes": 2, "offset": 32},
+        ]
+        vision.src_lookup = {"f": types.SimpleNamespace(offset=0), "b": types.SimpleNamespace(offset=4)}
+        vision.bytes = 42
+        self.assertEqual(b"".join(vision.chunks()),
+                         b"HEAD" + b"\0" * 4 + struct.pack("<H", 0x3f80) +
+                         b"\0" * 30 + struct.pack("<H", 0x3f80))
 
 
 class MetadataTests(unittest.TestCase):
@@ -1090,6 +1196,36 @@ class OutputMetadataTests(PlanFixtureBase):
         self.assertEqual(meta["license"]["spdx"], "other")
         self.assertEqual(meta["license"]["name"],
                          "mistral-5-ecosystem-open-weight-license")
+
+    def test_new_meta_with_vision(self):
+        plan = self.make_plan()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mmproj = Path(tmp.name) / "mmproj.gguf"
+        mmproj.write_bytes(b"projector")
+        plan.mmproj_path = mmproj
+        plan.vision = types.SimpleNamespace(
+            path=mmproj, bytes=3339257984, data_offset=26752,
+            tensors=[{"name": "vision_encoder.ln_pre.weight", "source": "v.pre_ln.weight",
+                      "shape": [2048], "source_type": "F32", "source_offset": 0,
+                      "source_bytes": 8192, "bytes": 4096}],
+            hparams=dict(M.MMPROJ_HPARAMS), metadata={"clip.projector_type": "pixtral"})
+        info = _small_token_info()
+        tok_sections = M.tokenizer_sections(info, None)
+        offsets, gguf_bytes = self._aligned_offsets(plan)
+        meta = M._new_meta(plan, offsets, gguf_bytes, "Vision Test", tok_sections, info, None)
+        self.assertEqual(meta["vision"]["present"], True)
+        self.assertEqual(meta["vision"]["packed"], True)
+        self.assertEqual(meta["vision"]["section"], "vision/mmproj")
+        self.assertEqual(meta["vision"]["bytes"], 3339257984)
+        self.assertEqual(meta["vision"]["tensor_count"], 1)
+        self.assertEqual(meta["vision"]["hparams"], M.MMPROJ_HPARAMS)
+        self.assertEqual(meta["vision"]["tensors"]["vision_encoder.ln_pre.weight"]["source"], "v.pre_ln.weight")
+        self.assertTrue(meta["gguf_kv"]["mistral5.vision.present"])
+        self.assertTrue(meta["gguf_kv"]["mistral5.vision.packed"])
+        self.assertEqual(meta["sources"][-1]["role"], "mmproj")
+        self.assertEqual(meta["sources"][-1]["path"], "mmproj.gguf")
+        self.assertEqual(meta["sources"][-1]["size"], mmproj.stat().st_size)
 
     def test_new_meta_with_chat_template_metadata(self):
         plan = self.make_plan()
