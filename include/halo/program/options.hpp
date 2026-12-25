@@ -265,8 +265,8 @@ inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, Commo
     return true;
 }
 
-/// Parse the expert-cache, prompt-chunking and control-vector flags shared by the expert models
-/// (qwen4exp and mistral5). The dense qwen35 stack rejects these flags.
+/// Parse the expert-cache, prompt-chunking and control-vector flags shared by the expert models.
+/// The dense model stack rejects these flags.
 inline bool parse_expert_flag(const std::string& a, model::FlagArgs& args, CommonOptions& o, int& code) {
     if (a == "--mmap-experts") o.mmap_experts = true;
     else if (a == "--resident-cpu-experts") { o.resident_cpu_experts = true; o.resident_headroom = 0; }

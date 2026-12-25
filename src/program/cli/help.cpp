@@ -214,7 +214,7 @@ void usage() {
                  "                       0.6; 0 = the GPU streams them all).  Fixed, so the output is the same\n"
                  "                       from run to run; a weaker CPU may prefer a lower value\n"
                  "  --adapt-swaps N      most experts a round swaps into the main GPU (default 96, or 16 for\n"
-                 "                       NemoChonk 5 Nano; 0 = off). On a Flash-Next server without a layer split, a\n"
+                 "                       NemoChonk 5 Nano; 0 = off). On a server without a layer split, a\n"
                  "                       round after one that found twice as many misses swaps four times as many,\n"
                  "                       and the RAM copy keeps 4 N free places\n"
                  "  --pool-workers N     CPU expert pool worker count.  Auto when not set: every physical core\n"
