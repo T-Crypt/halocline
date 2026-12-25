@@ -4,8 +4,8 @@
 
 namespace halo::models::qwen4exp::serve {
 
-int64_t QfnRuntime::part_slots(const PfPart& p, int64_t c) {
-    return serve_loans::cache_slots_for(*p.cache, halo::prefill::Prefill::bytes_needed(g, *p.ses, c));
+int64_t QfnRuntime::part_slots(const PfPart& p, int64_t c, int64_t prefix_cells) {
+    return serve_loans::cache_slots_for(*p.cache, halo::prefill::Prefill::bytes_needed(g, *p.ses, c, prefix_cells));
 }
 
 uint64_t QfnRuntime::part_bytes(const PfPart& p, int32_t first) {
@@ -117,9 +117,11 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
             loan_lim = std::min<int64_t>(loan_lim, std::max<int64_t>(0, runtime_.src.resident_lent_slots() -
                                                                          (runtime_.xcache.full_slots() - runtime_.xcache.slots())));
     }
+    // Keep chunk selection independent of prefix length. All parts read within [0, n - 1).
+    const int64_t prefix_cells = n - 1;
     if (loan_lim != std::numeric_limits<int64_t>::max() && !runtime_.pf_parts.empty() && runtime_.pf_parts[0].first >= 0) {
         const int64_t lc = std::max<int64_t>(256, engine_local::biggest_chunk(cap, [&](int64_t t) {
-            return runtime_.part_slots(runtime_.pf_parts[0], t) <= loan_lim;
+            return runtime_.part_slots(runtime_.pf_parts[0], t, prefix_cells) <= loan_lim;
         }));
         cap = std::min(cap, lc);
     }
@@ -141,10 +143,12 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
     const int ring_now = (int) halo::prefill::Prefill::ring_slots_for(want);
     for (PfPart& p : runtime_.pf_parts) {
         if (p.first < 0) continue;
-        const int32_t first = std::max<int32_t>(p.first, (int32_t) (p.cache->slots() - runtime_.part_slots(p, want)));
+        const int64_t slots = runtime_.part_slots(p, want, prefix_cells);
+        const int32_t first = std::max<int32_t>(p.first, (int32_t) (p.cache->slots() - slots));
+        const bool covered = p.sp->stage_covers(0, prefix_cells);
         std::vector<serve_loans::LentEntry> again;   // taken again: their slots hold no expert
         if (!p.lent.empty()) {
-            if (want <= p.lent_chunk && p.sp->ring_depth() == ring_now && !ov_copied &&
+            if (covered && want <= p.lent_chunk && p.sp->ring_depth() == ring_now && !ov_copied &&
                 (fixed_chunk <= 0 || want == p.sp->chunk()))
                 continue;   // its loan covers this (a fixed chunk must be the layout's)
             // the slots the new loan takes again are not refilled first (their experts would be
@@ -168,8 +172,9 @@ bool QfnRequest::lend(int64_t tokens, std::string& e, int64_t chunk, int64_t hea
             if (!runtime_.move_routed_below(first, "prompt loan", e, &again)) return false;
             any = true;
         }
-        if (want != p.sp->chunk() || first != p.first_now || p.sp->ring_depth() != ring_now) {
-            if (!p.sp->relayout(want, p.cache->device_slot(first), runtime_.part_bytes(p, first), e)) return false;
+        if (!covered || want != p.sp->chunk() || first != p.first_now || p.sp->ring_depth() != ring_now) {
+            if (!p.sp->relayout(want, prefix_cells, p.cache->device_slot(first), runtime_.part_bytes(p, first), e))
+                return false;
             p.first_now = first;
         }
         for (int64_t l = p.lb; l < p.le; ++l)              // this participant's layers only

@@ -1,0 +1,20 @@
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq1_m.cu.o 5039fd928a62f259 -> 1b47b93876ab3ea8
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq1_s.cu.o 41f101208c514f36 -> 4552356b337a7a88
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq2_s.cu.o 3f5d7619da819ba7 -> 5b31a48361886a4c
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq2_xs.cu.o 246d580048411a3e -> 884e5ab9afda844c
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq2_xxs.cu.o 370b019a446f235d -> 9792b0969e70ca65
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq3_s.cu.o c3ce77fae52ca5b0 -> 5b7d538ad4673fd3
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq3_xxs.cu.o 5d72d110eb32a313 -> 8d607c629c7cc0d0
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq4_nl.cu.o 5e6e2150f9a94d75 -> b56180136c163eb2
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq4_xs.cu.o 29ddd58a848942ec -> e3844ce88fd9a609
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_nvfp4.cu.o 60e69a3c992e175d -> c09fbb64e7fc4f94
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q2_0.cu.o 1d725b8f3ddbb9f6 -> 88c4f00b56849966
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q2_k.cu.o 2bccc86cf8fa04d7 -> b445c4bacbca928c
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q3_k.cu.o 204bd79bcd84a66d -> aa7662f17a45b1b7
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q4_k.cu.o 47dd49d17d48c97f -> dc13bdccf9d67301
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q5_0.cu.o 27f9d021054d466b -> 700592aa6e3514d0
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q5_1.cu.o 95e0a1da1e68d5f9 -> c62d00cc5794b946
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q5_k.cu.o 47dfcbe06301acae -> 1277d162771a2c2d
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q6_k.cu.o 9ba2e87fd3edacdd -> 9ad9bff72232282f
+DIFFERS: CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_q8_0.cu.o f52aba2e08b0a2dc -> 09d2f0fe85d85108
+3 identical, 19 differ, 0 gone, 0 new

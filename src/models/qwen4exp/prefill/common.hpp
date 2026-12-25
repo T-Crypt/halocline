@@ -4,7 +4,6 @@
 #include "halo/kernels/gdn_prompt.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
 #include "halo/models/qwen4exp/geometry.hpp"
-#include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/models/qwen4exp/prefill/gemm.hpp"
 #include <algorithm>
 #include <chrono>

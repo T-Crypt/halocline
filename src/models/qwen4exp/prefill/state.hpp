@@ -44,7 +44,7 @@ struct Prefill::Impl {
     Gemm gemm;
     std::vector<void*> owned;
     // chunk buffers
-    float *emb = nullptr, *R = nullptr, *xn = nullptr, *lo = nullptr, *gated = nullptr, *inj = nullptr;
+    float *emb = nullptr, *R = nullptr, *lo = nullptr, *gated = nullptr, *inj = nullptr;
     float* grs = nullptr;                    // the hyper-connection read's row scales (T x 4)
     uint16_t *xn16 = nullptr, *lo16 = nullptr;
     float* mixed = nullptr;
@@ -71,9 +71,9 @@ struct Prefill::Impl {
     // MMQ: the activations quantized per layer, H in FP32 and its group's quantized rows, the identity
     // row map, the group bounds, the group buffers of gathered experts
     void *Xq = nullptr, *Hq = nullptr;
-    float* H = nullptr;
+    float* H = nullptr;                      // null on shared MMQ layouts: use the group's output rows
     int32_t *ids_identity = nullptr, *bounds_dev = nullptr;
-    uint8_t *grp_gu = nullptr, *grp_d = nullptr;
+    WeightScratch weights{};
     std::vector<int32_t> bounds_host;
     std::unique_ptr<mmq::Context> mmq_ctx;
     std::vector<int32_t> ids_host, slot_host, src_host, cnt, off;
@@ -124,11 +124,13 @@ struct Prefill::Impl {
     cudaEvent_t ple_copied[2] = {};          // one runs; the event marks that buffer's upload done
     std::vector<uint32_t> ple_rows[2];
     float* ple_norm = nullptr;
-    uint8_t* region = nullptr;               // the attention/MoE scratch region (idle while the PLE block runs)
+    uint8_t* region = nullptr;               // scratch shared by attention, MoE, hyper-connection and PLE
     uint64_t region_bytes = 0;
+    uint64_t draft_budget = 0;               // batch selection only, not physical capacity
     PrefillStats* stats = nullptr;
-    // KV streaming: one layer's whole K/V, staged from the host copy per layer and chunk (identity layout)
+    // KV streaming: one layer's prefix in logical page order. The identity table covers the full context.
     halo::kernels::KvHostPools stage;
+    int64_t stage_cells = 0;
     int32_t* ident_table = nullptr;
     int device = -1;
     // the chunk's token ids on the device, for one batched embedding gather
