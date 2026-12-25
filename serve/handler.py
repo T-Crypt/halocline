@@ -1135,8 +1135,9 @@ def make_handler(target: Service | Router):
             check_format(req.get("response_format"))
             self.svc.reasoning_budget(req)
             stop_strings(req)
+            self.svc.check_media(messages)
             count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
-            context = self.svc.engine.max_context
+            context = self.svc.count_context_max()
             self._json(200, {"input_tokens": count, "context_max": context,
                              "output_max": max(0, context - CTX_SLACK - count)})
 
@@ -1171,6 +1172,7 @@ def make_handler(target: Service | Router):
             messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
             tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
             stop_strings(req)                                 # same 400 as the request itself
+            self.svc.check_media(messages)
             count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
             self._json(200, {"input_tokens": count})
 

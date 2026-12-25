@@ -3676,6 +3676,8 @@ class RestartWindow(unittest.TestCase):
         try:
             for path, body in (("/v1/chat/completions", {"model": "halo", "messages": [{"role": "user", "content": "hi"}],
                                                          "max_tokens": 16}),
+                               ("/v1/chat/completions/count_tokens", {"model": "halo", "messages": [
+                                   {"role": "user", "content": "hi"}]}),
                                ("/v1/messages", {"model": "halo", "max_tokens": 16,
                                                  "messages": [{"role": "user", "content": "hi"}]})):
                 req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
@@ -3687,6 +3689,32 @@ class RestartWindow(unittest.TestCase):
                     text = e.read().decode()
                 self.assertIn("starting", text)
                 self.assertNotIn("leaves no room", text)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_count_chat_tokens_before_the_model_loads_is_503(self):
+        """A lazy engine carries --max-context in its arguments but has not said READY: a count asks for the
+        window a loaded model publishes, not the configured flag."""
+        tok = ByteTokenizer()
+        eng = ProcessEngine("halocline-under-test", ["--model", "t.gguf", "--max-context", "4096"], lazy=True)
+        self.assertTrue(eng.ended)
+        self.assertEqual(eng.max_context, 4096)
+        svc = Service(eng, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            body = {"model": "halo", "messages": [{"role": "user", "content": "hi"}]}
+            req = urllib.request.Request(base + "/v1/chat/completions/count_tokens",
+                                         data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req, timeout=30)
+            with cm.exception as e:
+                self.assertEqual(e.code, 503)
+                text = e.read().decode()
+            self.assertIn("load the model", text)
+            self.assertIn("count again", text)
         finally:
             httpd.shutdown()
             httpd.server_close()

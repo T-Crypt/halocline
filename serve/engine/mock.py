@@ -21,6 +21,7 @@ class MockEngine:
     def __init__(self, tokenizer, script: str | list[str], max_context: int = 32768, delay_s: float = 0.0,
                  batch: int = 0, route=None):
         self.tok, self.max_context, self.delay = tokenizer, max_context, delay_s
+        self.ended = False                                  # a ready mock engine: no start line still owed
         # batch >= 2: that many requests generate at once, the rest wait their turn (first come, first served)
         self.batch = batch if batch >= 2 else 0
         self.cv, self.admission, self.busy = threading.Condition(), AdmissionQueue(), 0

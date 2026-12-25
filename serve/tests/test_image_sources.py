@@ -607,6 +607,17 @@ class EveryFrontend(ImageServer):
         self.assertEqual(status, 503, raw)
         self.assertIn("load the model", json.loads(raw)["error"]["message"])
 
+    def test_counts_refuse_media_when_the_server_has_no_vision(self):
+        """A text-only server refuses a counted image or video at the API boundary, just as it refuses to encode one;
+        it does not crash pricing media with an encoder it never attached."""
+        self.start(vision=None)
+        for path, body in (("/v1/chat/completions/count_tokens", openai_body(DATA)),
+                           ("/v1/messages/count_tokens", frontends(DATA)["anthropic url"][1])):
+            with self.subTest(path=path):
+                status, raw = self.post(path, body)
+                self.assertEqual(status, 400, raw)
+                self.assertIn("without image input", json.loads(raw)["error"]["message"])
+
     def test_service_default_is_remote(self):
         # a caller that names no access gets the remote policy
         self.start()

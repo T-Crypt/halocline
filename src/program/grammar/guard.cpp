@@ -63,11 +63,11 @@ bool vocab_from_pack(std::string_view vocab_json, std::string_view types_json, s
             if (id < 0 || (size_t) id >= n_vocab) continue;
             const int ty = types[(size_t) id];
             std::string& b = bytes[(size_t) id];
-            if (ty == 3 || ty == 5 || ty == 6) continue;   // control, unused and byte entries never appear as text
-            if (ty == 4) {
-                b = key;   // an added token keeps its literal text
-                if (key == "<think>") out.think_open = (int32_t) id;
-                else if (key == "</think>") out.think_close = (int32_t) id;
+            if (ty == 5 || ty == 6) continue;   // unused and byte entries never appear as text
+            if (ty == 3 || ty == 4) {          // control and added tokens keep their literal text
+                b = key;                       // (Mistral emits [TOOL_CALLS] and [ARGS] as control tokens)
+                if (key == "<think>" || key == "[THINK]") out.think_open = (int32_t) id;
+                else if (key == "</think>" || key == "[/THINK]") out.think_close = (int32_t) id;
                 continue;
             }
             for (size_t i = 0; i < key.size();) {
@@ -104,6 +104,10 @@ bool Guard::begin(const std::string& grammar_json, const int64_t* prompt, size_t
 bool Guard::feed(int32_t token) {
     if (thinking_) {
         if (token == pv_.think_close) thinking_ = false;
+        return true;
+    }
+    if (!st_.active() && pv_.think_open >= 0 && token == pv_.think_open) {
+        thinking_ = true;
         return true;
     }
     const auto& ends = pv_.vocab->end_ids();

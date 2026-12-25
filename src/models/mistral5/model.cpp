@@ -9350,7 +9350,8 @@ private:
                                        std::max<int64_t>(1, pos + T);
                     if (tensor_scores)
                         max_rows = std::min(max_rows,
-                            (int64_t) prefill_rows_ * kConvCh / (kIdxHeads * (pos + T)));
+                            (int64_t) (prefill_mapped_ ? prefill_rows_mapped_ : prefill_rows_) * kConvCh /
+                                (kIdxHeads * (pos + T)));
                     else
                         max_rows = std::min<int64_t>(max_rows, 256);
                     max_rows = std::min<int64_t>(max_rows, kMaxScoreBatch);

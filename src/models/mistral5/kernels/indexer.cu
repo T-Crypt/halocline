@@ -381,7 +381,7 @@ __global__ void indexer_scores_rows_kernel(const float* __restrict__ q, const fl
 void indexer_scores_rows(const float* q, const float* weights, int64_t q_row_stride, int64_t w_row_stride,
                          float weights_scale, const uint16_t* k_cache, int n_base, int n_inc, int n_rows, int heads,
                          int head_dim, float* scores, int64_t score_row_stride, void* stream) {
-    if (head_dim != 128 || heads <= 0 || n_rows <= 0 || n_rows > 128 || n_base <= 0 || n_inc < 0) {
+    if (head_dim != 128 || heads <= 0 || n_rows <= 0 || n_rows > 256 || n_base <= 0 || n_inc < 0) {
         halo::log::error("halo mistral5", "indexer_scores_rows: bad geometry rows=%d heads=%d head_dim=%d n_base=%d",
                          n_rows, heads, head_dim, n_base);
         std::abort();

@@ -23,7 +23,7 @@ input row.
 
 ## Which build to use
 
-Work in `/home/sam/projects/halocline-mistral` on local `m5-consolidated`.
+Work in `/home/sam/projects/halocline` on local `m5-consolidated`.
 The [branch guide](../branches/halo-mistral/README.md) describes the architecture and pack format.
 Use the measurements here for the integrated build.
 
@@ -31,8 +31,8 @@ Use the measurements here for the integrated build.
 |---|---|
 | `m5-consolidated` | Current consolidated source and the new build artifact when validated. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
-| `/home/sam/projects/halocline-mistral/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
-| `/home/sam/projects/halocline-mistral/models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` | Local text pack, 38,726,217,025 bytes. Source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, with the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices). |
+| `/home/sam/projects/halocline/models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
+| `/home/sam/projects/halocline/models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` | Local text pack, 38,726,217,025 bytes. Source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, with the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices). |
 
 Compare future changes against the current build **in the same precision mode**. Do not count the precision change twice.
 
@@ -226,11 +226,11 @@ isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts acr
 
 ## Deployed 1,000,000-token configuration
 
-`/home/sam/projects/halocline-mistral/halo_config.json` serves
+`/home/sam/projects/halocline/halo_config.json` serves
 `models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo` as alias `nemochonk-5-nano` on port 9931 with
 `--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 6`, `--mtp-window 32768`,
-`--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
+`--expert-profile-save /home/sam/.cache/halocline/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
 BF16 storage, mostly the 1.50 GiB host token embedding; BF16X would save about 432 MiB host RAM and 45 MiB VRAM at the
 cost of load encoding and decode work, so this pack keeps stored BF16 weights unchanged. Its IQ4_XS output head is
 source-quantized, so the config does not pass `--draft-vocab`; the MTP draft head reads rows 0..32767 of the main head.
@@ -412,7 +412,7 @@ The earlier 60 GB MXFP4-pack deployment selected
 `--trunk bf16x`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 3`, `--mtp-window 32768`,
 `--draft-vocab data/draft_vocab/mistral5-nano-docs-src-n32768.bin`,
-`--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
+`--expert-profile-save /home/sam/.cache/halocline/mistral5-72x512.prof`, and
 `--gpu 0`. The default `--trunk bf16x` keeps near-lossless 11.5 bpw blocks of the stored BF16 trunk; `--trunk bf16` keeps the stored weights unchanged and `--trunk mxfp8` is an opt-in lossy runtime quantization path.
 MTP drafts when one slot is active; with two or more active slots verification rows compete with fresh batch rows,
 so the server leaves MTP idle and preserves the non-drafting rate. Drafter history stays current through those

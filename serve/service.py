@@ -1026,7 +1026,8 @@ class Service:
         if not all(images):
             _refuse_images(IMAGE_USAGE)
 
-    def _prepare(self, messages, tools, kwargs, max_new, force, image_access):
+    def check_media(self, messages):
+        """The request's media items and sources, refused before a count prices or a completion encodes them."""
         media = media_of(messages)
         images = [item["source"] for item in media if item["type"] == "image"]
         videos = [item for item in media if item["type"] == "video"]
@@ -1034,6 +1035,10 @@ class Service:
             self._check_images(messages, images)
         if videos:
             self._check_videos(videos)
+        return media, images, videos
+
+    def _prepare(self, messages, tools, kwargs, max_new, force, image_access):
+        media, images, videos = self.check_media(messages)
         if not media and getattr(self.engine, "takes_text", False):
             return self._prepare_text(messages, tools, kwargs, max_new, force)
         results, spliced = [], None
@@ -1116,6 +1121,20 @@ class Service:
             return 0                                    # a text request prices without ever asking the encoder
         picture, _ = self.vision.media_caps()
         return sum(self.video_reserve() if item["type"] == "video" else picture - 1 for item in items)
+
+    def count_context_max(self) -> int:
+        """The context window a count prices against. A count starts nothing and cannot wait: before READY the
+        engine has no window to publish, and --max-context in its arguments is configuration, not a loaded window."""
+        engine = self.engine
+        if engine is None or engine.ended:
+            if getattr(engine, "starting", False):
+                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+            raise EngineStarting("the context window comes with the model's start lines: load the model first, "
+                                 "then count again")
+        context = engine.max_context
+        if context <= 0:
+            raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+        return context
 
     def video_reserve(self) -> int:
         """The most one video can add to a counted prompt: its rows, which the max_tokens the server gives the

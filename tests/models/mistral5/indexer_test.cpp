@@ -334,7 +334,7 @@ int main() {
     }
 
     // BF16 multi-row scores tile parity against per-row indexer_scores across kQueryTile=16 boundaries.
-    for (int rows : {16, 17, 31, 33}) {
+    for (int rows : {16, 17, 31, 33, 128, 256}) {
         constexpr int n_base = 40, n_inc = 2;
         const int n_max = n_base + (rows - 1) * n_inc;
         const int pitch = n_max + 5;
