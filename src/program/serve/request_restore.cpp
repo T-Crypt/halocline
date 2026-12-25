@@ -210,8 +210,15 @@ Flow Request::restore() {
             // would continue goes back to the cache, the live one stays as it is (a batch slot's request ends
             // in its prompt read, which hands the slot back)
             if ((runtime_.stop_req.load() || runtime_.stdin_lost.load()) && !in_slot && runtime_.admit_slot < 0) {
-                if (incoming && incoming->from_slot) runtime_.conversations->put_slot(std::move(*incoming), runtime_.bs.size());
-                else if (incoming) (void) runtime_.conversations->put(std::move(*incoming));
+                if (incoming && incoming->from_slot) {
+                    runtime_.conversations->put_slot(std::move(*incoming), runtime_.bs.size());
+                } else if (incoming) {
+                    bool stored = runtime_.conversations->put(std::move(*incoming));
+                    if (!stored && runtime_.disk.enabled())
+                        stored = runtime_.disk.put(std::move(*incoming), runtime_.kDiskQueueCap);
+                    if (!stored)
+                        halo::log::warn("halo serve", "conversation cache: a stopped request's conversation was not parked");
+                }
                 halo::log::info("halo serve", "RAM wait: the request was stopped after %.1f s",
                                   waited() / 1000.0);
                 halo::log::info("halo serve", "prompt %lld tokens = 0 reused + 0 of %lld read in 0 ms "

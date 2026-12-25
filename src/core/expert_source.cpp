@@ -1362,7 +1362,7 @@ uint64_t FileExpertSource::homes_compact() {
         live.emplace_back(l, (int32_t) (i % (size_t) n_expert_));
         used += layer_blob_bytes_[(size_t) l];
     }
-    constexpr uint64_t kSlackBytes = 96ull << 20;   // one region of slack is not worth a copy
+    constexpr uint64_t kSlackBytes = 512ull << 20;   // keep up to 512 MiB slack to avoid a new pinned copy on every prompt
     const uint64_t held = homes_bytes();
     if (held < used + kSlackBytes) return 0;
     if (live.empty()) return homes_reclaim();

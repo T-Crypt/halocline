@@ -23,6 +23,7 @@ constexpr double kBasePrior = 3.0;
 // stand in for it until it is measured again, so a size measured dear once is not ruled out for good
 constexpr long kStale = 64;
 constexpr double kTokAlpha = 0.05;    // EMA weight of a new MTP window outcome
+constexpr double kTokPriorN = 16.0;   // verified MTP outcome weight beside the stated-chance estimate
 constexpr double kDecay = 0.97;       // lookup counts: older windows fade
 // Before a bucket has data: the longer the match, the likelier its continuation (llama.cpp's lookup decoding gates
 // on the same thing); worth 4 observations, so a few real windows override it
@@ -34,7 +35,7 @@ constexpr int kProbes = 3;       // a lookup window size is tried this often bef
 constexpr float kChanceEdge[] = {0.3f, 0.5f, 0.7f, 0.8f, 0.9f, 0.95f, 0.98f, 0.995f};
 constexpr double kChanceDecay = 0.98;
 constexpr double kChancePriorN = 10.0;
-constexpr double kProbeChance = 0.85;   // the joint chance at which a drafter window one row past the best is probed
+constexpr double kProbeRatio = 1.15;    // an unmeasured next row is probed while within this factor of the best rate
 
 }  // namespace
 
@@ -46,7 +47,7 @@ int DraftPolicy::bucket(int match) {
 }
 
 // measured fewer than kProbes times since it was new, or not for a long while
-bool DraftPolicy::unmeasured(int t) const { return base_n_[t] < kBasePrior + kProbes || !recent(t); }
+bool DraftPolicy::unmeasured(const CostTable& c, int t) { return c.base_n[t] < kBasePrior + kProbes || !recent(c, t); }
 
 int DraftPolicy::chance_bin(float chance) {
     int b = 0;
@@ -65,39 +66,58 @@ double DraftPolicy::lookup_rate(int match) const {
     return (ok_[b] + kPriorN * kPriorQ[b]) / (ok_[b] + bad_[b] + kPriorN);
 }
 
-bool DraftPolicy::recent(int t) const { return base_n_[t] > 0 && round_ - seen_[t] <= kStale; }
+bool DraftPolicy::recent(const CostTable& c, int t) { return c.base_n[t] > 0 && c.round - c.seen[t] <= kStale; }
 
-double DraftPolicy::base(int t) const {
-    if (recent(t)) return base_[t];
+double DraftPolicy::base(const CostTable& c, int t) {
+    if (recent(c, t)) return c.base[t];
     // sizes measured lately (else any measured) stand in for t: interpolated, extrapolated by the cost of a row, or
     // scaled by the prior shape
     for (const bool lately : {true, false}) {
-        const double b = base_from(t, lately);
+        const double b = base_from(c, t, lately);
         if (b > 0) return b;
     }
     return kShape[t];
 }
 
-double DraftPolicy::base_from(int t, bool lately) const {
+double DraftPolicy::base_from(const CostTable& c, int t, bool lately) {
     // the measured sizes next to t: between two, the line through them; above the largest, its line on from the two
     // largest (the cost of a row on this machine); below the smallest, or with one, the prior shape scales it
     int lo = 0, hi = 0, below = 0;
     for (int u = 1; u <= kMaxT; ++u) {
-        if (u == t || base_n_[u] <= 0 || (lately && !recent(u))) continue;
+        if (u == t || c.base_n[u] <= 0 || (lately && !recent(c, u))) continue;
         if (u < t) { below = lo; lo = u; }
         else if (hi == 0) hi = u;
     }
-    if (lo > 0 && hi > 0) return base_[lo] + (base_[hi] - base_[lo]) * (double) (t - lo) / (double) (hi - lo);
+    if (lo > 0 && hi > 0) return c.base[lo] + (c.base[hi] - c.base[lo]) * (double) (t - lo) / (double) (hi - lo);
     if (lo > 0 && below > 0)
-        return base_[lo] + std::max(0.0, (base_[lo] - base_[below]) / (double) (lo - below)) * (double) (t - lo);
-    if (lo > 0) return base_[lo] * kShape[t] / kShape[lo];
-    if (hi > 0) return base_[hi] * kShape[t] / kShape[hi];
+        return c.base[lo] + std::max(0.0, (c.base[lo] - c.base[below]) / (double) (lo - below)) * (double) (t - lo);
+    if (lo > 0) return c.base[lo] * kShape[t] / kShape[lo];
+    if (hi > 0) return c.base[hi] * kShape[t] / kShape[hi];
     return -1.0;
 }
 
-double DraftPolicy::cost_ms(int t) const {
+double DraftPolicy::cost_from(const CostTable& c, int t) const {
     t = std::clamp(t, 1, kMaxT);
-    return (scale_ > 0 ? scale_ : 1.0) * base(t);       // before any round: the prior shape
+    return (c.scale > 0 ? c.scale : 1.0) * base(c, t);       // before any round: the prior shape
+}
+
+double DraftPolicy::cost_ms(int t) const { return cost_from(cost_[regime_], t); }
+
+double DraftPolicy::no_draft_cost_ms(int t) const { return cost_from(nodraft_, t); }
+
+void DraftPolicy::observe_cost(CostTable& c, int t, double round_ms) {
+    ++c.round;
+    if (round_ms <= 0) return;
+    if (c.scale <= 0) c.scale = round_ms / kShape[t];          // the first round sets the scale
+    if (!recent(c, t)) {                                       // new, or measured too long ago: start over from
+        c.base[t] = base(c, t);                                // what the other sizes imply
+        c.base_n[t] = kBasePrior;
+    }
+    c.scale += kScaleAlpha * (round_ms / c.base[t] - c.scale);
+    const double w = std::max(kCostAlpha, 1.0 / (c.base_n[t] + 1.0));
+    c.base[t] = (1.0 - w) * c.base[t] + w * round_ms / c.scale;
+    c.base_n[t] += 1.0;
+    c.seen[t] = c.round;
 }
 
 double DraftPolicy::mtp_tokens(int t) const {
@@ -123,10 +143,17 @@ DraftPolicy::Pick DraftPolicy::choose_window(const float* chance, int n, int loo
 }
 
 double DraftPolicy::drafter_tokens(const float* chance, int t) const {
+    if (t <= 1) return 1.0;
     double e = 1.0, all = 1.0;
     for (int i = 0; i + 1 < t; ++i) {
         all *= chance_rate(chance[i]);
         e += all;
+    }
+    if (mtp_n_[t] > 0) {
+        // Verified MTP windows of this size measured the tokens actually committed; blend that evidence with the
+        // stated-chance estimate, weighted by how many outcomes stand behind it.
+        const double w = mtp_n_[t] / (mtp_n_[t] + kTokPriorN);
+        e = (1.0 - w) * e + w * mtp_tok_[t];
     }
     return e;
 }
@@ -153,7 +180,7 @@ DraftPolicy::Pick DraftPolicy::lookup_over(int t, double base, int lookup_k, int
     // need a size not measured yet (or not for long), it is tried (verification keeps the output; only the one
     // round's speed is at stake)
     const int t_full = std::min(lookup_k, max_t_ - 1) + 1;
-    if (t_full > p.t && unmeasured(t_full) && q >= 0.85) {
+    if (t_full > p.t && unmeasured(cost_[regime_], t_full) && q >= 0.85) {
         p.lookup = true;
         p.t = t_full;
     }
@@ -162,20 +189,17 @@ DraftPolicy::Pick DraftPolicy::lookup_over(int t, double base, int lookup_k, int
 
 int DraftPolicy::window(const float* chance, int n) const {
     const int most = std::clamp(n + 1, 1, max_t_);
-    double e = 1.0, all = 1.0, best = 1.0 / cost_ms(1);
+    double best = 1.0 / cost_ms(1);
     int best_t = 1;
     for (int t = 2; t <= most; ++t) {
-        all *= chance_rate(chance[t - 2]);
-        e += all;
-        const double r = e / cost_ms(t);
+        const double r = drafter_tokens(chance, t) / cost_ms(t);
         if (r > best) { best = r; best_t = t; }
     }
-    // as for lookup windows: a size whose cost is only guessed (or old) is tried a few times when its drafts are
-    // likely accepted, so a guessed or stale cost cannot keep the window from ever growing
-    if (best_t < most && unmeasured(best_t + 1)) {
-        double joint = 1.0;
-        for (int i = 0; i < best_t; ++i) joint *= chance_rate(chance[i]);
-        if (joint >= kProbeChance) ++best_t;
+    // as for lookup windows: a size whose cost is only guessed (or old) is tried a few times when it could still
+    // pay, so a guessed or stale cost cannot keep the window from ever growing
+    if (best_t < most && unmeasured(cost_[regime_], best_t + 1)) {
+        const double r_next = drafter_tokens(chance, best_t + 1) / cost_ms(best_t + 1);
+        if (r_next * kProbeRatio >= best) ++best_t;
     }
     return best_t;
 }
@@ -194,19 +218,7 @@ void DraftPolicy::observe_window(const float* chance, int t, int accepted, doubl
 
 void DraftPolicy::observe(bool lookup, int t, int accepted, int match, double round_ms) {
     t = std::clamp(t, 1, kMaxT);
-    ++round_;
-    if (round_ms > 0) {
-        if (scale_ <= 0) scale_ = round_ms / kShape[t];          // the first round sets the scale
-        if (!recent(t)) {                                        // new, or measured too long ago: start over from
-            base_[t] = base(t);                                  // what the other sizes imply
-            base_n_[t] = kBasePrior;
-        }
-        scale_ += kScaleAlpha * (round_ms / base_[t] - scale_);
-        const double w = std::max(kCostAlpha, 1.0 / (base_n_[t] + 1.0));
-        base_[t] = (1.0 - w) * base_[t] + w * round_ms / scale_;
-        base_n_[t] += 1.0;
-        seen_[t] = round_;
-    }
+    observe_cost(cost_[regime_], t, round_ms);
     if (lookup) {
         const int b = bucket(match);
         ok_[b] = kDecay * ok_[b] + accepted;
@@ -216,6 +228,37 @@ void DraftPolicy::observe(bool lookup, int t, int accepted, int match, double ro
         mtp_tok_[t] = mtp_n_[t] > 0 ? (1.0 - kTokAlpha) * mtp_tok_[t] + kTokAlpha * got : got;
         mtp_n_[t] += 1.0;
     }
+}
+
+void DraftPolicy::begin_request(bool greedy) {
+    const int next = greedy ? 0 : 1;
+    if (!request_seen_ || next != regime_) {
+        c_ok_.fill(0.0);
+        c_n_.fill(0.0);
+        mtp_tok_.fill(0.0);
+        mtp_n_.fill(0.0);
+    }
+    request_seen_ = true;
+    regime_ = next;
+    ok_.fill(0.0);
+    bad_.fill(0.0);
+}
+
+void DraftPolicy::observe_no_draft(int t, double round_ms) {
+    t = std::clamp(t, 1, kMaxT);
+    observe_cost(nodraft_, t, round_ms);
+}
+
+int DraftPolicy::drafts_to_request(const float* chance, int n, int t_used, int accepted, int max_mtp) const {
+    if (max_mtp <= 1 || max_t_ <= 1) return 0;
+    const int cap = std::min(max_mtp - 1, max_t_ - 1);
+    if (cap <= 0) return 0;
+    if (chance == nullptr || n <= 0) return std::min(2, cap);
+    const int expected = window(chance, n);
+    int want = std::min(cap, std::max(1, expected - 1));
+    // A fully accepted window keeps the one-row growth of a chained drafter where its drafts pay.
+    if (t_used > 1 && accepted >= t_used - 1) want = std::min(cap, std::max(want, t_used));
+    return want;
 }
 
 }  // namespace halo::spec

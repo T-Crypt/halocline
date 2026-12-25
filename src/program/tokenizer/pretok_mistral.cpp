@@ -39,9 +39,12 @@ void pretok_mistral(const char* text, size_t size, std::vector<size_t>& ends) {
     ends.clear();
     const uint8_t* s = (const uint8_t*) text;
     const uint16_t* table = cpt_flag_table();
-    std::vector<uint32_t> cps;
-    std::vector<uint16_t> fl;
-    std::vector<size_t> off;
+    thread_local std::vector<uint32_t> cps;
+    thread_local std::vector<uint16_t> fl;
+    thread_local std::vector<size_t> off;
+    cps.clear();
+    fl.clear();
+    off.clear();
     cps.reserve(size);
     fl.reserve(size);
     off.reserve(size + 1);

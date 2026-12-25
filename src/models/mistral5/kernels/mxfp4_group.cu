@@ -33,6 +33,12 @@ __device__ __forceinline__ float warp_sum(float v) {
     return v;
 }
 
+__device__ __forceinline__ int warp_sum_int(int v) {
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
+    return v;
+}
+
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -275,12 +281,28 @@ __global__ void combine_kernel(const int32_t* __restrict__ order, const float* _
     }
 }
 
+template <int NWARPS>
+__device__ __forceinline__ void plan_sync() {
+    if constexpr (NWARPS == 1)
+        __syncwarp();
+    else
+        __syncthreads();
+}
+
+template <int NWARPS>
 __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entries, int topk, int n_experts, int seq,
                                    const int32_t* __restrict__ res_layer, const uint64_t* __restrict__ slot_ptrs,
                                    int n_slots, DeviceMoeLayerPlan* plan, MoeLayerMailbox* mb,
                                    const float* __restrict__ x, int rows, int latent) {
-    __shared__ int32_t s_ids[kDevMoeMaxEntries], s_slot[kDevMoeMaxEntries], s_kind[kDevMoeMaxEntries];
-    __shared__ int32_t s_count[kDevMoeMaxEntries];
+    constexpr int kPlanThreads = NWARPS * 32;
+    __shared__ __align__(16) int32_t s_ids[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_slot[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_kind[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_pos[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_count[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_first_pos[kDevMoeMaxEntries];
+    __shared__ __align__(16) int32_t s_first[kDevMoeMaxEntries];
+    __shared__ int32_t s_warp[NWARPS][4];
     const int tid = (int) threadIdx.x;
     if (tid < n_entries) {
         const int e = ids[tid];
@@ -289,47 +311,83 @@ __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entrie
         s_slot[tid] = slot;
         s_kind[tid] = (slot >= 0 && slot < n_slots && slot_ptrs[slot] != 0) ? 0 : 1;
     }
-    __syncthreads();
-    int e = 0, kd = 0, pos = 0, count = 0;
-    bool first = false;
+    plan_sync<NWARPS>();
     if (tid < n_entries) {
-        e = s_ids[tid];
-        kd = s_kind[tid];
-        first = true;
-        for (int j = 0; j < n_entries; ++j) {
-            if (s_kind[j] != kd) continue;
-            const int ej = s_ids[j];
-            if (ej < e || (ej == e && j < tid)) ++pos;
-            if (ej == e) {
-                ++count;
-                if (j < tid) first = false;
+        const int e = s_ids[tid];
+        const int kd = s_kind[tid];
+        int pos = 0, count = 0, first_pos = 0;
+        bool first = true;
+        int j = 0;
+        for (; j + 3 < n_entries; j += 4) {
+            const int4 kj = *reinterpret_cast<const int4*>(s_kind + j);
+            const int4 ej = *reinterpret_cast<const int4*>(s_ids + j);
+            const int ks[4] = {kj.x, kj.y, kj.z, kj.w};
+            const int es[4] = {ej.x, ej.y, ej.z, ej.w};
+#pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int jj = j + k;
+                const bool same = ks[k] == kd;
+                const bool eq = same && es[k] == e;
+                const bool before = es[k] < e || (eq && jj < tid);
+                pos += same && before;
+                count += eq;
+                first = first && !(eq && jj < tid);
+                first_pos += ks[k] == 0 && es[k] < e;
             }
         }
+        for (; j < n_entries; ++j) {
+            const int kj = s_kind[j];
+            const int ej = s_ids[j];
+            const bool same = kj == kd;
+            const bool eq = same && ej == e;
+            const bool before = ej < e || (eq && j < tid);
+            pos += same && before;
+            count += eq;
+            first = first && !(eq && j < tid);
+            first_pos += kj == 0 && ej < e;
+        }
+        s_pos[tid] = pos;
         s_count[tid] = count;
+        s_first_pos[tid] = first_pos;
+        s_first[tid] = first ? 1 : 0;
     }
-    __syncthreads();
+    plan_sync<NWARPS>();
+    int lv = 0, lc = 0, lt = 0, lg = 0;
     if (tid < n_entries) {
+        const int e = s_ids[tid];
+        const int kd = s_kind[tid];
+        const int pos = s_pos[tid];
+        const int count = s_count[tid];
         plan->kind[tid] = kd;
         plan->order[tid] = pos;
         mb->ids[tid] = e;
         mb->kind[tid] = kd;
         if (kd == 0) {
+            lv = 1;
+            if (s_first[tid]) lt = (count + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
             plan->vram_rows[pos] = tid / topk;
-            int first_pos = 0;
-            for (int j = 0; j < n_entries; ++j)
-                if (s_kind[j] == 0 && s_ids[j] < e) ++first_pos;
+            const int first_pos = s_first_pos[tid];
             const int offset = pos - first_pos;
             if ((offset % kDevMoeTaskRows) == 0) {
-                int g = 0;
-                for (int j = 0; j < n_entries; ++j) {
-                    if (s_kind[j] != 0 || s_ids[j] >= e) continue;
-                    bool first_j = true;
-                    for (int q = 0; q < j; ++q)
-                        if (s_kind[q] == 0 && s_ids[q] == s_ids[j]) {
-                            first_j = false;
-                            break;
-                        }
-                    if (first_j) g += (s_count[j] + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
+                int g = 0, j = 0;
+                for (; j + 3 < n_entries; j += 4) {
+                    const int4 kj = *reinterpret_cast<const int4*>(s_kind + j);
+                    const int4 fj = *reinterpret_cast<const int4*>(s_first + j);
+                    const int4 ej = *reinterpret_cast<const int4*>(s_ids + j);
+                    const int4 cj = *reinterpret_cast<const int4*>(s_count + j);
+                    const int ks[4] = {kj.x, kj.y, kj.z, kj.w};
+                    const int fs[4] = {fj.x, fj.y, fj.z, fj.w};
+                    const int es[4] = {ej.x, ej.y, ej.z, ej.w};
+                    const int cs[4] = {cj.x, cj.y, cj.z, cj.w};
+#pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        const bool hit = ks[k] == 0 && fs[k] && es[k] < e;
+                        g += hit ? (cs[k] + kDevMoeTaskRows - 1) / kDevMoeTaskRows : 0;
+                    }
+                }
+                for (; j < n_entries; ++j) {
+                    if (s_kind[j] == 0 && s_first[j] && s_ids[j] < e)
+                        g += (s_count[j] + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
                 }
                 g += offset / kDevMoeTaskRows;
                 plan->vram_blobs[g] = slot_ptrs[s_slot[tid]];
@@ -337,61 +395,70 @@ __global__ void device_plan_kernel(const int32_t* __restrict__ ids, int n_entrie
                 plan->vram_count[g] = min(kDevMoeTaskRows, count - offset);
             }
         } else {
+            lc = 1;
+            if (s_first[tid]) lg = 1;
             mb->cpu_rows[pos] = tid / topk;
             mb->cpu_selection[pos] = tid;
-            if (first) {
-                int g = 0;
-                for (int j = 0; j < n_entries; ++j) {
-                    if (s_kind[j] != 1 || s_ids[j] >= e) continue;
-                    bool first_j = true;
-                    for (int q = 0; q < j; ++q)
-                        if (s_kind[q] == 1 && s_ids[q] == s_ids[j]) {
-                            first_j = false;
-                            break;
-                        }
-                    if (first_j) ++g;
+            if (s_first[tid]) {
+                int g = 0, j = 0;
+                for (; j + 3 < n_entries; j += 4) {
+                    const int4 kj = *reinterpret_cast<const int4*>(s_kind + j);
+                    const int4 fj = *reinterpret_cast<const int4*>(s_first + j);
+                    const int4 ej = *reinterpret_cast<const int4*>(s_ids + j);
+                    const int ks[4] = {kj.x, kj.y, kj.z, kj.w};
+                    const int fs[4] = {fj.x, fj.y, fj.z, fj.w};
+                    const int es[4] = {ej.x, ej.y, ej.z, ej.w};
+#pragma unroll
+                    for (int k = 0; k < 4; ++k) g += ks[k] == 1 && fs[k] && es[k] < e;
                 }
+                for (; j < n_entries; ++j) g += s_kind[j] == 1 && s_first[j] && s_ids[j] < e;
                 mb->cpu_group_expert[g] = e;
                 mb->cpu_group_offset[g] = pos;
                 mb->cpu_group_count[g] = count;
             }
         }
     }
-    __syncthreads();
+    lv = warp_sum_int(lv);
+    lc = warp_sum_int(lc);
+    lt = warp_sum_int(lt);
+    lg = warp_sum_int(lg);
+    if ((tid & 31) == 0) {
+        const int w = tid >> 5;
+        s_warp[w][0] = lv;
+        s_warp[w][1] = lc;
+        s_warp[w][2] = lt;
+        s_warp[w][3] = lg;
+    }
+    plan_sync<NWARPS>();
     if (tid == 0) {
         int nv = 0, ntasks = 0, nc = 0, ng = 0;
-        for (int j = 0; j < n_entries; ++j) {
-            bool first_j = true;
-            for (int q = 0; q < j; ++q)
-                if (s_kind[q] == s_kind[j] && s_ids[q] == s_ids[j]) {
-                    first_j = false;
-                    break;
-                }
-            if (s_kind[j] == 0) {
-                ++nv;
-                if (first_j) ntasks += (s_count[j] + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
-                continue;
-            }
-            ++nc;
-            if (first_j) ++ng;
+#pragma unroll
+        for (int w = 0; w < NWARPS; ++w) {
+            nv += s_warp[w][0];
+            nc += s_warp[w][1];
+            ntasks += s_warp[w][2];
+            ng += s_warp[w][3];
         }
         plan->n_entries = n_entries;
         plan->n_vram = nv;
         plan->n_vram_tasks = ntasks;
         plan->n_cpu = nc;
         plan->n_cpu_groups = ng;
+        plan->wait_release = 0;
         mb->n_entries = n_entries;
         mb->n_cpu = nc;
         mb->n_cpu_groups = ng;
     }
-    __syncthreads();
-    if (mb->n_cpu > 0) {
+    int nc = 0;
+#pragma unroll
+    for (int w = 0; w < NWARPS; ++w) nc += s_warp[w][1];
+    if (nc > 0) {
         const int total4 = rows * latent / 4;
-        for (int i = tid; i < total4; i += (int) blockDim.x)
+        for (int i = tid; i < total4; i += kPlanThreads)
             reinterpret_cast<float4*>(mb->x)[i] = reinterpret_cast<const float4*>(x)[i];
     }
     __threadfence_system();
-    __syncthreads();
+    plan_sync<NWARPS>();
     if (tid == 0) {
         *(volatile uint32_t*) &mb->ready = (uint32_t) seq;
         __threadfence_system();
@@ -402,16 +469,47 @@ __global__ void device_wait_kernel(const int32_t* __restrict__ n_cpu, const vola
                                    uint32_t seq) {
     if ((int) threadIdx.x == 0) {
         if (*n_cpu > 0) {
-            while (*ack < seq) __nanosleep(64);
+            unsigned int ns = 64;
+            while (*ack < seq) {
+                __nanosleep(ns);
+                if (ns < 512) ns <<= 1;
+            }
             __threadfence_system();
         }
     }
 }
 
+__device__ __forceinline__ void wait_cpu_partials(const int32_t* __restrict__ n_cpu,
+                                                  const volatile uint32_t* __restrict__ ack, uint32_t seq,
+                                                  uint32_t* __restrict__ release) {
+    if (n_cpu == nullptr || *n_cpu <= 0) return;
+    if (release != nullptr && !(blockIdx.x == 0 && blockIdx.y == 0)) {
+        if ((int) threadIdx.x == 0) {
+            while (atomicAdd(release, 0u) < seq) __nanosleep(128);
+            __threadfence();
+        }
+        __syncthreads();
+        return;
+    }
+    if ((int) threadIdx.x == 0) {
+        unsigned int ns = 64;
+        while (*ack < seq) {
+            __nanosleep(ns);
+            if (ns < 512) ns <<= 1;
+        }
+        __threadfence_system();
+        if (release != nullptr) atomicExch(release, seq);
+    }
+    __syncthreads();
+}
+
 __global__ void combine_dev_kernel(const int32_t* __restrict__ order, const int32_t* __restrict__ kind,
                                    const float* __restrict__ weights, const float* __restrict__ partials,
                                    const float* __restrict__ cpu_partials_m, int rows, int topk, int latent,
-                                   float* __restrict__ out) {
+                                   float* __restrict__ out, const int32_t* __restrict__ n_cpu,
+                                   const volatile uint32_t* __restrict__ ack, uint32_t seq,
+                                   uint32_t* __restrict__ release) {
+    wait_cpu_partials(n_cpu, ack, seq, release);
     const int cols4 = latent / 4;
     const size_t total4 = (size_t) rows * (size_t) cols4;
     for (size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x; i < total4; i += (size_t) gridDim.x * blockDim.x) {
@@ -431,6 +529,42 @@ __global__ void combine_dev_kernel(const int32_t* __restrict__ order, const int3
         }
         *reinterpret_cast<float4*>(out + (size_t) r * latent + c) = acc;
     }
+}
+
+constexpr int kCombineDevBlock = 64;
+
+// Load all ten partial vectors before the ordered FMA chain so independent loads overlap without changing
+// the per-column rounding order.
+__global__ void combine_dev_topk10_kernel(const int32_t* __restrict__ order, const int32_t* __restrict__ kind,
+                                          const float* __restrict__ weights, const float* __restrict__ partials,
+                                          const float* __restrict__ cpu_partials_m, int latent,
+                                          float* __restrict__ out, const int32_t* __restrict__ n_cpu,
+                                          const volatile uint32_t* __restrict__ ack, uint32_t seq,
+                                          uint32_t* __restrict__ release) {
+    wait_cpu_partials(n_cpu, ack, seq, release);
+    const int c = (int) blockIdx.x * kCombineDevBlock + (int) threadIdx.x;
+    if (c >= latent) return;
+    const int base = (int) blockIdx.y * 10;
+    int p[10];
+    float w[10];
+    bool cpu[10];
+#pragma unroll
+    for (int s = 0; s < 10; ++s) {
+        const int e = base + s;
+        p[s] = order[e];
+        w[s] = weights[e];
+        cpu[s] = kind[e] != 0;
+    }
+    float v[10];
+#pragma unroll
+    for (int s = 0; s < 10; ++s) {
+        const float* ptr = (cpu[s] ? cpu_partials_m : partials) + (size_t) p[s] * latent + c;
+        v[s] = cpu[s] ? __ldcv(ptr) : *ptr;
+    }
+    float acc = 0.f;
+#pragma unroll
+    for (int s = 0; s < 10; ++s) acc = __fmaf_rn(w[s], v[s], acc);
+    out[(size_t) (int) blockIdx.y * latent + c] = acc;
 }
 
 }  // namespace
@@ -514,8 +648,12 @@ void mxfp4_device_plan(const int32_t* ids, int rows, int topk, int n_experts, in
                        const float* x, int latent, void* stream) {
     const int entries = rows * topk;
     if (entries <= 0 || entries > kDevMoeMaxEntries || latent != kDevMoeLatent) return;
-    device_plan_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(ids, entries, topk, n_experts, seq, res_layer, slot_ptrs,
-                                                             n_slots, plan, mailbox_m, x, rows, latent);
+    if (entries <= 32)
+        device_plan_kernel<1><<<1, 32, 0, (cudaStream_t) stream>>>(
+            ids, entries, topk, n_experts, seq, res_layer, slot_ptrs, n_slots, plan, mailbox_m, x, rows, latent);
+    else
+        device_plan_kernel<8><<<1, 256, 0, (cudaStream_t) stream>>>(
+            ids, entries, topk, n_experts, seq, res_layer, slot_ptrs, n_slots, plan, mailbox_m, x, rows, latent);
     check("mxfp4 device plan");
 }
 
@@ -543,11 +681,37 @@ void mxfp4_device_wait(const int32_t* count_cpu_dev, const uint32_t* ack_dev, ui
 void mxfp4_expert_combine_dev(const int32_t* order, const int32_t* kind, const float* weights, const float* partials,
                               const float* cpu_partials_m, int rows, int topk, int latent, float* out, void* stream) {
     if (rows <= 0 || topk <= 0 || latent <= 0) return;
+    if (topk == 10 && (latent & 3) == 0 && rows <= 65535) {
+        const unsigned bx = (unsigned) ((latent + kCombineDevBlock - 1) / kCombineDevBlock);
+        combine_dev_topk10_kernel<<<dim3(bx, (unsigned) rows), kCombineDevBlock, 0, (cudaStream_t) stream>>>(
+            order, kind, weights, partials, cpu_partials_m, latent, out, nullptr, nullptr, 0, nullptr);
+        check("mxfp4 combine dev");
+        return;
+    }
     const size_t total4 = (size_t) rows * (size_t) (latent / 4);
     const unsigned blocks = (unsigned) std::min<size_t>(65535, (total4 + 255) / 256);
     combine_dev_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(order, kind, weights, partials, cpu_partials_m, rows,
-                                                                 topk, latent, out);
+                                                                 topk, latent, out, nullptr, nullptr, 0, nullptr);
     check("mxfp4 combine dev");
+}
+
+void mxfp4_expert_combine_dev_wait(const int32_t* order, const int32_t* kind, const float* weights,
+                                   const float* partials, const float* cpu_partials_m, int rows, int topk, int latent,
+                                   float* out, const int32_t* count_cpu_dev, const uint32_t* ack_dev, uint32_t seq,
+                                   uint32_t* release_dev, void* stream) {
+    if (rows <= 0 || topk <= 0 || latent <= 0) return;
+    if (topk == 10 && (latent & 3) == 0 && rows <= 65535) {
+        const unsigned bx = (unsigned) ((latent + kCombineDevBlock - 1) / kCombineDevBlock);
+        combine_dev_topk10_kernel<<<dim3(bx, (unsigned) rows), kCombineDevBlock, 0, (cudaStream_t) stream>>>(
+            order, kind, weights, partials, cpu_partials_m, latent, out, count_cpu_dev, ack_dev, seq, release_dev);
+        check("mxfp4 combine dev wait");
+        return;
+    }
+    const size_t total4 = (size_t) rows * (size_t) (latent / 4);
+    const unsigned blocks = (unsigned) std::min<size_t>(65535, (total4 + 255) / 256);
+    combine_dev_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(order, kind, weights, partials, cpu_partials_m, rows,
+                                                                 topk, latent, out, count_cpu_dev, ack_dev, seq, release_dev);
+    check("mxfp4 combine dev wait");
 }
 
 }  // namespace halo::models::mistral5::kernels

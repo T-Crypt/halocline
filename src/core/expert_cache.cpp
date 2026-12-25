@@ -257,6 +257,7 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
             err = "the driver refused to release an expert-cache segment";
             live_slots_ = slots_within(mapped_bytes());
             update_layered_live();
+            mark_address_changed();
             return false;
         }
         segs_[(size_t) i] = 0;
@@ -264,6 +265,7 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
     }
     live_slots_ = slots_within(mapped_bytes());
     update_layered_live();
+    mark_address_changed();
     return true;
 }
 
@@ -281,12 +283,14 @@ bool ExpertCache::grow(int64_t want_bytes, std::string& err) {
             err = "the driver has no VRAM for another expert-cache segment";
             live_slots_ = slots_within(mapped_bytes());
             update_layered_live();
+            mark_address_changed();
             return false;
         }
         ++mapped_segs_;
     }
     live_slots_ = slots_within(mapped_bytes());
     update_layered_live();
+    mark_address_changed();
     return true;
 }
 
@@ -364,6 +368,7 @@ bool ExpertCache::open(int64_t n_slots, int64_t n_layers, int64_t n_expert, int6
         layer_slot_range(l, lo, hi);
         layer_next_[(size_t) l] = (int32_t) lo;
     }
+    mark_address_changed();
     return true;
 }
 
@@ -392,6 +397,7 @@ bool ExpertCache::open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_l
         layer_slot_range(l, lo, hi);
         layer_next_[(size_t) l] = (int32_t) lo;
     }
+    mark_address_changed();
     return true;
 }
 
@@ -435,6 +441,7 @@ bool ExpertCache::open_layered(const std::vector<int32_t>& layer_slots, int64_t 
     for (int32_t r = 0; r < max_n; ++r)
         for (size_t l = 0; l < layer_slots.size(); ++l)
             if (r < layer_slots[l]) phys_of_[(size_t) (layer_lo_[l] + r)] = phys++;
+    mark_address_changed();
     return true;
 }
 
@@ -512,6 +519,7 @@ bool ExpertCache::open_layered_sized(const std::vector<int32_t>& layer_slots,
     layer_next_.assign(n_layers, 0);
     for (size_t l = 0; l < n_layers; ++l) layer_next_[l] = (int32_t) layer_lo_[l];
     per_layer_ = true;
+    mark_address_changed();
     return true;
 }
 
@@ -539,6 +547,7 @@ void ExpertCache::close() {
     phys_of_.clear();
     cap_.clear();
     layer_blob_bytes_.clear();
+    mark_address_changed();
 }
 
 /// Layer `l` owns `[l*q, (l+1)*q)` with `q = slots_ / n_layers_`; the LAST layer takes whatever is
@@ -575,12 +584,14 @@ int32_t ExpertCache::admit(int64_t layer, int64_t expert) {
         if ((int64_t) layer_next_[(size_t) layer] >= hi) return kNotResident;   // this layer's quota is full
         residency_[at] = layer_next_[(size_t) layer]++;
         ++resident_count_;
+        mark_residency_changed();
         return residency_[at];
     }
     if (next_free_ >= slots_) return kNotResident;   // full: no eviction, deliberately - see the header
     const int32_t slot = (int32_t) next_free_++;
     residency_[at] = slot;
     ++resident_count_;
+    mark_residency_changed();
     return slot;
 }
 
@@ -590,6 +601,7 @@ void ExpertCache::evict(int64_t layer, int64_t expert) {
     if (at == kNotResident) return;
     at = kNotResident;
     --resident_count_;
+    mark_residency_changed();
 }
 
 bool ExpertCache::place(int64_t layer, int32_t slot, int64_t expert) {
@@ -599,8 +611,10 @@ bool ExpertCache::place(int64_t layer, int32_t slot, int64_t expert) {
     if ((int64_t) slot < lo || (int64_t) slot >= hi || slot >= slots_) return false;
     if (!layer_blob_bytes_.empty() && slot_capacity(slot) < layer_blob_bytes_[(size_t) layer]) return false;
     const size_t at = (size_t) (layer * n_expert_ + expert);
+    if (residency_[at] == slot) return true;
     if (residency_[at] == kNotResident) ++resident_count_;
     residency_[at] = slot;
+    mark_residency_changed();
     return true;
 }
 
@@ -608,8 +622,10 @@ bool ExpertCache::place_global(int64_t layer, int32_t slot, int64_t expert) {
     if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_ || slot < 0 || slot >= slots_) return false;
     if (!layer_blob_bytes_.empty() && slot_capacity(slot) < layer_blob_bytes_[(size_t) layer]) return false;
     const size_t at = (size_t) (layer * n_expert_ + expert);
+    if (residency_[at] == slot) return true;
     if (residency_[at] == kNotResident) ++resident_count_;
     residency_[at] = slot;
+    mark_residency_changed();
     return true;
 }
 

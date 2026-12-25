@@ -107,6 +107,23 @@ void expect_same_device(const float* a, const float* b, size_t n, const char* wh
     check(ok, what);
 }
 
+template <typename T>
+void expect_bits_device(const T* a, const T* b, size_t n, const char* what) {
+    const std::vector<T> ha = download(a, n, "download for bitwise comparison");
+    const std::vector<T> hb = download(b, n, "download for bitwise comparison");
+    bool ok = true;
+    size_t bad = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (std::memcmp(&ha[i], &hb[i], sizeof(T)) != 0) {
+            ok = false;
+            bad = i;
+            break;
+        }
+    }
+    if (!ok) std::printf("  first mismatch at index %zu\n", bad);
+    check(ok, what);
+}
+
 void expect_same_host(const float* dev, const std::vector<float>& want, const char* what) {
     const std::vector<float> got = download(dev, want.size(), "download for host comparison");
     bool ok = got.size() == want.size();
@@ -1004,26 +1021,33 @@ int main(int argc, char** argv) {
             std::vector<float> update((size_t) rows * H), add((size_t) rows * H);
             for (auto& v : update) v = dist(rng);
             for (auto& v : add) v = dist(rng);
-            uint16_t wlogit[3], rlogit[3], nlogit[3], norm[H];
+            uint16_t wlogit[3], rlogit[3], nlogit[3], nlogit2[3], norm[H], norm2[H];
             for (auto& v : wlogit) v = halo::kernels::bf16_from_f32(dist(rng));
             for (auto& v : rlogit) v = halo::kernels::bf16_from_f32(dist(rng));
             for (auto& v : nlogit) v = halo::kernels::bf16_from_f32(dist(rng));
+            for (auto& v : nlogit2) v = halo::kernels::bf16_from_f32(dist(rng));
             for (auto& v : norm) v = halo::kernels::bf16_from_f32(0.5f + dist(rng));
-            uint16_t *sa = nullptr, *sb = nullptr, *dl = nullptr, *dn = nullptr;
-            float *up = nullptr, *ad = nullptr, *oa = nullptr, *ob = nullptr;
+            for (auto& v : norm2) v = halo::kernels::bf16_from_f32(0.5f + dist(rng));
+            uint16_t *sa = nullptr, *sb = nullptr, *dl = nullptr, *dn = nullptr, *dn2 = nullptr;
+            float *up = nullptr, *ad = nullptr, *oa = nullptr, *ob = nullptr, *oc = nullptr, *od = nullptr;
             check(cudaMalloc(&sa, streams0.size() * 2) == cudaSuccess &&
                       cudaMalloc(&sb, streams0.size() * 2) == cudaSuccess &&
-                      cudaMalloc(&dl, 9 * 2) == cudaSuccess &&
+                      cudaMalloc(&dl, 12 * 2) == cudaSuccess &&
                       cudaMalloc(&dn, H * 2) == cudaSuccess &&
+                      cudaMalloc(&dn2, H * 2) == cudaSuccess &&
                       cudaMalloc(&up, update.size() * 4) == cudaSuccess &&
                       cudaMalloc(&ad, add.size() * 4) == cudaSuccess &&
                       cudaMalloc(&oa, (size_t) rows * H * 4) == cudaSuccess &&
-                      cudaMalloc(&ob, (size_t) rows * H * 4) == cudaSuccess,
+                      cudaMalloc(&ob, (size_t) rows * H * 4) == cudaSuccess &&
+                      cudaMalloc(&oc, (size_t) rows * H * 4) == cudaSuccess &&
+                      cudaMalloc(&od, (size_t) rows * H * 4) == cudaSuccess,
                   "wide parity buffers");
             check(cudaMemcpy(dl, wlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
                       cudaMemcpy(dl + 3, rlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
                       cudaMemcpy(dl + 6, nlogit, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(dl + 9, nlogit2, 6, cudaMemcpyHostToDevice) == cudaSuccess &&
                       cudaMemcpy(dn, norm, H * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(dn2, norm2, H * 2, cudaMemcpyHostToDevice) == cudaSuccess &&
                       cudaMemcpy(up, update.data(), update.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess &&
                       cudaMemcpy(ad, add.data(), add.size() * 4, cudaMemcpyHostToDevice) == cudaSuccess,
                   "wide parity inputs");
@@ -1034,13 +1058,17 @@ int main(int argc, char** argv) {
                 const float* add_ptr = use_add ? ad : nullptr;
                 wide_write(sa, up, dl, dl + 3, H, rows, 0.1f, add_ptr, nullptr);
                 wide_read_rms(sa, dl + 6, dn, H, rows, 1e-5f, oa, nullptr);
-                wide_write_read(sb, up, dl, dl + 3, H, rows, 0.1f, add_ptr, dl + 6, dn, 1e-5f, ob, nullptr);
+                wide_read_rms(sa, dl + 9, dn2, H, rows, 1e-5f, oc, nullptr);
+                wide_write_read(sb, up, dl, dl + 3, H, rows, 0.1f, add_ptr, dl + 6, dn, 1e-5f, ob, nullptr,
+                                nullptr, dl + 9, dn2, od, nullptr);
                 check(cudaDeviceSynchronize() == cudaSuccess, "wide parity sync");
                 const auto ha = download(sa, streams0.size(), "wide parity streams a");
                 const auto hb = download(sb, streams0.size(), "wide parity streams b");
                 check(ha == hb, "wide_write_read streams match separate calls bitwise");
                 expect_same_device(oa, ob, (size_t) rows * H, "wide_write_read norm matches separate calls bitwise");
-                float sw[3], sr[3], fac[3];
+                expect_same_device(oc, od, (size_t) rows * H,
+                                   "wide_write_read second norm matches separate calls bitwise");
+                float sw[3], sr[3], fac[3], fac2[3];
                 for (int s = 0; s < 3; ++s) {
                     auto sig = [](float x) { return 1.f / (1.f + std::exp(-x)); };
                     auto rnd = [](float x) {
@@ -1049,11 +1077,12 @@ int main(int argc, char** argv) {
                     sw[s] = rnd(2.f * sig(halo::kernels::f32_from_bf16(wlogit[s])));
                     sr[s] = rnd(1.f - 0.1f * sig(-halo::kernels::f32_from_bf16(rlogit[s])));
                     fac[s] = rnd(sig(halo::kernels::f32_from_bf16(nlogit[s])));
+                    fac2[s] = rnd(sig(halo::kernels::f32_from_bf16(nlogit2[s])));
                 }
-                std::vector<float> want_out((size_t) rows * H);
+                std::vector<float> want_out((size_t) rows * H), want_out2((size_t) rows * H);
                 std::vector<uint16_t> want_streams = streams0;
                 for (int r = 0; r < rows; ++r) {
-                    double sq = 0.0;
+                    double sq = 0.0, sq2 = 0.0;
                     for (int i = 0; i < H; ++i) {
                         float up = update[(size_t) r * H + i];
                         if (use_add) up += add[(size_t) r * H + i];
@@ -1063,18 +1092,25 @@ int main(int argc, char** argv) {
                             const float old = halo::kernels::f32_from_bf16(streams0[at]);
                             want_streams[at] = halo::kernels::bf16_from_f32(up * sw[s] + old * sr[s]);
                         }
-                        float v = 0.f;
+                        float v = 0.f, v2 = 0.f;
                         for (int s = 0; s < 3; ++s) {
                             const size_t at = ((size_t) r * 3 + s) * H + i;
-                            v += fac[s] * halo::kernels::f32_from_bf16(want_streams[at]);
+                            const float sv = halo::kernels::f32_from_bf16(want_streams[at]);
+                            v += fac[s] * sv;
+                            v2 += fac2[s] * sv;
                         }
                         want_out[(size_t) r * H + i] = v;
+                        want_out2[(size_t) r * H + i] = v2;
                         sq += (double) v * (double) v;
+                        sq2 += (double) v2 * (double) v2;
                     }
                     const float inv = 1.f / std::sqrt((float) (sq / (double) H) + 1e-5f);
+                    const float inv2 = 1.f / std::sqrt((float) (sq2 / (double) H) + 1e-5f);
                     for (int i = 0; i < H; ++i) {
                         want_out[(size_t) r * H + i] *=
                             inv * halo::kernels::f32_from_bf16(norm[i]);
+                        want_out2[(size_t) r * H + i] *=
+                            inv2 * halo::kernels::f32_from_bf16(norm2[i]);
                     }
                 }
                 bool stream_ok = true;
@@ -1092,12 +1128,17 @@ int main(int argc, char** argv) {
                 }
                 check(stream_ok, "wide_write streams match host reference");
                 const std::vector<float> ho = download(oa, (size_t) rows * H, "wide norm host check");
-                float max_err = 0.f;
-                for (size_t i = 0; i < ho.size(); ++i) max_err = std::max(max_err, std::fabs(ho[i] - want_out[i]));
+                const std::vector<float> ho2 = download(oc, (size_t) rows * H, "wide norm2 host check");
+                float max_err = 0.f, max_err2 = 0.f;
+                for (size_t i = 0; i < ho.size(); ++i) {
+                    max_err = std::max(max_err, std::fabs(ho[i] - want_out[i]));
+                    max_err2 = std::max(max_err2, std::fabs(ho2[i] - want_out2[i]));
+                }
                 check(max_err < 1e-4f, "wide_read norm matches host reference");
+                check(max_err2 < 1e-4f, "wide_read second norm matches host reference");
             }
-            cudaFree(sa); cudaFree(sb); cudaFree(dl); cudaFree(dn); cudaFree(up); cudaFree(ad);
-            cudaFree(oa); cudaFree(ob);
+            cudaFree(sa); cudaFree(sb); cudaFree(dl); cudaFree(dn); cudaFree(dn2); cudaFree(up); cudaFree(ad);
+            cudaFree(oa); cudaFree(ob); cudaFree(oc); cudaFree(od);
         }
     }
 
@@ -1178,6 +1219,158 @@ int main(int argc, char** argv) {
         cudaFree(q0); cudaFree(k0); cudaFree(v0); cudaFree(d0); cudaFree(b0); cudaFree(s0);
         cudaFree(q1); cudaFree(k1); cudaFree(v1); cudaFree(d1); cudaFree(b1); cudaFree(s1);
         cudaFree(o0); cudaFree(o1); cudaFree(da); cudaFree(dt); cudaFree(scratch);
+    }
+
+    // BF16 Q/K prefill parity: FP32 conv+norm -> gdp_prefill_normalized versus BF16 conv+norm ->
+    // gdp_prefill_normalized_bf16. Covers the 16-row conv tile, 16-row TC chunk and 1,024-row scratch strip.
+    {
+        std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+        std::uniform_real_distribution<float> dist_ctrl(-1.5f, 1.5f);
+        std::normal_distribution<float> ctrl(0.f, 1.f);
+        auto make_conv_w = [&](int C) {
+            std::vector<uint16_t> w((size_t) C * 4);
+            for (uint16_t& x : w) x = halo::kernels::bf16_from_f32(0.5f + dist(rng));
+            return w;
+        };
+        const std::vector<uint16_t> qw = make_conv_w(kQCh);
+        const std::vector<uint16_t> kw = make_conv_w(kKCh);
+        const std::vector<uint16_t> vw = make_conv_w(kVCh);
+        std::vector<uint16_t> alog(kHeads), dtb(kHeads);
+        for (int i = 0; i < kHeads; ++i) {
+            alog[i] = halo::kernels::bf16_from_f32(-1.5f);
+            dtb[i] = halo::kernels::bf16_from_f32(0.f);
+        }
+        auto alloc_copy_u16 = [&](const std::vector<uint16_t>& x, const char* what) {
+            uint16_t* p = nullptr;
+            check(cudaMalloc(&p, x.size() * sizeof(uint16_t)) == cudaSuccess, what);
+            h2d(p, x, what);
+            return p;
+        };
+        auto alloc_copy_f32 = [&](const std::vector<float>& x, const char* what) {
+            float* p = nullptr;
+            check(cudaMalloc(&p, x.size() * sizeof(float)) == cudaSuccess, what);
+            h2d(p, x, what);
+            return p;
+        };
+        uint16_t* da = alloc_copy_u16(alog, "bf16 parity alog");
+        uint16_t* dt = alloc_copy_u16(dtb, "bf16 parity dtb");
+        uint16_t* qw_d = alloc_copy_u16(qw, "bf16 parity qw");
+        uint16_t* kw_d = alloc_copy_u16(kw, "bf16 parity kw");
+        uint16_t* vw_d = alloc_copy_u16(vw, "bf16 parity vw");
+        void* scratch = nullptr;
+        check(cudaMalloc(&scratch, gdp_scan_tc_scratch_bytes()) == cudaSuccess, "bf16 parity scratch");
+
+        for (const int rows : {64, 100, 1025}) {
+            const size_t nq = (size_t) rows * kQCh, nk = (size_t) rows * kKCh, nv = (size_t) rows * kVCh;
+            const size_t nd = (size_t) rows * kHeads, nb = (size_t) rows * kHeads * kHouse;
+            const size_t no = (size_t) rows * kOutStride;
+            std::vector<float> qraw(nq), kraw(nk), vraw(nv), decay(nd), beta(nb), state0(kGdpLayer);
+            for (float& x : qraw) x = dist(rng);
+            for (float& x : kraw) x = dist(rng);
+            for (float& x : vraw) x = dist(rng);
+            for (float& x : decay) x = dist_ctrl(rng);
+            for (float& x : beta) x = ctrl(rng);
+            for (float& x : state0) x = dist(rng);
+            std::vector<float> qhist0((size_t) 3 * kQCh), khist0((size_t) 3 * kKCh), vhist0((size_t) 3 * kVCh);
+            for (float& x : qhist0) x = dist_ctrl(rng);
+            for (float& x : khist0) x = dist_ctrl(rng);
+            for (float& x : vhist0) x = dist_ctrl(rng);
+
+            float* qraw_d = alloc_copy_f32(qraw, "bf16 parity qraw");
+            float* kraw_d = alloc_copy_f32(kraw, "bf16 parity kraw");
+            float* vraw_d = alloc_copy_f32(vraw, "bf16 parity vraw");
+            float* qhist_old = alloc_copy_f32(qhist0, "bf16 parity qhist old");
+            float* qhist_new = alloc_copy_f32(qhist0, "bf16 parity qhist new");
+            float* khist_old = alloc_copy_f32(khist0, "bf16 parity khist old");
+            float* khist_new = alloc_copy_f32(khist0, "bf16 parity khist new");
+            float* vhist_d = alloc_copy_f32(vhist0, "bf16 parity vhist");
+            float *qconv_f = nullptr, *kconv_f = nullptr, *vconv = nullptr;
+            uint16_t *qconv_b = nullptr, *kconv_b = nullptr;
+            check(cudaMalloc(&qconv_f, nq * sizeof(float)) == cudaSuccess, "bf16 parity qconv fp32");
+            check(cudaMalloc(&kconv_f, nk * sizeof(float)) == cudaSuccess, "bf16 parity kconv fp32");
+            check(cudaMalloc(&qconv_b, nq * sizeof(uint16_t)) == cudaSuccess, "bf16 parity qconv bf16");
+            check(cudaMalloc(&kconv_b, nk * sizeof(uint16_t)) == cudaSuccess, "bf16 parity kconv bf16");
+            check(cudaMalloc(&vconv, nv * sizeof(float)) == cudaSuccess, "bf16 parity vconv");
+            float* d_old = alloc_copy_f32(decay, "bf16 parity decay old");
+            float* b_old = alloc_copy_f32(beta, "bf16 parity beta old");
+            float* d_new = alloc_copy_f32(decay, "bf16 parity decay new");
+            float* b_new = alloc_copy_f32(beta, "bf16 parity beta new");
+            float* s_old = alloc_copy_f32(state0, "bf16 parity state old");
+            float* s_new = alloc_copy_f32(state0, "bf16 parity state new");
+            float *o_old = nullptr, *o_new = nullptr;
+            check(cudaMalloc(&o_old, no * sizeof(float)) == cudaSuccess, "bf16 parity out old");
+            check(cudaMalloc(&o_new, no * sizeof(float)) == cudaSuccess, "bf16 parity out new");
+
+            conv4_silu_norm_window(qraw_d, qhist_old, qw_d, kQCh, qconv_f, rows, true, nullptr);
+            conv4_silu_norm_window(kraw_d, khist_old, kw_d, kKCh, kconv_f, rows, false, nullptr);
+            conv4_silu_window(vraw_d, vhist_d, vw_d, kVCh, vconv, nullptr, 0, 0, rows, nullptr);
+            check(conv4_silu_norm_window_bf16(qraw_d, qhist_new, qw_d, kQCh, qconv_b, rows, true, nullptr),
+                  "BF16 conv Q window launches");
+            check(conv4_silu_norm_window_bf16(kraw_d, khist_new, kw_d, kKCh, kconv_b, rows, false, nullptr),
+                  "BF16 conv K window launches");
+            check(cudaDeviceSynchronize() == cudaSuccess, "bf16 parity conv sync");
+
+            const std::vector<float> qf = download(qconv_f, nq, "bf16 parity qconv fp32 download");
+            const std::vector<float> kf = download(kconv_f, nk, "bf16 parity kconv fp32 download");
+            const std::vector<uint16_t> qb = download(qconv_b, nq, "bf16 parity qconv bf16 download");
+            const std::vector<uint16_t> kb = download(kconv_b, nk, "bf16 parity kconv bf16 download");
+            bool qround_ok = true, kround_ok = true;
+            for (size_t i = 0; i < nq; ++i) {
+                if (qb[i] != halo::kernels::bf16_from_f32(qf[i])) {
+                    qround_ok = false;
+                    break;
+                }
+            }
+            for (size_t i = 0; i < nk; ++i) {
+                if (kb[i] != halo::kernels::bf16_from_f32(kf[i])) {
+                    kround_ok = false;
+                    break;
+                }
+            }
+            check(qround_ok, "BF16 conv Q rows equal RNE rounding of FP32 rows");
+            check(kround_ok, "BF16 conv K rows equal RNE rounding of FP32 rows");
+            expect_bits_device(qhist_old, qhist_new, (size_t) 3 * kQCh, "BF16 conv Q history matches FP32 path");
+            expect_bits_device(khist_old, khist_new, (size_t) 3 * kKCh, "BF16 conv K history matches FP32 path");
+
+            gdp_prefill_normalized(qconv_f, kconv_f, vconv, d_old, b_old, da, dt, s_old, rows, o_old, nullptr, scratch);
+            check(gdp_prefill_normalized_bf16(qconv_b, kconv_b, vconv, d_new, b_new, da, dt, s_new, rows, o_new,
+                                              nullptr, scratch),
+                  "gdp_prefill_normalized_bf16 launches");
+            check(cudaDeviceSynchronize() == cudaSuccess, "bf16 parity gdp sync");
+
+            expect_bits_device(d_old, d_new, nd, "BF16 prefill decay controls match FP32 path bitwise");
+            expect_bits_device(b_old, b_new, nb, "BF16 prefill beta controls match FP32 path bitwise");
+            expect_bits_device(o_old, o_new, no, "BF16 prefill outputs match FP32 path bitwise");
+            expect_bits_device(s_old, s_new, (size_t) kGdpLayer, "BF16 prefill state matches FP32 path bitwise");
+
+            cudaFree(qraw_d); cudaFree(kraw_d); cudaFree(vraw_d);
+            cudaFree(qhist_old); cudaFree(qhist_new); cudaFree(khist_old); cudaFree(khist_new); cudaFree(vhist_d);
+            cudaFree(qconv_f); cudaFree(kconv_f); cudaFree(qconv_b); cudaFree(kconv_b); cudaFree(vconv);
+            cudaFree(d_old); cudaFree(b_old); cudaFree(d_new); cudaFree(b_new);
+            cudaFree(s_old); cudaFree(s_new); cudaFree(o_old); cudaFree(o_new);
+            std::printf("BF16 conv+norm -> gdp_prefill_normalized_bf16 parity: rows=%d\n", rows);
+        }
+
+        // Guard checks: the BF16 entry points refuse the FP32/fallback geometry without launching.
+        check(!conv4_silu_norm_window_bf16(nullptr, nullptr, nullptr, kQCh, nullptr, 63, true, nullptr),
+              "BF16 conv window rejects T < 64");
+        check(!conv4_silu_norm_window_bf16(nullptr, nullptr, nullptr, 100, nullptr, 64, false, nullptr),
+              "BF16 conv window rejects C not a multiple of 256");
+        std::vector<float> guard_d((size_t) 63 * kHeads), guard_b((size_t) 63 * kHeads * kHouse);
+        for (float& x : guard_d) x = dist(rng);
+        for (float& x : guard_b) x = dist(rng);
+        float* gd = alloc_copy_f32(guard_d, "bf16 guard decay");
+        float* gb = alloc_copy_f32(guard_b, "bf16 guard beta");
+        check(!gdp_prefill_normalized_bf16(nullptr, nullptr, nullptr, gd, gb, da, dt, nullptr, 63, nullptr, nullptr,
+                                          scratch),
+              "gdp_prefill_normalized_bf16 rejects rows < 64");
+        expect_same_host(gd, guard_d, "gdp_prefill_normalized_bf16 rejection leaves decay unchanged");
+        expect_same_host(gb, guard_b, "gdp_prefill_normalized_bf16 rejection leaves beta unchanged");
+        check(!gdp_scan_tc_eligible(nullptr, nullptr, nullptr, nullptr, nullptr, 64, nullptr, nullptr),
+              "gdp_scan_tc_eligible rejects absent state and scratch");
+
+        cudaFree(gd); cudaFree(gb);
+        cudaFree(da); cudaFree(dt); cudaFree(qw_d); cudaFree(kw_d); cudaFree(vw_d); cudaFree(scratch);
     }
 
     run_abort_checks(argv[0]);

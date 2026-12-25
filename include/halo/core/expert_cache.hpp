@@ -157,6 +157,7 @@ public:
         if (fresh != kNotResident) --resident_count_;
         fresh = old;
         old = kNotResident;
+        mark_residency_changed();
     }
 
     /// **GIVE EACH LAYER ITS OWN SLOTS.**
@@ -210,6 +211,10 @@ public:
 
     /// Slots filled so far, for the startup report.
     int64_t fills() const { return fills_.load(); }
+    /// Increments whenever slot addresses or backed-slot extent change (shrink, grow, open, close).
+    uint64_t address_version() const { return address_version_; }
+    /// Increments whenever residency changes (admit, evict, place, replace).
+    uint64_t residency_version() const { return residency_version_; }
 
 private:
     int64_t slot_end(int64_t n) const { return off_.empty() ? n * blob_ : (int64_t) off_[(size_t) n]; }
@@ -244,6 +249,13 @@ private:
     std::vector<int64_t> cap_;    ///< [slots] per-slot capacity when sized (empty: blob_)
     std::vector<int64_t> layer_blob_bytes_;   ///< [n_layers] per-layer blob size for open_layered_sized
     int64_t resident_count_ = 0;
+    uint64_t address_version_ = 1;
+    uint64_t residency_version_ = 1;
+    void mark_address_changed() {
+        ++address_version_;
+        ++residency_version_;
+    }
+    void mark_residency_changed() { ++residency_version_; }
 };
 
 }  // namespace halo::core

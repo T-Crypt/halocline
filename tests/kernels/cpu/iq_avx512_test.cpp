@@ -20,6 +20,8 @@
 #include "halo/kernels/cpu/iq_avx512.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"
 
+#include <immintrin.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -32,9 +34,84 @@
 
 namespace cpu = halo::kernels::cpu;
 
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#define TEST_AVX512 __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq")))
+#else
+#define TEST_AVX512
+#endif
+
 namespace {
 
+// The old separate post-pass: the Mistral5 native expert activation (src/models/mistral5/cpu_expert.cpp)
+// followed by quantize_q8_K_avx512, kept here as the bitwise reference for the fused kernel.
+TEST_AVX512 inline __m512 ref_bf_round_ps(__m512 x) {
+    const __m512i u = _mm512_castps_si512(x);
+    const __m512i lsb = _mm512_and_si512(_mm512_srli_epi32(u, 16), _mm512_set1_epi32(1));
+    const __m512i rnd = _mm512_and_si512(
+        _mm512_add_epi32(_mm512_add_epi32(u, lsb), _mm512_set1_epi32(0x7fff)),
+        _mm512_set1_epi32((int) 0xffff0000u));
+    const __mmask16 nanm = _mm512_cmp_ps_mask(x, x, _CMP_UNORD_Q);
+    if (nanm) [[unlikely]] {
+        const __m512i nan_bits = _mm512_or_si512(
+            _mm512_and_si512(u, _mm512_set1_epi32((int) 0xffff0000u)), _mm512_set1_epi32(64 << 16));
+        return _mm512_castsi512_ps(_mm512_mask_mov_epi32(rnd, nanm, nan_bits));
+    }
+    return _mm512_castsi512_ps(rnd);
+}
+
+TEST_AVX512 inline __m512 ref_tanh_ps(__m512 x) {
+    const __m512 absx = _mm512_abs_ps(x);
+    const __mmask16 small = _mm512_cmp_ps_mask(absx, _mm512_set1_ps(0.5f), _CMP_LT_OQ);
+    const __m512 y = _mm512_min_ps(absx, _mm512_set1_ps(10.f));
+    const __m512 two_y = _mm512_add_ps(y, y);
+    const __m512 z = _mm512_mul_ps(y, _mm512_set1_ps(2.8853900817779268f));
+    const __m512 n = _mm512_roundscale_ps(z, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    const __m512 r = _mm512_fnmadd_ps(n, _mm512_set1_ps(0.6931471805599453f), two_y);
+    __m512 p = _mm512_set1_ps(1.f / 5040.f);
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f / 720.f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f / 120.f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f / 24.f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f / 6.f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(0.5f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f));
+    p = _mm512_fmadd_ps(p, r, _mm512_set1_ps(1.f));
+    const __m512i ni = _mm512_cvtps_epi32(n);
+    const __m512i scale_i = _mm512_slli_epi32(_mm512_add_epi32(ni, _mm512_set1_epi32(127)), 23);
+    const __m512 e = _mm512_mul_ps(p, _mm512_castsi512_ps(scale_i));
+    const __m512 one = _mm512_set1_ps(1.f);
+    const __m512 tlarge = _mm512_div_ps(_mm512_sub_ps(e, one), _mm512_add_ps(e, one));
+    const __m512 x2 = _mm512_mul_ps(x, x);
+    __m512 q = _mm512_set1_ps(0.000239129f);
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(0.000590027f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(-0.00145573f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(0.00359213f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(-0.00886324f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(0.02186949f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(-0.05396825f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(0.13333333f));
+    q = _mm512_fmadd_ps(q, x2, _mm512_set1_ps(-0.33333333f));
+    const __m512 smallv = _mm512_fmadd_ps(_mm512_mul_ps(x, x2), q, x);
+    const __m512 mag = _mm512_mask_blend_ps(small, tlarge, smallv);
+    const __m512 res = _mm512_or_ps(mag, _mm512_and_ps(x, _mm512_set1_ps(-0.0f)));
+    const __mmask16 nanm = _mm512_cmp_ps_mask(x, x, _CMP_UNORD_Q);
+    return nanm ? _mm512_mask_mov_ps(res, nanm, x) : res;
+}
+
+TEST_AVX512 inline __m512 ref_activate_ps(__m512 s) {
+    const __m512 cl =
+        _mm512_mul_ps(ref_tanh_ps(_mm512_mul_ps(s, _mm512_set1_ps(0.0625f))), _mm512_set1_ps(16.f));
+    const __m512 cb = ref_bf_round_ps(cl);
+    const __m512 r = _mm512_max_ps(cb, _mm512_setzero_ps());
+    return ref_bf_round_ps(_mm512_mul_ps(r, r));
+}
+
+TEST_AVX512 void ref_activate(const float* src, float* dst, int n) {
+    for (int i = 0; i + 16 <= n; i += 16)
+        _mm512_storeu_ps(dst + i, ref_activate_ps(_mm512_loadu_ps(src + i)));
+}
+
 constexpr int H = cpu::H, FF = cpu::FF, MAXT = 8, MODES = 4;
+constexpr int kLatent = 768, kHidden = 4096, kHqBytes = 16 * 292;
 
 struct Frozen {
     int type;
@@ -158,6 +235,23 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            // odd row ranges: a row pair plus a single-row tail must equal each token's nt=1 row words
+            for (int nt : {1, 2, 5, 8}) {
+                const int ranges[3][2] = {{1, 2}, {1, 6}, {3, FF - 1}};
+                const void* ap[MAXT];
+                std::vector<std::vector<float>> sub(nt, std::vector<float>(FF));
+                float* sp[MAXT];
+                for (int t = 0; t < nt; ++t) {
+                    ap[t] = act[(size_t) t].data();
+                    sp[t] = sub[(size_t) t].data();
+                }
+                for (const auto& rg : ranges) {
+                    cpu::iq512_rows(type, blob.data(), f.gu_row, H, ap, nt, sp, rg[0], rg[1]);
+                    for (int t = 0; t < nt; ++t)
+                        for (int r = rg[0]; r < rg[1]; ++r)
+                            tok_diff += std::memcmp(&sub[(size_t) t][(size_t) r], &one_d[(size_t) t][(size_t) r], 4) != 0;
+                }
+            }
         }
         const bool hash_ok = h == fz.hash;
         std::printf("  type %2d: hash %016llx %s, token-count dependence %zu words, dot rows vs double: max rel %.3g, "
@@ -171,6 +265,93 @@ int main(int argc, char** argv) {
         if (max_gu > 1e-4) { std::printf("REFERENCE ERROR too large for type %d (gate/up rows)\n", type); ++bad; }
     }
     std::printf("iq_avx512_test: %s\n", bad ? "FAIL" : "PASS");
+
+    {
+        // Fused Mistral5 native W1 post-pass: activation + Q8_K in one pass, bitwise the separate path.
+        int fbad = 0;
+        std::vector<float> edge(256 * 8);
+        auto set_bits = [&](size_t at, uint32_t u) {
+            float f;
+            std::memcpy(&f, &u, 4);
+            edge[at] = f;
+        };
+        for (int i = 0; i < 256 * 8; ++i) edge[(size_t) i] = (float) ((i * 37) % 41 - 20) / 3.f;
+        for (int i = 0; i < 256; ++i) {
+            edge[(size_t) i] = (i & 1) ? -0.0f : 0.0f;
+            edge[(size_t) (256 + i)] = -(float) (i % 64) * 0.25f;
+            edge[(size_t) (512 + i)] = 16.f + (float) (i % 31) * 0.5f;
+            edge[(size_t) (768 + i)] = i % 7 == 0 ? std::nanf("") : (float) ((i % 17) - 8) * 0.125f;
+            edge[(size_t) (1024 + i)] = i % 5 == 0 ? INFINITY : i % 11 == 0 ? -INFINITY : (float) (i % 9) - 4.f;
+            set_bits((size_t) (1280 + i), i % 4 == 0 ? 0x7fc00001u : i % 4 == 1 ? 0x7f800001u
+                                                              : i % 4 == 2 ? 0x00000001u : 0x807fffffu);
+            edge[(size_t) (1536 + i)] = (float) ((i % 65) - 32) * 0.0625f;
+            set_bits((size_t) (1792 + i), (uint32_t) (0x3f800000u + (uint32_t) (i % 256)) ^
+                                                   ((i % 3 == 0) ? 0x80000000u : 0u));
+        }
+        std::vector<float> act_got(edge.size()), act_ref(edge.size());
+        cpu::activate_clamped_relu2_avx512(edge.data(), act_got.data(), (int64_t) edge.size());
+        ref_activate(edge.data(), act_ref.data(), (int) edge.size());
+        for (size_t i = 0; i < edge.size(); ++i)
+            if (std::memcmp(&act_got[i], &act_ref[i], 4) != 0) ++fbad;
+        std::vector<uint8_t> qgot(edge.size() / 256 * 292), qref(edge.size() / 256 * 292);
+        cpu::quantize_q8_K_activate_avx512(edge.data(), qgot.data(), (int64_t) edge.size());
+        for (size_t b = 0; b < edge.size() / 256; ++b) {
+            std::vector<float> blk(edge.begin() + (ptrdiff_t) (b * 256), edge.begin() + (ptrdiff_t) ((b + 1) * 256));
+            ref_activate(blk.data(), blk.data(), 256);
+            cpu::quantize_q8_K_avx512(blk.data(), qref.data() + b * 292, 256);
+        }
+        if (std::memcmp(qgot.data(), qref.data(), qgot.size()) != 0) ++fbad;
+        std::vector<uint8_t> qgot_one(292), qref_one(292);
+        const float zero_block[256] = {};
+        float zero_act[256];
+        ref_activate(zero_block, zero_act, 256);
+        cpu::quantize_q8_K_activate_avx512(zero_block, qgot_one.data(), 256);
+        cpu::quantize_q8_K_avx512(zero_act, qref_one.data(), 256);
+        if (std::memcmp(qgot_one.data(), qref_one.data(), 292) != 0) ++fbad;
+
+        for (int type : {18, 21}) {
+            const size_t row_bytes = ggml_row_size((ggml_type) type, kLatent);
+            std::vector<uint8_t> blob(row_bytes * kHidden);
+            fill(blob, type, 900 + (uint64_t) type, 0);
+            std::mt19937 rng(17 + (unsigned) type);
+            std::uniform_real_distribution<float> nd(-3.f, 3.f);
+            std::vector<float> x((size_t) MAXT * kLatent);
+            for (float& v : x) v = nd(rng);
+            std::vector<uint8_t> xq((size_t) MAXT * kLatent / 256 * 292);
+            for (int t = 0; t < MAXT; ++t)
+                cpu::quantize_q8_K_avx512(x.data() + (size_t) t * kLatent,
+                                          xq.data() + (size_t) t * (kLatent / 256 * 292), kLatent);
+            for (int nt = 1; nt <= MAXT; ++nt) {
+                const void* ap[MAXT];
+                float* wp[MAXT];
+                std::vector<std::vector<float>> wrow(nt, std::vector<float>(kHidden));
+                for (int t = 0; t < nt; ++t) {
+                    ap[t] = xq.data() + (size_t) t * (kLatent / 256 * 292);
+                    wp[t] = wrow[(size_t) t].data();
+                }
+                cpu::iq512_rows(type, blob.data(), row_bytes, kLatent, ap, nt, wp, 0, kHidden);
+                std::vector<uint8_t> hq_fused((size_t) nt * kHqBytes), hq_ref((size_t) nt * kHqBytes);
+                for (int t = 0; t < nt; ++t) {
+                    cpu::quantize_q8_K_activate_avx512(wrow[(size_t) t].data(),
+                                                       hq_fused.data() + (size_t) t * kHqBytes, kHidden);
+                    for (int r = 0; r < kHidden; r += 256) {
+                        float blk[256];
+                        std::memcpy(blk, wrow[(size_t) t].data() + r, sizeof(blk));
+                        ref_activate(blk, blk, 256);
+                        cpu::quantize_q8_K_avx512(blk, hq_ref.data() + (size_t) t * kHqBytes + (size_t) (r / 256) * 292,
+                                                  256);
+                    }
+                }
+                if (std::memcmp(hq_fused.data(), hq_ref.data(), hq_fused.size()) != 0) {
+                    std::printf("  fused type %d nt %d: Q8_K mismatch\n", type, nt);
+                    ++fbad;
+                }
+            }
+        }
+        std::printf("fused activation+q8_K parity (edge/NaN, IQ3_XXS/IQ3_S nt 1..8): %s\n",
+                    fbad ? "MISMATCH" : "ok");
+        bad += fbad != 0;
+    }
 
     if (bench) {   // 200 gate/up rows (the pool's task) per call, the weights cache-resident: one thread's decode rate
         std::mt19937 rng(5);

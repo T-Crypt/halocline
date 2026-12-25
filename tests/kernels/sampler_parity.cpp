@@ -985,6 +985,228 @@ int split_parity(bool bench) {
     return bad;
 }
 
+// ---- greedy fast path (float4 scan) parity vs the scalar greedy scan ----
+void fill_greedy_row(float* r, int nv, int kind, std::mt19937& rng) {
+    std::normal_distribution<float> g(0.0f, 1.0f);
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (int i = 0; i < nv; ++i) r[i] = g(rng);
+    auto at = [&](int i) -> float& { return r[i % nv]; };
+    switch (kind) {
+        case 0:   // head tokens with a penalty-visible gap
+            for (int i = 0; i < nv; ++i) r[i] = std::min(r[i], 2.0f);
+            if (nv > 1) { r[0] = 5.0f; r[1] = 4.5f; }
+            else r[0] = 5.0f;
+            break;
+        case 1:   // exact ties, including tail positions
+            for (int i = 0; i < nv; ++i) r[i] = std::round(r[i] * 2.0f) / 2.0f;
+            if (nv > 4) { at(0) = at(nv / 2) = at(nv - 1) = 4.0f; }
+            else for (int i = 0; i < nv; ++i) r[i] = 4.0f;
+            break;
+        case 2:   // NaN and -inf mixed with a finite max
+            for (int i = 0; i < nv; ++i)
+                r[i] = (i % 5 == 0) ? nan : ((i % 5 == 1) ? -inf : ((i % 5 == 2) ? -2.0f : (float) (i % 3)));
+            if (nv > 1) at(nv / 2) = 3.0f;
+            break;
+        case 3:   // no finite candidate: NaN / -inf only
+            for (int i = 0; i < nv; ++i) r[i] = (i & 1) ? nan : -inf;
+            break;
+        case 4:   // tail token wins
+            if (nv > 1) {
+                for (int i = 0; i < nv - 1; ++i) r[i] = -2.0f;
+                r[nv - 1] = 9.0f;
+            } else r[0] = 9.0f;
+            break;
+        default:  // tie between token 0 and the tail: lowest index must win
+            for (int i = 0; i < nv; ++i) r[i] = (float) (i % 3) - 3.0f;
+            if (nv > 1) { r[0] = 7.0f; r[nv - 1] = 7.0f; }
+            else r[0] = 7.0f;
+            break;
+    }
+}
+
+int host_greedy_row(const float* row, int n_vocab, const int* hrow, int hlen, const float* bias,
+                    const halo::kernels::SamplerParams& p) {
+    float bv = -std::numeric_limits<float>::infinity();
+    int best = n_vocab;
+    for (int v = 0; v < n_vocab; ++v) {
+        int c = 0;
+        if (hrow != nullptr && hlen > 0) {
+            for (int i = 0; i < hlen; ++i)
+                if (hrow[i] == v) ++c;
+        }
+        float s = row[v];
+        if (bias != nullptr) s += bias[v];
+        if (c > 0) {
+            if (s <= 0.0f) s *= p.penalty_repeat; else s /= p.penalty_repeat;
+            s -= (float) c * p.penalty_freq + (c > 0 ? 1.0f : 0.0f) * p.penalty_present;
+        }
+        if (s > bv) { bv = s; best = v; }
+    }
+    return best < n_vocab ? best : 0;
+}
+
+int greedy_fast_parity() {
+    using namespace halo::kernels;
+    int bad = 0, checks = 0;
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const int vocabs[] = {1, 2, 3, 4, 5, 7, 15, 16, 17, 31, 33, 511, 512, 513, 4097, 100003, 248320};
+    const int T = 6, H = 8;
+    for (int nv : vocabs) {
+        std::mt19937 rng((unsigned) (4200 + nv));
+        std::vector<float> logits((size_t) T * (size_t) nv);
+        for (int r = 0; r < T; ++r) fill_greedy_row(logits.data() + (size_t) r * nv, nv, r, rng);
+        std::vector<int> hist((size_t) T * H, -1);
+        for (int r = 0; r < T; ++r) {
+            int* h = hist.data() + (size_t) r * H;
+            h[0] = nv + 5;
+            h[1] = -7;
+            h[4] = 0;
+            h[5] = 0;
+            h[6] = nv > 1 ? 1 : 0;
+            h[7] = nv > 2 ? 2 : 0;
+        }
+        std::vector<float> bias((size_t) nv, 0.0f);
+        if (nv > 0) bias[0] = -inf;
+        if (nv > 2) bias[2] = 10.0f;
+        if (nv > 3) bias[3] = nan;
+        const size_t total = (size_t) T * (size_t) nv;
+        std::vector<float> aligned_h = logits;
+        std::vector<float> unaligned_h(total + 1, 1000.0f);
+        std::copy(logits.begin(), logits.end(), unaligned_h.begin() + 1);
+        float *d_al = nullptr, *d_un_base = nullptr, *d_bias = nullptr;
+        int* d_hist = nullptr;
+        check(cudaMalloc(&d_al, total * sizeof(float)), "greedy aligned malloc");
+        check(cudaMalloc(&d_un_base, (total + 1) * sizeof(float)), "greedy unaligned malloc");
+        check(cudaMalloc(&d_bias, bias.size() * sizeof(float)), "greedy bias malloc");
+        check(cudaMalloc(&d_hist, hist.size() * sizeof(int)), "greedy hist malloc");
+        check(cudaMemcpy(d_al, aligned_h.data(), aligned_h.size() * sizeof(float), cudaMemcpyHostToDevice), "greedy aligned copy");
+        check(cudaMemcpy(d_un_base, unaligned_h.data(), unaligned_h.size() * sizeof(float), cudaMemcpyHostToDevice), "greedy unaligned copy");
+        check(cudaMemcpy(d_bias, bias.data(), bias.size() * sizeof(float), cudaMemcpyHostToDevice), "greedy bias copy");
+        check(cudaMemcpy(d_hist, hist.data(), hist.size() * sizeof(int), cudaMemcpyHostToDevice), "greedy hist copy");
+        const float* d_un = d_un_base + 1;
+
+        auto run = [&](const float* d_logits, const SamplerParams& p, const int* d_h, int hlen,
+                       const float* d_b) -> std::vector<int> {
+            int* d_out = nullptr;
+            check(cudaMalloc(&d_out, (size_t) T * sizeof(int)), "greedy out malloc");
+            check(cudaMemset(d_out, 0xFF, (size_t) T * sizeof(int)), "greedy out fill");
+            SamplerParams q = p;
+            q.logit_bias = d_b;
+            sample_tokens(d_logits, T, nv, d_h, hlen, q, d_out, nullptr);
+            std::vector<int> out((size_t) T);
+            check(cudaMemcpy(out.data(), d_out, out.size() * sizeof(int), cudaMemcpyDeviceToHost), "greedy out back");
+            cudaFree(d_out);
+            return out;
+        };
+
+        auto check_case = [&](const char* name, const SamplerParams& p, const int* d_h, int hlen,
+                              const int* host_h, int host_hlen, bool use_bias) {
+            const std::vector<int> got_al = run(d_al, p, d_h, hlen, use_bias ? d_bias : nullptr);
+            const std::vector<int> got_un = run(d_un, p, d_h, hlen, use_bias ? d_bias : nullptr);
+            for (int r = 0; r < T; ++r) {
+                const float* row = logits.data() + (size_t) r * nv;
+                int hwin = 0;
+                const int* hrow = nullptr;
+                if (host_h != nullptr && host_hlen > 0) {
+                    hwin = p.penalty_last_n < host_hlen ? p.penalty_last_n : host_hlen;
+                    if (hwin < 0) hwin = 0;
+                    if (hwin > 0)
+                        hrow = host_h + (size_t) r * host_hlen + (size_t) (host_hlen - hwin);
+                }
+                const int want = host_greedy_row(row, nv, hrow, hwin, use_bias ? bias.data() : nullptr, p);
+                ++checks;
+                if (got_al[(size_t) r] != got_un[(size_t) r] || got_al[(size_t) r] != want) {
+                    ++bad;
+                    if (bad <= 12)
+                        std::printf("  GREEDY FAIL %s nv=%d row=%d: host %d aligned %d unaligned %d\n", name, nv, r,
+                                    want, got_al[(size_t) r], got_un[(size_t) r]);
+                }
+            }
+        };
+
+        SamplerParams base;
+        base.greedy = true;
+        base.temperature = 0.0f;
+        base.top_k = 0;
+        base.top_p = 1.0f;
+        base.seed = 77;
+        base.counter = 1;
+        check_case("fast path", base, nullptr, 0, nullptr, 0, false);
+        {
+            SamplerParams ps = base;
+            ps.penalty_last_n = 0;
+            check_case("fast path stale history", ps, d_hist, H, hist.data(), H, false);
+        }
+        {
+            SamplerParams pp = base;
+            pp.penalty_last_n = 4;
+            pp.penalty_repeat = 1.25f;
+            pp.penalty_freq = 0.2f;
+            pp.penalty_present = 1.5f;
+            check_case("penalty tail window", pp, d_hist, H, hist.data(), H, false);
+            pp.penalty_last_n = H;
+            check_case("penalty full window", pp, d_hist, H, hist.data(), H, false);
+            pp.penalty_last_n = 0;
+            pp.logit_bias = nullptr;
+            check_case("bias", pp, nullptr, 0, nullptr, 0, true);
+            pp.penalty_last_n = 4;
+            check_case("bias + penalty", pp, d_hist, H, hist.data(), H, true);
+        }
+        {
+            SamplerParams pt = base;
+            pt.greedy = false;
+            pt.temperature = 0.0f;
+            check_case("T=0 dispatch", pt, nullptr, 0, nullptr, 0, false);
+        }
+        {
+            // single-row guard after the row, pointer aligned and misaligned by one float
+            float* d_one = nullptr;
+            check(cudaMalloc(&d_one, ((size_t) nv + 8) * sizeof(float)), "greedy one malloc");
+            auto run_one = [&](const float* d_logits) -> int {
+                int* d_out = nullptr;
+                check(cudaMalloc(&d_out, sizeof(int)), "greedy one out malloc");
+                check(cudaMemset(d_out, 0xFF, sizeof(int)), "greedy one out fill");
+                sample_tokens(d_logits, 1, nv, nullptr, 0, base, d_out, nullptr);
+                int out = -1;
+                check(cudaMemcpy(&out, d_out, sizeof(int), cudaMemcpyDeviceToHost), "greedy one out back");
+                cudaFree(d_out);
+                return out;
+            };
+            for (int r = 0; r < T; ++r) {
+                const float* row = logits.data() + (size_t) r * nv;
+                std::vector<float> guard((size_t) nv + 8, 1000.0f);
+                std::copy(row, row + nv, guard.begin());
+                check(cudaMemcpy(d_one, guard.data(), guard.size() * sizeof(float), cudaMemcpyHostToDevice),
+                      "greedy one copy");
+                const int got_al = run_one(d_one);
+                std::fill(guard.begin(), guard.end(), 1000.0f);
+                std::copy(row, row + nv, guard.begin() + 1);
+                check(cudaMemcpy(d_one, guard.data(), guard.size() * sizeof(float), cudaMemcpyHostToDevice),
+                      "greedy one copy");
+                const int got_un = run_one(d_one + 1);
+                const int want = host_greedy_row(row, nv, nullptr, 0, nullptr, base);
+                ++checks;
+                if (got_al != want || got_un != want) {
+                    ++bad;
+                    if (bad <= 12)
+                        std::printf("  GREEDY FAIL single-row guard nv=%d row=%d: host %d aligned %d misaligned %d\n",
+                                    nv, r, want, got_al, got_un);
+                }
+            }
+            cudaFree(d_one);
+        }
+        cudaFree(d_al);
+        cudaFree(d_un_base);
+        cudaFree(d_bias);
+        cudaFree(d_hist);
+    }
+    std::printf("  greedy fast-path parity (ties/NaN/-inf/tail/bias/penalty, multi-row): %d row cases, %d mismatches\n",
+                checks, bad);
+    return bad;
+}
+
 }  // namespace
 
 // ---- drawn drafts (speculative sampling): rows that carry a draft drawn from a proposal q keep it by min(1, p / q), else
@@ -1093,13 +1315,19 @@ int drawn_parity() {
 }
 
 int main(int argc, char** argv) {
-    bool selftest = false, bench = false, split = false, drawn = false;
+    bool selftest = false, bench = false, split = false, drawn = false, greedy = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--selftest") selftest = true;
         else if (std::string(argv[i]) == "--bench") bench = true;
         else if (std::string(argv[i]) == "--split") split = true;
         else if (std::string(argv[i]) == "--drawn") drawn = true;
-        else { std::fprintf(stderr, "usage: sampler_parity [--selftest] [--bench] [--split [--bench]] [--drawn]\n"); return 2; }
+        else if (std::string(argv[i]) == "--greedy") greedy = true;
+        else { std::fprintf(stderr, "usage: sampler_parity [--selftest] [--bench] [--split [--bench]] [--drawn] [--greedy]\n"); return 2; }
+    }
+    if (greedy) {
+        const int bad = greedy_fast_parity();
+        std::printf(bad ? "GREEDY PARITY FAIL (%d)\n" : "GREEDY PARITY OK\n", bad);
+        return bad ? 1 : 0;
     }
     if (drawn) {
         const int bad = drawn_parity();
@@ -2030,6 +2258,7 @@ int main(int argc, char** argv) {
         bad += wrong;
     }
 
+    bad += greedy_fast_parity();
     bad += probe_parity();
     bad += split_parity(false);
 

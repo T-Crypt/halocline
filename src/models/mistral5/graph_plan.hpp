@@ -35,8 +35,9 @@ inline uint64_t graph_plan_key(int gdp_layer, bool kv_fp8, bool tc) {
 // A poisoned session never captures or replays again (capture/launch failures disable graphs entirely).
 inline GraphPlan graph_plan_decision(bool is_decode, int T, bool need_logits, bool profiling, bool need_hidden,
                                      bool save_state_rows, bool seen, bool poisoned) {
+    (void) need_hidden;
     if (poisoned) return GraphPlan::kSkip;
-    if (!is_decode || T != 1 || !need_logits || profiling || need_hidden || save_state_rows) return GraphPlan::kSkip;
+    if (!is_decode || T != 1 || !need_logits || profiling || save_state_rows) return GraphPlan::kSkip;
     return seen ? GraphPlan::kReplay : GraphPlan::kCapture;
 }
 

@@ -68,38 +68,62 @@ inline void check(const char* what) {
     }
 }
 
-// The lowest winning warp and lane reproduce the expert-ID tie break. Only the key
-// includes the router bias. Accumulate the selected scores in rank order.
+// The first 512 threads compute one sigmoid/key each; warp 0 then selects the
+// k ranked experts without repeated block barriers. Lane l owns the contiguous
+// expert range [16*l, 16*l+16), so the lowest lane and lowest slot reproduce the
+// expert-ID tie break. Only the key includes the router bias. Scores are summed
+// in rank order exactly as before.
 __global__ void router_topk_kernel(const float* __restrict__ logits, const float* __restrict__ bias, int n_expert, int k,
                                    int32_t* __restrict__ ids, float* __restrict__ weights) {
-    __shared__ unsigned winners[16];
+    __shared__ unsigned s_keys[512];
+    __shared__ float s_scores[512];
     __shared__ float s_sel[64];
     const int row = (int) blockIdx.x;
-    const int tid = (int) threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    float score = 0.f;
-    unsigned key = 0;
-    if (tid < n_expert) {
-        score = 1.0f / (1.0f + glibc_expf(-logits[(size_t) row * n_expert + tid]));
-        const float value = score + bias[tid];
-        const unsigned bits = __float_as_uint(value == 0.f ? 0.f : value);
-        key = (bits & 0x80000000u) ? ~bits : bits ^ 0x80000000u;
+    const int tid = (int) threadIdx.x;
+    if (tid < 512) {
+        float score = 0.f;
+        unsigned key = 0;
+        if (tid < n_expert) {
+            score = 1.0f / (1.0f + glibc_expf(-logits[(size_t) row * n_expert + tid]));
+            const float value = score + bias[tid];
+            const unsigned bits = __float_as_uint(value == 0.f ? 0.f : value);
+            key = (bits & 0x80000000u) ? ~bits : bits ^ 0x80000000u;
+        }
+        s_keys[tid] = key;
+        s_scores[tid] = score;
+    }
+    __syncthreads();
+    if (tid >= 32) return;
+    const int lane = tid;
+    unsigned lkey[16];
+    float lscore[16];
+#pragma unroll
+    for (int j = 0; j < 16; ++j) {
+        lkey[j] = s_keys[lane * 16 + j];
+        lscore[j] = s_scores[lane * 16 + j];
     }
     for (int rank = 0; rank < k; ++rank) {
-        const unsigned best = __reduce_max_sync(0xffffffffu, key);
-        const int best_lane = __ffs(__ballot_sync(0xffffffffu, key == best)) - 1;
-        if (lane == 0) winners[warp] = best;
-        __syncthreads();
-        const unsigned candidate = lane < 16 ? winners[lane] : 0;
-        const unsigned winner = __reduce_max_sync(0xffffffffu, candidate);
-        const int best_warp = __ffs(__ballot_sync(0xffffffffu, candidate == winner)) - 1;
-        if (warp == best_warp && lane == best_lane) {
-            ids[(size_t) row * k + rank] = tid;
-            s_sel[rank] = score;
-            key = 0;
+        unsigned best = lkey[0];
+        int best_j = 0;
+#pragma unroll
+        for (int j = 1; j < 16; ++j) {
+            if (lkey[j] > best) {
+                best = lkey[j];
+                best_j = j;
+            }
         }
-        __syncthreads();
+        const unsigned winner = __reduce_max_sync(0xffffffffu, best);
+        const unsigned mask = __ballot_sync(0xffffffffu, best == winner);
+        const int best_lane = __ffs(mask) - 1;
+        if (lane == best_lane) {
+            const int expert = lane * 16 + best_j;
+            ids[(size_t) row * k + rank] = expert;
+            s_sel[rank] = lscore[best_j];
+            lkey[best_j] = 0;
+        }
     }
-    if (tid == 0) {
+    __syncwarp();
+    if (lane == 0) {
         float sum = 0.f;
         for (int i = 0; i < k; ++i) sum += s_sel[i];
         for (int i = 0; i < k; ++i) weights[(size_t) row * k + i] = s_sel[i] / sum * 3.16f;

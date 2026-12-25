@@ -181,7 +181,11 @@ three rows measured 0.112 ms against 0.355 ms. Solo MTP chains capture all reque
 one CUDA graph: the ring position is a device scalar, draft KV and indexer rows write physical ring
 slots, the physical ring is scored with invalid slots masked, and the next draft token is read from
 device logprobs by `embed_row_dev` from a mapped draft-row embedding table. The server requests at
-most the last window's accepted drafts plus one, with a minimum of two.
+most the last window's accepted drafts plus one, with a minimum of two. A short-context MTP graph variant selects
+the single-block dynamic top-k when the deepest draft position is within `kSparseTopK`; deeper chains use the
+workspace selector. Host-position indexer batches up to 128 rows use the single-block selector below 64 Ki keys
+and the shared 128-block compact workspace above it; BF16 row scoring tiles 16 query rows and the deep-context
+score buffer holds at least 16 rows.
 
 Basalt-Ada's Mistral5 page describes swaps that replace cached copies of experts a conversation
 stopped using with experts it keeps routing to, prompt staging that borrows from cached copies, and
@@ -246,12 +250,19 @@ launch. Q8_1 activation quantization is fused into wide residual read/write, gat
 and the clamped-ReLU² epilogue, using the same block arithmetic and warp reduction order as the separate
 quantizer. Producers invalidate old cache keys before writing and mark the fused Q8_1 result after writing, so
 projections reuse the producer's quantization; prompt projections share one cached MMQ activation across matrices
-with the same input, width, rows and layout, and `wide_write_read` also serves prompt blocks. Native target experts
-and the embedded MXFP4 MTP layer offload resident-RAM misses to the 11-worker CPU
+with the same input, width, rows and layout, and `wide_write_read` also serves prompt blocks. Prompt native expert
+groups fuse clamped-ReLU² into the D4 Q8_1 quantizer and keep the two-step path for non-D4 layouts. Tensor-core
+GDP prompt blocks write BF16 Q/K directly from conv+SiLU+RMSNorm and feed stage A without an FP32 round trip.
+Native target experts and the embedded MXFP4 MTP layer offload resident-RAM misses to the 11-worker CPU
 pool (Q8_K activations, clamped ReLU² with BF16 rounding) while resident GPU work runs on the async MoE stream;
-the projection Q8_1 activation cache reuses unchanged inputs. The embedded MXFP4 MTP layer uses the
-device-planned MoE tail and its CPU mailbox even with native IQ target layers (`HALO_MISTRAL_MTP_DEV=0` disables it
-for comparison). The MTP graph's 192 MiB pinned draft embedding table is allocated once per model and shared by all
+the projection Q8_1 activation cache reuses unchanged inputs. Native IQ target layers and the embedded MXFP4 MTP
+layer use the device-planned MoE tail in decode windows: the device plan classifies resident and CPU entries,
+native W1/activation+Q8_1/W2 kernels consume the plan without a host router sync, and the CPU mailbox runs native
+misses through the CPU pool (`HALO_MISTRAL_MTP_DEV=0` disables the MTP layer's tail for comparison). Multi-session
+decode batches use the same device-planned tail across all rows through the lead session's plan and mailbox.
+Captured FP8 verify windows store KV, indexer K and query quanta in batched row launches; BF16 streamed-KV stores
+use one fused row, ring and tag launch. Parked-conversation images retain their typed KV buffers and copy only the
+suffix after the restored prefix; a dirty prefix or layout change falls back to a full image copy. The MTP graph's 192 MiB pinned draft embedding table is allocated once per model and shared by all
 sessions, and wide sampler buffers are reserved before a sampled window so a memory-short request fails cleanly.
 MTP drafter FP8 indexer scoring uses the tensor-core row kernel; the captured drafter graph scores
 the ring in logical position order, runs the multi-CTA dynamic top-k with its count-zero tail and uses a
@@ -267,7 +278,8 @@ keeps the borrowed slots as free slots and decode admits needed experts lazily f
 64-slot draft quota. Server mode applies the adaptive expert tier every decode window with up to 16 swaps and decay
 0.85; the saved expert-profile file is loaded on start when present. MTP drafts when one slot is active; with two
 or more active slots verification rows compete with fresh batch rows, so the server leaves MTP idle and preserves
-the non-drafting rate.
+the non-drafting rate. Drafter history stays current through those windows, so drafting resumes when one slot is
+active again.
 
 Live compact-pack measurements after the native-expert grouped/CPU/stream/MTP-tail fixes: a 26-token prompt
 streamed 128 tokens at 181.5 tok/s on a warm repeat (127.5 tok/s cold first request) with 54/102 MTP drafts
@@ -292,19 +304,91 @@ GPU / 7.86 ms wall on a different window mix.
 After the mixed scheduler, fused-cache and shared-embedding pass, the warm 26-token prompt with 128 output tokens
 measured 193.2-195.6 tok/s (54-55 of 101-103 MTP drafts accepted); a fresh 31,714-token prompt read in 5,129 ms
 (6,183 tok/s) and decoded at 169.7 tok/s with 43/71 drafts accepted, 90.5% expert-cache hit rate and 0.0% PCIe share.
+After the native device-tail, BF16-GDP, indexer-workspace and drafter-history pass, the warm 26-token prompt
+measured 241-253 tok/s with 72-78 of 98-110 drafts accepted; a fresh 21,154-token prompt read in 3,520-4,098 ms
+(5,162-6,010 tok/s), and a 7,071-token prompt decoded 64 tokens at 168.3 tok/s with 28/54 drafts accepted.
+After two-slot concurrent decode windows the same slot kept its drafter history and measured 78/110 drafts at
+252.5 tok/s.
+After the parked-KV reuse, batched-store, short-MTP-graph and multi-session-tail pass, the warm 26-token prompt
+measured 258-263 tok/s with 76-80 of 94-98 drafts accepted; a fresh 21,154-token prompt read in 3,506-4,067 ms
+(5,203-6,033 tok/s). Two concurrent decode streams measured 65.3 and 103.9 tok/s (aggregate 169 tok/s) and matched
+their sequential greedy outputs byte for byte.
+
+After the resident-prefix bypass, exact-width projection and native decode-kernel pass, the device-plan MoE
+kernel pass, the CPU-pool scheduler pass and the native short-prompt grouped pass, a warm 128-token short-prompt
+request completed in 0.79-0.87 s (median 0.87 s) with 56 of 95 drafts accepted. The engine's pass logs recorded
+164-204 tok/s on the target pass (pass-to-pass acceptance varies). A fresh 84-token prompt read in 179 ms
+(468 tok/s), down from 539 ms before the pass, and an 82-token continuation read in 137 ms (595 tok/s). Isolated
+microbenchmarks measured the native T=2..4 decode projection kernels 2-16% faster on Q4_K and 2-7% faster on
+IQ4_XS at small output widths (parity-bitwise), the device MoE plan kernel T=4 mixed at 6.4 us against 73.0 us
+(about 1.9 ms less serialized plan work across 28 layers), the combine kernel 1.2-1.55x faster, and CPU pool
+start/wait latency 20-30% lower at the gaps between decode layers. The FP8 split-cache online attention removes
+the selected-row gather for long streamed prompts, the resident-prefix bypass removes decode gathers and staging
+while `pos+T <= kv-resident`, and the short-context target graph uses the TC FP8 scorer, single-block top-k and
+resident-prefix direct reads. The host tokenizer uses a byte trie for special literals, reuses pre-tokenizer
+scratch, and parses token lists with `std::from_chars`; the server tool-call parser scans JSON incrementally and
+the API collectors accumulate pieces instead of quadratic string concatenation.
+
+After the vectorized FP8 attention, grouped-expert compaction, streamed-staging overlap, Q8 prompt buffer,
+state-slot cleanup, suffix-reset and server hot-path pass, an 82-token continuation read in 108 ms (757 tok/s,
+down from 137 ms); a fresh 2,730-token prompt read in 1,057 ms (2,583 tok/s) and decoded 8 tokens at 155 tok/s;
+a 2,187-token prompt read in 773 ms (2,829 tok/s) against 1,042 ms before the pass. Warm 128-token short-prompt
+requests completed in 0.94-0.99 s with 36 of 66-67 drafts accepted (pass logs 151-165 tok/s; acceptance varies
+with prompt and placement). Isolated microbenchmarks measured the short-context FP8 attention/store verify
+chain 2.15-2.81x faster at T=1..4 (6.1x at T=5..8), the grouped native expert kernels up to 18-24% faster on
+duplicate experts with small T=1 regressions up to 9-10% on tiny distinct shapes, and the router warp
+selection parity-bitwise with 20 fewer block barriers per call. Native prompt compaction covers 129-512-row
+blocks without recomputing hot groups, Q8 prompt projection activations are always allocated for prompt layouts
+when available, and streamed KV staging overlaps the sparse projections. Conversation parking now moves checkpoint
+chains instead of deep-copying, filters disk checkpoints before copying, and resets suffix tables in O(1).
+Server state updates reduce per-token lock copies and metrics slot-table rebuilds (metrics 4x faster in
+microbenchmarks), and the protocol tokenizer runs on a bounded FIFO worker so STOP and control lines keep flowing
+during long tokenization.
+
+After the union-gather, fused-residual, policy and CPU-kernel pass, a fresh 1,830-token prompt read in 611 ms
+(2,996 tok/s) using a single 1,830-row block, a fresh 3,450-token prompt read in 939 ms (3,676 tok/s), and a fresh
+6,330-token prompt read in 1,467 ms (4,314 tok/s) against 2,081 ms for a fresh 6,507-token prompt before the pass.
+Warm 128-token short-prompt requests completed in 0.78-0.95 s with pass logs at 190-207 tok/s and 31-34 accepted
+drafts of 74-81 offered (acceptance varies). Synthetic measurements show union-selected KV gather at 0.34 ms
+against 0.73 ms for the per-row gather at 75% overlap (U=5,632), wide residual write plus next-norm fusion
+1.6x faster (37.1 to 23.2 us at 118 rows), CPU native IQ row decode 1.37-1.90x faster at nt=5..8 and
+1.04-1.32x at nt=1..4 bitwise, and the combined device-release MoE wait removes the per-layer wait launch
+while avoiding multi-block host-memory polling. Indexer top-k scales its compact capacity within the existing
+workspace when the active batch has fewer than 256 rows, and the tensor-core indexer kernel specializes query
+group count to active rows. MTP policy keeps separate cost tables for greedy/sampled regimes and no-draft
+windows, resets per-request acceptance, and requests only the draft width the policy expects to verify. Streaming
+APIs group frames per event batch for one handler write while preserving exact SSE bytes.
+
+After the wide-projection, MTP small-T, async-swap and prompt-assist pass, `iq_mmvq` gained exact-bitwise wide
+kernels for types 12/16/17/18/20/21/22/23 (one row a block, shared per-call terms staged and replayed in the old
+lane order): 30-38% faster at T=8 on 1024 x 3072 small-row shapes; GDP batch T=3/4 improved 6-7% with 8-warp
+staged activation for smem <=25 KiB; projection shapes improved 8-18% at T=4/8; native Q5_K now handles the GDP
+`wo` path bitwise; small width-768 IQ4_XS projections improved 9-11% by row-group launch thresholds; and the
+device-planned single-W kernels use global activation rows with no per-block staging barriers. MTP MXFP4 small-T
+kernels added one-warp W1/W2 dispatch, hoisted weight/scale fragments, branchless sparse W2 tiles (5.7-7.2x faster
+at T=1..3) and a one-warp device plan for <=32 entries (~8% faster). CPU native W1 activation and Q8_K
+quantization are fused into one register pass (bitwise equal; pool launch/wait uses atomic completion); the restore
+stream hides the 31.65 MB verify-state copy (median 0.043 ms) behind MTP drafting; target T=2-4 graphs are
+pre-captured; the MoE service thread is persistent; adaptive swaps no longer synchronize their D2H copy inline;
+slot-pointer uploads split from residency uploads; and native prompt blocks up to 512 rows use RAM-resident CPU
+experts. On the live service a fresh 294-token prompt read in 153 ms (1,922 tok/s) against 484 ms before the
+pass; fresh 6,516-token prompts read in 1,376-1,671 ms (3,899-4,733 tok/s) with decode 219-266 tok/s on 8-token
+requests; a warm sampled 128-token request completed in 0.76-0.79 s at 166-170 tok/s; and a fresh 165-token greedy
+request read in 541-651 ms with 158-193 tok/s decode and 64/113 or 68/119 accepted drafts. Single live observations
+vary with host load and cache state. Draft policy now keeps same-regime chance calibration across requests, probes an
+unmeasured next width against its expected rate rather than a fixed joint threshold, and passes only verified draft
+chances; tokenizer plain spans use an ordered cursor in C++.
 
 ## Mixed prefill and decode
 
-In batch mode a Mistral5 prompt read runs in 4,096-token chunks while alone and 2,048-token chunks while active
-slots decode. Active slots decode for a whole-window budget of half the time a chunk took after each chunk, and a
-waiting shorter request takes precedence through the existing BYIELD path when the read is text-only, prompt caching
-is on and its target slot is free with room:
-the read parks its partial prefix in its reserved slot and resumes from it. A 21,155-token prompt beside two active
-500-token decodes read in 6.47 s with 251 decode windows (2.11 s) between its eleven chunks; before this scheduling a
-21,155-token prefill blocked active decode for its full 4.17 s (a 96-token decode fell from 0.54 s alone to 4.95 s
-with one token per window while prefill ran). A single decode next to that prompt now completes in 1.77 s with 34 of
-its 35 stream chunks delivered during the read, and a shorter request waiting behind a solo read is served after the
-first 4,096-token chunk while the read resumes with 4,096 reused tokens.
+In batch mode a Mistral5 prompt read uses the configured prefill/prompt-cache horizon capped at 16,384 rows while
+alone. While active slots decode, it starts in 512-token chunks and adapts the next chunk toward a 75 ms chunk
+target between 256 and 2,048 rows. Active slots decode for a whole-window budget of half the time a chunk took
+after each chunk, and a waiting shorter request takes precedence through the existing BYIELD path when the read is
+text-only, prompt caching is on and its target slot is free with room: the read parks its partial prefix in its
+reserved slot and resumes from its saved chunk. Before mixed scheduling a 21,155-token prefill blocked active
+decode for its full 4.17 s; the interleaving path bounds that gap to the adaptive chunk target while keeping
+active-slot decode windows running between chunks.
 
 Measured live-load budget on the RTX 4090 (24 GiB):
 
@@ -331,7 +415,8 @@ The earlier 60 GB MXFP4-pack deployment selected
 `--expert-profile-save /home/sam/.cache/halo-mistral/mistral5-72x512.prof`, and
 `--gpu 0`. The default `--trunk bf16x` keeps near-lossless 11.5 bpw blocks of the stored BF16 trunk; `--trunk bf16` keeps the stored weights unchanged and `--trunk mxfp8` is an opt-in lossy runtime quantization path.
 MTP drafts when one slot is active; with two or more active slots verification rows compete with fresh batch rows,
-so the server leaves MTP idle and preserves the non-drafting rate. It does not select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 plus Q8_0 MMQ tensor
+so the server leaves MTP idle and preserves the non-drafting rate. Drafter history stays current through those
+windows, so drafting resumes when one slot is active again. It does not select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 plus Q8_0 MMQ tensor
 prefill, the resident RAM mode, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096
 cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4395.5 MiB`, an expert cache of
 4,813 slots (14.98 GiB), and 11 CPU expert workers. With `--spec 0` the loader
@@ -771,14 +856,14 @@ each session on the combined stream. Shared projections, routed and shared exper
 head read weights once across all rows of the group. Batched GDP convolution, recurrence and gated
 RMSNorm take one descriptor per session and keep state and verification slots isolated per session;
 sparse KV/indexer writes and attention, indexer selection, logits, sampling and MTP drafting stay
-isolated per session. A batched slot requests no more drafts than
-its next window's row share can verify; with four slots in the 8-row batch each slot drafts one
-token, not a second token that cannot be tested. The grouped MXFP4 kernel shares one expert
-blob across up to 4 rows when a chunk repeats the expert (window count at least 32 entries).
-During decode, the routed-expert branch runs on a high-priority non-blocking stream after the
-router event, overlapping its GPU work with attention and shared-expert projections on the main
-stream before the combine join. Four-row projection windows reuse each activation pair across two
-output rows per warp.
+isolated per session. MTP drafting runs only when one slot is active; with two or more active slots the batch path
+leaves MTP idle and keeps drafter history current so drafting resumes alone. The grouped MXFP4
+kernel shares one expert blob across up to 4 rows when a chunk repeats the expert (window count
+at least 32 entries). During decode, the routed-expert branch runs on a high-priority non-blocking
+stream after the router event, overlapping its GPU work with attention and shared-expert
+projections on the main stream before the combine join. Small-row projection windows reuse one
+activation load across two or four output rows per warp, dispatch exact token widths, and share a
+double-buffered activation slice for long-input T=6..8 windows.
 
 On the deployed model with `--parallel 4`, 256k cells per slot, `--prefill auto:16384`, and
 `--kv-resident 5120`, startup chooses 2,048-row automatic blocks, reports 851.5 MiB of borrowable

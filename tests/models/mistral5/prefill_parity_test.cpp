@@ -10,6 +10,7 @@
 #include "mxfp4_host_model.hpp"
 
 #include "halo/kernels/bf16_proj.hpp"
+#include "halo/kernels/bf16_gemv.hpp"
 #include "halo/kernels/quantize_act.hpp"
 #include "halo/prefill/moe_mmq.hpp"
 #include "halo/ggml/ggml.h"
@@ -102,6 +103,91 @@ int main() {
         cudaMemcpy(q1.data(), dq1, qbytes, cudaMemcpyDeviceToHost);
         check(q0 == q1, "BF16 MMQ activation blocks match the float quantizer");
         cudaFree(dx); cudaFree(dxf); cudaFree(dq0); cudaFree(dq1);
+    }
+
+    // Fused clamped_relu2 + D4 q8_1 quantization: bitwise equal to clamped_relu2 then mmq::quantize for every D4
+    // layout; non-D4 layouts are refused without launching anything.
+    {
+        const ggml_type d4_types[] = {GGML_TYPE_Q2_0,   GGML_TYPE_Q8_0,    GGML_TYPE_Q5_0,   GGML_TYPE_Q3_K,
+                                      GGML_TYPE_Q6_K,   GGML_TYPE_IQ1_M,   GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS,
+                                      GGML_TYPE_IQ2_S,  GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S,  GGML_TYPE_IQ4_NL,
+                                      GGML_TYPE_IQ4_XS, GGML_TYPE_NVFP4};
+        const ggml_type other_types[] = {GGML_TYPE_Q2_K, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q5_1,
+                                         GGML_TYPE_IQ1_S, GGML_TYPE_Q8_1};
+        struct Shape {
+            int64_t rows, cols, ld;
+        };
+        const Shape shapes[] = {{17, 4096, 4096}, {5, 768, 768}, {4, 260, 272}, {3, 132, 132}, {1, 128, 128}};
+        auto gen = rng;
+        std::normal_distribution<float> nd(0.f, 1.f);
+        auto run = [&](ggml_type t, const Shape& sh) {
+            const int64_t rows = sh.rows, cols = sh.cols, ld = sh.ld;
+            const size_t nq = halo::prefill::mmq::q8_bytes(rows, cols);
+            std::vector<float> x((size_t) rows * (size_t) ld);
+            for (int64_t r = 0; r < rows; ++r)
+                for (int64_t c = 0; c < ld; ++c) {
+                    float v = nd(gen) * (gen() % 200 == 0 ? 12.f : 1.f);
+                    if (c >= cols) v = 100.f;   // padding between rows: never read
+                    if (r == 1) v = -std::fabs(v) - 1.f;   // clamps to 0
+                    if (r == 2) v = std::ldexp(nd(gen), -60 - (int) (gen() % 80));   // tiny / subnormal
+                    if (r == 3 && c == 0) v = INFINITY;
+                    if (r == 3 && c == 1) v = -INFINITY;
+                    if (r == 3 && c == 2) v = NAN;
+                    x[(size_t) r * ld + c] = v;
+                }
+            std::fill(x.begin(), x.begin() + cols, 0.f);   // row 0: all-zero blocks
+
+            float *dx = nullptr, *dh = nullptr;
+            uint8_t *dq_ref = nullptr, *dq_fused = nullptr;
+            check(cudaMalloc(&dx, x.size() * 4) == cudaSuccess && cudaMalloc(&dh, x.size() * 4) == cudaSuccess &&
+                      cudaMalloc(&dq_ref, nq) == cudaSuccess && cudaMalloc(&dq_fused, nq) == cudaSuccess,
+                  "fused clamped_relu2 quantize allocations");
+            cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+            cudaMemcpy(dh, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+            cudaMemset(dq_ref, 0x5a, nq);
+            cudaMemset(dq_fused, 0x5a, nq);
+            bool ok = halo::prefill::mmq::q8_1_layout((int) t) == 0;
+            if (ok) {
+                clamped_relu2(dh, (int) (rows * ld), dh, nullptr);
+                halo::prefill::mmq::quantize(dh, nullptr, dq_ref, (int) t, cols, ld, rows, nullptr);
+                ok = halo::prefill::mmq::clamped_relu2_quantize(dx, dq_fused, (int) t, cols, ld, rows, nullptr);
+            }
+            check(cudaDeviceSynchronize() == cudaSuccess, "fused clamped_relu2 quantize sync");
+            std::vector<uint8_t> q_ref(nq), q_fused(nq);
+            cudaMemcpy(q_ref.data(), dq_ref, nq, cudaMemcpyDeviceToHost);
+            cudaMemcpy(q_fused.data(), dq_fused, nq, cudaMemcpyDeviceToHost);
+            ok = ok && std::memcmp(q_ref.data(), q_fused.data(), nq) == 0;
+            std::vector<float> x_back(x.size());
+            cudaMemcpy(x_back.data(), dx, x.size() * 4, cudaMemcpyDeviceToHost);
+            ok = ok && std::memcmp(x.data(), x_back.data(), x.size() * 4) == 0;
+            if (!ok) {
+                std::printf("FAIL clamped_relu2_quantize type %d shape %lld x %lld (ld %lld)\n", (int) t,
+                            (long long) rows, (long long) cols, (long long) ld);
+                ++failures;
+            }
+            cudaFree(dx); cudaFree(dh); cudaFree(dq_ref); cudaFree(dq_fused);
+        };
+        for (ggml_type t : d4_types) {
+            check(halo::prefill::mmq::q8_1_layout((int) t) == 0, "D4 test type reports layout 0");
+            run(t, shapes[0]);
+        }
+        for (const Shape& sh : shapes) run(GGML_TYPE_Q8_0, sh);
+        for (ggml_type t : other_types) {
+            if (halo::prefill::mmq::supported((int) t))
+                check(halo::prefill::mmq::q8_1_layout((int) t) != 0, "non-D4 test type reports a non-D4 layout");
+            const size_t nq = halo::prefill::mmq::q8_bytes(3, 132);
+            uint8_t* dq = nullptr;
+            check(cudaMalloc(&dq, nq) == cudaSuccess, "non-D4 refusal allocation");
+            cudaMemset(dq, 0x5a, nq);
+            const bool handled = halo::prefill::mmq::clamped_relu2_quantize(nullptr, dq, (int) t, 132, 132, 3, nullptr);
+            cudaDeviceSynchronize();
+            std::vector<uint8_t> q(nq);
+            cudaMemcpy(q.data(), dq, nq, cudaMemcpyDeviceToHost);
+            bool untouched = true;
+            for (uint8_t v : q) untouched = untouched && v == 0x5a;
+            check(!handled && untouched, "non-D4 type refused without launching (buffer untouched)");
+            cudaFree(dq);
+        }
     }
 
     {
@@ -278,6 +364,152 @@ int main() {
         check(std::memcmp(got.data(), ref.data(), got.size() * 4) == 0,
               "fused clamped_relu2 projection matches separate projection and activation bitwise");
         cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+    }
+
+    // Small-row BF16 projection for every row count 1..8: each column bitwise equals the single-row call.
+    {
+        constexpr int n_in = 1536, n_out = 2048, max_rows = 8;
+        std::vector<uint16_t> w((size_t) n_in * n_out);
+        std::vector<float> x((size_t) max_rows * n_in), y((size_t) max_rows * n_out), one((size_t) max_rows * n_out);
+        auto gen = rng;
+        for (uint16_t& v : w) v = halo::kernels::bf16_from_f32(dist(gen));
+        for (float& v : x) v = dist(gen);
+        uint16_t* dw = nullptr;
+        float *dx = nullptr, *dy = nullptr, *d1 = nullptr;
+        check(cudaMalloc((void**) &dw, w.size() * 2) == cudaSuccess && cudaMalloc((void**) &dx, x.size() * 4) == cudaSuccess &&
+                  cudaMalloc((void**) &dy, y.size() * 4) == cudaSuccess && cudaMalloc((void**) &d1, one.size() * 4) == cudaSuccess,
+              "alloc small-row BF16 T=1..8 buffers");
+        cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
+        cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+        for (int T = 1; T <= max_rows; ++T) {
+            const size_t n = (size_t) T * n_out;
+            bf16_proj_small_rows(dw, dx, dy, n_in, n_out, T, nullptr);
+            for (int t = 0; t < T; ++t)
+                bf16_proj_small_rows(dw, dx + (size_t) t * n_in, d1 + (size_t) t * n_out, n_in, n_out, 1, nullptr);
+            cudaDeviceSynchronize();
+            cudaMemcpy(y.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+            cudaMemcpy(one.data(), d1, n * 4, cudaMemcpyDeviceToHost);
+            bool ok = std::memcmp(y.data(), one.data(), n * 4) == 0;
+            bf16_proj_small_rows_relu2(dw, dx, dy, n_in, n_out, T, nullptr);
+            for (int t = 0; t < T; ++t)
+                bf16_proj_small_rows_relu2(dw, dx + (size_t) t * n_in, d1 + (size_t) t * n_out, n_in, n_out, 1,
+                                           nullptr);
+            cudaDeviceSynchronize();
+            cudaMemcpy(y.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+            cudaMemcpy(one.data(), d1, n * 4, cudaMemcpyDeviceToHost);
+            ok = ok && std::memcmp(y.data(), one.data(), n * 4) == 0;
+            if (!ok) std::printf("FAIL small-row BF16 T=%d\n", T);
+            check(ok, "small-row BF16 T=1..8 columns bitwise equal single-row calls");
+        }
+        cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(d1);
+    }
+
+    // Small-row BF16 projection across output layouts (OR tails and shared staging) and the fused relu2 epilogue.
+    {
+        struct SmallShape {
+            int n_in, n_out;
+        };
+        const SmallShape shapes[] = {{8, 1024},    {136, 1025},  {520, 1030},  {1536, 2048}, {3072, 1024},
+                                     {3072, 1031}, {8192, 1040}, {8320, 1024}, {8448, 1024}, {12288, 1024}};
+        for (const SmallShape& s : shapes) {
+            constexpr int max_rows = 8;
+            std::vector<uint16_t> w((size_t) s.n_in * s.n_out);
+            std::vector<float> x((size_t) max_rows * s.n_in);
+            auto gen = rng;
+            for (uint16_t& v : w) v = halo::kernels::bf16_from_f32(dist(gen));
+            for (float& v : x) v = dist(gen);
+            uint16_t* dw = nullptr;
+            float *dx = nullptr, *dy = nullptr, *d1 = nullptr;
+            const size_t max_out = (size_t) max_rows * s.n_out;
+            if (cudaMalloc((void**) &dw, w.size() * 2) != cudaSuccess ||
+                cudaMalloc((void**) &dx, x.size() * 4) != cudaSuccess ||
+                cudaMalloc((void**) &dy, max_out * 4) != cudaSuccess ||
+                cudaMalloc((void**) &d1, max_out * 4) != cudaSuccess) {
+                check(false, "alloc small-row BF16 layout sweep buffers");
+                cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(d1);
+                continue;
+            }
+            cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
+            cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+            std::vector<float> y(max_out), one(max_out), fused(max_out);
+            bool plain_ok = true, relu_ok = true, epilogue_ok = true;
+            for (int T = 1; T <= max_rows && plain_ok && relu_ok && epilogue_ok; ++T) {
+                const size_t n = (size_t) T * s.n_out;
+                bf16_proj_small_rows(dw, dx, dy, s.n_in, s.n_out, T, nullptr);
+                for (int t = 0; t < T; ++t)
+                    bf16_proj_small_rows(dw, dx + (size_t) t * s.n_in, d1 + (size_t) t * s.n_out, s.n_in, s.n_out,
+                                         1, nullptr);
+                cudaDeviceSynchronize();
+                cudaMemcpy(y.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+                cudaMemcpy(one.data(), d1, n * 4, cudaMemcpyDeviceToHost);
+                plain_ok = plain_ok && std::memcmp(y.data(), one.data(), n * 4) == 0;
+                bf16_proj_small_rows_relu2(dw, dx, dy, s.n_in, s.n_out, T, nullptr);
+                cudaDeviceSynchronize();
+                cudaMemcpy(one.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+                for (int t = 0; t < T; ++t)
+                    bf16_proj_small_rows_relu2(dw, dx + (size_t) t * s.n_in, d1 + (size_t) t * s.n_out, s.n_in,
+                                               s.n_out, 1, nullptr);
+                cudaDeviceSynchronize();
+                cudaMemcpy(fused.data(), d1, n * 4, cudaMemcpyDeviceToHost);
+                relu_ok = relu_ok && std::memcmp(one.data(), fused.data(), n * 4) == 0;
+                bf16_proj_small_rows(dw, dx, dy, s.n_in, s.n_out, T, nullptr);
+                cudaDeviceSynchronize();
+                clamped_relu2(dy, (int) n, dy, nullptr);
+                cudaDeviceSynchronize();
+                cudaMemcpy(fused.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+                epilogue_ok = epilogue_ok && std::memcmp(one.data(), fused.data(), n * 4) == 0;
+            }
+            if (!plain_ok || !relu_ok || !epilogue_ok)
+                std::printf("  small-row BF16 layout %d x %d: plain %d relu %d epilogue %d\n", s.n_in, s.n_out,
+                            plain_ok, relu_ok, epilogue_ok);
+            check(plain_ok && relu_ok && epilogue_ok,
+                  "small-row BF16 layouts and relu2 epilogue match per-column calls bitwise");
+            cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(d1);
+        }
+    }
+
+    // bf16_proj default path against bf16_gemv_fp32_mmvf_multi across block-256 fast shapes and fallbacks.
+    {
+        struct ProjShape {
+            int n_in, n_out;
+        };
+        const ProjShape shapes[] = {{512, 512},  {768, 512},  {1024, 128}, {1536, 1025}, {2080, 512},
+                                    {3072, 4},   {3072, 128}, {3072, 768}, {3072, 2048}, {4096, 3072}};
+        for (const ProjShape& s : shapes) {
+            constexpr int max_rows = 8;
+            std::vector<uint16_t> w((size_t) s.n_in * s.n_out);
+            std::vector<float> x((size_t) max_rows * s.n_in);
+            auto gen = rng;
+            for (uint16_t& v : w) v = halo::kernels::bf16_from_f32(dist(gen));
+            for (float& v : x) v = dist(gen);
+            uint16_t* dw = nullptr;
+            float *dx = nullptr, *dy = nullptr, *dr = nullptr;
+            const size_t max_out = (size_t) max_rows * s.n_out;
+            if (cudaMalloc((void**) &dw, w.size() * 2) != cudaSuccess ||
+                cudaMalloc((void**) &dx, x.size() * 4) != cudaSuccess ||
+                cudaMalloc((void**) &dy, max_out * 4) != cudaSuccess ||
+                cudaMalloc((void**) &dr, max_out * 4) != cudaSuccess) {
+                check(false, "alloc bf16_proj parity buffers");
+                cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+                continue;
+            }
+            cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
+            cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+            std::vector<float> y(max_out), r(max_out);
+            bool ok = true;
+            for (int T = 1; T <= max_rows && ok; ++T) {
+                const size_t n = (size_t) T * s.n_out;
+                halo::kernels::bf16_proj(dw, dx, dy, s.n_in, s.n_out, T, nullptr);
+                halo::kernels::bf16_gemv_fp32_mmvf_multi(dx, s.n_in, dw, dr, s.n_out, s.n_in, s.n_out, T, nullptr);
+                cudaDeviceSynchronize();
+                cudaMemcpy(y.data(), dy, n * 4, cudaMemcpyDeviceToHost);
+                cudaMemcpy(r.data(), dr, n * 4, cudaMemcpyDeviceToHost);
+                ok = std::memcmp(y.data(), r.data(), n * 4) == 0;
+            }
+            if (!ok) std::printf("  bf16_proj parity mismatch %d x %d\n", s.n_in, s.n_out);
+            check(ok, "bf16_proj default matches bf16_gemv_fp32_mmvf_multi bitwise");
+            cudaFree(dw); cudaFree(dx); cudaFree(dy); cudaFree(dr);
+        }
     }
 
     {

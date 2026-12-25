@@ -67,6 +67,31 @@ void iq_clamped_relu2_quant(const float* in, int n, float* out, void* q8, void* 
 void iq_native_single_w2_grouped(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* blob_ptrs,
                                  int entries, const void* hq_scratch, float* partials, void* stream);
 
+/// Whether both expert matrix types can use the device-planned grouped single-W kernels (16, 17, 18, 21 or 22).
+bool iq_native_device_plan_supported(int w1_type, int w2_type) noexcept;
+/// Device-planned form of iq_native_single_w1_grouped: task t has task_rows[t] resident entries at sorted plan
+/// positions [task_start[t], task_start[t] + task_rows[t]); token_rows[position] is the token row in xq_scratch.
+/// The active task count is read from *count_dev. Each task decodes each output row once for up to eight token
+/// rows (row_dot_multi), writing FP32 rows to h_scratch[(task_start[t] + i) * 4096 + row]. The grid is bounded by
+/// max_tasks and max_entries, so the same launch is valid in a captured graph. Returns false for an unsupported type.
+bool iq_native_single_w1_grouped_dev(int w1_type, size_t w1_row_bytes, const uint64_t* task_blob,
+                                     const int32_t* task_start, const int32_t* task_rows, const int32_t* token_rows,
+                                     const int32_t* count_dev, int max_tasks, const void* xq_scratch, float* h_scratch,
+                                     int max_entries, void* stream);
+/// Device-planned activation and q8_1 quantization: transforms the first *count_dev entries of h_scratch (at most
+/// max_entries) into 128 q8_1 blocks per entry at hq_scratch with the same arithmetic as iq_native_act_quant_grouped.
+/// The grid is bounded by max_entries, so the same launch is valid in a captured graph.
+bool iq_native_act_quant_grouped_dev(const float* h_scratch, const int32_t* count_dev, int max_entries,
+                                     void* hq_scratch, void* stream);
+/// Device-planned form of iq_native_single_w2_grouped: each task reads W2 rows at task_blob[t] + w1_bytes (768
+/// rows, w2_row_bytes per row) against hq_scratch rows [task_start[t], task_start[t] + task_rows[t]) and writes
+/// partials[(task_start[t] + i) * 768 + row]. The active task count is read from *count_dev; the grid is bounded
+/// by max_tasks and max_entries. Returns false for an unsupported type.
+bool iq_native_single_w2_grouped_dev(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* task_blob,
+                                     const int32_t* task_start, const int32_t* task_rows, const int32_t* count_dev,
+                                     int max_tasks, const void* hq_scratch, float* partials, int max_entries,
+                                     void* stream);
+
 /// Dequantize `n` contiguous values (n a multiple of 256) to fp16 / fp32.  `scale` (device, NVFP4 only): the
 /// matrix's FP32 scale, applied in fp32 before the fp16 rounding.
 void iq_dequant_f16(int ggml_type, const void* src, int64_t n, uint16_t* dst, void* stream,

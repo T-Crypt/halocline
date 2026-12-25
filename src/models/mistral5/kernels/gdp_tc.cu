@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <type_traits>
 
 namespace halo::models::mistral5::kernels {
 namespace {
@@ -63,6 +64,18 @@ __device__ __forceinline__ uint32_t pack_bf16x2(float a, float b) {
     return *reinterpret_cast<const uint32_t*>(&h);
 }
 
+template <typename QkT>
+__device__ __forceinline__ uint4 load_qk8(const QkT* src) {
+    if constexpr (std::is_same_v<QkT, uint16_t>) {
+        return *reinterpret_cast<const uint4*>(src);
+    } else {
+        const float4 f0 = *reinterpret_cast<const float4*>(src);
+        const float4 f1 = *reinterpret_cast<const float4*>(src + 4);
+        return make_uint4(pack_bf16x2(f0.x, f0.y), pack_bf16x2(f0.z, f0.w), pack_bf16x2(f1.x, f1.y),
+                          pack_bf16x2(f1.z, f1.w));
+    }
+}
+
 __device__ __forceinline__ void mma_bf16(float d[4], const uint32_t a[4], const uint32_t b[2]) {
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
@@ -113,8 +126,9 @@ struct StageASmem {
     float g_end;
 };
 
+template <typename QkT>
 __global__ void __launch_bounds__(256)
-gdp_tc_stage_a_kernel(const float* __restrict__ q, const float* __restrict__ k, const float* __restrict__ decay,
+gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, const float* __restrict__ decay,
                       const float* __restrict__ beta_in, int rows, int n_chunks, PackedPre* __restrict__ pre) {
     __shared__ StageASmem sm;
     const int tid = (int) threadIdx.x;
@@ -131,11 +145,8 @@ gdp_tc_stage_a_kernel(const float* __restrict__ q, const float* __restrict__ k, 
         const int rr = tid >> 4, cc = (tid & 15) << 3;
         uint4 qv = make_uint4(0, 0, 0, 0);
         if (rr < bn) {
-            const float* src = q + (size_t) (r0 + rr) * qcols + (size_t) h * kGdpTcK + cc;
-            const float4 f0 = *reinterpret_cast<const float4*>(src);
-            const float4 f1 = *reinterpret_cast<const float4*>(src + 4);
-            qv = make_uint4(pack_bf16x2(f0.x, f0.y), pack_bf16x2(f0.z, f0.w),
-                            pack_bf16x2(f1.x, f1.y), pack_bf16x2(f1.z, f1.w));
+            const QkT* src = q + (size_t) (r0 + rr) * qcols + (size_t) h * kGdpTcK + cc;
+            qv = load_qk8(src);
         }
         *reinterpret_cast<uint4*>(&sm.Q[rr][swz_bf16(rr, cc)]) = qv;
 #pragma unroll
@@ -144,12 +155,9 @@ gdp_tc_stage_a_kernel(const float* __restrict__ q, const float* __restrict__ k, 
             const int tok = p / kGdpTcN, j = p % kGdpTcN;
             uint4 kv = make_uint4(0, 0, 0, 0);
             if (tok < bn) {
-                const float* src =
+                const QkT* src =
                     k + (size_t) (r0 + tok) * kcols + ((size_t) h * kGdpTcN + j) * kGdpTcK + cc;
-                const float4 f0 = *reinterpret_cast<const float4*>(src);
-                const float4 f1 = *reinterpret_cast<const float4*>(src + 4);
-                kv = make_uint4(pack_bf16x2(f0.x, f0.y), pack_bf16x2(f0.z, f0.w),
-                                pack_bf16x2(f1.x, f1.y), pack_bf16x2(f1.z, f1.w));
+                kv = load_qk8(src);
             }
             *reinterpret_cast<uint4*>(&sm.K[p][swz_bf16(p, cc)]) = kv;
         }
@@ -602,14 +610,8 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
     }
 }
 
-}  // namespace
-
-size_t gdp_scan_tc_scratch_bytes() {
-    return (size_t) kGdpTcScratchChunks * (size_t) kGdpTcHeads * sizeof(PackedPre);
-}
-
-bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* decay, const float* beta,
-                 float* state, float* state_out, int rows, float* out, void* scratch, void* stream) {
+bool scan_tc_eligible(const void* q, const void* k, const float* v, const float* state, const float* state_out,
+                      int rows, const float* out, const void* scratch) {
     if (rows < 64 || state == nullptr || state_out == nullptr || scratch == nullptr) return false;
     if ((reinterpret_cast<uintptr_t>(q) & 15) != 0 || (reinterpret_cast<uintptr_t>(k) & 15) != 0 ||
         (reinterpret_cast<uintptr_t>(v) & 15) != 0 || (reinterpret_cast<uintptr_t>(state) & 15) != 0 ||
@@ -620,8 +622,18 @@ bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* de
     const size_t bytes = gdp_scan_tc_scratch_bytes();
     const size_t chunk_row_bytes = (size_t) kGdpTcHeads * sizeof(PackedPre);
     const size_t max_chunks = bytes / chunk_row_bytes;
+    const size_t strip_rows = std::min<size_t>((size_t) rows, max_chunks * (size_t) kGdpTcC);
+    return strip_rows >= 64;
+}
+
+template <typename QkT>
+bool gdp_scan_tc_run(const QkT* q, const QkT* k, const float* v, const float* decay, const float* beta,
+                     float* state, float* state_out, int rows, float* out, void* scratch, void* stream) {
+    if (!scan_tc_eligible(q, k, v, state, state_out, rows, out, scratch)) return false;
+    const size_t bytes = gdp_scan_tc_scratch_bytes();
+    const size_t chunk_row_bytes = (size_t) kGdpTcHeads * sizeof(PackedPre);
+    const size_t max_chunks = bytes / chunk_row_bytes;
     const int strip_rows = (int) std::min<size_t>((size_t) rows, max_chunks * (size_t) kGdpTcC);
-    if (strip_rows < 64) return false;
     PackedPre* ws = reinterpret_cast<PackedPre*>(scratch);
 
     const cudaStream_t st = (cudaStream_t) stream;
@@ -643,15 +655,15 @@ bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* de
 
     for (int r0 = 0; r0 < rows; r0 += strip_rows) {
         const int sn = std::min(strip_rows, rows - r0);
-        const float* q_s = q + (size_t) r0 * kGdpTcHeads * kGdpTcK;
-        const float* k_s = k + (size_t) r0 * kGdpTcHeads * kGdpTcN * kGdpTcK;
+        const QkT* q_s = q + (size_t) r0 * kGdpTcHeads * kGdpTcK;
+        const QkT* k_s = k + (size_t) r0 * kGdpTcHeads * kGdpTcN * kGdpTcK;
         const float* v_s = v + (size_t) r0 * kGdpTcHeads * kGdpTcN * kGdpTcV;
         const float* d_s = decay + (size_t) r0 * kGdpTcHeads;
         const float* b_s = beta + (size_t) r0 * kGdpTcHeads * kGdpTcN;
         const float* st_in = (r0 == 0) ? state : state_out;
         float* out_s = out ? out + (size_t) r0 * kGdpTcHeads * kGdpTcV : nullptr;
         const int n_chunks = (sn + kGdpTcC - 1) / kGdpTcC;
-        gdp_tc_stage_a_kernel<<<dim3((unsigned) (kGdpTcHeads * n_chunks)), 256, 0, st>>>(
+        gdp_tc_stage_a_kernel<QkT><<<dim3((unsigned) (kGdpTcHeads * n_chunks)), 256, 0, st>>>(
             q_s, k_s, d_s, b_s, sn, n_chunks, ws);
         check_tc("gdp_tc_stage_a");
         gdp_tc_stage_b_kernel<<<dim3((unsigned) (kGdpTcHeads * (kGdpTcV / kGdpTcVTile))), (kGdpTcCWarps + 1) * 32,
@@ -659,6 +671,27 @@ bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* de
         check_tc("gdp_tc_stage_b");
     }
     return true;
+}
+
+}  // namespace
+
+size_t gdp_scan_tc_scratch_bytes() {
+    return (size_t) kGdpTcScratchChunks * (size_t) kGdpTcHeads * sizeof(PackedPre);
+}
+
+bool gdp_scan_tc_eligible(const void* q, const void* k, const float* v, const float* state, const float* state_out,
+                          int rows, const float* out, const void* scratch) {
+    return scan_tc_eligible(q, k, v, state, state_out, rows, out, scratch);
+}
+
+bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* decay, const float* beta,
+                 float* state, float* state_out, int rows, float* out, void* scratch, void* stream) {
+    return gdp_scan_tc_run(q, k, v, decay, beta, state, state_out, rows, out, scratch, stream);
+}
+
+bool gdp_scan_tc_bf16(const uint16_t* q, const uint16_t* k, const float* v, const float* decay, const float* beta,
+                      float* state, float* state_out, int rows, float* out, void* scratch, void* stream) {
+    return gdp_scan_tc_run(q, k, v, decay, beta, state, state_out, rows, out, scratch, stream);
 }
 
 }  // namespace halo::models::mistral5::kernels

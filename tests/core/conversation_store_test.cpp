@@ -523,6 +523,58 @@ int main() {
         remove_dir(d3);
     }
     {
+        // the disk capture's filtered checkpoint chain and trimmed live end store identically, and a refused put
+        // leaves the caller's image untouched
+        const std::string d = dir + "-filter";
+        std::vector<int32_t> a(12000);
+        for (size_t i = 0; i < a.size(); ++i) a[i] = (int32_t) (i * 17 + 9);
+        const Src T = ConversationCheckpoint::kTurnEnd, P = ConversationCheckpoint::kPeriodic, R = ConversationCheckpoint::kRoot;
+        const SavedConversation full = chat(a, {{1000, R}, {3000, P}, {4000, T}, {5000, P}, {6000, T},
+                                                {7000, T}, {8000, T}, {9000, P}});
+        const ConversationDiskPlan plan = conversation_disk_plan(full.checkpoints, full.live.ids.size());
+        CHECK(plan.keep == std::vector<size_t>({0, 4, 5, 6}));
+        CHECK(plan.live_cut == 8000);
+        std::string err;
+        ConversationStore st;
+        st.set_row_cells(4);
+        CHECK(st.open(d, id, 1ull << 30, err));
+        SavedConversation refused = full;
+        const std::vector<int32_t> ids_before = refused.live.ids;
+        CHECK(!st.put(std::move(refused), 1));
+        CHECK(refused.live.ids == ids_before && refused.checkpoints.size() == full.checkpoints.size() &&
+              same_state(refused.live, full.live) && same_state(refused.checkpoints[0], full.checkpoints[0]));
+        SavedConversation bad = full;
+        bad.checkpoints[0].ids[0] ^= 1;
+        const uint8_t bad_byte = bad.checkpoints[0].state_a[0];
+        CHECK(!st.put(std::move(bad), 1ull << 30));
+        CHECK(bad.live.ids == ids_before && bad.checkpoints.size() == full.checkpoints.size() &&
+              bad.checkpoints[0].ids[0] == (full.checkpoints[0].ids[0] ^ 1) &&
+              bad.checkpoints[0].state_a[0] == bad_byte && same_state(bad.live, full.live));
+        SavedConversation pre = full;
+        pre.checkpoints = conversation_copy_checkpoints(pre.checkpoints, plan.keep);
+        CHECK(conversation_checkpoint_bytes(pre.checkpoints) == plan.bytes);
+        pre.live.ids.resize((size_t) plan.live_cut);
+        pre.live.imgs.clear();
+        pre.live.state_a = CheckpointBytes();
+        pre.live.state_b = CheckpointBytes();
+        pre.live.state_c = CheckpointBytes();
+        pre.live.state_d = CheckpointBytes();
+        pre.live.state_e = CheckpointBytes();
+        CHECK(st.put(std::move(pre), 1ull << 30));
+        st.flush();
+        CHECK(st.stats().files == 1 && state_files(d) == 4);
+        std::vector<int32_t> p = a;
+        p.push_back(-5);
+        const auto m = st.best(p.data(), p.size(), {}, true);
+        CHECK(m.tokens == 8000);
+        SavedConversation got;
+        CHECK(st.load(m, got, err));
+        CHECK(got.live.ids.size() == 8000 && same_state(got.live, full.checkpoints[6]));
+        CHECK(got.checkpoints.size() == 2 && got.checkpoints[0].ids.size() == 1000 &&
+              got.checkpoints[0].source == R && got.checkpoints[1].source == T);
+        remove_dir(d);
+    }
+    {
         const std::string dir2 = dir + "-rows";
         compressed_rows(dir2);
         std::vector<halo::platform::DirFile> rows_left;

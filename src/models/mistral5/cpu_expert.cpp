@@ -10,11 +10,9 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -1241,14 +1239,10 @@ CPU_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuTask& task, flo
         halo::kernels::cpu::iq512_rows(fmt.w1_type, task.blob, fmt.w1_row_bytes, kLatent, act_ptrs, nt, out_ptrs,
                                        task.row0, task.row1);
         for (int t = 0; t < nt; ++t) {
-            float* row = wrow + (size_t) t * kHidden;
+            const float* row = wrow + (size_t) t * kHidden;
             uint8_t* dst = task.hq + (size_t) (j0 + t) * (size_t) kCpuNativeHqBytes;
-            for (int r = task.row0; r < task.row1; r += 256) {
-                float* block = row + r;
-                for (int i = 0; i < 256; i += 16)
-                    _mm512_storeu_ps(block + i, activate_ps(_mm512_loadu_ps(block + i)));
-                halo::kernels::cpu::quantize_q8_K_avx512(block, dst + (size_t) (r / 256) * 292, 256);
-            }
+            halo::kernels::cpu::quantize_q8_K_activate_avx512(
+                row + task.row0, dst + (size_t) (task.row0 / 256) * 292, task.row1 - task.row0);
         }
     }
 }
@@ -1308,139 +1302,257 @@ void mxfp4_permute_down_colmajor_host(uint8_t* blob) {
 
 struct CpuExpertPool::Impl {
     static constexpr int kMaxGroups = 512;
-    struct GroupState {
+    static constexpr int kReadyWords = (kMaxGroups + 63) / 64;
+    static constexpr int64_t kMinSpinNs = 4000;
+    static constexpr int64_t kMaxSpinNs = 200000;
+    static constexpr int64_t kSpinMarginNs = 10000;
+    static constexpr int64_t kInitialSpinNs = 100000;
+    static constexpr int kDoneSpinPauses = 1024;
+    struct alignas(64) GroupState {
         std::atomic<int> w1_done{0};
-        std::atomic<int> next2{0};
-        std::atomic<int> ready{0};
         int w1_total = 0;
         int w2_begin = 0;
         int w2_count = 0;
+        alignas(64) std::atomic<int> next2{0};
+        alignas(64) std::atomic<int> w2_done{0};
     };
     bool usable = false;
     int workers = 0;
     std::vector<std::thread> threads;
     std::vector<Scratch> scratch;
     Scratch main_scratch;
-    std::mutex mu;
-    std::condition_variable wake, done;
-    bool stop = false;
-    uint64_t epoch = 0;
-    bool running = false;
-    std::vector<CpuTask> w1, w2;
-    std::atomic<int> next1{0}, completed{0};
-    int total_tasks = 0;
-    GroupState groups[kMaxGroups];
+    std::atomic<bool> running{false};
     std::atomic<int> active{0};
-    int idle = 0;
-    bool colmajor_down = false;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> colmajor_down{false};
+    // Batch fields are written by publish() before the epoch release and read by workers after its acquire.
+    const std::vector<CpuTask>* batch_w1 = nullptr;
+    const std::vector<CpuTask>* batch_w2 = nullptr;
     bool native_mode = false;
     CpuNativeFmt native_fmt;
+    int max_group = 0;
+    int batch_active = 0;
+    int64_t last_wait_ns = 0;
+    alignas(64) std::atomic<uint64_t> epoch{0};
+    alignas(64) std::atomic<int> next1{0};
+    alignas(64) std::atomic<int> groups_left{0};
+    alignas(64) std::atomic<uint32_t> done_count{0};
+    alignas(64) std::atomic<int> sleepers{0};
+    // Spin window for the next batch, adapted from the measured inter-batch gap.
+    alignas(64) std::atomic<int64_t> spin_ns{kInitialSpinNs};
+    // Bit g is set when group g can run w2 (w1 complete or absent) and cleared when its last w2 task is claimed.
+    alignas(64) std::atomic<uint64_t> ready_bits[kReadyWords]{};
+    GroupState groups[kMaxGroups];
 
-    void run_tasks(Scratch& s) {
-        bool finish = false;
+    static int64_t now_ns() {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    int pick_ready(int cursor) const {
+        const int nwords = (max_group >> 6) + 1;
+        const int start_word = cursor >> 6;
+        const int start_bit = cursor & 63;
+        const uint64_t lowmask = ~0ull << start_bit;
+        for (int idx = 0; idx < nwords; ++idx) {
+            int word = start_word + idx;
+            if (word >= nwords) word -= nwords;
+            uint64_t w = ready_bits[word].load(std::memory_order_acquire);
+            if (idx == 0) w &= lowmask;
+            if (w) {
+                const int g = word * 64 + std::countr_zero(w);
+                if (g <= max_group) return g;
+            }
+        }
+        if (start_bit != 0) {
+            const uint64_t w = ready_bits[start_word].load(std::memory_order_acquire) & ~lowmask;
+            if (w) {
+                const int g = start_word * 64 + std::countr_zero(w);
+                if (g <= max_group) return g;
+            }
+        }
+        return -1;
+    }
+
+    void run_tasks(Scratch& s, int worker_id) {
+        const std::vector<CpuTask>& w1v = *batch_w1;
+        const std::vector<CpuTask>& w2v = *batch_w2;
+        const int n1 = (int) w1v.size();
+        const bool native = native_mode;
+        const CpuNativeFmt& fmt = native_fmt;
+        const bool colmajor = colmajor_down.load(std::memory_order_acquire);
+        bool w1_left = n1 > 0;
+        int cursor = max_group > 0 ? worker_id % (max_group + 1) : 0;
+        int idle = 0;
         for (;;) {
-            const int i = next1.fetch_add(1, std::memory_order_relaxed);
-            if (i < (int) w1.size()) {
-                const CpuTask& task = w1[(size_t) i];
-                if (native_mode) {
-                    native_w1_task(native_fmt, task, s.wrow.data());
-                } else {
-                    w1_range(task.blob, task.x, task.rows, task.n, task.row0, task.row1, s.wrow.data(), task.h,
-                             &s.split);
+            if (w1_left) {
+                if (next1.load(std::memory_order_relaxed) < n1) {
+                    const int i = next1.fetch_add(1, std::memory_order_relaxed);
+                    if (i < n1) {
+                        const CpuTask& task = w1v[(size_t) i];
+                        if (native) {
+                            native_w1_task(fmt, task, s.wrow.data());
+                        } else {
+                            w1_range(task.blob, task.x, task.rows, task.n, task.row0, task.row1, s.wrow.data(),
+                                     task.h, &s.split);
+                        }
+                        const int g = task.group;
+                        GroupState& gs = groups[g];
+                        if (gs.w1_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w1_total) {
+                            if (gs.w2_count > 0) {
+                                ready_bits[g >> 6].fetch_or(1ull << (g & 63), std::memory_order_release);
+                            } else if (groups_left.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
                 }
-                const int g = task.group;
+                w1_left = false;
+            }
+            const int g = pick_ready(cursor);
+            if (g >= 0) {
                 GroupState& gs = groups[g];
-                if (gs.w1_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w1_total)
-                    gs.ready.store(1, std::memory_order_release);
-                if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == total_tasks) {
-                    finish = true;
-                    break;
+                const uint64_t bit = 1ull << (g & 63);
+                const int j = gs.next2.fetch_add(1, std::memory_order_relaxed);
+                if (j >= gs.w2_count) {
+                    ready_bits[g >> 6].fetch_and(~bit, std::memory_order_relaxed);
+                    continue;
                 }
+                if (j + 1 == gs.w2_count)
+                    ready_bits[g >> 6].fetch_and(~bit, std::memory_order_relaxed);
+                cursor = g;
+                const CpuTask& task = w2v[(size_t) (gs.w2_begin + j)];
+                if (native) {
+                    native_w2_task(fmt, task);
+                } else {
+                    w2_range(task.blob, task.h, task.n, task.row0, task.row1, s.wrow.data(), task.out,
+                             &s.split, colmajor);
+                }
+                if (gs.w2_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w2_count &&
+                    groups_left.fetch_sub(1, std::memory_order_acq_rel) == 1)
+                    return;
                 continue;
             }
-            bool worked = false;
-            for (int g = 0; g <= max_group; ++g) {
-                GroupState& gs = groups[g];
-                if (gs.w2_count == 0 || !gs.ready.load(std::memory_order_acquire)) continue;
-                const int j = gs.next2.fetch_add(1, std::memory_order_relaxed);
-                if (j >= gs.w2_count) continue;
-                const CpuTask& task = w2[(size_t) (gs.w2_begin + j)];
-                if (native_mode) {
-                    native_w2_task(native_fmt, task);
-                } else {
-                    w2_range(task.blob, task.h, task.n, task.row0, task.row1, s.wrow.data(), task.out, &s.split,
-                             colmajor_down);
-                }
-                worked = true;
-                if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == total_tasks) finish = true;
-                break;
-            }
-            if (finish) break;
-            if (worked) continue;
-            if (completed.load(std::memory_order_acquire) >= total_tasks) break;
+            if (groups_left.load(std::memory_order_acquire) == 0) return;
             _mm_pause();
-            std::this_thread::yield();
+            if ((++idle & 0x3ff) == 0) std::this_thread::yield();
         }
+    }
+
+    bool wait_epoch(uint64_t& seen) {
+        const int64_t deadline = now_ns() + spin_ns.load(std::memory_order_relaxed);
+        for (int spin = 1;; ++spin) {
+            if (stop.load(std::memory_order_acquire)) return false;
+            const uint64_t e = epoch.load(std::memory_order_acquire);
+            if (e != seen) {
+                seen = e;
+                return true;
+            }
+            if ((spin & 255) == 0 && now_ns() >= deadline) break;
+            _mm_pause();
+        }
+        sleepers.fetch_add(1, std::memory_order_relaxed);
+        for (;;) {
+            if (stop.load(std::memory_order_acquire)) {
+                sleepers.fetch_sub(1, std::memory_order_relaxed);
+                return false;
+            }
+            const uint64_t e = epoch.load(std::memory_order_acquire);
+            if (e != seen) {
+                seen = e;
+                sleepers.fetch_sub(1, std::memory_order_relaxed);
+                return true;
+            }
+            epoch.wait(e, std::memory_order_acquire);
+        }
+    }
+
+    void finish_epoch() {
+        const uint32_t d = done_count.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (d == (uint32_t) workers) done_count.notify_all();
+    }
+
+    void wait_done(int target) {
+        if (target <= 0) return;
+        const uint32_t n = (uint32_t) target;
+        uint32_t d = done_count.load(std::memory_order_acquire);
+        if (d >= n) return;
+        for (int spin = 0; spin < kDoneSpinPauses; ++spin) {
+            d = done_count.load(std::memory_order_acquire);
+            if (d >= n) return;
+            _mm_pause();
+        }
+        while ((d = done_count.load(std::memory_order_acquire)) < n)
+            done_count.wait(d, std::memory_order_acquire);
     }
 
     void worker(int id) {
         uint64_t seen = 0;
         for (;;) {
-            {
-                std::unique_lock<std::mutex> lock(mu);
-                wake.wait(lock, [&] { return stop || epoch != seen; });
-                if (stop) return;
-                seen = epoch;
-            }
-            const int active_now = active.load(std::memory_order_acquire);
-            if (id < active_now) run_tasks(scratch[(size_t) id]);
-            std::lock_guard<std::mutex> lock(mu);
-            ++idle;
-            if (idle == workers) done.notify_all();
+            if (!wait_epoch(seen)) return;
+            if (id < batch_active) run_tasks(scratch[(size_t) id], id);
+            finish_epoch();
         }
     }
-    int max_group = 0;
 
     void publish(const std::vector<CpuTask>& w1_in, const std::vector<CpuTask>& w2_in, bool native,
                  const CpuNativeFmt* fmt) {
-        {
-            std::lock_guard<std::mutex> lock(mu);
-            w1 = w1_in;
-            w2 = w2_in;
-            native_mode = native;
-            if (fmt != nullptr) native_fmt = *fmt;
-            next1.store(0, std::memory_order_relaxed);
-            completed.store(0, std::memory_order_relaxed);
-            total_tasks = (int) w1.size() + (int) w2.size();
-            int max_group_value = 0;
-            for (const CpuTask& t : w1) max_group_value = std::max(max_group_value, t.group);
-            for (const CpuTask& t : w2) max_group_value = std::max(max_group_value, t.group);
-            if (max_group_value >= kMaxGroups) max_group_value = kMaxGroups - 1;
-            max_group = max_group_value;
-            for (int g = 0; g <= max_group; ++g) {
-                GroupState& gs = groups[g];
-                gs.w1_done.store(0, std::memory_order_relaxed);
-                gs.next2.store(0, std::memory_order_relaxed);
-                gs.ready.store(0, std::memory_order_relaxed);
-                gs.w1_total = 0;
-                gs.w2_begin = 0;
-                gs.w2_count = 0;
-            }
-            for (const CpuTask& t : w1) ++groups[t.group].w1_total;
-            for (int i = 0; i < (int) w2.size(); ++i) {
-                GroupState& gs = groups[w2[(size_t) i].group];
-                if (gs.w2_count == 0) gs.w2_begin = i;
-                ++gs.w2_count;
-            }
-            for (int g = 0; g <= max_group; ++g)
-                if (groups[g].w1_total == 0) groups[g].ready.store(1, std::memory_order_relaxed);
-            idle = 0;
-            epoch++;
-            running = true;
+        const int64_t now = now_ns();
+        if (last_wait_ns != 0) {
+            int64_t gap = now - last_wait_ns;
+            if (gap < 0) gap = 0;
+            int64_t target_ns = gap + gap / 4 + kSpinMarginNs;
+            if (target_ns < kMinSpinNs) target_ns = kMinSpinNs;
+            if (target_ns > kMaxSpinNs) target_ns = kMaxSpinNs;
+            spin_ns.store(target_ns, std::memory_order_relaxed);
         }
-        wake.notify_all();
+        batch_w1 = &w1_in;
+        batch_w2 = &w2_in;
+        native_mode = native;
+        if (fmt != nullptr) native_fmt = *fmt;
+        int maxg = 0;
+        for (const CpuTask& t : w1_in) maxg = std::max(maxg, t.group);
+        for (const CpuTask& t : w2_in) maxg = std::max(maxg, t.group);
+        if (maxg >= kMaxGroups) maxg = kMaxGroups - 1;
+        max_group = maxg;
+        const int nwords = (maxg >> 6) + 1;
+        for (int w = 0; w < nwords; ++w) ready_bits[w].store(0, std::memory_order_relaxed);
+        for (int g = 0; g <= maxg; ++g) {
+            GroupState& gs = groups[g];
+            gs.w1_done.store(0, std::memory_order_relaxed);
+            gs.next2.store(0, std::memory_order_relaxed);
+            gs.w2_done.store(0, std::memory_order_relaxed);
+            gs.w1_total = 0;
+            gs.w2_begin = 0;
+            gs.w2_count = 0;
+        }
+        for (const CpuTask& t : w1_in) ++groups[t.group].w1_total;
+        for (int i = 0; i < (int) w2_in.size(); ++i) {
+            GroupState& gs = groups[w2_in[(size_t) i].group];
+            if (gs.w2_count == 0) gs.w2_begin = i;
+            ++gs.w2_count;
+        }
+        int active_groups = 0;
+        for (int g = 0; g <= maxg; ++g) {
+            GroupState& gs = groups[g];
+            if (gs.w1_total > 0 || gs.w2_count > 0) {
+                ++active_groups;
+                if (gs.w1_total == 0)
+                    ready_bits[g >> 6].fetch_or(1ull << (g & 63), std::memory_order_relaxed);
+            }
+        }
+        groups_left.store(active_groups, std::memory_order_relaxed);
+        next1.store(0, std::memory_order_relaxed);
+        done_count.store(0, std::memory_order_relaxed);
+        batch_active = active.load(std::memory_order_relaxed);
+        running.store(true, std::memory_order_relaxed);
+        epoch.fetch_add(1, std::memory_order_release);
+        if (sleepers.load(std::memory_order_acquire) > 0) epoch.notify_all();
     }
 };
+
 
 CpuExpertPool::CpuExpertPool(int workers, bool enabled) : impl_(std::make_unique<Impl>()) {
     const char* off = std::getenv("HALO_MISTRAL_CPU");
@@ -1469,11 +1581,10 @@ CpuExpertPool::CpuExpertPool(int workers, bool enabled) : impl_(std::make_unique
 CpuExpertPool::~CpuExpertPool() {
     if (!impl_) return;
     {
-        std::lock_guard<std::mutex> lock(impl_->mu);
-        impl_->stop = true;
-        impl_->epoch++;
+        impl_->stop.store(true, std::memory_order_release);
+        impl_->epoch.fetch_add(1, std::memory_order_release);
     }
-    impl_->wake.notify_all();
+    impl_->epoch.notify_all();
     for (std::thread& t : impl_->threads)
         if (t.joinable()) t.join();
 }
@@ -1482,19 +1593,23 @@ bool CpuExpertPool::usable() const { return impl_->usable; }
 int CpuExpertPool::workers() const { return impl_->workers; }
 int CpuExpertPool::active_workers() const { return impl_->active.load(std::memory_order_relaxed); }
 void CpuExpertPool::set_colmajor_down(bool enabled) {
-    if (impl_) impl_->colmajor_down = enabled;
+    if (impl_) impl_->colmajor_down.store(enabled, std::memory_order_release);
 }
-bool CpuExpertPool::colmajor_down() const { return impl_ && impl_->colmajor_down; }
+bool CpuExpertPool::colmajor_down() const {
+    return impl_ && impl_->colmajor_down.load(std::memory_order_acquire);
+}
 
 void CpuExpertPool::set_active_workers(int workers) {
-    if (!impl_->usable) return;
-    const int value = std::max(1, std::min(workers, impl_->workers));
-    std::unique_lock<std::mutex> lock(impl_->mu);
-    if (impl_->running) {
-        impl_->done.wait(lock, [&] { return impl_->idle == impl_->workers; });
-        impl_->running = false;
+    if (!impl_ || !impl_->usable) return;
+    Impl& im = *impl_;
+    const int value = std::max(1, std::min(workers, im.workers));
+    if (!im.running.load(std::memory_order_acquire)) {
+        im.active.store(value, std::memory_order_release);
+        return;
     }
-    impl_->active.store(value, std::memory_order_release);
+    im.wait_done(im.workers);
+    im.running.store(false, std::memory_order_release);
+    im.active.store(value, std::memory_order_release);
 }
 
 bool cpu_expert_usable() { return host_avx512_ok(); }
@@ -1581,11 +1696,13 @@ void CpuExpertPool::start_native(const CpuNativeFmt& fmt, const std::vector<CpuT
 }
 
 void CpuExpertPool::wait() {
-    if (!impl_->usable || !impl_->running) return;
-    impl_->run_tasks(impl_->main_scratch);
-    std::unique_lock<std::mutex> lock(impl_->mu);
-    impl_->done.wait(lock, [&] { return impl_->idle == impl_->workers; });
-    impl_->running = false;
+    if (!impl_->usable) return;
+    Impl& im = *impl_;
+    if (!im.running.load(std::memory_order_acquire)) return;
+    im.run_tasks(im.main_scratch, 0);
+    im.wait_done(im.workers);
+    im.running.store(false, std::memory_order_release);
+    im.last_wait_ns = Impl::now_ns();
 }
 
 }  // namespace halo::models::mistral5

@@ -32,10 +32,13 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
                 int rows, float max_forget, const float* add, void* stream);
 /// Fused wide write followed by the next wide read and RMSNorm for 1..8 row windows, bitwise equal to the separate calls.
 /// q8_out (optional, H==3072) receives the next norm's Q8_1 blocks from the same kernel.
+/// The optional second norm output (next2_*) reuses the same updated BF16 streams without another write/read launch.
 void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
                      const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
                      const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
-                     void* stream, void* q8_out = nullptr);
+                     void* stream, void* q8_out = nullptr, const uint16_t* next2_read_logit = nullptr,
+                     const uint16_t* next2_norm_w = nullptr, float* next2_out = nullptr,
+                     void* next2_q8_out = nullptr);
 
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
@@ -88,6 +91,11 @@ void rmsnorm_gated_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* weig
 // Covers 256-channel blocks (two 128-wide normalization groups) and writes normalized values.
 void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, int T,
                             bool scale_q, void* stream);
+// Same conv, SiLU, per-128 RMSNorm and Q scaling, writing BF16 bits with the RNE conversion that stage A of
+// gdp_scan_tc applies to the FP32 rows. Valid only for the tensor-core scan geometry: T >= 64 and C a positive
+// multiple of 256. Returns false without launching for any other geometry.
+bool conv4_silu_norm_window_bf16(const float* raw, float* hist, const uint16_t* conv_w, int C, uint16_t* out, int T,
+                                 bool scale_q, void* stream);
 
 // Mixed-precision prompt scan. Overwrites Q, K, decay and beta. Never saves verification slots.
 void gdp_prefill(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
@@ -96,9 +104,21 @@ void gdp_prefill(float* q, float* k, const float* v, float* decay, float* beta, 
 void gdp_prefill_normalized(float* q, float* k, const float* v, float* decay, float* beta, const uint16_t* a_log,
                             const uint16_t* dt_bias, float* state, int rows, float* out, void* stream,
                             void* tc_scratch = nullptr);
+// Same scan when Q and K are packed BF16 rows from conv4_silu_norm_window_bf16. Runs the tensor-core scan only:
+// returns false without launching when gdp_scan_tc_eligible is false.
+bool gdp_prefill_normalized_bf16(const uint16_t* q, const uint16_t* k, const float* v, float* decay, float* beta,
+                                 const uint16_t* a_log, const uint16_t* dt_bias, float* state, int rows, float* out,
+                                 void* stream, void* tc_scratch = nullptr);
 size_t gdp_scan_tc_scratch_bytes();
+// Shared eligibility rule for gdp_scan_tc and gdp_scan_tc_bf16: rows >= 64, non-null state/state_out/scratch,
+// 16-byte aligned Q/K/V/state buffers, 8-byte aligned out when present, and a scratch strip of at least 64 rows.
+bool gdp_scan_tc_eligible(const void* q, const void* k, const float* v, const float* state, const float* state_out,
+                          int rows, const float* out, const void* scratch);
 bool gdp_scan_tc(const float* q, const float* k, const float* v, const float* decay, const float* beta,
                  float* state, float* state_out, int rows, float* out, void* scratch, void* stream);
+// Same scan reading packed BF16 Q/K rows (conv4_silu_norm_window_bf16 output).
+bool gdp_scan_tc_bf16(const uint16_t* q, const uint16_t* k, const float* v, const float* decay, const float* beta,
+                      float* state, float* state_out, int rows, float* out, void* scratch, void* stream);
 
 // GDP recurrence: 24 heads, kdim 128, vdim 64, 3 householder updates.
 // q: [heads][kdim], k: [heads][house][kdim], v: [heads][house][vdim], decay_logits: [heads],
@@ -135,7 +155,7 @@ void store_indexer_k_norm_bf16_cell_mod(uint16_t* base, const int32_t* cell_dev,
 void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, float wscale, const uint16_t* rows,
                                       const int32_t* cell_dev, int add, int window, int cells, float* scores,
                                       int32_t* npos_dev, void* stream);
-// Score up to 128 adjacent rows in tiles of eight. Each position's key is
+// Score up to 128 adjacent rows in tiles of sixteen. Each position's key is
 // read and converted once for the whole tile. Row r reads q + r * q_row_stride, weights + r * w_row_stride, scores
 // scores + r * score_row_stride, and its causal length is n_base + r * n_inc, the indexer_topk row convention.
 // Per-row arithmetic is bit-identical to indexer_scores on the same inputs.
@@ -269,11 +289,34 @@ void sparse_attn_fp8_online_split(const float* q, const uint8_t* cache_rows, int
                                   const int32_t* idx, int k, int n_rows, int heads, float scale,
                                   float* partial_out, float* partial_m, float* partial_l, int splits, float* out,
                                   void* stream);
+// Split-cache FP8 online attention: reads selected logical cells directly from the split KV cache.
+// dev_rows holds [prefix] resident rows followed by [ring_cells] ring slots; host_rows is the mapped
+// device pointer to cells >= prefix. Cell p resolves to dev_rows[p] when p < prefix, to
+// dev_rows[prefix + (p & (ring_cells - 1))] when ring_cells > 0 and ring_tags[p & (ring_cells - 1)] == p,
+// and otherwise to host_rows[p - prefix]. Rows are 528-byte FP8 rows. Arithmetic, tile boundaries,
+// split selection/combine and output order match sparse_attn_fp8_online(_split) after gathering the same
+// cells. k is in [1, 2048] with row r selecting min(k + r, 2048) entries from idx[r][2048]; heads must
+// be 16, n_rows in [1, 65535], splits in [1, 16] (splits > 1 requires partial_out, partial_m and
+// partial_l), prefix >= 0, and ring_cells == 0 or a power of two with ring_tags. Launches kernels only
+// and returns false without launching for unsupported geometry, so valid calls are stream-capture safe.
+bool sparse_attn_fp8_online_split_cache(const float* q, const uint8_t* dev_rows, const uint8_t* host_rows,
+                                        int prefix, int ring_cells, const int32_t* ring_tags, const int32_t* idx,
+                                        int k, int n_rows, int heads, float scale, float* out, void* stream,
+                                        int splits = 1, float* partial_out = nullptr, float* partial_m = nullptr,
+                                        float* partial_l = nullptr);
 // Split-key FP8 attention for small decode windows: each split writes unnormalized output plus its max and sum,
 // and the combine kernel merges splits in order. Arithmetic matches no single-split call bit for bit.
 void sparse_attn_fp8_split(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride, const int32_t* idx,
                            int k, int n_rows, int heads, float scale, float* partial_out, float* partial_m,
                            float* partial_l, int splits, float* out, void* stream);
+// Graph-safe dynamic-count FP8 sparse attention. Row r selects min(*k_dev + 1 + r, 2048) keys from idx[r][2048].
+// splits == 1 runs the batch/tile path, matching sparse_attn_fp8_batch at the same width. splits in [2, 16]
+// runs the split path and combines in split order, matching sparse_attn_fp8_split at the same width.
+// Returns false without launching for unsupported geometry or missing split buffers.
+bool sparse_attn_fp8_dyn_k(const float* q, const uint8_t* cache_rows, int64_t cache_row_stride,
+                           const int32_t* idx, const int32_t* k_dev, int n_rows, int heads, float scale,
+                           float* out, void* stream, int splits = 1, float* partial_out = nullptr,
+                           float* partial_m = nullptr, float* partial_l = nullptr);
 // Gather selected sparse KV rows, in ids order, from a host-backed (mapped) cache into a VRAM scratch.
 // ids == nullptr selects the contiguous prefix [0, n).  n must be in [1, 2048].
 void gather_kv_rows_bf16(const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* ids, int n,
@@ -309,6 +352,13 @@ void gather_kv_rows_bf16_split_batch_ring(const uint16_t* dev_k, const uint16_t*
 void gather_kv_rows_fp8_split_batch_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix,
                                          int ring_cells, const int32_t* ring_tags, const int32_t* ids, int nk_base,
                                          int n_rows, uint8_t* scratch, int64_t row_stride, void* stream);
+// Graph-safe dynamic-count form of gather_kv_rows_fp8_split_batch_ring: row r copies
+// min(*pos_dev + 1 + r, 2048) selected rows from ids[r][2048], byte-identical to the host-count gather at that width.
+// Returns false without launching for unsupported geometry.
+bool gather_kv_rows_fp8_split_batch_ring_dyn(const uint8_t* dev_rows, const uint8_t* host_rows, int prefix,
+                                             int ring_cells, const int32_t* ring_tags, const int32_t* ids,
+                                             const int32_t* pos_dev, int n_rows, uint8_t* scratch,
+                                             int64_t row_stride, void* stream);
 void kv_ring_tag_rows(int32_t* ring_tags, int ring_mask, int64_t pos, int rows, void* stream);
 void store_sparse_kv_fp8_dyn_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident, int ring_cells,
                                   int32_t* ring_tags, const int32_t* cell_dev, int add, const float* k, const float* v,
@@ -316,6 +366,12 @@ void store_sparse_kv_fp8_dyn_ring(const uint8_t* dev_rows, const uint8_t* host_r
 void store_sparse_kv_fp8_rows_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells,
                                    int ring_cells, int32_t* ring_tags, int64_t pos, int rows, const float* k,
                                    const float* v, void* stream);
+// Fused streamed BF16 row store: writes device prefix cells [0, kv_resident), mapped host tail cells
+// [kv_resident, ...), recent-window ring slots and ring tags in one launch. Matches store_target_kv_bf16_into
+// bytes and tag updates. Returns false without launching for unsupported geometry.
+bool store_sparse_kv_bf16_rows_ring(uint16_t* dev_k, uint16_t* dev_v, uint16_t* host_k, uint16_t* host_v,
+                                    int kv_resident, int ring_cells, int32_t* ring_tags, int64_t pos, int rows,
+                                    const float* k, const float* v, void* stream);
 // Quantize indexer queries q[n_tokens][heads][128] and weights[n_tokens][heads] into q_codes and
 // weights_out = bf16(weight) * q_scale * weights_scale (the q scale folded into the head weights).
 void quantize_indexer_q_fp8(const float* q, const float* weights, int n_tokens, int heads, float weights_scale,
@@ -344,6 +400,18 @@ void store_sparse_kv_fp8_dyn(const uint8_t* dev_rows, const uint8_t* host_rows, 
                              const int32_t* cell_dev, int add, const float* k, const float* v, void* stream);
 void store_sparse_kv_fp8_rows(const uint8_t* dev_rows, const uint8_t* host_rows, int64_t keep_cells, int64_t pos,
                               int rows, const float* k, const float* v, void* stream);
+// Batched graph-safe variants: row t reads cell *pos_dev + base_off + t (or *pos_dev + t for indexer K).
+// Returns false without launching for unsupported geometry.
+bool store_sparse_kv_fp8_rows_dyn_ring(const uint8_t* dev_rows, const uint8_t* host_rows, int kv_resident,
+                                       int ring_cells, int32_t* ring_tags, const int32_t* pos_dev, int base_off,
+                                       int rows, const float* k, const float* v, void* stream);
+bool store_indexer_k_norm_fp8_rows_dyn(uint8_t* base, const int32_t* pos_dev, int rows, const float* raw,
+                                       const uint16_t* norm_w, const uint16_t* norm_b, float eps, float amax_floor,
+                                       void* stream);
+// Query quantization is position-independent and writes rows 0..rows-1 of q_codes and weights_out.
+bool quantize_indexer_q_fp8_dyn(const float* q, const float* weights, const int32_t* pos_dev, int rows, int heads,
+                                float weights_scale, float amax_floor, uint8_t* q_codes, float* weights_out,
+                                void* stream);
 void store_indexer_k_norm_fp8_dyn(uint8_t* base, const int32_t* cell_dev, int add, const float* raw,
                                   const uint16_t* norm_w, const uint16_t* norm_b, float eps, float amax_floor,
                                   void* stream);
@@ -368,6 +436,11 @@ void indexer_topk_dyn(const float* scores, int n_rows, const int32_t* pos_dev, i
 size_t indexer_topk_workspace_bytes();
 void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
                          int n_inc, int k, int32_t* out_idx, void* workspace, void* stream);
+// Host-known positions variant of indexer_topk_dyn_ws: row r scores scores + r * row_stride over its first
+// n_base + r * n_inc (>= 1) positions, with the same 128-block histogram/compact path and ordered result as
+// indexer_topk_kernel.  n_rows <= 256, k a power of two <= 2048, workspace from indexer_topk_workspace_bytes().
+void indexer_topk_ws_host(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k,
+                          int32_t* out_idx, void* workspace, void* stream);
 
 // Clamped squared ReLU with the reference BF16 rounding point.
 void clamped_relu2(const float* in, int n, float* out, void* stream);
@@ -433,5 +506,10 @@ void mxfp4_device_wait(const int32_t* count_cpu_dev, const uint32_t* ack_dev, ui
 void mxfp4_expert_combine_dev(const int32_t* order, const int32_t* kind, const float* weights,
                               const float* partials, const float* cpu_partials_m, int rows, int topk, int latent,
                               float* out, void* stream);
+/// Combined wait and combine: each block waits for count_cpu_dev > 0 until ack_dev >= seq, then combines.
+void mxfp4_expert_combine_dev_wait(const int32_t* order, const int32_t* kind, const float* weights,
+                                   const float* partials, const float* cpu_partials_m, int rows, int topk, int latent,
+                                   float* out, const int32_t* count_cpu_dev, const uint32_t* ack_dev, uint32_t seq,
+                                   uint32_t* release_dev, void* stream);
 
 }  // namespace halo::models::mistral5::kernels

@@ -105,6 +105,19 @@ int main() {
         check(p.cost_ms(6) < 1.2 * ds_cost(6), "drafter: the dear size's cost is measured again");
     }
     {
+        DraftPolicy p(4);
+        const float ch[3] = {0.70f, 0.70f, 0.70f};
+        for (int i = 0; i < 40; ++i) {
+            const int t = p.window(ch, 3);
+            int a = 0;
+            std::mt19937 rng(42 + i);
+            std::uniform_real_distribution<float> u(0.0f, 1.0f);
+            while (a < t - 1 && u(rng) < 0.70f) ++a;
+            p.observe_window(ch, t, a, 13.0 + 1.0 * (t - 1));
+        }
+        check(p.window(ch, 3) == 4, "drafter: a cheaper unmeasured next row is probed and kept");
+    }
+    {
         DraftPolicy p(6);
         const float ch[5] = {0.6f, 0.6f, 0.6f, 0.6f, 0.6f};
         const int t = run(p, 0.6f, 0.6f, 300, ds_cost);
@@ -121,6 +134,17 @@ int main() {
         check(o.chance_rate(0.95f) < 0.7, "drafter: an overstated chance is calibrated down");
         check(t1 < t0, "drafter: the window shrinks with the calibrated chance");
         (void) ch;
+    }
+    {
+        DraftPolicy p(6);
+        p.begin_request(false);
+        const float ch[5] = {0.95f, 0.95f, 0.95f, 0.95f, 0.95f};
+        for (int i = 0; i < 80; ++i) p.observe_window(ch, 4, 0, 20.0);
+        const double before = p.chance_rate(0.95f);
+        p.begin_request(false);
+        check(p.chance_rate(0.95f) == before, "drafter: chance calibration survives a same-regime request");
+        p.begin_request(true);
+        check(p.chance_rate(0.95f) == 0.95f, "drafter: a regime switch starts chance calibration fresh");
     }
     {
         DraftPolicy p(6), q(6);

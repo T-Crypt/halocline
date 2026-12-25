@@ -26,8 +26,11 @@ SuffixDrafter::SuffixDrafter(int min_match, int max_match, size_t capacity_token
 
 void SuffixDrafter::reset() {
     hist_.clear();
-    std::fill(table_.begin(), table_.end(), Slot{});
     last_match_ = 0;
+    if (++generation_ == 0) {
+        generation_ = 1;
+        std::fill(table_.begin(), table_.end(), Slot{});
+    }
 }
 
 uint64_t SuffixDrafter::key_at(size_t end) const {
@@ -38,6 +41,13 @@ uint64_t SuffixDrafter::key_at(size_t end) const {
 SuffixDrafter::Slot* SuffixDrafter::find_slot(uint64_t key, bool insert) {
     for (size_t i = key & mask_, probes = 0; probes <= mask_; i = (i + 1) & mask_, ++probes) {
         Slot& s = table_[i];
+        if (s.gen != generation_) {
+            if (!insert) return nullptr;
+            s = Slot{};
+            s.gen = generation_;
+            s.key = key;
+            return &s;
+        }
         if (s.key == key) return &s;
         if (s.key == 0) {
             if (!insert) return nullptr;

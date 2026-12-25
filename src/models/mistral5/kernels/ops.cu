@@ -280,6 +280,92 @@ __device__ __forceinline__ void wide_write_fixed_compute(uint16_t* __restrict__ 
     }
 }
 
+template <int H>
+__device__ __forceinline__ void wide_write_fixed_to_regs(uint16_t* __restrict__ streams,
+                                                         const float* __restrict__ update,
+                                                         const float* add, const float wfac[3],
+                                                         const float rfac[3], int tid,
+                                                         uint2 (&upd)[3][H / (256 * 4)]) {
+    static_assert(H % 1024 == 0);
+    constexpr int kChunks = H / (256 * 4);
+#pragma unroll
+    for (int c = 0; c < kChunks; ++c) {
+        const int base = (tid + c * 256) * 4;
+        const float4 u = *reinterpret_cast<const float4*>(update + base);
+        float4 up = u;
+        if (add != nullptr) {
+            const float4 a = *reinterpret_cast<const float4*>(add + base);
+            up.x += a.x;
+            up.y += a.y;
+            up.z += a.z;
+            up.w += a.w;
+        }
+        const float ups[4] = {bf_round(up.x), bf_round(up.y), bf_round(up.z), bf_round(up.w)};
+        for (int s = 0; s < 3; ++s) {
+            uint16_t* sp = streams + (size_t) s * H + base;
+            const float4 old = bf16x4_to_float4(*reinterpret_cast<const uint2*>(sp));
+            const float oldv[4] = {old.x, old.y, old.z, old.w};
+            float4 nv;
+            nv.x = ups[0] * wfac[s] + oldv[0] * rfac[s];
+            nv.y = ups[1] * wfac[s] + oldv[1] * rfac[s];
+            nv.z = ups[2] * wfac[s] + oldv[2] * rfac[s];
+            nv.w = ups[3] * wfac[s] + oldv[3] * rfac[s];
+            const uint2 packed = float4_to_bf16x4(nv);
+            *reinterpret_cast<uint2*>(sp) = packed;
+            upd[s][c] = packed;
+        }
+    }
+}
+
+template <int H>
+__device__ __forceinline__ void wide_read_regs_compute(const uint2 (&upd)[3][H / (256 * 4)],
+                                                        const uint16_t* __restrict__ norm_w, float eps,
+                                                        float* out, float* red, const float fac[3],
+                                                        int tid, float* __restrict__ s_out = nullptr) {
+    static_assert(H % 1024 == 0);
+    constexpr int kChunks = H / (256 * 4);
+    float vals[kChunks * 4];
+    float sq = 0.f;
+#pragma unroll
+    for (int c = 0; c < kChunks; ++c) {
+        const float4 v0 = bf16x4_to_float4(upd[0][c]);
+        const float4 v1 = bf16x4_to_float4(upd[1][c]);
+        const float4 v2 = bf16x4_to_float4(upd[2][c]);
+        const float x[3][4] = {{v0.x, v0.y, v0.z, v0.w}, {v1.x, v1.y, v1.z, v1.w}, {v2.x, v2.y, v2.z, v2.w}};
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            float v = 0.f;
+            for (int s = 0; s < 3; ++s) v += fac[s] * x[s][j];
+            vals[c * 4 + j] = v;
+            sq += v * v;
+        }
+    }
+    sq = warp_sum(sq);
+    const int warp = tid >> 5, lane = tid & 31;
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.f;
+        for (int w = 0; w < 8; ++w) total += red[w];
+        red[0] = rsqrtf(total / (float) H + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+#pragma unroll
+    for (int c = 0; c < kChunks; ++c) {
+        const int base = (tid + c * 256) * 4;
+        const float4 nw = bf16x4_to_float4(*reinterpret_cast<const uint2*>(norm_w + base));
+        const float n[4] = {nw.x, nw.y, nw.z, nw.w};
+        float4 o;
+        o.x = vals[c * 4] * inv * n[0];
+        o.y = vals[c * 4 + 1] * inv * n[1];
+        o.z = vals[c * 4 + 2] * inv * n[2];
+        o.w = vals[c * 4 + 3] * inv * n[3];
+        *reinterpret_cast<float4*>(out + base) = o;
+        if (s_out != nullptr) *reinterpret_cast<float4*>(s_out + base) = o;
+    }
+}
+
 template <int H, bool QUANT>
 __global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
                                        const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out,
@@ -356,20 +442,28 @@ template <int H, bool QUANT>
 __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
                                              const uint16_t* __restrict__ write_logit,
                                              const uint16_t* __restrict__ retention_logit, float max_forget,
-                                             const float* __restrict__ add,
+                                             const float* add,
                                              const uint16_t* __restrict__ next_read_logit,
                                              const uint16_t* __restrict__ next_norm_w, float eps,
-                                             float* __restrict__ next_out, Q81Block* __restrict__ q8_out) {
+                                             float* next_out, Q81Block* __restrict__ q8_out,
+                                             const uint16_t* __restrict__ next2_read_logit,
+                                             const uint16_t* __restrict__ next2_norm_w,
+                                             float* next2_out, Q81Block* __restrict__ q8_out2) {
     static_assert(H % 1024 == 0);
+    constexpr int kChunks = H / (256 * 4);
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
     streams += (size_t) row * 3 * H;
     update += (size_t) row * H;
     if (add != nullptr) add += (size_t) row * H;
     next_out += (size_t) row * H;
-    if constexpr (QUANT) q8_out += (size_t) row * (H / 32);
+    if (next2_out != nullptr) next2_out += (size_t) row * H;
+    if constexpr (QUANT) {
+        if (q8_out != nullptr) q8_out += (size_t) row * (H / 32);
+        if (q8_out2 != nullptr) q8_out2 += (size_t) row * (H / 32);
+    }
     __shared__ float red[8];
-    __shared__ float sw[3], sr[3], sf[3];
+    __shared__ float sw[3], sr[3], sf[3], sf2[3];
     alignas(16) __shared__ float s_out[QUANT ? H : 1];
     if (tid == 0) {
         for (int s = 0; s < 3; ++s) {
@@ -377,17 +471,42 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
             sr[s] = bf_round(1.f - max_forget * silence_sigmoid(-bf_to_f(retention_logit[s])));
             sf[s] = bf_round(silence_sigmoid(bf_to_f(next_read_logit[s])));
         }
+        if (next2_out != nullptr) {
+            for (int s = 0; s < 3; ++s)
+                sf2[s] = bf_round(silence_sigmoid(bf_to_f(next2_read_logit[s])));
+        }
     }
     __syncthreads();
     const float wfac[3] = {sw[0], sw[1], sw[2]};
     const float rfac[3] = {sr[0], sr[1], sr[2]};
-    wide_write_fixed_compute<H>(streams, update, add, wfac, rfac, tid);
-    __syncthreads();
+    uint2 upd[3][kChunks];
+    wide_write_fixed_to_regs<H>(streams, update, add, wfac, rfac, tid, upd);
     const float fac[3] = {sf[0], sf[1], sf[2]};
-    wide_read_fixed_compute<H>(streams, next_norm_w, eps, next_out, red, fac, tid, QUANT ? s_out : nullptr);
+    float* s_first = nullptr;
     if constexpr (QUANT) {
+        if (q8_out != nullptr) s_first = s_out;
+    }
+    wide_read_regs_compute<H>(upd, next_norm_w, eps, next_out, red, fac, tid, s_first);
+    if constexpr (QUANT) {
+        if (q8_out != nullptr) {
+            __syncthreads();
+            q8_quant_shared(s_out, H / 32, q8_out, tid);
+        }
+    }
+    if (next2_out != nullptr) {
         __syncthreads();
-        q8_quant_shared(s_out, H / 32, q8_out, tid);
+        const float fac2[3] = {sf2[0], sf2[1], sf2[2]};
+        float* s_second = nullptr;
+        if constexpr (QUANT) {
+            if (q8_out2 != nullptr) s_second = s_out;
+        }
+        wide_read_regs_compute<H>(upd, next2_norm_w, eps, next2_out, red, fac2, tid, s_second);
+        if constexpr (QUANT) {
+            if (q8_out2 != nullptr) {
+                __syncthreads();
+                q8_quant_shared(s_out, H / 32, q8_out2, tid);
+            }
+        }
     }
 }
 
@@ -1155,23 +1274,33 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
 void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
                      const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
                      const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
-                     void* stream, void* q8_out) {
-    if (H == 3072 && q8_out != nullptr) {
+                     void* stream, void* q8_out, const uint16_t* next2_read_logit, const uint16_t* next2_norm_w,
+                     float* next2_out, void* next2_q8_out) {
+    if (next2_out == nullptr) {
+        next2_read_logit = nullptr;
+        next2_norm_w = nullptr;
+        next2_q8_out = nullptr;
+    }
+    const bool any_q8 = q8_out != nullptr || next2_q8_out != nullptr;
+    if (H == 3072 && any_q8) {
         wide_write_read_fixed_kernel<3072, true><<<rows, 256, 0, (cudaStream_t) stream>>>(
             streams, update, write_logit, retention_logit, max_forget, add, next_read_logit, next_norm_w, eps,
-            next_out, static_cast<Q81Block*>(q8_out));
+            next_out, static_cast<Q81Block*>(q8_out), next2_read_logit, next2_norm_w, next2_out,
+            static_cast<Q81Block*>(next2_q8_out));
         check("wide_write_read");
         return;
     }
     if (H == 3072) {
         wide_write_read_fixed_kernel<3072, false><<<rows, 256, 0, (cudaStream_t) stream>>>(
             streams, update, write_logit, retention_logit, max_forget, add, next_read_logit, next_norm_w, eps,
-            next_out, nullptr);
+            next_out, nullptr, next2_read_logit, next2_norm_w, next2_out, nullptr);
         check("wide_write_read");
         return;
     }
     wide_write(streams, update, write_logit, retention_logit, H, rows, max_forget, add, stream);
-    wide_read_rms(streams, next_read_logit, next_norm_w, H, rows, eps, next_out, stream);
+    wide_read_rms(streams, next_read_logit, next_norm_w, H, rows, eps, next_out, stream, q8_out);
+    if (next2_out != nullptr)
+        wide_read_rms(streams, next2_read_logit, next2_norm_w, H, rows, eps, next2_out, stream, next2_q8_out);
 }
 
 void clamped_relu2(const float* in, int n, float* out, void* stream) {
@@ -1394,8 +1523,9 @@ void conv4_silu_qkv_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* qw,
     check("conv4_silu_qkv_batch");
 }
 
+template <typename OutT>
 __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, float* __restrict__ hist,
-                                              const uint16_t* __restrict__ w, int C, float* __restrict__ out, int T,
+                                              const uint16_t* __restrict__ w, int C, OutT* __restrict__ out, int T,
                                               bool scale_q) {
     const int tid = (int) threadIdx.x;
     const int i = (int) blockIdx.x * 256 + tid;
@@ -1427,7 +1557,11 @@ __global__ void conv4_silu_norm_window_kernel(const float* __restrict__ raw, flo
         for (int w = 0; w < 4; ++w) total += parts[l][half * 4 + w];
         const float inv = rsqrtf(total + 1e-6f);
         const float factor = scale_q ? inv * qscale : inv;
-        out[(size_t) (first + l) * C + i] = val[l] * factor;
+        const float y = val[l] * factor;
+        if constexpr (std::is_same_v<OutT, uint16_t>)
+            out[(size_t) (first + l) * C + i] = f_to_bf(y);
+        else
+            out[(size_t) (first + l) * C + i] = y;
     }
     if (first == 0) {
         const float* last = T > kConvTile ? raw + (size_t) (T - 3) * C + i : nullptr;
@@ -1444,8 +1578,18 @@ void conv4_silu_norm_window(const float* raw, float* hist, const uint16_t* conv_
         std::abort();
     }
     const dim3 grid((unsigned) (C / 256), (unsigned) ((T + kConvTile - 1) / kConvTile));
-    conv4_silu_norm_window_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, T, scale_q);
+    conv4_silu_norm_window_kernel<float><<<grid, 256, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, T, scale_q);
     check("conv4_silu_norm_window");
+}
+
+bool conv4_silu_norm_window_bf16(const float* raw, float* hist, const uint16_t* conv_w, int C, uint16_t* out, int T,
+                                 bool scale_q, void* stream) {
+    if (T < 64 || C <= 0 || (C % 256) != 0) return false;
+    const dim3 grid((unsigned) (C / 256), (unsigned) ((T + kConvTile - 1) / kConvTile));
+    conv4_silu_norm_window_kernel<uint16_t><<<grid, 256, 0, (cudaStream_t) stream>>>(raw, hist, conv_w, C, out, T,
+                                                                                    scale_q);
+    check("conv4_silu_norm_window_bf16");
+    return true;
 }
 
 // Prompt rows need only the final state. Normalize Q and K once before the sequential scan.
@@ -1597,6 +1741,17 @@ void gdp_prefill_normalized(float* q, float* k, const float* v, float* decay, fl
     gdp_scan<kLanes><<<(24 * 64 * kLanes) / 128, 128, 0, st>>>(reinterpret_cast<const float4*>(q),
         reinterpret_cast<const float4*>(k), v, decay, beta, reinterpret_cast<float4*>(state), rows, out);
     check("gdp_scan");
+}
+
+bool gdp_prefill_normalized_bf16(const uint16_t* q, const uint16_t* k, const float* v, float* decay, float* beta,
+                                 const uint16_t* a_log, const uint16_t* dt_bias, float* state, int rows, float* out,
+                                 void* stream, void* tc_scratch) {
+    const cudaStream_t st = (cudaStream_t) stream;
+    if (!gdp_scan_tc_eligible(q, k, v, state, state, rows, out, tc_scratch)) return false;
+    const int count = rows * 24;
+    gdp_prepare_controls<<<(count + 255) / 256, 256, 0, st>>>(decay, beta, a_log, dt_bias, count);
+    check("gdp_prepare_controls");
+    return gdp_scan_tc_bf16(q, k, v, decay, beta, state, state, rows, out, tc_scratch, stream);
 }
 
 // Each of the first 64 threads keeps one state row across the sequence. The padded tile

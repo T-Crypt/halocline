@@ -12,8 +12,8 @@
 // one checkpoint's state.  Both are keyed by the token prefix they belong to and by their bytes, so a conversation
 // written again a few turns on, or another one that starts the same way with the same bytes, refers to the files that
 // are there and writes only the new ones.  Block and state files nobody refers to are removed between writes.
-// A conversation stores the state of its root checkpoint (the end of the system prompt) and of its last kTurnStates
-// turn ends; the checkpoints a stride inside a long prompt and older turn ends are not written.
+// A conversation stores the state of its root checkpoint (the end of the system prompt) and of its last
+// kConversationDiskTurnStates turn ends; the checkpoints a stride inside a long prompt and older turn ends are not written.
 #include "halo/core/conversation_store.hpp"
 
 #include "halo/log.hpp"
@@ -51,8 +51,6 @@ constexpr int kReaders = 8;                // reads in flight
 constexpr uint64_t kSpaceFloor = 4ull << 30;   // a write leaves this much of the volume free
 constexpr int64_t kBlockCells = 4096;      // K/V cells per block file
 constexpr int64_t kOrphanAge = 60;         // seconds: a younger unreferenced file may be another process's write
-constexpr int kTurnStates = 3;             // turn-end states a stored conversation keeps beside its root
-constexpr int64_t kLiveSlack = 4096;       // a live end at most this far past the last checkpoint is stored as of it
 constexpr uint32_t kLive = 0xFFFFFFFFu;
 const char* const kExt = ".bcs";
 
@@ -1043,48 +1041,61 @@ bool ConversationStore::load(const Match& m, SavedConversation& out, std::string
 
 // ------------------------------------------------------------------------------------------------ writing
 
-namespace {
-
-// The disk keeps a chat's root and the states of its last kTurnStates turn ends; the other checkpoints (a stride inside
-// a long prompt, older turn ends) live in RAM only, and a cut at one goes back to the nearest stored state before it.
-void keep_stored_checkpoints(std::vector<ConversationCheckpoint>& v) {
-    std::vector<size_t> turns;
-    for (size_t j = 0; j < v.size(); ++j)
-        if (v[j].source == ConversationCheckpoint::kTurnEnd) turns.push_back(j);
-    std::sort(turns.begin(), turns.end(), [&](size_t a, size_t b) { return v[a].ids.size() > v[b].ids.size(); });
-    if (turns.size() > (size_t) kTurnStates) turns.resize((size_t) kTurnStates);
-    std::vector<ConversationCheckpoint> kept;
-    for (size_t j = 0; j < v.size(); ++j)
-        if (v[j].source == ConversationCheckpoint::kRoot || std::find(turns.begin(), turns.end(), j) != turns.end())
-            kept.push_back(std::move(v[j]));
-    v = std::move(kept);
-}
-
-}  // namespace
-
 bool ConversationStore::put(SavedConversation&& image, uint64_t queue_cap) {
     if (!open_ || image.live.ids.empty()) return false;
-    keep_stored_checkpoints(image.checkpoints);
-    for (const auto& c : image.checkpoints)
+    const ConversationDiskPlan plan = conversation_disk_plan(image.checkpoints, image.live.ids.size());
+    for (size_t j : plan.keep) {
+        const ConversationCheckpoint& c = image.checkpoints[j];
         if (c.ids.size() > image.live.ids.size() || !std::equal(c.ids.begin(), c.ids.end(), image.live.ids.begin()) ||
             c.imgs != imgs_below(image.live.imgs, (int64_t) c.ids.size()))
             return false;
+    }
+    // Move the kept checkpoints first; the source keeps the holes and discarded entries for rollback under the cap.
+    std::vector<ConversationCheckpoint> original_checkpoints = std::move(image.checkpoints);
+    std::vector<ConversationCheckpoint> kept;
+    kept.reserve(plan.keep.size());
+    for (size_t j : plan.keep) kept.push_back(std::move(original_checkpoints[j]));
+    image.checkpoints = std::move(kept);
     // The live end a reply past the last checkpoint: stored as of that checkpoint (the next turn goes on from there; a
     // reply sent back as it was is read again), whose state file then stands in for the live state.
-    size_t deepest = 0;
-    for (const auto& c : image.checkpoints) deepest = std::max(deepest, c.ids.size());
-    if (deepest >= 2 && deepest < image.live.ids.size() && image.live.ids.size() - deepest <= (size_t) kLiveSlack) {
-        image.live.ids.resize(deepest);
-        image.live.imgs = imgs_below(image.live.imgs, (int64_t) deepest);
-        image.live.state_a = {};
-        image.live.state_b = {};
-        image.live.state_c = {};
-        image.live.state_d = {};
-        image.live.state_e = {};
+    CheckpointBytes old_a, old_b, old_c, old_d, old_e;
+    std::vector<ConversationImageKey> old_imgs;
+    std::vector<int32_t> tail;
+    if (plan.live_cut > 0) {
+        old_a = std::move(image.live.state_a);
+        old_b = std::move(image.live.state_b);
+        old_c = std::move(image.live.state_c);
+        old_d = std::move(image.live.state_d);
+        old_e = std::move(image.live.state_e);
+        image.live.state_a = CheckpointBytes{};
+        image.live.state_b = CheckpointBytes{};
+        image.live.state_c = CheckpointBytes{};
+        image.live.state_d = CheckpointBytes{};
+        image.live.state_e = CheckpointBytes{};
+        old_imgs = std::move(image.live.imgs);
+        std::vector<int32_t> old_ids = std::move(image.live.ids);
+        tail.assign(old_ids.begin() + (std::ptrdiff_t) plan.live_cut, old_ids.end());
+        old_ids.resize((size_t) plan.live_cut);
+        image.live.ids = std::move(old_ids);
+        image.live.imgs = imgs_below(old_imgs, plan.live_cut);
     }
     const uint64_t bytes = image.bytes();
     std::lock_guard<std::mutex> lk(mu_);
-    if (queue_bytes_ + bytes > queue_cap) return false;
+    if (queue_bytes_ > queue_cap || bytes > queue_cap - queue_bytes_) {
+        if (plan.live_cut > 0) {
+            image.live.ids.insert(image.live.ids.end(), tail.begin(), tail.end());
+            image.live.imgs = std::move(old_imgs);
+            image.live.state_a = std::move(old_a);
+            image.live.state_b = std::move(old_b);
+            image.live.state_c = std::move(old_c);
+            image.live.state_d = std::move(old_d);
+            image.live.state_e = std::move(old_e);
+        }
+        for (size_t k = 0; k < plan.keep.size(); ++k)
+            original_checkpoints[plan.keep[k]] = std::move(image.checkpoints[k]);
+        image.checkpoints = std::move(original_checkpoints);
+        return false;
+    }
     auto job = std::make_shared<Job>();
     job->key = key_of(image.live.ids, image.live.imgs, image.cvec);
     job->name = conversation_name(identity_, job->key);

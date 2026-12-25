@@ -33,8 +33,8 @@ int main() {
           "a multi-row window skips");
     check(graph_plan_decision(true, 1, true, true, false, false, true, false) == GraphPlan::kSkip,
           "a profiling run skips (the experiment excludes profiling)");
-    check(graph_plan_decision(true, 1, true, false, true, false, true, false) == GraphPlan::kSkip,
-          "a hidden-state request skips");
+    check(graph_plan_decision(true, 1, true, false, true, false, true, false) == GraphPlan::kReplay,
+          "a hidden-state request replays: no caller reads hidden outside the graph");
     check(graph_plan_decision(true, 1, true, false, false, true, true, false) == GraphPlan::kSkip,
           "a row-checkpoint call skips");
 
@@ -102,8 +102,8 @@ int main() {
               "control: no-logits row never replays");
         check(decide(true, 1, true, true, false, false, true, false) == 0,
               "control: profiling runs never replay");
-        check(decide(true, 1, true, false, true, false, true, false) == 0,
-              "control: need_hidden runs never replay");
+        check(decide(true, 1, true, false, true, false, true, false) == 2,
+              "need_hidden runs replay");
         check(decide(true, 1, true, false, false, true, true, false) == 0,
               "control: save_state rows never replay");
         check(decide(true, 1, true, false, false, false, true, true) == 0,

@@ -1,9 +1,11 @@
 // tests/models/mistral5/colmajor_down_test.cpp - column-major W_down parity for CPU, prompt and verify W2 kernels.
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/kernels/cpu/iq_avx512.hpp"
 #include "models/mistral5/cpu_expert.hpp"
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -142,9 +144,142 @@ bool test_gpu(const std::vector<uint8_t>& raw) {
     cudaFree(count_dev);
     return true;
 }
+bool test_pool_batches(const std::vector<uint8_t>& raw) {
+    if (!cpu_expert_usable()) return true;
+    std::mt19937 rng(4242);
+    std::uniform_real_distribution<float> dist(-0.05f, 0.05f);
+    std::vector<uint8_t> perm = raw;
+    mxfp4_permute_down_colmajor_host(perm.data());
+    CpuExpertPool pool(4, true);
+    if (!pool.usable()) return fail("CPU expert pool usable");
+    for (int col = 0; col < 2; ++col) {
+        pool.set_colmajor_down(col != 0);
+        const std::vector<uint8_t>& blob = col ? perm : raw;
+        for (int groups : {1, 2, 3}) {
+            const int count = 1 + (groups % 4);
+            std::vector<float> x((size_t) count * kLatent);
+            for (float& v : x) v = dist(rng);
+            std::vector<int32_t> rows((size_t) count);
+            for (int i = 0; i < count; ++i) rows[(size_t) i] = i;
+            std::vector<float> ref((size_t) count * kLatent);
+            cpu_mxfp4_expert_once(raw.data(), x.data(), rows.data(), count, ref.data());
+            std::vector<float> h((size_t) groups * count * kHidden);
+            std::vector<float> out((size_t) groups * count * kLatent);
+            std::vector<CpuTask> w1, w2;
+            for (int g = 0; g < groups; ++g) {
+                float* hg = h.data() + (size_t) g * count * kHidden;
+                float* og = out.data() + (size_t) g * count * kLatent;
+                for (int r0 = 0; r0 < kHidden; r0 += 256)
+                    w1.push_back({blob.data(), x.data(), rows.data(), count, r0,
+                                  std::min(kHidden, r0 + 256), hg, nullptr, g, nullptr});
+                for (int r0 = 0; r0 < kLatent; r0 += 64)
+                    w2.push_back({blob.data(), nullptr, nullptr, count, r0,
+                                  std::min(kLatent, r0 + 64), hg, og, g, nullptr});
+            }
+            for (int it = 0; it < 6; ++it) {
+                if (it == 3) pool.set_active_workers(2);
+                if (it == 4) pool.set_active_workers(4);
+                std::fill(out.begin(), out.end(), 0.f);
+                pool.start(w1, w2);
+                pool.wait();
+                for (int g = 0; g < groups; ++g) {
+                    const float* got = out.data() + (size_t) g * count * kLatent;
+                    if (!col && std::memcmp(ref.data(), got, ref.size() * sizeof(float)) != 0)
+                        return fail("CPU expert pool split row-major bitwise parity");
+                    const double rel = rel_l2(ref, std::vector<float>(got, got + ref.size()));
+                    if (!(rel < (col ? 1e-5 : 1e-6))) return fail("CPU expert pool repeated batch parity");
+                }
+            }
+        }
+    }
+    std::vector<CpuTask> empty;
+    pool.start(empty, empty);
+    pool.wait();
+    return true;
+}
+bool test_native_pool() {
+    if (!cpu_expert_usable()) return true;
+    std::mt19937 rng(909);
+    std::uniform_real_distribution<float> dist(-2.f, 2.f);
+    for (int type : {18, 21}) {
+        if (!cpu_native_iq_supported(type, type)) continue;
+        const size_t bs = type == 18 ? 98 : 110;
+        const size_t w1_rb = 3 * bs, w2_rb = 16 * bs;
+        const size_t w1_bytes = w1_rb * kHidden, w2_bytes = w2_rb * kLatent;
+        std::vector<uint8_t> blob(w1_bytes + w2_bytes);
+        for (uint8_t& v : blob) v = (uint8_t) rng();
+        for (size_t off : {(size_t) 0, w1_bytes}) {
+            const size_t len = off == 0 ? w1_bytes : w2_bytes;
+            for (size_t p = off; p + bs <= off + len; p += bs) {
+                const uint16_t d = 0x3800;
+                std::memcpy(blob.data() + p, &d, 2);
+            }
+        }
+        CpuExpertPool pool(2, true);
+        if (!pool.usable()) return fail("native CPU pool usable");
+        for (int nt = 1; nt <= 8; ++nt) {
+            std::vector<float> x((size_t) nt * kLatent);
+            for (float& v : x) v = dist(rng);
+            std::vector<uint8_t> xq((size_t) nt * kCpuNativeXqBytes);
+            if (!cpu_native_quant_x(x.data(), nt, xq.data())) return fail("native quant x");
+            std::vector<int32_t> rows((size_t) nt);
+            for (int t = 0; t < nt; ++t) rows[(size_t) t] = t;
+
+            std::vector<float> wrow((size_t) nt * kHidden);
+            std::vector<uint8_t> hq_ref((size_t) nt * kCpuNativeHqBytes);
+            const void* ap[8];
+            float* wp[8];
+            for (int t = 0; t < nt; ++t) {
+                ap[t] = xq.data() + (size_t) t * kCpuNativeXqBytes;
+                wp[t] = wrow.data() + (size_t) t * kHidden;
+            }
+            halo::kernels::cpu::iq512_rows(type, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
+            for (int t = 0; t < nt; ++t) {
+                for (int r = 0; r < kHidden; r += 256) {
+                    float* blk = wrow.data() + (size_t) t * kHidden + r;
+                    halo::kernels::cpu::activate_clamped_relu2_avx512(blk, blk, 256);
+                    halo::kernels::cpu::quantize_q8_K_avx512(
+                        blk, hq_ref.data() + (size_t) t * kCpuNativeHqBytes + (size_t) (r / 256) * 292, 256);
+                }
+            }
+            std::vector<float> out_ref((size_t) nt * kLatent);
+            const void* hq_ptr[8];
+            float* op[8];
+            for (int t = 0; t < nt; ++t) {
+                hq_ptr[t] = hq_ref.data() + (size_t) t * kCpuNativeHqBytes;
+                op[t] = out_ref.data() + (size_t) t * kLatent;
+            }
+            halo::kernels::cpu::iq512_rows(type, blob.data() + w1_bytes, w2_rb, kHidden, hq_ptr, nt, op, 0,
+                                           kLatent);
+
+            std::vector<uint8_t> hq((size_t) nt * kCpuNativeHqBytes);
+            std::vector<float> out((size_t) nt * kLatent);
+            std::vector<CpuTask> w1, w2;
+            for (int r0 = 0; r0 < kHidden; r0 += 256)
+                w1.push_back({blob.data(), nullptr, rows.data(), nt, r0, std::min(kHidden, r0 + 256), nullptr,
+                              nullptr, 0, hq.data()});
+            for (int r0 = 0; r0 < kLatent; r0 += 64)
+                w2.push_back({blob.data(), nullptr, nullptr, nt, r0, std::min(kLatent, r0 + 64), nullptr, out.data(),
+                              0, hq.data()});
+            const CpuNativeFmt fmt{type, type, w1_rb, w2_rb, w1_bytes, xq.data()};
+            for (int active : {1, 2}) {
+                pool.set_active_workers(active);
+                std::fill(hq.begin(), hq.end(), 0);
+                std::fill(out.begin(), out.end(), 0.f);
+                pool.start_native(fmt, w1, w2);
+                pool.wait();
+                if (std::memcmp(hq.data(), hq_ref.data(), hq.size()) != 0)
+                    return fail("native pool hq parity");
+                if (std::memcmp(out.data(), out_ref.data(), out_ref.size() * sizeof(float)) != 0)
+                    return fail("native pool output parity");
+            }
+        }
+    }
+    return true;
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::mt19937 rng(20261224);
     std::vector<uint8_t> raw(kBlob);
     for (size_t i = 0; i < (size_t) kW1Bytes; ++i) raw[i] = (uint8_t) rng();
@@ -154,6 +289,12 @@ int main() {
     for (size_t i = 0; i < (size_t) kLatent * (kHidden / 32); ++i)
         raw[(size_t) kW2ScalesOff + i] = (uint8_t) (125 + rng() % 6);
     if (!test_cpu(raw)) return 1;
+    if (!test_pool_batches(raw)) return 1;
+    if (!test_native_pool()) return 1;
+    if (argc > 1 && std::strcmp(argv[1], "--cpu-only") == 0) {
+        std::printf("column-major W_down CPU parity passed\n");
+        return 0;
+    }
     if (!have_cuda()) return 77;
     if (!test_gpu(raw)) return 1;
     std::printf("column-major W_down parity passed\n");

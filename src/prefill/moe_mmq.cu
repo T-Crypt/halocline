@@ -179,6 +179,52 @@ __global__ void quantize_mmq_q8_1_exact_kernel(const void* __restrict__ x, void*
     if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
 }
 
+// kernels::clamped_relu2's value (src/models/mistral5/kernels/ops.cu): BF16 rounding points at 16*tanh and the
+// square.  The multiply by 1/16 matches the multiply ops.cu's `/ 16.f` compiles to; the fast-math build would use
+// an approximate divide for `/`.
+__device__ __forceinline__ float clamped_relu2_value(float v) {
+    const float c = halo::kernels::f32_from_bf16(halo::kernels::native_bf16_from_f32(16.0f * __tanhf(v * 0.0625f)));
+    const float r = c > 0.0f ? c : 0.0f;
+    return halo::kernels::f32_from_bf16(halo::kernels::native_bf16_from_f32(r * r));
+}
+
+// D4 q8_1 blocks of the clamped_relu2 epilogue: the grid, thread mapping, rounding and block store of
+// quantize_mmq_q8_1's D4 instance (src/prefill/mmq/quantize.cu) with the epilogue applied to the loaded values.
+__global__ void clamped_relu2_quantize_d4_kernel(const float* __restrict__ x, void* __restrict__ vy, int64_t cols,
+                                                int64_t ld, int64_t rows) {
+    const int64_t row = blockIdx.x;
+    const int64_t i0 = ((int64_t) blockIdx.y * blockDim.x + threadIdx.x) * 4;
+    float4 xi = make_float4(0.f, 0.f, 0.f, 0.f);
+    if (i0 < cols) {
+        const float4 v = reinterpret_cast<const float4*>(x + row * ld)[i0 / 4];
+        xi.x = clamped_relu2_value(v.x);
+        xi.y = clamped_relu2_value(v.y);
+        xi.z = clamped_relu2_value(v.z);
+        xi.w = clamped_relu2_value(v.w);
+    }
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+    for (int offset = 4; offset > 0; offset >>= 1)
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+
+    const float d_inv = 127.0f / amax;
+    char4 q;
+    q.x = (char) roundf(xi.x * d_inv);
+    q.y = (char) roundf(xi.y * d_inv);
+    q.z = (char) roundf(xi.z * d_inv);
+    q.w = (char) roundf(xi.w * d_inv);
+    const float d = 1.0f / d_inv;
+
+    block_q8_1_mmq* y = (block_q8_1_mmq*) vy;
+    const int64_t iqs = i0 % QK8_1_MMQ;
+    const int64_t ib = (i0 / QK8_1_MMQ) * rows + row;
+    ((char4*) y[ib].qs)[iqs / 4] = q;
+    if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
+}
+
 // Word `w` (16 bytes) of row `r` of a gathered q8_1 buffer: the activation blocks lie block-column by block-column, each
 // column holding one block of every row, so row r of `dst` takes the blocks of row ids[r] of `src`.
 __device__ __forceinline__ void gather_q8_stage(const uint4* __restrict__ src, int64_t src_rows, const int32_t* __restrict__ ids,
@@ -315,6 +361,23 @@ void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols,
     quantize_mmq_q8_1_cuda(x, ids, xq, (ggml_type) t, cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
                            (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize");
+}
+
+bool clamped_relu2_quantize(const float* x, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream) {
+    if (!supported(t) || q8_1_layout(t) != 0) return false;
+    if (rows <= 0) return true;
+    if (cols <= 0 || (cols & 3) != 0 || ld < cols || (ld & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo",
+                         "prefill mmq: clamped_relu2_quantize shape %lld x %lld (ld %lld) needs cols/ld multiples of "
+                         "4, ld >= cols, 16-byte aligned x and 4-byte aligned xq",
+                         (long long) cols, (long long) rows, (long long) ld);
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (pad512(cols) / 512), 1);
+    clamped_relu2_quantize_d4_kernel<<<grid, 128, 0, (cudaStream_t) stream>>>(x, xq, cols, ld, rows);
+    ck(cudaGetLastError(), "clamped_relu2_quantize");
+    return true;
 }
 
 void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void* stream) {

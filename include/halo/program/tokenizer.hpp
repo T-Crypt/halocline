@@ -72,8 +72,15 @@ private:
         bool control = false;   // type 3: a literal only when parse_special is set
     };
     struct LiteralSet {
+        struct Node {
+            int32_t lit = -1;           // index in lits, or -1 when no literal ends here
+            uint32_t edge_begin = 0;
+            uint32_t edge_count = 0;
+        };
         std::vector<Literal> lits;
-        std::vector<uint32_t> by_first[256];   // indexes into lits, longest first
+        std::vector<Node> nodes;              // byte trie, root at 0
+        std::vector<uint8_t> edge_byte;       // each node's children, sorted by byte
+        std::vector<uint32_t> edge_child;
         bool first[256] = {};
         int distinct_first = 0;
         int single_first = -1;

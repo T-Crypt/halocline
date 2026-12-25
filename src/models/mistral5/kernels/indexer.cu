@@ -322,7 +322,7 @@ void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, floa
                          cells);
         std::abort();
     }
-    const unsigned blocks = (unsigned) ((cells + 7) / 8);
+    const unsigned blocks = (unsigned) std::min<int64_t>((cells + 7) / 8, 1024);
     mtp_indexer_scores_bf16_ring_dyn_kernel<<<blocks, 256, 4 * 128 * sizeof(float), (cudaStream_t) stream>>>(
         q, weights, wscale, rows, cell_dev, add, window, cells, scores, npos_dev);
     check("mtp_indexer_scores_bf16_ring_dyn");
@@ -333,7 +333,7 @@ void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, floa
 // indexer_scores_kernel's, statement for statement, so every score is bit-identical to the single-row kernel on the
 // same inputs; only the key reads are shared. Row r's causal length is n_base + r * n_inc, the same convention
 // indexer_topk_kernel uses for the rows that consume these scores, and scores carries row stride score_stride.
-constexpr int kQueryTile = 8;
+constexpr int kQueryTile = 16;
 
 __global__ void indexer_scores_rows_kernel(const float* __restrict__ q, const float* __restrict__ weights,
                                            int64_t q_stride, int64_t w_stride, float wscale,
@@ -422,8 +422,9 @@ void indexer_topk_dyn(const float* scores, int n_rows, const int32_t* pos_dev, i
 namespace {
 
 constexpr int kTopkCompact = 8192;
-constexpr int kTopkCompactBoundary = kTopkCompact - kTopkMax;
-constexpr int kTopkWsRows = 8;
+constexpr int kTopkCompactMax = 65536;
+constexpr int kTopkWsRows = 256;
+constexpr int kTopkTotalCompactSlots = kTopkWsRows * kTopkCompact;
 constexpr size_t kTopkAlign8(size_t v) { return (v + 7u) & ~size_t(7u); }
 constexpr size_t kTopkHistBytes = (size_t) kTopkWsRows * 256 * sizeof(uint32_t);
 constexpr size_t kTopkPrefixOff = kTopkAlign8(kTopkHistBytes);
@@ -435,8 +436,17 @@ constexpr size_t kTopkCompactNOff = kTopkUseCompactOff + (size_t) kTopkWsRows * 
 constexpr size_t kTopkCompactCountOff = kTopkCompactNOff + (size_t) kTopkWsRows * sizeof(uint32_t);
 constexpr size_t kTopkKeysOff = kTopkAlign8(kTopkCompactCountOff + (size_t) kTopkWsRows * sizeof(uint32_t));
 constexpr size_t kTopkCompactKeysOff = kTopkKeysOff + (size_t) kTopkWsRows * (size_t) kTopkMax * sizeof(uint64_t);
-constexpr size_t kTopkWsBytes = kTopkCompactKeysOff + (size_t) kTopkWsRows * (size_t) kTopkCompact * sizeof(uint64_t);
+constexpr size_t kTopkWsBytes = kTopkCompactKeysOff + (size_t) kTopkTotalCompactSlots * sizeof(uint64_t);
 constexpr int kTopkBlocks = 128;
+
+int topk_compact_cap(int n_rows) {
+    int cap = kTopkTotalCompactSlots / n_rows;
+    if (cap > kTopkCompactMax) cap = kTopkCompactMax;
+    if (cap < kTopkCompact) cap = kTopkCompact;
+    int rounded = 1;
+    while ((rounded << 1) <= cap) rounded <<= 1;
+    return rounded;
+}
 
 __global__ void topk_ws_init_kernel(uint32_t* hist, uint64_t* prefix, int32_t* remaining, uint32_t* count,
                                     uint32_t* bucket_count, uint32_t* use_compact, uint32_t* compact_n,
@@ -455,9 +465,11 @@ __global__ void topk_ws_init_kernel(uint32_t* hist, uint64_t* prefix, int32_t* r
     if (threadIdx.x < 256) hist[(size_t) row * 256 + threadIdx.x] = 0;
 }
 
+template <bool kHostPos>
 __global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int32_t* __restrict__ pos_dev,
-                                    int base_off, int stride_off, int n_inc, int shift, uint32_t* hist,
-                                    const uint64_t* prefix, const int32_t* remaining, uint64_t* compact_keys,
+                                    int base_off, int stride_off, int64_t host_row_stride, int host_n_base,
+                                    int n_inc, int shift, int compact_cap, uint32_t* hist, const uint64_t* prefix,
+                                    const int32_t* remaining, uint64_t* compact_keys,
                                     const uint32_t* use_compact, const uint32_t* compact_n,
                                     uint32_t* compact_count, const uint32_t* bucket_count) {
     const int row = (int) blockIdx.y;
@@ -470,24 +482,31 @@ __global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int3
     const int step = (int) gridDim.x * (int) blockDim.x;
     if (use_compact[row]) {
         const int n = (int) compact_n[row];
-        const uint64_t* ck = compact_keys + (size_t) row * (size_t) kTopkCompact;
+        const uint64_t* ck = compact_keys + (size_t) row * (size_t) compact_cap;
         for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
             const uint64_t key = ck[i];
             if (shift != 56 && (key >> (shift + 8)) != (pref >> (shift + 8))) continue;
             atomicAdd(&sh[(key >> shift) & 255u], 1u);
         }
     } else {
-        const int pos = *pos_dev;
-        const int n = pos + base_off + row * n_inc;
-        const int64_t stride = (int64_t) (pos + stride_off);
+        int n;
+        int64_t stride;
+        if constexpr (kHostPos) {
+            n = host_n_base + row * n_inc;
+            stride = host_row_stride;
+        } else {
+            const int pos = *pos_dev;
+            n = pos + base_off + row * n_inc;
+            stride = (int64_t) (pos + stride_off);
+        }
         const float* sc = scores + (size_t) row * (size_t) stride;
-        const bool do_compact = bucket_count[row] <= (uint32_t) kTopkCompactBoundary;
-        uint64_t* ck = compact_keys + (size_t) row * (size_t) kTopkCompact;
+        const bool do_compact = bucket_count[row] <= (uint32_t) (compact_cap - kTopkMax);
+        uint64_t* ck = compact_keys + (size_t) row * (size_t) compact_cap;
         for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
             const uint64_t key = score_key(sc[i], i);
             if (do_compact && key >= pref) {
                 const uint32_t at = atomicAdd(&compact_count[row], 1u);
-                if (at < (uint32_t) kTopkCompact) ck[at] = key;
+                if (at < (uint32_t) compact_cap) ck[at] = key;
             }
             if (shift != 56 && (key >> (shift + 8)) != (pref >> (shift + 8))) continue;
             atomicAdd(&sh[(key >> shift) & 255u], 1u);
@@ -498,8 +517,8 @@ __global__ void topk_ws_hist_kernel(const float* __restrict__ scores, const int3
 }
 
 __global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t* remaining, int shift,
-                                      uint32_t* bucket_count, uint32_t* use_compact, uint32_t* compact_n,
-                                      uint32_t* compact_count) {
+                                      int compact_cap, uint32_t* bucket_count, uint32_t* use_compact,
+                                      uint32_t* compact_n, uint32_t* compact_count) {
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
     __shared__ uint64_t sp;
@@ -542,7 +561,7 @@ __global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t*
         if (sbuck != 0) {
             bucket_count[row] = sbuck;
             const uint32_t cnt = compact_count[row];
-            if (!use_compact[row] && cnt > 0 && cnt <= (uint32_t) kTopkCompact) {
+            if (!use_compact[row] && cnt > 0 && cnt <= (uint32_t) compact_cap) {
                 use_compact[row] = 1;
                 compact_n[row] = cnt;
             }
@@ -552,17 +571,19 @@ __global__ void topk_ws_select_kernel(uint32_t* hist, uint64_t* prefix, int32_t*
     if (tid < 256) hist[(size_t) row * 256 + tid] = 0;
 }
 
+template <bool kHostPos>
 __global__ void topk_ws_collect_kernel(const float* __restrict__ scores, const int32_t* __restrict__ pos_dev,
-                                       int base_off, int stride_off, int n_inc, int k, const uint64_t* prefix,
-                                       uint32_t* count, uint64_t* keys, const uint64_t* compact_keys,
-                                       const uint32_t* use_compact, const uint32_t* compact_n) {
+                                       int base_off, int stride_off, int64_t host_row_stride, int host_n_base,
+                                       int n_inc, int k, int compact_cap, const uint64_t* prefix, uint32_t* count,
+                                       uint64_t* keys, const uint64_t* compact_keys, const uint32_t* use_compact,
+                                       const uint32_t* compact_n) {
     const int row = (int) blockIdx.y;
     const uint64_t pref = prefix[row];
     const int step = (int) gridDim.x * (int) blockDim.x;
     const int tid = (int) threadIdx.x;
     if (use_compact[row]) {
         const int n = (int) compact_n[row];
-        const uint64_t* ck = compact_keys + (size_t) row * (size_t) kTopkCompact;
+        const uint64_t* ck = compact_keys + (size_t) row * (size_t) compact_cap;
         for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
             const uint64_t key = ck[i];
             if (key >= pref) {
@@ -572,9 +593,16 @@ __global__ void topk_ws_collect_kernel(const float* __restrict__ scores, const i
         }
         return;
     }
-    const int pos = *pos_dev;
-    const int n = pos + base_off + row * n_inc;
-    const int64_t stride = (int64_t) (pos + stride_off);
+    int n;
+    int64_t stride;
+    if constexpr (kHostPos) {
+        n = host_n_base + row * n_inc;
+        stride = host_row_stride;
+    } else {
+        const int pos = *pos_dev;
+        n = pos + base_off + row * n_inc;
+        stride = (int64_t) (pos + stride_off);
+    }
     const float* sc = scores + (size_t) row * (size_t) stride;
     for (int i = (int) blockIdx.x * (int) blockDim.x + tid; i < n; i += step) {
         const uint64_t key = score_key(sc[i], i);
@@ -600,6 +628,44 @@ __global__ void topk_ws_sort_kernel(const uint64_t* __restrict__ keys, const uin
             (int32_t) (0xFFFFFFFFu - (uint32_t) (s[i] & 0xFFFFFFFFu));
 }
 
+template <bool kHostPos>
+void topk_ws_launch(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
+                    int64_t row_stride, int n_base, int n_inc, int k, int32_t* out_idx, void* workspace,
+                    cudaStream_t st) {
+    uint8_t* ws = static_cast<uint8_t*>(workspace);
+    uint32_t* hist = reinterpret_cast<uint32_t*>(ws);
+    uint64_t* prefix = reinterpret_cast<uint64_t*>(ws + kTopkPrefixOff);
+    int32_t* remaining = reinterpret_cast<int32_t*>(ws + kTopkRemainingOff);
+    uint32_t* count = reinterpret_cast<uint32_t*>(ws + kTopkCountOff);
+    uint32_t* bucket_count = reinterpret_cast<uint32_t*>(ws + kTopkBucketOff);
+    uint32_t* use_compact = reinterpret_cast<uint32_t*>(ws + kTopkUseCompactOff);
+    uint32_t* compact_n = reinterpret_cast<uint32_t*>(ws + kTopkCompactNOff);
+    uint32_t* compact_count = reinterpret_cast<uint32_t*>(ws + kTopkCompactCountOff);
+    uint64_t* keys = reinterpret_cast<uint64_t*>(ws + kTopkKeysOff);
+    uint64_t* compact_keys = reinterpret_cast<uint64_t*>(ws + kTopkCompactKeysOff);
+    topk_ws_init_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, count, bucket_count, use_compact,
+                                               compact_n, compact_count, n_rows, k);
+    check("indexer_topk_ws init");
+    const int compact_cap = topk_compact_cap(n_rows);
+    const dim3 hist_grid(kTopkBlocks, (unsigned) n_rows);
+    for (int pass = 0; pass < 8; ++pass) {
+        const int shift = 56 - 8 * pass;
+        topk_ws_hist_kernel<kHostPos><<<hist_grid, 256, 0, st>>>(
+            scores, pos_dev, base_off, stride_off, row_stride, n_base, n_inc, shift, compact_cap, hist, prefix,
+            remaining, compact_keys, use_compact, compact_n, compact_count, bucket_count);
+        check("indexer_topk_ws hist");
+        topk_ws_select_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, shift, compact_cap, bucket_count,
+                                                     use_compact, compact_n, compact_count);
+        check("indexer_topk_ws select");
+    }
+    topk_ws_collect_kernel<kHostPos><<<hist_grid, 256, 0, st>>>(
+        scores, pos_dev, base_off, stride_off, row_stride, n_base, n_inc, k, compact_cap, prefix, count, keys,
+        compact_keys, use_compact, compact_n);
+    check("indexer_topk_ws collect");
+    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, count, n_rows, k, out_idx);
+    check("indexer_topk_ws sort");
+}
+
 }  // namespace
 
 size_t indexer_topk_workspace_bytes() { return kTopkWsBytes; }
@@ -612,37 +678,24 @@ void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev
                          "indexer_topk_dyn_ws: bad geometry rows=%d k=%d base_off=%d", n_rows, k, base_off);
         std::abort();
     }
-    uint8_t* ws = static_cast<uint8_t*>(workspace);
-    uint32_t* hist = reinterpret_cast<uint32_t*>(ws);
-    uint64_t* prefix = reinterpret_cast<uint64_t*>(ws + kTopkPrefixOff);
-    int32_t* remaining = reinterpret_cast<int32_t*>(ws + kTopkRemainingOff);
-    uint32_t* count = reinterpret_cast<uint32_t*>(ws + kTopkCountOff);
-    uint32_t* bucket_count = reinterpret_cast<uint32_t*>(ws + kTopkBucketOff);
-    uint32_t* use_compact = reinterpret_cast<uint32_t*>(ws + kTopkUseCompactOff);
-    uint32_t* compact_n = reinterpret_cast<uint32_t*>(ws + kTopkCompactNOff);
-    uint32_t* compact_count = reinterpret_cast<uint32_t*>(ws + kTopkCompactCountOff);
-    uint64_t* keys = reinterpret_cast<uint64_t*>(ws + kTopkKeysOff);
-    uint64_t* compact_keys = reinterpret_cast<uint64_t*>(ws + kTopkCompactKeysOff);
-    const cudaStream_t st = (cudaStream_t) stream;
-    topk_ws_init_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, count, bucket_count, use_compact,
-                                               compact_n, compact_count, n_rows, k);
-    check("indexer_topk_dyn_ws init");
-    const dim3 hist_grid(kTopkBlocks, (unsigned) n_rows);
-    for (int pass = 0; pass < 8; ++pass) {
-        const int shift = 56 - 8 * pass;
-        topk_ws_hist_kernel<<<hist_grid, 256, 0, st>>>(scores, pos_dev, base_off, stride_off, n_inc, shift, hist,
-                                                      prefix, remaining, compact_keys, use_compact, compact_n,
-                                                      compact_count, bucket_count);
-        check("indexer_topk_dyn_ws hist");
-        topk_ws_select_kernel<<<n_rows, 256, 0, st>>>(hist, prefix, remaining, shift, bucket_count, use_compact,
-                                                     compact_n, compact_count);
-        check("indexer_topk_dyn_ws select");
+    topk_ws_launch<false>(scores, n_rows, pos_dev, base_off, stride_off, 0, 0, n_inc, k, out_idx, workspace,
+                          (cudaStream_t) stream);
+}
+
+void indexer_topk_ws_host(const float* scores, int n_rows, int64_t row_stride, int n_base, int n_inc, int k,
+                          int32_t* out_idx, void* workspace, void* stream) {
+    if (n_rows <= 0 || n_rows > kTopkWsRows || k <= 0 || k > kTopkMax || (k & (k - 1)) != 0 || n_base <= 0 ||
+        n_inc < 0 || workspace == nullptr) {
+        halo::log::error("halo mistral5", "indexer_topk_ws_host: bad geometry rows=%d k=%d n_base=%d", n_rows, k,
+                         n_base);
+        std::abort();
     }
-    topk_ws_collect_kernel<<<hist_grid, 256, 0, st>>>(scores, pos_dev, base_off, stride_off, n_inc, k, prefix,
-                                                      count, keys, compact_keys, use_compact, compact_n);
-    check("indexer_topk_dyn_ws collect");
-    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, count, n_rows, k, out_idx);
-    check("indexer_topk_dyn_ws sort");
+    if ((int64_t) n_base + (int64_t) (n_rows - 1) * n_inc <= k) {
+        indexer_topk(scores, n_rows, row_stride, n_base, n_inc, k, out_idx, stream);
+        return;
+    }
+    topk_ws_launch<true>(scores, n_rows, nullptr, 0, 0, row_stride, n_base, n_inc, k, out_idx, workspace,
+                         (cudaStream_t) stream);
 }
 
 __global__ void indexer_add_mod_kernel(int32_t* idx, int n, int add, int mod) {

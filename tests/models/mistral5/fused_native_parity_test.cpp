@@ -1,6 +1,9 @@
 // Fused producer/Q8_1 and dynamic sparse-attention kernels against the separate reference launches.
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/kernels/bf16_bits.hpp"
+#include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/kernels/native_mmvq.hpp"
 
 #include <cuda_runtime.h>
 
@@ -8,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <vector>
 
 namespace k = halo::models::mistral5::kernels;
@@ -97,6 +101,132 @@ int main() {
     CK(upload(d_streams, streams) ? cudaSuccess : cudaErrorUnknown);
     k::wide_write_read(d_streams, d_update, d_wl, d_ret, H, R, 0.25f, d_add, d_rl, d_nw, 1e-5f, d_out, nullptr, d_q8);
     if (check("wide_write_read q8") != 0) return 1;
+
+    {
+        // Fused write/read register path with an optional second norm output, against separate calls.
+        constexpr int maxR = 4;
+        std::vector<uint16_t> s0((size_t) maxR * 3 * H);
+        std::vector<uint16_t> logits(12), nw1(H), nw2(H);
+        std::vector<float> upd((size_t) maxR * H), add((size_t) maxR * H);
+        for (auto& v : s0) v = halo::kernels::bf16_from_f32(rnd());
+        for (auto& v : logits) v = halo::kernels::bf16_from_f32(rnd());
+        for (auto& v : nw1) v = halo::kernels::bf16_from_f32(0.5f + rnd());
+        for (auto& v : nw2) v = halo::kernels::bf16_from_f32(0.5f + rnd());
+        for (auto& v : upd) v = rnd();
+        for (auto& v : add) v = rnd();
+        uint16_t *dsa = nullptr, *dsb = nullptr, *dl = nullptr, *dn1 = nullptr, *dn2 = nullptr;
+        float *dup = nullptr, *dad = nullptr, *do1r = nullptr, *do2r = nullptr, *do1 = nullptr, *do2 = nullptr;
+        uint8_t *dq1r = nullptr, *dq2r = nullptr, *dq1 = nullptr, *dq2 = nullptr;
+        const size_t qbytes = (size_t) maxR * (H / 32) * 36;
+        CK(cudaMalloc((void**) &dsa, s0.size() * 2));
+        CK(cudaMalloc((void**) &dsb, s0.size() * 2));
+        CK(cudaMalloc((void**) &dl, logits.size() * 2));
+        CK(cudaMalloc((void**) &dn1, H * 2));
+        CK(cudaMalloc((void**) &dn2, H * 2));
+        CK(cudaMalloc((void**) &dup, upd.size() * 4));
+        CK(cudaMalloc((void**) &dad, add.size() * 4));
+        CK(cudaMalloc((void**) &do1r, (size_t) maxR * H * 4));
+        CK(cudaMalloc((void**) &do2r, (size_t) maxR * H * 4));
+        CK(cudaMalloc((void**) &do1, (size_t) maxR * H * 4));
+        CK(cudaMalloc((void**) &do2, (size_t) maxR * H * 4));
+        CK(cudaMalloc((void**) &dq1r, qbytes));
+        CK(cudaMalloc((void**) &dq2r, qbytes));
+        CK(cudaMalloc((void**) &dq1, qbytes));
+        CK(cudaMalloc((void**) &dq2, qbytes));
+        CK(cudaMemcpy(dl, logits.data(), logits.size() * 2, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dn1, nw1.data(), nw1.size() * 2, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dn2, nw2.data(), nw2.size() * 2, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dup, upd.data(), upd.size() * 4, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dad, add.data(), add.size() * 4, cudaMemcpyHostToDevice));
+        bool good = true;
+        for (int rows : {1, maxR}) {
+            for (bool use_add : {false, true}) {
+                for (int qmode = 0; qmode < 3; ++qmode) {
+                    const size_t sbytes = (size_t) rows * 3 * H * 2;
+                    const size_t fbytes = (size_t) rows * H * 4;
+                    const size_t qb = (size_t) rows * (H / 32) * 36;
+                    CK(cudaMemcpy(dsa, s0.data(), sbytes, cudaMemcpyHostToDevice));
+                    CK(cudaMemcpy(dsb, s0.data(), sbytes, cudaMemcpyHostToDevice));
+                    const float* addp = use_add ? dad : nullptr;
+                    k::wide_write(dsa, dup, dl, dl + 3, H, rows, 0.25f, addp, nullptr);
+                    k::wide_read_rms(dsa, dl + 6, dn1, H, rows, 1e-5f, do1r, nullptr);
+                    k::wide_read_rms(dsa, dl + 9, dn2, H, rows, 1e-5f, do2r, nullptr);
+                    halo::kernels::quantize_q8_1_rows(do1r, rows, H, dq1r, nullptr);
+                    halo::kernels::quantize_q8_1_rows(do2r, rows, H, dq2r, nullptr);
+                    CK(cudaMemset(dq1, 0xA5, qbytes));
+                    CK(cudaMemset(dq2, 0xA5, qbytes));
+                    void* q1p = qmode == 1 ? (void*) dq1 : nullptr;
+                    void* q2p = (qmode == 1 || qmode == 2) ? (void*) dq2 : nullptr;
+                    k::wide_write_read(dsb, dup, dl, dl + 3, H, rows, 0.25f, addp, dl + 6, dn1, 1e-5f, do1,
+                                       nullptr, q1p, dl + 9, dn2, do2, q2p);
+                    std::vector<uint16_t> sa(sbytes / 2), sb(sbytes / 2);
+                    CK(cudaMemcpy(sa.data(), dsa, sbytes, cudaMemcpyDeviceToHost));
+                    CK(cudaMemcpy(sb.data(), dsb, sbytes, cudaMemcpyDeviceToHost));
+                    good = good && std::memcmp(sa.data(), sb.data(), sbytes) == 0;
+                    std::vector<float> o1r(fbytes / 4), o1(fbytes / 4), o2r(fbytes / 4), o2(fbytes / 4);
+                    CK(cudaMemcpy(o1r.data(), do1r, fbytes, cudaMemcpyDeviceToHost));
+                    CK(cudaMemcpy(o1.data(), do1, fbytes, cudaMemcpyDeviceToHost));
+                    CK(cudaMemcpy(o2r.data(), do2r, fbytes, cudaMemcpyDeviceToHost));
+                    CK(cudaMemcpy(o2.data(), do2, fbytes, cudaMemcpyDeviceToHost));
+                    good = good && same_bits(o1r, o1) && same_bits(o2r, o2);
+                    if (qmode == 1) {
+                        std::vector<uint8_t> q1r(qb), q1(qb), q2r(qb), q2(qb);
+                        CK(cudaMemcpy(q1r.data(), dq1r, qb, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(q1.data(), dq1, qb, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(q2r.data(), dq2r, qb, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(q2.data(), dq2, qb, cudaMemcpyDeviceToHost));
+                        good = good && std::memcmp(q1r.data(), q1.data(), qb) == 0 &&
+                               std::memcmp(q2r.data(), q2.data(), qb) == 0;
+                    } else if (qmode == 2) {
+                        std::vector<uint8_t> q1(qb), q2r(qb), q2(qb);
+                        CK(cudaMemcpy(q1.data(), dq1, qb, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(q2r.data(), dq2r, qb, cudaMemcpyDeviceToHost));
+                        CK(cudaMemcpy(q2.data(), dq2, qb, cudaMemcpyDeviceToHost));
+                        bool untouched = true;
+                        for (uint8_t v : q1) untouched = untouched && v == 0xA5;
+                        good = good && untouched && std::memcmp(q2r.data(), q2.data(), qb) == 0;
+                    }
+                }
+            }
+        }
+        // The model passes the MoE branch output (add) as the next shortcut norm output buffer.
+        bool alias_good = true;
+        for (int alias_first = 0; alias_first < 2; ++alias_first) {
+            const int rows = maxR;
+            const size_t sbytes = (size_t) rows * 3 * H * 2;
+            const size_t fbytes = (size_t) rows * H * 4;
+            CK(cudaMemcpy(dsa, s0.data(), sbytes, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(dsb, s0.data(), sbytes, cudaMemcpyHostToDevice));
+            CK(cudaMemcpy(do2, add.data(), fbytes, cudaMemcpyHostToDevice));
+            k::wide_write(dsa, dup, dl, dl + 3, H, rows, 0.25f, dad, nullptr);
+            k::wide_read_rms(dsa, dl + 6, dn1, H, rows, 1e-5f, do1r, nullptr);
+            k::wide_read_rms(dsa, dl + 9, dn2, H, rows, 1e-5f, do2r, nullptr);
+            if (alias_first)
+                k::wide_write_read(dsb, dup, dl, dl + 3, H, rows, 0.25f, do2, dl + 6, dn1, 1e-5f, do2, nullptr,
+                                   nullptr, dl + 9, dn2, do1, nullptr);
+            else
+                k::wide_write_read(dsb, dup, dl, dl + 3, H, rows, 0.25f, do2, dl + 6, dn1, 1e-5f, do1, nullptr,
+                                   nullptr, dl + 9, dn2, do2, nullptr);
+            std::vector<uint16_t> sa(sbytes / 2), sb(sbytes / 2);
+            CK(cudaMemcpy(sa.data(), dsa, sbytes, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(sb.data(), dsb, sbytes, cudaMemcpyDeviceToHost));
+            std::vector<float> o1r(fbytes / 4), o1(fbytes / 4), o2r(fbytes / 4), o2(fbytes / 4);
+            CK(cudaMemcpy(o1r.data(), do1r, fbytes, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(o1.data(), do1, fbytes, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(o2r.data(), do2r, fbytes, cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(o2.data(), do2, fbytes, cudaMemcpyDeviceToHost));
+            const bool out_good = alias_first ? (same_bits(o1r, o2) && same_bits(o2r, o1))
+                                              : (same_bits(o1r, o1) && same_bits(o2r, o2));
+            alias_good = alias_good && std::memcmp(sa.data(), sb.data(), sbytes) == 0 && out_good;
+        }
+        std::printf("wide_write_read second norm (register path, q8 variants): %s\n", good ? "ok" : "MISMATCH");
+        std::printf("wide_write_read second norm (register path, aliased add output): %s\n",
+                    alias_good ? "ok" : "MISMATCH");
+        ok = ok && good && alias_good;
+        cudaFree(dsa); cudaFree(dsb); cudaFree(dl); cudaFree(dn1); cudaFree(dn2);
+        cudaFree(dup); cudaFree(dad); cudaFree(do1r); cudaFree(do2r); cudaFree(do1); cudaFree(do2);
+        cudaFree(dq1r); cudaFree(dq2r); cudaFree(dq1); cudaFree(dq2);
+    }
 
     {
         constexpr int N = 768;
@@ -209,55 +339,66 @@ int main() {
     }
 
     {
-        constexpr int n_in = 768, T = 3, n_m = 4;
-        const int types[n_m] = {8, 12, 18, 23};
-        const int outs[n_m] = {37, 64, 96, 128};
-        std::vector<float> x(T * n_in);
+        constexpr int n_in = 768, max_T = 8, n_m = 8;
+        const int types[n_m] = {8, 12, 17, 18, 21, 23, 42, 40};
+        const int outs[n_m] = {37, 64, 128, 24, 55, 73, 33, 48};
+        std::vector<float> x((size_t) max_T * n_in);
         for (auto& v : x) v = rnd();
-        std::vector<uint8_t> xq((size_t) T * (n_in / 32) * 36);
-        float *dx = dev_alloc(x);
+        std::vector<uint8_t> xq((size_t) max_T * (n_in / 32) * 36);
+        float* dx = dev_alloc(x);
         uint8_t* dxq = nullptr;
         CK(cudaMalloc((void**) &dxq, xq.size()));
-        halo::kernels::quantize_q8_1_rows(dx, T, n_in, dxq, nullptr);
+        halo::kernels::quantize_q8_1_rows(dx, max_T, n_in, dxq, nullptr);
         std::vector<uint8_t*> dw(n_m);
         std::vector<float*> dyr(n_m), dyo(n_m);
-        halo::kernels::MmvqBatchDesc desc[n_m];
         bool alloc_ok = true;
         for (int i = 0; i < n_m; ++i) {
             const size_t rb = halo::kernels::iq_row_bytes(types[i], n_in);
             std::vector<uint8_t> w(rb * (size_t) outs[i]);
             for (auto& v : w) v = (uint8_t) (rnd() * 127.0f + 128.0f);
             dw[i] = dev_alloc(w);
-            if (dw[i] == nullptr || cudaMalloc((void**) &dyr[i], (size_t) T * outs[i] * sizeof(float)) != cudaSuccess ||
-                cudaMalloc((void**) &dyo[i], (size_t) T * outs[i] * sizeof(float)) != cudaSuccess) {
+            if (dw[i] == nullptr ||
+                cudaMalloc((void**) &dyr[i], (size_t) max_T * outs[i] * sizeof(float)) != cudaSuccess ||
+                cudaMalloc((void**) &dyo[i], (size_t) max_T * outs[i] * sizeof(float)) != cudaSuccess) {
                 alloc_ok = false;
                 break;
             }
-            halo::kernels::iq_mmvq(types[i], dw[i], dxq, dyr[i], n_in, outs[i], T, nullptr);
-            desc[i] = {dw[i], dyo[i], types[i], outs[i]};
         }
-        bool good = alloc_ok && halo::kernels::iq_mmvq_batch(dxq, n_in, T, desc, n_m, nullptr);
-        if (good) CK(cudaDeviceSynchronize());
-        for (int i = 0; i < n_m && alloc_ok; ++i) {
-            std::vector<float> yr((size_t) T * outs[i]), yo((size_t) T * outs[i]);
-            CK(cudaMemcpy(yr.data(), dyr[i], yr.size() * sizeof(float), cudaMemcpyDeviceToHost));
-            CK(cudaMemcpy(yo.data(), dyo[i], yo.size() * sizeof(float), cudaMemcpyDeviceToHost));
-            const bool eq = same_bits(yr, yo);
-            if (!eq) {
-                float maxd = 0.0f;
-                int nd = 0;
-                for (size_t j = 0; j < yr.size(); ++j)
-                    if (std::memcmp(&yr[j], &yo[j], sizeof(float)) != 0) {
-                        ++nd;
-                        const float d = std::fabs(yr[j] - yo[j]);
-                        if (d > maxd) maxd = d;
-                    }
-                std::printf("  type %d diff=%d/%zu max=%g ref0=%g got0=%g\n", types[i], nd, yr.size(), maxd,
-                            yr[0], yo[0]);
+        bool good = alloc_ok;
+        for (int T = 1; T <= max_T && good; ++T) {
+            halo::kernels::MmvqBatchDesc desc[n_m];
+            for (int i = 0; i < n_m; ++i) {
+                halo::kernels::iq_mmvq(types[i], dw[i], dxq, dyr[i], n_in, outs[i], T, nullptr);
+                desc[i] = {dw[i], dyo[i], types[i], outs[i]};
             }
-            good = good && eq;
+            good = halo::kernels::iq_mmvq_batch(dxq, n_in, T, desc, n_m, nullptr);
+            if (!good) {
+                std::printf("  iq_mmvq_batch refused T=%d\n", T);
+                break;
+            }
+            CK(cudaDeviceSynchronize());
+            for (int i = 0; i < n_m && good; ++i) {
+                std::vector<float> yr((size_t) T * outs[i]), yo((size_t) T * outs[i]);
+                CK(cudaMemcpy(yr.data(), dyr[i], yr.size() * sizeof(float), cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(yo.data(), dyo[i], yo.size() * sizeof(float), cudaMemcpyDeviceToHost));
+                const bool eq = same_bits(yr, yo);
+                if (!eq) {
+                    float maxd = 0.0f;
+                    int nd = 0;
+                    for (size_t j = 0; j < yr.size(); ++j)
+                        if (std::memcmp(&yr[j], &yo[j], sizeof(float)) != 0) {
+                            ++nd;
+                            const float d = std::fabs(yr[j] - yo[j]);
+                            if (d > maxd) maxd = d;
+                        }
+                    std::printf("  type %d T=%d diff=%d/%zu max=%g ref0=%g got0=%g\n", types[i], T, nd, yr.size(),
+                                maxd, yr[0], yo[0]);
+                }
+                good = good && eq;
+            }
         }
-        std::printf("iq_mmvq_batch mixed types: %s\n", good ? "ok" : "MISMATCH");
+        std::printf("iq_mmvq_batch mixed types T=1..8: %s%s\n", good ? "ok" : "MISMATCH",
+                    alloc_ok ? "" : " (allocation failed)");
         ok = ok && good;
         cudaFree(dx);
         cudaFree(dxq);
@@ -268,6 +409,49 @@ int main() {
         }
     }
 
+    {
+        constexpr int n_in = 768, n_out = 64;
+        const size_t rb = halo::kernels::iq_row_bytes(13, n_in);
+        std::mt19937 rng(97);
+        std::vector<uint8_t> wh(rb * n_out);
+        for (auto& b : wh)
+            b = (uint8_t) (rng() & 0xff);
+        for (int row = 0; row < n_out; ++row)
+            for (int blk = 0; blk < n_in / 256; ++blk) {
+                const size_t at = (size_t) row * rb + (size_t) blk * 176;
+                const uint16_t d = (uint16_t) (0x2000u + (rng() & 0x1ffu));
+                const uint16_t m = (uint16_t) (0x2000u + (rng() & 0x1ffu));
+                std::memcpy(&wh[at], &d, 2);
+                std::memcpy(&wh[at + 2], &m, 2);
+            }
+        std::vector<float> xh((size_t) 4 * n_in);
+        std::normal_distribution<float> nd(0.0f, 1.0f);
+        for (auto& v : xh) v = nd(rng);
+        uint8_t* dw = dev_alloc(wh);
+        float* dx = dev_alloc(xh);
+        uint8_t* dxq = nullptr;
+        float *dy_ref = nullptr, *dy_nat = nullptr;
+        CK(cudaMalloc((void**) &dxq, (size_t) 4 * (n_in / 32) * 36));
+        CK(cudaMalloc((void**) &dy_ref, (size_t) 4 * n_out * sizeof(float)));
+        CK(cudaMalloc((void**) &dy_nat, (size_t) 4 * n_out * sizeof(float)));
+        cudaStream_t s = nullptr;
+        CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
+        halo::kernels::quantize_q8_1_rows(dx, 4, n_in, dxq, s);
+        bool good = true;
+        for (int T = 1; T <= 4 && good; ++T) {
+            halo::kernels::iq_mmvq(13, dw, dxq, dy_ref, n_in, n_out, T, s);
+            halo::kernels::native_q5_k_mmvq(dw, dxq, dy_nat, n_in, n_out, T, s);
+            CK(cudaStreamSynchronize(s));
+            std::vector<float> a((size_t) T * n_out), b(a.size());
+            CK(cudaMemcpy(a.data(), dy_ref, a.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            CK(cudaMemcpy(b.data(), dy_nat, b.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            good = same_bits(a, b);
+        }
+        std::printf("native Q5_K vs iq_mmvq T=1..4: %s\n", good ? "ok" : "MISMATCH");
+        ok = ok && good;
+        cudaStreamDestroy(s);
+        cudaFree(dw); cudaFree(dx); cudaFree(dxq); cudaFree(dy_ref); cudaFree(dy_nat);
+    }
     {
         constexpr int D = 128, H = 4, WN = 128;
         std::vector<float> rawd(D), q(H * D), wgt(H), scores(64), scores_ref(64);
@@ -313,9 +497,9 @@ int main() {
     }
 
     {
-        constexpr int NIN = 3072, NT = 3, NM = 4;
+        constexpr int NIN = 3072, max_T = 8, NM = 4;
         const int outs[NM] = {24, 72, 256, 128};
-        std::vector<float> x(NT * NIN);
+        std::vector<float> x((size_t) max_T * NIN);
         for (auto& v : x) v = rnd();
         std::vector<std::vector<uint16_t>> wts(NM);
         std::vector<float*> dyr(NM, nullptr), dyo(NM, nullptr);
@@ -329,25 +513,34 @@ int main() {
         for (int i = 0; i < NM && alloc_ok; ++i) {
             dw[i] = dev_alloc(wts[i]);
             if (dw[i] == nullptr ||
-                cudaMalloc((void**) &dyr[i], (size_t) outs[i] * NT * sizeof(float)) != cudaSuccess ||
-                cudaMalloc((void**) &dyo[i], (size_t) outs[i] * NT * sizeof(float)) != cudaSuccess) {
+                cudaMalloc((void**) &dyr[i], (size_t) outs[i] * max_T * sizeof(float)) != cudaSuccess ||
+                cudaMalloc((void**) &dyo[i], (size_t) outs[i] * max_T * sizeof(float)) != cudaSuccess) {
                 alloc_ok = false;
                 break;
             }
-            k::bf16_proj_small_rows(dw[i], dx, dyr[i], NIN, outs[i], NT, nullptr);
         }
         k::BF16BatchDesc desc[NM];
         for (int i = 0; i < NM; ++i) desc[i] = {dw[i], dyo[i], outs[i]};
-        const bool ran = alloc_ok && k::bf16_proj_batch(dx, NIN, NT, desc, NM, nullptr);
-        if (ran) CK(cudaDeviceSynchronize());
-        bool good = alloc_ok && ran;
-        for (int i = 0; i < NM && good; ++i) {
-            std::vector<float> yr((size_t) outs[i] * NT), yo((size_t) outs[i] * NT);
-            CK(cudaMemcpy(yr.data(), dyr[i], yr.size() * sizeof(float), cudaMemcpyDeviceToHost));
-            CK(cudaMemcpy(yo.data(), dyo[i], yo.size() * sizeof(float), cudaMemcpyDeviceToHost));
-            good = same_bits(yr, yo);
+        bool good = alloc_ok;
+        for (int T = 1; T <= max_T && good; ++T) {
+            const bool ran = alloc_ok && k::bf16_proj_batch(dx, NIN, T, desc, NM, nullptr);
+            if (!ran) {
+                good = false;
+                break;
+            }
+            for (int i = 0; i < NM; ++i)
+                halo::kernels::bf16_proj(dw[i], dx, dyr[i], NIN, outs[i], T, nullptr);
+            CK(cudaDeviceSynchronize());
+            for (int i = 0; i < NM && good; ++i) {
+                std::vector<float> yr((size_t) outs[i] * T), yo((size_t) outs[i] * T);
+                CK(cudaMemcpy(yr.data(), dyr[i], yr.size() * sizeof(float), cudaMemcpyDeviceToHost));
+                CK(cudaMemcpy(yo.data(), dyo[i], yo.size() * sizeof(float), cudaMemcpyDeviceToHost));
+                good = same_bits(yr, yo);
+                if (!good) std::printf("  bf16_proj_batch matrix %d T=%d differs\n", i, T);
+            }
         }
-        std::printf("bf16_proj_batch: %s\n", good ? "ok" : "MISMATCH");
+        std::printf("bf16_proj_batch T=1..8: %s%s\n", good ? "ok" : "MISMATCH",
+                    alloc_ok ? "" : " (allocation failed)");
         ok = ok && good;
         cudaFree(dx);
         for (int i = 0; i < NM; ++i) {

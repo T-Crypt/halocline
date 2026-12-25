@@ -31,6 +31,7 @@
 
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -111,9 +112,30 @@ __global__ void sampler_greedy_kernel(const float* __restrict__ logits, int n_vo
     // elements contributes nothing rather than contributing a bogus zero.
     float bv = __int_as_float(0xff800000);   // -inf
     int best = n_vocab;
-    for (int v = threadIdx.x; v < n_vocab; v += blockDim.x) {
-        const float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
-        if (s > bv) { bv = s; best = v; }
+    const int stride = (int) blockDim.x;
+    // With no penalty window and no bias the logits are unmodified, so a 16-byte aligned row can scan four
+    // at a time; the tail reads the remaining tokens one by one. Each thread still visits its tokens in
+    // ascending id order with a strict `>`, and the reduction below settles equal values on the lowest id.
+    if (!use_bits && p.logit_bias == nullptr && (reinterpret_cast<uintptr_t>(l) & 15u) == 0u) {
+        const int n4 = n_vocab >> 2;
+        const float4* l4 = reinterpret_cast<const float4*>(l);
+        for (int q = (int) threadIdx.x; q < n4; q += stride) {
+            const float4 x = l4[q];
+            const int v = q << 2;
+            if (x.x > bv) { bv = x.x; best = v; }
+            if (x.y > bv) { bv = x.y; best = v + 1; }
+            if (x.z > bv) { bv = x.z; best = v + 2; }
+            if (x.w > bv) { bv = x.w; best = v + 3; }
+        }
+        for (int v = (n4 << 2) + (int) threadIdx.x; v < n_vocab; v += stride) {
+            const float s = l[v];
+            if (s > bv) { bv = s; best = v; }
+        }
+    } else {
+        for (int v = (int) threadIdx.x; v < n_vocab; v += stride) {
+            const float s = apply_penalties(p.logit_bias ? l[v] + p.logit_bias[v] : l[v], hit_count(v), p);
+            if (s > bv) { bv = s; best = v; }
+        }
     }
     for (int off = 16; off > 0; off >>= 1) {
         const float ov = __shfl_down_sync(0xFFFFFFFFu, bv, off);

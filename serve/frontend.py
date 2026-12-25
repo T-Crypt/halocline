@@ -686,68 +686,92 @@ FUNC_END = "</function>"
 PARAM_START = "<parameter="
 FUNC_START = "<function="
 _QUOTED_OPEN = re.compile(r"<function=[^<>\s]+>\s*(?:<parameter=|</function>)")
+_JSON_ASCII = json.JSONEncoder().encode
+_JSON_UNICODE = json.JSONEncoder(ensure_ascii=False).encode
+
+
+def _param_end_at(text: str, start: int, final: bool = False, name: str | None = None) -> int:
+    """`param_end` on `text[start:]`, with the offset it returns relative to `start`."""
+    at = text.find(PARAM_END, start)
+    n = len(text)
+    fallback = -1
+    while at >= 0:
+        p = at + len(PARAM_END)
+        while p < n and text[p].isspace():
+            p += 1
+        candidate = -1
+        if text.startswith(PARAM_START, p):
+            gt = text.find(">", p)
+            if gt < 0:
+                candidate = at if final else -2
+            elif name is None or text[p + len(PARAM_START):gt].strip() != name:
+                candidate = at
+        elif text.startswith(FUNC_END, p):
+            candidate = at
+        else:
+            rest = n - p
+            if rest == 0 or (rest < len(PARAM_START) and PARAM_START.startswith(text[p:])) or \
+                    (rest < len(FUNC_END) and FUNC_END.startswith(text[p:])):
+                candidate = at if final else -2
+        if candidate != -1:
+            if text.find("<function=", start, at) < 0 or \
+                    len(_QUOTED_OPEN.findall(text, start, at)) <= text.count(FUNC_END, start, at):
+                return candidate - start if candidate >= 0 else candidate
+            if fallback < 0:
+                fallback = at
+        at = text.find(PARAM_END, at + 1)
+    # An unclosed quoted function must not hide the enclosing call at end of output.
+    if fallback >= 0:
+        return fallback - start if final else -2
+    return -1
 
 
 def param_end(text: str, final: bool = False, name: str | None = None) -> int:
     """Find a structural parameter close, keeping quoted calls and a reopened parameter inside its value.
     -1: none yet; -2: candidate awaiting more output. `final` falls back to the plain structural close."""
-    at = text.find(PARAM_END)
-    fallback = -1
-    while at >= 0:
-        after = text[at + len(PARAM_END):].lstrip()
-        candidate = -1
-        if after.startswith(PARAM_START):
-            gt = after.find(">")
-            if gt < 0:
-                candidate = at if final else -2
-            elif name is None or after[len(PARAM_START):gt].strip() != name:
-                candidate = at
-        elif after.startswith(FUNC_END):
-            candidate = at
-        elif not after or PARAM_START.startswith(after) or FUNC_END.startswith(after):
-            candidate = at if final else -2
-        if candidate != -1:
-            if len(_QUOTED_OPEN.findall(text, 0, at)) <= text.count(FUNC_END, 0, at):
-                return candidate
-            if fallback < 0:
-                fallback = at
-        at = text.find(PARAM_END, at + 1)
-    # An unclosed quoted function must not hide the enclosing call at end of output.
-    return fallback if final else (-2 if fallback >= 0 else -1)
+    return _param_end_at(text, 0, final=final, name=name)
 
 
 def call_end(text: str, final: bool = False) -> int:
     """Where a call body ends: the `</tool_call>` after its own `</function>` (found via param_end); -1: incomplete.
     A body not in the call format ends at the first `</tool_call>`."""
-    s = text.lstrip()
-    pos = len(text) - len(s)
-    if not s.startswith("<function="):
-        return text.find(CALL_END) if not "<function=".startswith(s) else -1
+    n = len(text)
+    pos = 0
+    while pos < n and text[pos].isspace():
+        pos += 1
+    if not text.startswith(FUNC_START, pos):
+        if pos == n or (n - pos < len(FUNC_START) and FUNC_START.startswith(text[pos:])):
+            return -1
+        return text.find(CALL_END)
     gt = text.find(">", pos)
     if gt < 0:
         return -1
     pos = gt + 1
     while True:
-        rest = text[pos:]
-        s = rest.lstrip()
-        pos += len(rest) - len(s)
-        if s.startswith("<parameter="):
+        while pos < n and text[pos].isspace():
+            pos += 1
+        if text.startswith(PARAM_START, pos):
             gt = text.find(">", pos)
             if gt < 0:
                 return -1
-            end = param_end(text[gt + 1:], final=final, name=text[pos:gt].split("=", 1)[1].strip())
+            end = _param_end_at(text, gt + 1, final=final, name=text[pos + len(PARAM_START):gt].strip())
             if end < 0:
                 return -1
             pos = gt + 1 + end + len(PARAM_END)
-        elif s.startswith(FUNC_END):
-            rest = text[pos + len(FUNC_END):]
-            s = rest.lstrip()
-            if s.startswith(CALL_END):
-                return pos + len(FUNC_END) + len(rest) - len(s)
-            return -1 if CALL_END.startswith(s) else text.find(CALL_END, pos)
-        elif not s or "<parameter=".startswith(s) or FUNC_END.startswith(s):
-            return -1
+        elif text.startswith(FUNC_END, pos):
+            q = pos + len(FUNC_END)
+            while q < n and text[q].isspace():
+                q += 1
+            if text.startswith(CALL_END, q):
+                return q
+            if q == n or (n - q < len(CALL_END) and CALL_END.startswith(text[q:])):
+                return -1
+            return text.find(CALL_END, pos)
         else:
+            rest = n - pos
+            if rest == 0 or (rest < len(PARAM_START) and PARAM_START.startswith(text[pos:])) or \
+                    (rest < len(FUNC_END) and FUNC_END.startswith(text[pos:])):
+                return -1
             return text.find(CALL_END, pos)
 
 
@@ -947,6 +971,9 @@ class OutputParser:
     def _track(self, text: str) -> str:
         """Follow the answer text that has gone out: the open code fence (``` or ~~~), the current line, and the
         backticks of the current paragraph. Returns the text."""
+        if "\n" not in text:
+            self.line += text
+            return text
         parts = text.split("\n")
         for k, part in enumerate(parts):
             if k < len(parts) - 1:
@@ -1008,7 +1035,7 @@ class OutputParser:
                     if b < 0:
                         return out
                     pname = stripped[11:b]
-                    args(("" if self.sfirst else ",") + json.dumps(pname) + ":")
+                    args(("" if self.sfirst else ",") + _JSON_ASCII(pname) + ":")
                     self.sfirst = False
                     self.sp += b + 1
                     self.spname = pname
@@ -1033,13 +1060,14 @@ class OutputParser:
                         rest = rest[1:]
                     self.sval_started = True
                     self.svstart = self.sp
-                end = param_end(self.buf[self.svstart:], final=final, name=self.spname) if PARAM_END in rest else -1
+                end = _param_end_at(self.buf, self.svstart, final=final, name=self.spname) \
+                    if self.buf.find(PARAM_END, self.sp) >= 0 else -1
                 end = end - (self.sp - self.svstart) if end >= 0 else end
                 if end >= 0:
                     value = rest[:end]
                     if value.endswith("\n"):
                         value = value[:-1]
-                    args(json.dumps(value)[1:-1] + '"')
+                    args(_JSON_ASCII(value)[1:-1] + '"')
                     self.sp += end + len(PARAM_END)
                     self.ss = "between"
                     continue
@@ -1048,11 +1076,11 @@ class OutputParser:
                 if safe > 0 and rest[safe - 1] == "\n":   # maybe the newline before </parameter>
                     safe -= 1
                 if safe > 0:
-                    args(json.dumps(rest[:safe])[1:-1])
+                    args(_JSON_ASCII(rest[:safe])[1:-1])
                     self.sp += safe
                 return out
             elif self.ss == "raw":
-                end = param_end(rest, final=final, name=self.spname)
+                end = _param_end_at(self.buf, self.sp, final=final, name=self.spname)
                 if end < 0:
                     return out
                 value = rest[:end]
@@ -1060,7 +1088,7 @@ class OutputParser:
                     value = value[1:]
                 if value.endswith("\n"):
                     value = value[:-1]
-                args(json.dumps(_decode_param(value, self.sdeclared.get(self.spname)), ensure_ascii=False))
+                args(_JSON_UNICODE(_decode_param(value, self.sdeclared.get(self.spname))))
                 self.sp += end + len(PARAM_END)
                 self.ss = "between"
             else:
@@ -1075,7 +1103,7 @@ class OutputParser:
         if self.ss == "str":
             tail += '"'
         elif self.ss == "raw":
-            tail += json.dumps(self.buf[self.sp:].strip("\n"))
+            tail += _JSON_ASCII(self.buf[self.sp:].strip("\n"))
         tail += "}"
         out.append(Event("tool_args", tail, call=self.scall))
         self.ss = "done"
@@ -1100,15 +1128,21 @@ class OutputParser:
 
     def _hold(self, text: str, tags: tuple[str, ...]) -> int:
         """Length of the longest suffix of `text` that is a proper prefix of one of `tags`."""
-        best = 0
+        if not text:
+            return 0
+        best, last, n = 0, text[-1], len(text)
         for tag in tags:
-            for n in range(1, len(tag)):
-                if text.endswith(tag[:n]):
-                    best = max(best, n)
+            for k in range(min(len(tag) - 1, n), best, -1):
+                if tag[k - 1] == last and text.endswith(tag[:k]):
+                    best = k
+                    break
         return best
 
     def feed(self, delta: str, *, final: bool = False) -> list[Event]:
-        self.buf += delta
+        if self.buf:
+            self.buf += delta
+        else:
+            self.buf = delta
         out: list[Event] = []
         while True:
             if self.state == "reasoning":

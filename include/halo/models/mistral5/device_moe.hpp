@@ -23,6 +23,7 @@ struct DeviceMoeLayerPlan {
     int32_t vram_start[kDevMoeMaxEntries]; // first resident entry of each unique-expert task
     int32_t vram_count[kDevMoeMaxEntries]; // resident entries in each unique-expert task
     uint64_t vram_blobs[kDevMoeMaxEntries];
+    uint32_t wait_release;
 };
 
 /// The host/device mailbox of one MoE layer in a decode window.  The plan kernel writes the layer's routing and

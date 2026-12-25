@@ -58,9 +58,11 @@ public:
             halo::log::error("halo serve", "%s", r.message.c_str());
             return 1;
         }
-        // one policy for the solo windows and one for the batch windows, whose rounds cost differently
+        // one policy for the solo windows and one per batch slot, whose rounds cost differently; each request starts
+        // fresh acceptance statistics and keeps costs per greedy/sampled regime
         policy.emplace(session().max_window());
-        bpolicy.emplace(session().max_window());
+        slot_policy_.reserve((size_t) std::max(o.batch, 1));
+        for (int i = 0; i < std::max(o.batch, 1); ++i) slot_policy_.emplace_back(session().max_window());
         if (lookup_on()) sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         if (o.batch > 0) {
             bs.resize((size_t) o.batch);
@@ -149,8 +151,12 @@ public:
         std::printf("INFO logit_bias=%lld context=%lld spec=%d mtp_max=%d lookup=%d%s engine=" HALO_VERSION "\n",
                     (long long) n_vocab, (long long) o.max_context, o.spec, o.mtp_max_t, lookup, slots.c_str());
     }
+    struct SfxProposal {
+        bool ready = false, lookup = false;
+        int k = 0, match = 0, t = 1;
+    };
     bool next_batch_window() override;
-    void slot_window_begin(int b, SlotWin& w, int limit, int cap_t = 0);
+    void slot_window_begin(int b, SlotWin& w, int limit, int cap_t = 0, const SfxProposal* sfx_hint = nullptr);
     bool slot_window_finish(int b, SlotWin& w);
     bool slot_window_accept(int b, SlotWin& w);
     bool slot_window_end(int b, SlotWin& w);
@@ -249,23 +255,31 @@ public:
         if (at_exit)
             while (conversations->size() > 0) {
                 halo::core::SavedConversation s = conversations->take(conversations->size() - 1);
-                if (!disk_has(s.live.ids, s.live.imgs, s.checkpoints, s.cvec) && disk.put(std::move(s), kDiskQueueCap)) ++written;
+                const size_t n = s.live.ids.size();
+                if (disk_has(s.live.ids, s.live.imgs, s.checkpoints, s.cvec)) continue;
+                if (disk.put(std::move(s), kDiskQueueCap)) ++written;
+                else if (n > 0) halo::log::warn("halo serve", "conversation cache: %zu tokens not written to disk", n);
             }
         const uint64_t floor = std::max<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, disk_floor);
         const auto spill = [&](const std::vector<int32_t>& ids, const std::vector<ImgKey>& imgs, const std::vector<ConvCheckpoint>& cks, bool cvec) {
             if (at_exit) disk.flush();   // one image in RAM at a time
             const int64_t positions = (int64_t) ids.size();
-            if (!capture_admit(session().running_bytes() + session().cells_bytes(positions), floor)) {
+            const halo::core::ConversationDiskPlan plan = halo::core::conversation_disk_plan(cks, ids.size());
+            const size_t live_meta = ids.size() * sizeof(int32_t) + imgs.size() * sizeof(ImgKey);
+            const size_t running = plan.live_cut > 0 ? 0 : session().running_bytes();
+            if (!capture_admit(live_meta + running + session().cells_bytes(positions) + plan.bytes, floor)) {
                 halo::log::info("halo serve", "conversation cache: %zu tokens not written to disk (physical RAM admission)", ids.size());
                 return;
             }
             halo::core::SavedConversation image;
             std::string se;
-            if (!capture(image, ids, imgs, cks, cvec, se)) {
+            if (!capture(image, ids, imgs, plan.live_cut, cvec, se)) {
                 halo::log::warn("halo serve", "conversation cache: not written to disk (%s)", se.c_str());
                 return;
             }
+            image.checkpoints = halo::core::conversation_copy_checkpoints(cks, plan.keep);
             if (disk.put(std::move(image), kDiskQueueCap)) ++written;
+            else halo::log::warn("halo serve", "conversation cache: %zu tokens not written to disk", ids.size());
         };
         const int active = active_;
         const bool slot0_cached = o.batch > 0 && !bs.empty() && bs[0].cached;
@@ -288,16 +302,34 @@ public:
         return halo::platform::ram_guard_level() == halo::platform::RamLevel::Ok &&
                halo::core::conversation_memory_admit(halo::core::conversation_available_memory(), need, floor);
     }
-    /// The session's conversation as an image: its running state and its positional state by layer.
+    /// The session's conversation as an image: its running state and its positional state by layer.  A disk image
+    /// whose live end the disk tier stores as of a checkpoint skips saving the live state.
     bool capture(halo::core::SavedConversation& image, const std::vector<int32_t>& ids, const std::vector<ImgKey>& imgs,
-                 const std::vector<ConvCheckpoint>& cks, bool cvec, std::string& e) {
+                 int64_t disk_live_cut, bool cvec, std::string& e,
+                 halo::core::ConversationKvReuse reuse = {}, size_t* reused_bytes = nullptr) {
         const int64_t positions = (int64_t) ids.size();
-        image.live.ids = ids;
-        image.live.imgs = imgs;
-        halo::model::Result r = save_running_now(image.live.state_a, positions);
-        if (r.ok()) r = session().save_cells(image.kv, positions);
+        if (disk_live_cut > 0) {
+            image.live.ids.assign(ids.begin(), ids.begin() + disk_live_cut);
+            image.live.imgs = imgs_below(imgs, disk_live_cut);
+        } else {
+            image.live.ids = ids;
+            image.live.imgs = imgs;
+            halo::model::Result r = save_running_now(image.live.state_a, positions);
+            if (!r.ok()) { e = r.message; return false; }
+        }
+        halo::model::Result r;
+        if (auto* cap = dynamic_cast<halo::core::ConversationCellReuse*>(&session())) {
+            size_t reused = 0;
+            std::string ce;
+            if (cap->capture_cells_reuse(image.kv, positions, std::move(reuse), reused, ce)) {
+                if (reused_bytes != nullptr) *reused_bytes = reused;
+            } else {
+                r = {halo::model::Status::Error, ce};
+            }
+        } else {
+            r = session().save_cells(image.kv, positions);
+        }
         if (!r.ok()) { e = r.message; return false; }
-        image.checkpoints = cks;
         image.cvec = cvec;
         return true;
     }
@@ -316,21 +348,86 @@ public:
         bool to_disk = !conversations->enabled() || kept > 0;
         if (to_disk && !disk_wants) return true;
         const int64_t positions = (int64_t) live.size();
-        const size_t estimate = session().running_bytes() + session().cells_bytes(positions);
-        const bool ram_room = !to_disk && conversations->make_room(estimate, held);
-        if (!to_disk && !ram_room && disk_wants) to_disk = true;
-        if (to_disk ? disk.queued_bytes() + estimate > kDiskQueueCap : !ram_room) return true;
+        auto* cap = dynamic_cast<halo::core::ConversationCellReuse*>(&session());
+        halo::core::ConversationKvReuse reuse;
+        bool reuse_taken = false;
+        size_t cell_estimate = session().cells_bytes(positions);
+        size_t retained = 0;
+        if (cap != nullptr) {
+            reuse = conversations->take_reuse(&session());
+            if (!reuse.kv.empty()) {
+                size_t peak = 0;
+                std::string pe;
+                if (!cap->capture_cells_reuse_bytes(reuse, positions, peak, pe)) {
+                    reuse = {};
+                } else {
+                    reuse_taken = true;
+                    retained = reuse.bytes();
+                    cell_estimate = peak;
+                }
+            }
+        }
+        const auto restore_reuse = [&] {
+            if (reuse_taken) {
+                conversations->restore_reuse(std::move(reuse), &session());
+                reuse_taken = false;
+            }
+        };
+        const auto drain_spilled = [&] {
+            for (auto& s : conversations->take_spilled()) {
+                const size_t n = s.live.ids.size();
+                if (!disk_has(s.live.ids, s.live.imgs, s.checkpoints, s.cvec) &&
+                    !disk.put(std::move(s), kDiskQueueCap) && n > 0)
+                    halo::log::warn("halo serve", "conversation cache: %zu tokens not written to disk", n);
+            }
+        };
+        const halo::core::ConversationDiskPlan disk_plan = halo::core::conversation_disk_plan(checks, live.size());
+        const size_t live_meta = live.size() * sizeof(int32_t) + live_imgs.size() * sizeof(ImgKey);
+        const size_t running = session().running_bytes();
+        const size_t ram_estimate = live_meta + running + cell_estimate +
+                                    halo::core::conversation_checkpoint_bytes(checks);
+        const size_t disk_estimate = live_meta + (disk_plan.live_cut > 0 ? 0 : running) + cell_estimate + disk_plan.bytes;
+        const bool move_checks = kept == 0;
+        bool ram_room = false;
+        if (!to_disk) {
+            ram_room = conversations->make_room(ram_estimate, held);
+            if (!ram_room && disk_wants) to_disk = true;   // larger than the RAM tier: the disk tier takes it
+        }
+        const size_t image_estimate = to_disk ? disk_estimate : ram_estimate;
+        if (to_disk ? disk.queued_bytes() + image_estimate > kDiskQueueCap : !ram_room) {
+            restore_reuse();
+            drain_spilled();
+            return true;
+        }
         const uint64_t floor = std::max<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, disk.enabled() ? disk_floor : 0);
-        if (!capture_admit(estimate, floor)) {
+        const size_t checkpoint_new = !to_disk || move_checks
+                                          ? (to_disk ? disk_plan.keep.size() * sizeof(ConvCheckpoint) : size_t(0))
+                                          : disk_plan.bytes;
+        const size_t run_new = to_disk && disk_plan.live_cut > 0 ? 0 : running;
+        const size_t cells_new = cell_estimate > retained ? cell_estimate - retained : 0;
+        if (!capture_admit(live_meta + run_new + cells_new + checkpoint_new, floor)) {
+            restore_reuse();
+            drain_spilled();
             halo::log::info("halo serve", "conversation cache: %zu tokens not parked (physical RAM admission)", live.size());
             return true;
         }
         halo::core::SavedConversation image;
-        if (!capture(image, live, live_imgs, checks, cvec_cached, err)) return false;
-        (void) (to_disk ? disk.put(std::move(image), kDiskQueueCap) : conversations->put(std::move(image), held));
+        size_t reused_bytes = 0;
+        const int64_t live_cut = to_disk ? disk_plan.live_cut : 0;
+        reuse_taken = false;
+        if (!capture(image, live, live_imgs, live_cut, cvec_cached, err, std::move(reuse), &reused_bytes)) return false;
+        if (move_checks) image.checkpoints = std::move(checks);
+        else if (to_disk) image.checkpoints = halo::core::conversation_copy_checkpoints(checks, disk_plan.keep);
+        else image.checkpoints = checks;
+        const bool stored = to_disk ? disk.put(std::move(image), kDiskQueueCap)
+                                    : conversations->put(std::move(image), held);
+        if (!stored) {
+            if (move_checks) checks = std::move(image.checkpoints);
+            halo::log::warn("halo serve", "conversation cache: %zu tokens not %s", live.size(),
+                              to_disk ? "written to disk" : "parked");
+        }
         report_conversations();
-        for (auto& s : conversations->take_spilled())
-            if (!disk_has(s.live.ids, s.live.imgs, s.checkpoints, s.cvec)) disk.put(std::move(s), kDiskQueueCap);
+        drain_spilled();
         return true;
     }
     bool copy_from_slot(int, const ConvCheckpoint*, std::string& e) override { e = "this model's slots copy no cells"; return false; }
@@ -345,7 +442,7 @@ public:
     bool slot0_solo() const override { return o.batch > 0; }
 
     /// The running state at `to`, kept in the chain; the oldest goes first past --prompt-cache.
-    bool checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int64_t>& prompt) {
+    bool checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int32_t>& prompt) {
         if (o.prompt_cache <= 0 || to < 1) return true;
         ckd_finish();   // the save before this one lands first; one that failed has left the chain
         if (touch_check(to, source)) return true;
@@ -402,10 +499,15 @@ public:
     halo::model::ModelSession& session() { return *sessions_[(size_t) active_]; }
     void set_active(int slot) { active_ = slot; }
     void set_slot_sampling(int slot, const halo::kernels::SamplerParams& sp) { slot_sampling_[(size_t) slot] = sp; }
+    halo::spec::DraftPolicy& slot_policy(int slot) { return slot_policy_[(size_t) slot]; }
+    void begin_slot_request(int slot, bool greedy) {
+        if (slot >= 0 && slot < (int) slot_policy_.size()) slot_policy_[slot].begin_request(greedy);
+    }
     const halo::model::ModelDesc& desc() const { return model_.desc(); }
     /// The draft windows' policy (halo/spec/draft_policy.hpp): learns this machine's round times and the drafter's
-    /// acceptance across requests.
-    std::optional<halo::spec::DraftPolicy> policy, bpolicy;
+    /// acceptance within a request; costs persist per regime.
+    std::optional<halo::spec::DraftPolicy> policy;
+    std::vector<halo::spec::DraftPolicy> slot_policy_;
     /// Prompt lookup (--suffix-draft) for a model whose sessions take copied drafts: the solo request's history.
     bool lookup_on() const { return o.suffix_draft > 0 && sessions_[0]->copy_drafts(); }
     bool cvec_wanted(bool requested) const override { return requested || !halo::kernels::cvec().loaded(); }
@@ -452,6 +554,7 @@ public:
         bool ok() const { return true; }
     };
     Flow decode_begin() {
+        rt_.session().set_mtp_enabled(true);
         if (!halo::core::diagnostics().draft_log.empty()) {
             draft_log_ = rt_.draft_log();
             if (!draft_log_) {
@@ -463,12 +566,13 @@ public:
     }
     void seed_tiers() {}
     void decode_state_begin() {
+        rt_.policy->begin_request(req_sp.greedy);
         draws_ = 0;
         n_draft_ = 0;
         drafts_.assign((size_t) max_window(), 0);
         conf_.assign((size_t) max_window(), 0.0f);
         sbuf_.assign((size_t) max_window(), 0);
-        if (rt_.sfx) {
+        if (rt_.sfx && (!in_slot || solo_req)) {
             rt_.sfx->reset();
             for (int64_t t : ids) rt_.sfx->append((int32_t) t);
         }
@@ -566,19 +670,31 @@ public:
     void count_round() {}
     // The next window's drafts start before this window's tokens go out, which run in their shadow.
     template <class After>
-    bool draft_next(int, int a, int, bool, bool will_draft, After& after_launch) {
+    bool draft_next(int T, int a, int, bool from_sfx, bool will_draft, After& after_launch) {
         last_dms_ = dms_;
         last_requested_drafts_ = requested_drafts_;
         last_drawn_drafts_ = n_draft_;
+        const int prior_drafts = n_draft_;
         n_draft_ = 0;
         dms_ = 0.0;
         requested_drafts_ = 0;
         draft_restore_ms_ = 0;
         if (!will_draft || max_window() < 2) return true;
         const int forced = halo::core::diagnostics().draft_window;
-        // Request no more drafts than the last window's accepted count plus one (at least two), so a
-        // window that rejected most of its chain does not keep paying for an unused tail.
-        int n = forced > 0 ? forced - 1 : drafts_ahead(a + 1, max_window());
+        const int max_mtp = runtime_.o.mtp_max_t > 0 ? std::min(max_window(), runtime_.o.mtp_max_t) : max_window();
+        int n;
+        if (forced > 0) {
+            n = forced - 1;
+        } else if (ppl != nullptr) {
+            n = drafts_ahead(a + 1, max_window());
+        } else {
+            // Request the width the policy expects to verify after this round's outcome, not an unused tail. The
+            // measured round time stays with the real observation; the copy only projects acceptance and confidence.
+            halo::spec::DraftPolicy projected = *rt_.policy;
+            if (!from_sfx) projected.observe_window(window_conf_.data(), T, a, 0.0);
+            const int chance_n = from_sfx ? prior_drafts : std::min(prior_drafts, T - 1);
+            n = projected.drafts_to_request(conf_.data(), chance_n, from_sfx ? 1 : T, a, max_mtp);
+        }
         if (runtime_.o.mtp_max_t > 0) n = std::min(n, std::max(0, runtime_.o.mtp_max_t - 1));
         if (n < 1) return true;
         requested_drafts_ = n;
@@ -625,11 +741,23 @@ public:
     void decode_end() {}
 
 private:
-    // Keep full 4096-row prompt blocks while reading alone; halve the chunk while active batch
+    // Keep full configured prompt blocks while reading alone; halve the chunk while active batch
     // slots decode, with decode windows run for half the chunk's wall time so neither side starves.
-    static constexpr int64_t kPromptChunk = 4096;
-    static constexpr int64_t kDecodeChunk = 2048;
+    static constexpr int64_t kDecodeChunk = 512;
     static constexpr double kDecodeShare = 0.5;
+    static constexpr double kMixedTargetMs = 75.0;
+    int64_t il_chunk_ = kDecodeChunk;
+    int64_t solo_prompt_chunk() const {
+        int64_t chunk = 16384;
+        if (runtime_.o.prefill_given) {
+            const int64_t configured = runtime_.o.prefill_auto ? runtime_.o.prefill_auto_max : runtime_.o.prefill_chunk;
+            if (configured > 0) chunk = std::min(chunk, configured);
+        }
+        if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
+            rt_.session().supports_periodic_checkpoints())
+            chunk = std::min(chunk, runtime_.o.prompt_cache_every);
+        return std::max<int64_t>(8, std::min<int64_t>(16384, chunk));
+    }
     Flow prepare_image() override;
     Flow decode() override { return decode_loop(*this); }
     bool release_room() override { return true; }
@@ -655,6 +783,8 @@ private:
         il_chunks_ = 0;
         il_windows_ = 0;
         il_ms_ = 0.0;
+        il_chunk_ = resumed_chunk > 0 ? std::clamp<int64_t>(resumed_chunk, 256, 2048) : kDecodeChunk;
+        resumed_chunk = 0;   // one read's mixed plan, consumed once
         if (in_slot) rt_.set_active(slot_b);
         return true;
     }
@@ -663,8 +793,10 @@ private:
     // a slot's prompt lookup history: the conversation, then the token its first window feeds
     void slot_init(BSlot& sl) override {
         if (!rt_.lookup_on()) return;
+        const size_t horizon = runtime_.live.size() + 1 + (size_t) std::max<int64_t>(sl.max_new, 0);
+        const size_t capacity = std::min<size_t>((size_t) std::max<int64_t>(runtime_.o.max_context, 0) + 4096, horizon);
         sl.sfx = std::make_unique<halo::spec::SuffixDrafter>(std::max(1, runtime_.o.suffix_draft), 64,
-                                                               (size_t) runtime_.o.max_context + 4096);
+                                                               std::max<size_t>(1, capacity));
         for (int32_t t : runtime_.live) sl.sfx->append(t);
         sl.sfx->append(x);
     }
@@ -688,9 +820,19 @@ private:
         }
         return Flow::proceed;
     }
+    void retain_image() override {
+        if (!incoming) return;
+        if (dynamic_cast<halo::core::ConversationCellReuse*>(&rt_.session()) == nullptr) return;
+        const int64_t positions = in_live ? (int64_t) runtime_.live.size() : in_tokens;
+        runtime_.conversations->retain(std::move(incoming->kv), positions, &rt_.session());
+    }
+    void drop_stale_reuse() override { runtime_.conversations->drop_reuse_unless(&rt_.session()); }
     void adopt_checkpoints() override { runtime_.checks = std::move(incoming->checkpoints); }
     bool slot_leave() override { rt_.set_active(0); return true; }
-    void slot_set_sampling(int slot) override { rt_.set_slot_sampling(slot, req_sp); }
+    void slot_set_sampling(int slot) override {
+        rt_.set_slot_sampling(slot, req_sp);
+        rt_.begin_slot_request(slot, req_sp.greedy);
+    }
     Flow prompt_end() override {
         if (in_slot) rt_.set_active(slot_b);
         rt_.session().end_prompt();
@@ -762,22 +904,35 @@ struct SlotWin {
 };
 
 // The slot's next window: its anchor and the drafts its drafter left (as many as the draft policy takes).
-void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit, int cap_t) {
+void SessionRuntime::slot_window_begin(int b, SlotWin& w, int limit, int cap_t, const SfxProposal* sfx_hint) {
     BSlot& sl = bs[(size_t) b];
+    halo::spec::DraftPolicy& pol = slot_policy(b);
     const int most = (int) std::min<int64_t>({(int64_t) sessions_[(size_t) b]->max_window(), o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1, (int64_t) limit});
     w.T = cap_t > 0 ? std::max(1, std::min(cap_t, most))
-                    : std::max(1, std::min(bpolicy->window(sl.dprob, sl.n_dr), most));
+                    : std::max(1, std::min(pol.window(sl.dprob, sl.n_dr), most));
     w.from_sfx = false;
     w.match = 0;
-    if (sl.sfx && most >= 2) {   // a lookup proposal, as in the solo loop
-        const int k = sl.sfx->propose(most - 1, sl.sbuf);
-        w.match = sl.sfx->last_match();
-        if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
-            const halo::spec::DraftPolicy::Pick pk = bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, w.match);
-            if (pk.lookup) {
-                w.T = std::min(pk.t, most);
-                w.from_sfx = true;
+    if (sl.sfx && most >= 2 && cap_t != 1) {   // a lookup proposal, as in the solo loop
+        int k = 0, match = 0, pick_t = 1;
+        bool lookup = false;
+        if (sfx_hint != nullptr && sfx_hint->ready) {
+            k = sfx_hint->k;
+            match = sfx_hint->match;
+            lookup = sfx_hint->lookup;
+            pick_t = sfx_hint->t;
+        } else {
+            k = sl.sfx->propose(most - 1, sl.sbuf);
+            match = sl.sfx->last_match();
+            if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
+                const halo::spec::DraftPolicy::Pick pk = pol.choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, match);
+                lookup = pk.lookup;
+                pick_t = std::min(pk.t, most);
             }
+        }
+        w.match = match;
+        if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0]) && lookup) {
+            w.T = std::min(pick_t, most);
+            w.from_sfx = true;
         }
     }
     if (cap_t > 0) w.T = std::min(w.T, cap_t);
@@ -872,6 +1027,7 @@ bool SessionRuntime::slot_window_accept(int b, SlotWin& w) {
         const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
         fin = eos ? "stop" : sl.stop ? "cancel" : sl.produced >= sl.max_new || sl.p + 2 > o.max_context ? "length" : nullptr;
     }
+    const int prior_drafts = sl.n_dr;
     sl.n_dr = 0;
     w.a = a;
     w.line = line;
@@ -879,7 +1035,16 @@ bool SessionRuntime::slot_window_accept(int b, SlotWin& w) {
     if (session().batch_cumulative_drafts() && T > 1) {
         sl.acc = 0.8 * sl.acc + 0.2 * ((double) a / (double) (T - 1));
     }
-    w.want = fin == nullptr && session().max_window() > 1 ? drafts_ahead(T, session().max_window()) : 0;
+    w.want = 0;
+    if (fin == nullptr && session().max_window() > 1) {
+        const int max_mtp = o.mtp_max_t > 0 ? std::min(session().max_window(), o.mtp_max_t) : session().max_window();
+        if (max_mtp > 1) {
+            halo::spec::DraftPolicy projected = slot_policy(b);
+            if (!w.from_sfx) projected.observe_window(w.chance, T, a, 0.0);
+            const int chance_n = w.from_sfx ? prior_drafts : std::min(prior_drafts, T - 1);
+            w.want = projected.drafts_to_request(sl.dprob, chance_n, w.from_sfx ? 1 : T, a, max_mtp);
+        }
+    }
     w.drafting = false;
     return true;
 }
@@ -902,12 +1067,12 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
         if (const halo::model::Result r = session().draft_end(sl.dr, sl.dprob, max_n, sl.n_dr); !r.ok()) return failed(r.message);
         double ms = std::chrono::duration<double, std::milli>(Clock::now() - w.round0).count();
         if (w.batch_rows > 0) ms *= (double) T / (double) w.batch_rows;
-        if (w.from_sfx) bpolicy->observe(true, T, a, w.match, ms);
-        else bpolicy->observe_window(w.chance, T, a, ms);
+        if (w.from_sfx) slot_policy(b).observe(true, T, a, w.match, ms);
+        else slot_policy(b).observe_window(w.chance, T, a, ms);
     } else if (T == 1 && session().batch_cumulative_drafts()) {
         double ms = std::chrono::duration<double, std::milli>(Clock::now() - w.round0).count();
         if (w.batch_rows > 0) ms *= (double) T / (double) w.batch_rows;
-        bpolicy->observe(false, 1, 0, 0, ms);
+        slot_policy(b).observe_no_draft(1, ms);
     }
     if (fin != nullptr) {
         std::printf("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced, fin,
@@ -961,24 +1126,31 @@ bool SessionRuntime::next_batch_window() {
     const bool allow_mtp = n_act <= 1;
     for (const int b : act) sessions_[(size_t) b]->set_mtp_enabled(allow_mtp);
     std::vector<int> cap_t(n_act, 0);
+    std::vector<SfxProposal> sfx_hints((size_t) n_act);
     if (cumulative) {
         std::vector<int> want_t((size_t) n_act, 1);
         for (int i = 0; i < n_act; ++i) {
             BSlot& sl = bs[(size_t) act[(size_t) i]];
             const int max_window = sessions_[(size_t) act[(size_t) i]]->max_window();
             const int max_mtp = o.mtp_max_t > 0 ? std::min(max_window, o.mtp_max_t) : max_window;
-            const int most = (int) std::min<int64_t>(
-                {(int64_t) max_mtp, o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1});
-            int T = allow_mtp && most > 1 && sl.n_dr > 0
-                        ? std::min(most, bpolicy->window(sl.dprob, std::min(sl.n_dr, most - 1)))
+            const int room = (int) std::min<int64_t>(
+                {(int64_t) max_window, o.max_context - sl.p, (int64_t) std::size(sl.dr) + 1});
+            const int most_mtp = std::min(max_mtp, room);
+            const halo::spec::DraftPolicy& pol = slot_policy(act[(size_t) i]);
+            int T = allow_mtp && most_mtp > 1 && sl.n_dr > 0
+                        ? std::min(most_mtp, pol.window(sl.dprob, std::min(sl.n_dr, most_mtp - 1)))
                         : 1;
-            if (allow_mtp && sl.sfx && most >= 2) {
-                const int k = sl.sfx->propose(most - 1, sl.sbuf);
-                const int match = sl.sfx->last_match();
-                if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
-                    const halo::spec::DraftPolicy::Pick pk =
-                        bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, match);
-                    if (pk.lookup) T = std::min(pk.t, most);
+            SfxProposal& hint = sfx_hints[(size_t) i];
+            if (allow_mtp && sl.sfx && room >= 2) {
+                hint.ready = true;
+                hint.k = sl.sfx->propose(room - 1, sl.sbuf);
+                hint.match = sl.sfx->last_match();
+                if (hint.k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0])) {
+                    const halo::spec::DraftPolicy::Pick pk = pol.choose_window(
+                        sl.dprob, std::min(sl.n_dr, room - 1), hint.k, hint.match);
+                    hint.lookup = pk.lookup;
+                    hint.t = std::min(pk.t, room);
+                    if (hint.lookup) T = hint.t;
                 }
             }
             want_t[(size_t) i] = std::max(1, T);
@@ -1021,7 +1193,8 @@ bool SessionRuntime::next_batch_window() {
     }
     for (int i = 0; i < n_act; ++i) {
         slot_window_begin(act[(size_t) i], wins[(size_t) i],
-                          cumulative ? (1 << 20) : batch_share(i, n_act, cap), cap_t[(size_t) i]);
+                          cumulative ? (1 << 20) : batch_share(i, n_act, cap), cap_t[(size_t) i],
+                          cumulative ? &sfx_hints[(size_t) i] : nullptr);
         rows[(size_t) i] = wins[(size_t) i].T;
     }
     for (const std::vector<size_t>& group : batch_groups(rows, cap)) {
@@ -1056,7 +1229,6 @@ bool SessionRuntime::next_batch_window() {
             };
             std::vector<Cont> cont;
             for (const size_t i : group) {
-                wins[i].want = 0;
                 BSlot& sl = bs[(size_t) act[i]];
                 if (wins[i].fin == nullptr && sessions_[(size_t) act[i]]->max_window() > 1)
                     cont.push_back({i, sl.acc + 0.05 * (double) sl.since_draft});
@@ -1069,14 +1241,12 @@ bool SessionRuntime::next_batch_window() {
             const int nfull = allow_mtp ? std::min(nc, std::max(0, cap - active_cont)) : 0;
             for (int ci = 0; ci < nfull; ++ci) {
                 const size_t i = cont[(size_t) ci].i;
-                BSlot& sl = bs[(size_t) act[i]];
-                const int max_window = sessions_[(size_t) act[i]]->max_window();
-                const int max_mtp = o.mtp_max_t > 0 ? std::min(max_window, o.mtp_max_t) : max_window;
-                wins[i].want = max_mtp > 1 ? 1 : 0;
-                sl.since_draft = 0;
+                bs[(size_t) act[i]].since_draft = 0;
             }
-            for (size_t ci = (size_t) nfull; ci < cont.size(); ++ci)
+            for (size_t ci = (size_t) nfull; ci < cont.size(); ++ci) {
+                wins[cont[ci].i].want = 0;
                 ++bs[(size_t) act[cont[ci].i]].since_draft;
+            }
         } else {
             for (const size_t i : group)
                 wins[i].want = std::min(wins[i].want, batch_draft_allowance((int) i, n_act, cap));
@@ -1091,7 +1261,9 @@ bool SessionRuntime::next_batch_window() {
             }
         }
         if (!ds.empty()) {
-            const halo::model::Result r = ds[0]->draft_batch(ds.data(), anchors.data(), dpos.data(), dn.data(), (int) ds.size());
+            const halo::model::Result r =
+                ds.size() == 1 ? ds[0]->draft_begin(anchors[0], dpos[0], dn[0])
+                               : ds[0]->draft_batch(ds.data(), anchors.data(), dpos.data(), dn.data(), (int) ds.size());
             if (!r.ok() && r.status != halo::model::Status::NotImplemented) return failed(r.message);
             for (const size_t i : group) wins[i].drafting = r.ok() && wins[i].want > 0;
         }
@@ -1159,12 +1331,13 @@ Flow SessionRequest::prepare_image() {
 }
 
 bool SessionRequest::can_yield(int64_t q, int ys) const {
+    const int64_t chunk = runtime_.batch_on() ? il_chunk_ : solo_prompt_chunk();
     return ys >= 0 && ys < (int) rt_.bs.size() && !rt_.bs[(size_t) ys].active &&
            n + request_max + 8 <= runtime_.slot_context(ys) &&
            (runtime_.admit_slot < 0 || ys == runtime_.admit_slot) &&
            runtime_.req_imgs.empty() && runtime_.o.prompt_cache > 0 &&
            slot_b >= 0 && ys == slot_b && !runtime_.halted() &&
-           n - 1 - q > std::max<int64_t>(runtime_.batch_on() ? kDecodeChunk : kPromptChunk, runtime_.o.short_read);
+           n - 1 - q > std::max<int64_t>(chunk, runtime_.o.short_read);
 }
 
 bool SessionRequest::park_read(int64_t q, int ys, std::string& e, int64_t chunk) {
@@ -1180,7 +1353,9 @@ bool SessionRequest::park_read(int64_t q, int ys, std::string& e, int64_t chunk)
     sl.cached = true;
     sl.partial = true;
     sl.partial_from0 = read_from == 0 || resumed_from0;
-    sl.partial_chunk = chunk;
+    // Only a read beside decoding slots has a mixed chunk plan to resume; a solo read starts mixed scheduling
+    // from its default when it continues beside active slots.
+    sl.partial_chunk = runtime_.batch_on() ? chunk : 0;
     sl.cvec = runtime_.cvec_cached;
     for (const ConvCheckpoint& c : runtime_.checks)
         if ((int64_t) c.ids.size() <= q &&
@@ -1204,7 +1379,7 @@ Flow SessionRequest::read_to(int64_t to) {
             }
             if (at == to && part_checkpoint(to)) {
                 if (in_slot) rt_.set_active(slot_b);
-                if (!rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
+                if (!rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids32)) {
                     halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld: %s", ys, (long long) at,
                                     (long long) n, runtime_.err.c_str());
                     return false;
@@ -1212,7 +1387,7 @@ Flow SessionRequest::read_to(int64_t to) {
             }
             std::string ye;
             const auto ty = Clock::now();
-            if (!park_read(at, ys, ye, runtime_.batch_on() ? kDecodeChunk : kPromptChunk)) {
+            if (!park_read(at, ys, ye, runtime_.batch_on() ? il_chunk_ : solo_prompt_chunk())) {
                 halo::log::info("halo batch", "BYIELD %d not taken at %lld of %lld: %s", ys, (long long) at,
                                 (long long) n, ye.c_str());
                 return false;
@@ -1240,10 +1415,12 @@ Flow SessionRequest::read_to(int64_t to) {
                 step_end = std::min(end, next);
                 if (step_end <= at) step_end = std::min(end, at + 1);
             }
+            const bool batch_chunk = runtime_.o.batch > 0 && runtime_.batch_on();
             if (runtime_.o.batch > 0) {
-                const int64_t chunk = runtime_.batch_on() ? kDecodeChunk : kPromptChunk;
+                const int64_t chunk = batch_chunk ? il_chunk_ : solo_prompt_chunk();
                 if (step_end > at + chunk) step_end = at + chunk;
             }
+            const int64_t chunk_rows = step_end - at;
             halo::model::PrefillRequest pr;
             pr.tokens = ids32.data() + at;
             pr.n_tokens = (int) (step_end - at);
@@ -1288,7 +1465,7 @@ Flow SessionRequest::read_to(int64_t to) {
                 rt_.session().supports_periodic_checkpoints() &&
                 at >= runtime_.pp_next_check) {
                 if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
-                    !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids)) {
+                    !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids32)) {
                     return {halo::model::Status::Error, runtime_.err};
                 }
                 runtime_.pp_next_check = at + runtime_.o.prompt_cache_every;
@@ -1298,6 +1475,10 @@ Flow SessionRequest::read_to(int64_t to) {
             if (try_yield(ys)) return {};
             if (!runtime_.batch_on()) continue;
             const double chunk_ms = std::chrono::duration<double, std::milli>(Clock::now() - tq).count();
+            if (batch_chunk && chunk_ms > 0.5) {
+                const double want = (double) std::max<int64_t>(1, chunk_rows) * (kMixedTargetMs / chunk_ms);
+                il_chunk_ = (int64_t) std::max(256.0, std::min(2048.0, want));
+            }
             const double budget = kDecodeShare * chunk_ms;
             const auto td = Clock::now();
             bool yielded = false;
@@ -1382,7 +1563,7 @@ Flow SessionRequest::read_to(int64_t to) {
     }
     if (in_slot) rt_.set_active(slot_b);
     if (part_checkpoint(to) &&
-        !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
+        !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids32)) {
         std::printf("ERR saving a conversation checkpoint failed: %s\n", runtime_.err.c_str());
         return Flow::error;
     }
@@ -1408,7 +1589,7 @@ halo::model::Result SessionRequest::read_short_span(int64_t end) {
         if (runtime_.o.prompt_cache > 0 && runtime_.o.prompt_cache_every > 0 &&
             rt_.session().supports_periodic_checkpoints() && at >= runtime_.pp_next_check) {
             if (at < n - 1 && at != turn_at && at != root_at && at != media_at &&
-                !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids)) {
+                !rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids32)) {
                 return {halo::model::Status::Error, runtime_.err};
             }
             runtime_.pp_next_check = at + runtime_.o.prompt_cache_every;

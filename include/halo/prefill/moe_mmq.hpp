@@ -38,6 +38,14 @@ void quantize(const float* x, const int32_t* ids, void* xq, int ggml_type, int64
               void* stream);
 /// Q8_1 scale/sum layout `quantize` writes for weights of `ggml_type` (0 D4, 1 DS4, 2 D2S6).
 int q8_1_layout(int ggml_type);
+/// Fused `clamped_relu2` (the model's BF16-rounded 16 tanh(v/16), clamped at 0, squared and BF16-rounded) and D4
+/// q8_1 quantization: `xq` gets the bytes `quantize` writes for those `rows` rows of `cols` values (no row map)
+/// without writing the activated rows.  For D4 weights (`q8_1_layout(ggml_type) == 0`) the bytes equal
+/// `kernels::clamped_relu2` followed by `quantize`; returns false (nothing launched) for any other type or layout
+/// (the caller applies clamped_relu2 then `quantize`).  `x` has `ld` floats per row (`ld >= cols`), `cols` and
+/// `ld` are multiples of 4, `x` is 16-byte aligned, `xq` 4-byte aligned and has `q8_bytes(rows, cols)` bytes.
+bool clamped_relu2_quantize(const float* x, void* xq, int ggml_type, int64_t cols, int64_t ld, int64_t rows,
+                            void* stream);
 /// q8_1 activations for unpadded MMQ rows (`cols` a positive multiple of 128), using the D4 scale layout: `xq` gets
 /// `rows * (cols / 128)` blocks, block k of row r at block k rows + r.  `x` is 16-byte aligned, `xq` 4-byte aligned.
 void quantize_exact(const float* x, void* xq, int64_t cols, int64_t rows, void* stream);

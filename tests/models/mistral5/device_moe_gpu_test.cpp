@@ -1,6 +1,7 @@
 // tests/models/mistral5/device_moe_gpu_test.cpp - device-planned decode MoE tail: plan grouping, resident grouped
 // kernels, mapped CPU mailbox service, wait kernel and combined output against the per-row reference.
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/kernels/iq_kernels.hpp"
 #include "models/mistral5/cpu_expert.hpp"
 
 #include <cublas_v2.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <random>
 #include <thread>
 #include <vector>
@@ -21,6 +23,7 @@ namespace {
 
 using namespace halo::models::mistral5;
 using namespace halo::models::mistral5::kernels;
+namespace hk = ::halo::kernels;
 
 constexpr int kBlob = 3342336;
 constexpr int kLatent = 768;
@@ -188,6 +191,705 @@ void run_case(Fixture& f, const std::vector<uint8_t>& blobs, const std::vector<i
     check(std::isfinite(max_abs), "output finite");
     check(max_diff <= 2e-3f * (1.f + max_ref), "device tail matches per-row reference");
     if (failures) std::printf("  T=%d max_diff=%g max_ref=%g\n", T, max_diff, max_ref);
+}
+
+std::vector<uint8_t> make_native_iq_blob(int w1_type, int w2_type, size_t w1_bytes, size_t w2_bytes,
+                                        std::mt19937& rng) {
+    std::vector<uint8_t> b(w1_bytes + w2_bytes);
+    for (uint8_t& v : b) v = (uint8_t) (rng() & 0xff);
+    const auto finite_scales = [&](size_t off, size_t bytes, int type) {
+        const size_t bs = hk::iq_row_bytes(type, 256);
+        for (size_t o = off; o + 2 <= off + bytes; o += bs) {
+            const uint16_t d = (uint16_t) (((2 + rng() % 5) << 10) | (rng() & 0x3ff));
+            std::memcpy(&b[o], &d, 2);
+        }
+    };
+    finite_scales(0, w1_bytes, w1_type);
+    finite_scales(w1_bytes, w2_bytes, w2_type);
+    return b;
+}
+
+bool device_bytes_equal(const void* a, const void* b, size_t bytes) {
+    if (bytes == 0) return true;
+    std::vector<uint8_t> x(bytes), y(bytes);
+    if (cudaMemcpy(x.data(), a, bytes, cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(y.data(), b, bytes, cudaMemcpyDeviceToHost) != cudaSuccess)
+        return false;
+    return std::memcmp(x.data(), y.data(), bytes) == 0;
+}
+
+bool device_bytes_equal_value(const void* base, size_t offset, size_t bytes, uint8_t value) {
+    if (bytes == 0) return true;
+    std::vector<uint8_t> x(bytes);
+    const uint8_t* p = static_cast<const uint8_t*>(base) + offset;
+    if (cudaMemcpy(x.data(), p, bytes, cudaMemcpyDeviceToHost) != cudaSuccess) return false;
+    for (uint8_t v : x)
+        if (v != value) return false;
+    return true;
+}
+
+void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng) {
+    constexpr int kNRes = 4;
+    constexpr int kMaxEntries = kMaxT * kTopk;
+    const size_t rb1 = hk::iq_row_bytes(w1_type, kLatent);
+    const size_t rb2 = hk::iq_row_bytes(w2_type, kHidden);
+    const size_t w1_bytes = rb1 * (size_t) kHidden;
+    const size_t w2_bytes = rb2 * (size_t) kLatent;
+    const size_t blob_bytes = w1_bytes + w2_bytes;
+    std::vector<uint8_t> blobs((size_t) kNRes * blob_bytes);
+    for (int e = 0; e < kNRes; ++e) {
+        const std::vector<uint8_t> one = make_native_iq_blob(w1_type, w2_type, w1_bytes, w2_bytes, rng);
+        std::memcpy(blobs.data() + (size_t) e * blob_bytes, one.data(), blob_bytes);
+    }
+
+    const size_t h_bytes = (size_t) kMaxEntries * kHidden * sizeof(float);
+    const size_t hq_bytes = (size_t) kMaxEntries * (kHidden / 32) * 36;
+    const size_t p_bytes = (size_t) kMaxEntries * kLatent * sizeof(float);
+    const size_t xq_bytes = (size_t) kMaxT * (kLatent / 32) * 36;
+    uint8_t *blob_dev = nullptr, *hq_dev = nullptr, *hq_ref = nullptr, *xq_dev = nullptr;
+    float *h_dev = nullptr, *h_ref = nullptr, *partials_dev = nullptr, *partials_ref = nullptr;
+    uint64_t* ref_blob_dev = nullptr;
+    int32_t* ref_rows_dev = nullptr;
+    bool alloc_ok =
+        cudaMalloc((void**) &blob_dev, blobs.size()) == cudaSuccess &&
+        cudaMalloc((void**) &h_dev, h_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &h_ref, h_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &hq_dev, hq_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &hq_ref, hq_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &partials_dev, p_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &partials_ref, p_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &xq_dev, xq_bytes) == cudaSuccess &&
+        cudaMalloc((void**) &ref_blob_dev, (size_t) kMaxEntries * sizeof(uint64_t)) == cudaSuccess &&
+        cudaMalloc((void**) &ref_rows_dev, (size_t) kMaxEntries * sizeof(int32_t)) == cudaSuccess;
+    check(alloc_ok, "native IQ test allocations");
+    if (alloc_ok) {
+        alloc_ok = cudaMemcpy(blob_dev, blobs.data(), blobs.size(), cudaMemcpyHostToDevice) == cudaSuccess;
+        const int32_t res_h[kNRes] = {0, 1, 2, 3};
+        uint64_t slot_h[kNRes];
+        for (int e = 0; e < kNRes; ++e)
+            slot_h[e] = (uint64_t) reinterpret_cast<uintptr_t>(blob_dev + (size_t) e * blob_bytes);
+        alloc_ok = alloc_ok &&
+                   cudaMemcpy(f.res_dev, res_h, sizeof res_h, cudaMemcpyHostToDevice) == cudaSuccess &&
+                   cudaMemcpy(f.slot_ptrs, slot_h, sizeof slot_h, cudaMemcpyHostToDevice) == cudaSuccess;
+        check(alloc_ok, "native IQ test blob upload");
+    }
+
+    for (int T : {1, 3, 8}) {
+        if (!alloc_ok) break;
+        const int entries = T * kTopk;
+        const int before = failures;
+        std::vector<int32_t> ids((size_t) entries);
+        for (int r = 0; r < T; ++r)
+            for (int s = 0; s < kTopk; ++s) ids[(size_t) (r * kTopk + s)] = (r + 3 * s) % kNRes;
+        std::uniform_real_distribution<float> uniform(-0.5f, 0.5f);
+        std::vector<float> x((size_t) T * kLatent);
+        for (float& v : x) v = uniform(rng);
+        std::vector<float> w((size_t) entries);
+        for (float& v : w) v = 0.05f + 0.95f * (uniform(rng) + 0.5f);
+        check(cudaMemcpy(f.ids_dev, ids.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                  cudaSuccess &&
+                  cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(f.w_dev, w.data(), w.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "native IQ test inputs");
+        mxfp4_device_plan(f.ids_dev, T, kTopk, kNRes, 1, f.res_dev, f.slot_ptrs, kNRes, f.plan, f.mb_d, f.x_dev,
+                          kLatent, nullptr);
+        check(cudaDeviceSynchronize() == cudaSuccess, "native IQ plan sync");
+        DeviceMoeLayerPlan plan_h{};
+        check(cudaMemcpy(&plan_h, f.plan, sizeof plan_h, cudaMemcpyDeviceToHost) == cudaSuccess,
+              "native IQ plan readback");
+        check(plan_h.n_entries == entries && plan_h.n_vram == entries && plan_h.n_cpu == 0 &&
+                  plan_h.n_vram_tasks > 0,
+              "native IQ plan all resident");
+        check(plan_h.n_vram_tasks <= kDevMoeMaxEntries, "native IQ plan task bound");
+
+        std::vector<uint64_t> ref_blob_h((size_t) entries, 0);
+        std::vector<int32_t> ref_rows_h((size_t) entries, 0);
+        std::vector<int> seen((size_t) entries, 0);
+        const uint64_t blob_lo = (uint64_t) reinterpret_cast<uintptr_t>(blob_dev);
+        for (int g = 0; g < plan_h.n_vram_tasks; ++g) {
+            const int st = plan_h.vram_start[g], n = plan_h.vram_count[g];
+            check(st >= 0 && n > 0 && n <= kDevMoeTaskRows && st + n <= entries, "native IQ plan task bounds");
+            if (st < 0 || n <= 0 || st + n > entries) continue;
+            check(plan_h.vram_blobs[g] >= blob_lo && plan_h.vram_blobs[g] < blob_lo + blobs.size(),
+                  "native IQ plan blob pointer");
+            for (int j = 0; j < n; ++j) {
+                const int pos = st + j;
+                ++seen[(size_t) pos];
+                ref_blob_h[(size_t) pos] = plan_h.vram_blobs[g];
+                ref_rows_h[(size_t) pos] = plan_h.vram_rows[pos];
+                check(plan_h.vram_rows[pos] >= 0 && plan_h.vram_rows[pos] < T, "native IQ plan token row");
+            }
+        }
+        bool covered = true;
+        for (int pos = 0; pos < entries; ++pos) covered = covered && seen[(size_t) pos] == 1;
+        check(covered, "native IQ plan covers resident entries");
+        check(cudaMemcpy(ref_blob_dev, ref_blob_h.data(), (size_t) entries * sizeof(uint64_t),
+                         cudaMemcpyHostToDevice) == cudaSuccess &&
+                  cudaMemcpy(ref_rows_dev, ref_rows_h.data(), (size_t) entries * sizeof(int32_t),
+                             cudaMemcpyHostToDevice) == cudaSuccess,
+              "native IQ reference arrays");
+
+        hk::quantize_q8_1_rows(f.x_dev, T, kLatent, xq_dev, nullptr);
+        hk::iq_native_single_w1_grouped(w1_type, rb1, ref_blob_dev, ref_rows_dev, entries, T, xq_dev, h_ref, nullptr);
+        hk::iq_native_act_quant_grouped(h_ref, entries, hq_ref, nullptr);
+        hk::iq_native_single_w2_grouped(w2_type, rb2, w1_bytes, ref_blob_dev, entries, hq_ref, partials_ref,
+                                        nullptr);
+
+        check(cudaMemset(h_dev, 0xA5, h_bytes) == cudaSuccess && cudaMemset(hq_dev, 0xA5, hq_bytes) == cudaSuccess &&
+                  cudaMemset(partials_dev, 0xA5, p_bytes) == cudaSuccess,
+              "native IQ devplan poison");
+        const bool w1_ok = hk::iq_native_single_w1_grouped_dev(
+            w1_type, rb1, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, f.plan->vram_rows,
+            &f.plan->n_vram_tasks, entries, xq_dev, h_dev, entries, nullptr);
+        const bool aq_ok = hk::iq_native_act_quant_grouped_dev(h_dev, &f.plan->n_vram, entries, hq_dev, nullptr);
+        const bool w2_ok = hk::iq_native_single_w2_grouped_dev(
+            w2_type, rb2, w1_bytes, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, &f.plan->n_vram_tasks,
+            entries, hq_dev, partials_dev, entries, nullptr);
+        check(w1_ok && aq_ok && w2_ok, "native IQ devplan calls");
+        check(cudaDeviceSynchronize() == cudaSuccess, "native IQ devplan sync");
+
+        check(device_bytes_equal(h_dev, h_ref, (size_t) entries * kHidden * sizeof(float)),
+              "native IQ devplan w1 parity");
+        check(device_bytes_equal(hq_dev, hq_ref, (size_t) entries * (kHidden / 32) * 36),
+              "native IQ devplan act-quant parity");
+        check(device_bytes_equal(partials_dev, partials_ref, (size_t) entries * kLatent * sizeof(float)),
+              "native IQ devplan w2 parity");
+        const size_t h_tail = (size_t) (kMaxEntries - entries) * kHidden * sizeof(float);
+        const size_t hq_tail = (size_t) (kMaxEntries - entries) * (kHidden / 32) * 36;
+        const size_t p_tail = (size_t) (kMaxEntries - entries) * kLatent * sizeof(float);
+        check(device_bytes_equal_value(h_dev, (size_t) entries * kHidden * sizeof(float), h_tail, 0xA5),
+              "native IQ devplan w1 tail untouched");
+        check(device_bytes_equal_value(hq_dev, (size_t) entries * (kHidden / 32) * 36, hq_tail, 0xA5),
+              "native IQ devplan act-quant tail untouched");
+        check(device_bytes_equal_value(partials_dev, (size_t) entries * kLatent * sizeof(float), p_tail, 0xA5),
+              "native IQ devplan w2 tail untouched");
+
+        mxfp4_expert_combine_dev(f.plan->order, f.plan->kind, f.w_dev, partials_dev, f.mb_d->partials, T, kTopk,
+                                 kLatent, f.out, nullptr);
+        mxfp4_expert_combine_dev(f.plan->order, f.plan->kind, f.w_dev, partials_ref, f.mb_d->partials, T, kTopk,
+                                 kLatent, f.ref, nullptr);
+        check(cudaDeviceSynchronize() == cudaSuccess, "native IQ combine sync");
+        check(device_bytes_equal(f.out, f.ref, (size_t) T * kLatent * sizeof(float)),
+              "native IQ devplan combine parity");
+        if (failures != before)
+            std::printf("  native IQ type %d/%d T=%d\n", w1_type, w2_type, T);
+    }
+
+    cudaFree(blob_dev);
+    cudaFree(h_dev);
+    cudaFree(h_ref);
+    cudaFree(hq_dev);
+    cudaFree(hq_ref);
+    cudaFree(partials_dev);
+    cudaFree(partials_ref);
+    cudaFree(xq_dev);
+    cudaFree(ref_blob_dev);
+    cudaFree(ref_rows_dev);
+}
+
+struct PlanRef {
+    int32_t n_entries = 0, n_vram = 0, n_vram_tasks = 0, n_cpu = 0, n_cpu_groups = 0;
+    std::vector<int32_t> kind, order, vram_rows, vram_start, vram_count;
+    std::vector<uint64_t> vram_blobs;
+    std::vector<int32_t> mb_ids, mb_kind, cpu_rows, cpu_selection, cpu_group_expert, cpu_group_offset,
+        cpu_group_count;
+};
+
+PlanRef build_plan_ref(const std::vector<int32_t>& ids, int topk, int n_experts,
+                       const std::vector<int32_t>& res_layer, const std::vector<uint64_t>& slot_ptrs, int n_slots) {
+    constexpr int32_t kSentinel = (int32_t) 0x5A5A5A5A;
+    constexpr uint64_t kSentinel64 = 0x5A5A5A5A5A5A5A5Aull;
+    const int n = (int) ids.size();
+    PlanRef r;
+    r.n_entries = n;
+    r.kind.assign(kDevMoeMaxEntries, kSentinel);
+    r.order.assign(kDevMoeMaxEntries, kSentinel);
+    r.vram_rows.assign(kDevMoeMaxEntries, kSentinel);
+    r.vram_start.assign(kDevMoeMaxEntries, kSentinel);
+    r.vram_count.assign(kDevMoeMaxEntries, kSentinel);
+    r.vram_blobs.assign(kDevMoeMaxEntries, kSentinel64);
+    r.mb_ids.assign(kDevMoeMaxEntries, 0);
+    r.mb_kind.assign(kDevMoeMaxEntries, 0);
+    r.cpu_rows.assign(kDevMoeMaxEntries, 0);
+    r.cpu_selection.assign(kDevMoeMaxEntries, 0);
+    r.cpu_group_expert.assign(kDevMoeMaxEntries, 0);
+    r.cpu_group_offset.assign(kDevMoeMaxEntries, 0);
+    r.cpu_group_count.assign(kDevMoeMaxEntries, 0);
+
+    std::map<int32_t, int> count0, count1;
+    for (int i = 0; i < n; ++i) {
+        const int32_t e = ids[(size_t) i];
+        const int slot = (e >= 0 && e < n_experts) ? res_layer[(size_t) e] : -1;
+        const int kd = (slot >= 0 && slot < n_slots && slot_ptrs[(size_t) slot] != 0) ? 0 : 1;
+        r.kind[(size_t) i] = kd;
+        r.mb_kind[(size_t) i] = kd;
+        r.mb_ids[(size_t) i] = e;
+        if (kd == 0)
+            ++count0[e];
+        else
+            ++count1[e];
+    }
+    std::vector<int32_t> pos((size_t) n, 0), cnt((size_t) n, 0);
+    std::vector<char> first((size_t) n, 1);
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            if (r.kind[(size_t) j] != r.kind[(size_t) i]) continue;
+            if (ids[(size_t) j] < ids[(size_t) i] || (ids[(size_t) j] == ids[(size_t) i] && j < i))
+                ++pos[(size_t) i];
+            if (ids[(size_t) j] == ids[(size_t) i]) {
+                ++cnt[(size_t) i];
+                if (j < i) first[(size_t) i] = 0;
+            }
+        }
+    }
+    std::map<int32_t, int> task_base0, first_pos0, group_idx1;
+    int run_tasks = 0, run_entries = 0, run_groups = 0;
+    for (const auto& kv : count0) {
+        task_base0[kv.first] = run_tasks;
+        r.n_vram += kv.second;
+        const int tasks = (kv.second + kDevMoeTaskRows - 1) / kDevMoeTaskRows;
+        run_tasks += tasks;
+        r.n_vram_tasks += tasks;
+        first_pos0[kv.first] = run_entries;
+        run_entries += kv.second;
+    }
+    for (const auto& kv : count1) {
+        group_idx1[kv.first] = run_groups++;
+        r.n_cpu += kv.second;
+        ++r.n_cpu_groups;
+    }
+    for (int i = 0; i < n; ++i) {
+        const int32_t e = ids[(size_t) i];
+        const int kd = r.kind[(size_t) i];
+        const int p = pos[(size_t) i];
+        r.order[(size_t) i] = p;
+        if (kd == 0) {
+            r.vram_rows[(size_t) p] = i / topk;
+            const int fp = first_pos0[e];
+            const int offset = p - fp;
+            if (offset % kDevMoeTaskRows == 0) {
+                const int g = task_base0[e] + offset / kDevMoeTaskRows;
+                const int slot = res_layer[(size_t) e];
+                r.vram_blobs[(size_t) g] = slot_ptrs[(size_t) slot];
+                r.vram_start[(size_t) g] = fp + offset;
+                r.vram_count[(size_t) g] = std::min(kDevMoeTaskRows, cnt[(size_t) i] - offset);
+            }
+        } else {
+            r.cpu_rows[(size_t) p] = i / topk;
+            r.cpu_selection[(size_t) p] = i;
+            if (first[(size_t) i]) {
+                const int g = group_idx1[e];
+                r.cpu_group_expert[(size_t) g] = e;
+                r.cpu_group_offset[(size_t) g] = p;
+                r.cpu_group_count[(size_t) g] = cnt[(size_t) i];
+            }
+        }
+    }
+    return r;
+}
+
+void test_plan_parity_all_T(Fixture& f) {
+    constexpr int kNExperts = 512;
+    constexpr int kNSlots = 64;
+    int32_t* res_d = nullptr;
+    uint64_t* slots_d = nullptr;
+    check(cudaMalloc((void**) &res_d, (size_t) kNExperts * sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &slots_d, (size_t) kNSlots * sizeof(uint64_t)) == cudaSuccess,
+          "plan parity buffers");
+    for (int T = 1; T <= kMaxT; ++T) {
+        const int entries = T * kTopk;
+        std::vector<int32_t> ids((size_t) entries);
+        for (int i = 0; i < entries; ++i)
+            ids[(size_t) i] = (i % 2 == 0) ? 3 : (int32_t) ((i * 13 + (i / 5) * 7) % 23);
+        std::vector<float> x((size_t) T * kLatent);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = (float) ((int) (i % 29) - 14) * 0.03125f;
+        check(cudaMemcpy(f.ids_dev, ids.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                  cudaSuccess &&
+                  cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+              "plan parity inputs");
+        for (int mode = 0; mode < 3; ++mode) {
+            std::vector<int32_t> res((size_t) kNExperts, -1);
+            std::vector<uint64_t> slots((size_t) kNSlots);
+            for (int s = 0; s < kNSlots; ++s)
+                slots[(size_t) s] = 0x700000000000ull + (uint64_t) s * 0x400000ull;
+            if (mode == 0) {
+                for (int e = 0; e < kNExperts; ++e) res[(size_t) e] = e % kNSlots;
+            } else if (mode == 1) {
+                for (int e = 0; e < kNExperts; e += 3) res[(size_t) e] = e % kNSlots;
+                slots[2] = 0;
+            }
+            const int seq = 100 + T * 7 + mode;
+            check(cudaMemcpy(res_d, res.data(), (size_t) kNExperts * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                      cudaMemcpy(slots_d, slots.data(), (size_t) kNSlots * sizeof(uint64_t),
+                                 cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemset(f.plan, 0x5A, sizeof(DeviceMoeLayerPlan)) == cudaSuccess,
+                  "plan parity setup");
+            std::memset(f.mb_h, 0, sizeof(MoeLayerMailbox));
+            std::memset(f.mb_h->x, 0xA5, sizeof(f.mb_h->x));
+            const int before = failures;
+            mxfp4_device_plan(f.ids_dev, T, kTopk, kNExperts, seq, res_d, slots_d, kNSlots, f.plan, f.mb_d, f.x_dev,
+                              kLatent, nullptr);
+            const auto t0 = std::chrono::steady_clock::now();
+            while (*(volatile uint32_t*) &f.mb_h->ready < (uint32_t) seq) {
+                check(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5), "plan ready timeout");
+                if (failures != before) break;
+                std::this_thread::yield();
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            DeviceMoeLayerPlan p{};
+            check(cudaMemcpy(&p, f.plan, sizeof p, cudaMemcpyDeviceToHost) == cudaSuccess, "plan parity readback");
+            const PlanRef r = build_plan_ref(ids, kTopk, kNExperts, res, slots, kNSlots);
+            check(p.n_entries == r.n_entries && p.n_vram == r.n_vram && p.n_vram_tasks == r.n_vram_tasks &&
+                      p.n_cpu == r.n_cpu && p.n_cpu_groups == r.n_cpu_groups,
+                  "plan parity scalars");
+            check(std::memcmp(p.kind, r.kind.data(), sizeof p.kind) == 0, "plan parity kind");
+            check(std::memcmp(p.order, r.order.data(), sizeof p.order) == 0, "plan parity order");
+            check(std::memcmp(p.vram_rows, r.vram_rows.data(), sizeof p.vram_rows) == 0, "plan parity vram_rows");
+            check(std::memcmp(p.vram_start, r.vram_start.data(), sizeof p.vram_start) == 0,
+                  "plan parity vram_start");
+            check(std::memcmp(p.vram_count, r.vram_count.data(), sizeof p.vram_count) == 0,
+                  "plan parity vram_count");
+            check(std::memcmp(p.vram_blobs, r.vram_blobs.data(), sizeof p.vram_blobs) == 0,
+                  "plan parity vram_blobs");
+            check(f.mb_h->ready == (uint32_t) seq && f.mb_h->ack == 0, "plan parity ready/ack");
+            check(f.mb_h->n_entries == r.n_entries && f.mb_h->n_cpu == r.n_cpu &&
+                      f.mb_h->n_cpu_groups == r.n_cpu_groups,
+                  "plan parity mailbox scalars");
+            check(std::memcmp(f.mb_h->ids, r.mb_ids.data(), sizeof f.mb_h->ids) == 0, "plan parity mb ids");
+            check(std::memcmp(f.mb_h->kind, r.mb_kind.data(), sizeof f.mb_h->kind) == 0, "plan parity mb kind");
+            check(std::memcmp(f.mb_h->cpu_rows, r.cpu_rows.data(), sizeof f.mb_h->cpu_rows) == 0,
+                  "plan parity cpu_rows");
+            check(std::memcmp(f.mb_h->cpu_selection, r.cpu_selection.data(), sizeof f.mb_h->cpu_selection) == 0,
+                  "plan parity cpu_selection");
+            check(std::memcmp(f.mb_h->cpu_group_expert, r.cpu_group_expert.data(),
+                              sizeof f.mb_h->cpu_group_expert) == 0,
+                  "plan parity cpu_group_expert");
+            check(std::memcmp(f.mb_h->cpu_group_offset, r.cpu_group_offset.data(),
+                              sizeof f.mb_h->cpu_group_offset) == 0,
+                  "plan parity cpu_group_offset");
+            check(std::memcmp(f.mb_h->cpu_group_count, r.cpu_group_count.data(), sizeof f.mb_h->cpu_group_count) ==
+                      0,
+                  "plan parity cpu_group_count");
+            std::vector<uint8_t> exp_x(sizeof f.mb_h->x, 0xA5);
+            if (r.n_cpu > 0) std::memcpy(exp_x.data(), x.data(), x.size() * sizeof(float));
+            check(std::memcmp(f.mb_h->x, exp_x.data(), exp_x.size()) == 0, "plan parity x copy");
+            if (failures != before) std::printf("  plan parity T=%d mode=%d\n", T, mode);
+        }
+    }
+    cudaFree(res_d);
+    cudaFree(slots_d);
+}
+
+void check_combine_reference(const char* what, int T, int topk, int latent,
+                             const std::vector<int32_t>& order, const std::vector<int32_t>& kind,
+                             const std::vector<float>& weights, const std::vector<float>& dev_partials,
+                             const std::vector<float>& cpu_partials, const float* out_dev) {
+    const size_t total = (size_t) T * (size_t) latent;
+    std::vector<float> got(total, 0.f), ref(total, 0.f);
+    check(cudaMemcpy(got.data(), out_dev, total * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess,
+          "combine parity readback");
+    for (int r = 0; r < T; ++r) {
+        for (int c = 0; c < latent; ++c) {
+            float acc = 0.f;
+            for (int s = 0; s < topk; ++s) {
+                const int e = r * topk + s;
+                const int p = order[(size_t) e];
+                const float v = kind[(size_t) e] != 0 ? cpu_partials[(size_t) p * latent + c]
+                                                      : dev_partials[(size_t) p * latent + c];
+                acc = std::fmaf(weights[(size_t) e], v, acc);
+            }
+            ref[(size_t) r * latent + c] = acc;
+        }
+    }
+    check(std::memcmp(got.data(), ref.data(), total * sizeof(float)) == 0, what);
+}
+
+void test_combine_parity_all_T(Fixture& f, std::mt19937& rng) {
+    int32_t* kind_d = nullptr;
+    check(cudaMalloc((void**) &kind_d, (size_t) kMaxT * kTopk * sizeof(int32_t)) == cudaSuccess,
+          "combine parity kind buffer");
+    std::uniform_real_distribution<float> wd(-0.3f, 0.3f);
+    std::uniform_real_distribution<float> pd(-1.5f, 1.5f);
+    for (int T = 1; T <= kMaxT; ++T) {
+        const int entries = T * kTopk;
+        const int latent = kLatent;
+        for (int mix = 0; mix < 3; ++mix) {
+            const int before = failures;
+            std::vector<int32_t> order((size_t) entries, 0), kind((size_t) entries, 0);
+            std::vector<float> weights((size_t) entries);
+            std::vector<int32_t> dev_idx, cpu_idx;
+            for (int e = 0; e < entries; ++e) {
+                const bool cpu = mix == 2 || (mix == 1 && (e % 3 == 0));
+                kind[(size_t) e] = cpu ? 1 : 0;
+                if (cpu)
+                    cpu_idx.push_back(e);
+                else
+                    dev_idx.push_back(e);
+                weights[(size_t) e] = wd(rng);
+            }
+            std::shuffle(dev_idx.begin(), dev_idx.end(), rng);
+            std::shuffle(cpu_idx.begin(), cpu_idx.end(), rng);
+            for (size_t i = 0; i < dev_idx.size(); ++i) order[(size_t) dev_idx[i]] = (int32_t) i;
+            for (size_t i = 0; i < cpu_idx.size(); ++i) order[(size_t) cpu_idx[i]] = (int32_t) i;
+            std::vector<float> dev_part((size_t) entries * latent), cpu_part((size_t) entries * latent);
+            for (float& v : dev_part) v = pd(rng);
+            for (float& v : cpu_part) v = pd(rng);
+            check(cudaMemcpy(f.ids_dev, order.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                      cudaMemcpy(kind_d, kind.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                          cudaSuccess &&
+                      cudaMemcpy(f.w_dev, weights.data(), (size_t) entries * sizeof(float), cudaMemcpyHostToDevice) ==
+                          cudaSuccess &&
+                      cudaMemcpy(f.partials, dev_part.data(), dev_part.size() * sizeof(float),
+                                 cudaMemcpyHostToDevice) == cudaSuccess,
+                  "combine parity inputs");
+            std::memcpy(f.mb_h->partials, cpu_part.data(), cpu_part.size() * sizeof(float));
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            check(cudaMemset(f.out, 0xA5, (size_t) kMaxT * latent * sizeof(float)) == cudaSuccess,
+                  "combine parity poison");
+            mxfp4_expert_combine_dev(f.ids_dev, kind_d, f.w_dev, f.partials, f.mb_d->partials, T, kTopk, latent,
+                                     f.out, nullptr);
+            check(cudaDeviceSynchronize() == cudaSuccess, "combine parity sync");
+            check_combine_reference("combine topk10 bitwise parity", T, kTopk, latent, order, kind, weights,
+                                    dev_part, cpu_part, f.out);
+            check(device_bytes_equal_value(f.out, (size_t) T * latent * sizeof(float),
+                                          (size_t) (kMaxT - T) * latent * sizeof(float), 0xA5),
+                  "combine parity tail untouched");
+            if (failures != before) std::printf("  combine parity T=%d mix=%d\n", T, mix);
+        }
+    }
+    // Fallback path (topk != 10) keeps the original float4 combine.
+    {
+        constexpr int kRows = 3, kTopk7 = 7, kLatentC = 768;
+        const int entries = kRows * kTopk7;
+        std::vector<int32_t> order((size_t) entries), kind((size_t) entries);
+        std::vector<float> weights((size_t) entries);
+        int nd = 0, nc = 0;
+        for (int e = 0; e < entries; ++e) {
+            const bool cpu = (e % 4) == 1;
+            kind[(size_t) e] = cpu ? 1 : 0;
+            order[(size_t) e] = cpu ? nc++ : nd++;
+            weights[(size_t) e] = wd(rng);
+        }
+        std::vector<float> dev_part((size_t) entries * kLatentC), cpu_part((size_t) entries * kLatentC);
+        for (float& v : dev_part) v = pd(rng);
+        for (float& v : cpu_part) v = pd(rng);
+        check(cudaMemcpy(f.ids_dev, order.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                  cudaSuccess &&
+                  cudaMemcpy(kind_d, kind.data(), (size_t) entries * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                  cudaMemcpy(f.w_dev, weights.data(), (size_t) entries * sizeof(float), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                  cudaMemcpy(f.partials, dev_part.data(), dev_part.size() * sizeof(float), cudaMemcpyHostToDevice) ==
+                      cudaSuccess,
+              "combine fallback inputs");
+        std::memcpy(f.mb_h->partials, cpu_part.data(), cpu_part.size() * sizeof(float));
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        mxfp4_expert_combine_dev(f.ids_dev, kind_d, f.w_dev, f.partials, f.mb_d->partials, kRows, kTopk7, kLatentC,
+                                 f.out, nullptr);
+        check(cudaDeviceSynchronize() == cudaSuccess, "combine fallback sync");
+        check_combine_reference("combine fallback bitwise parity", kRows, kTopk7, kLatentC, order, kind, weights,
+                                dev_part, cpu_part, f.out);
+    }
+    cudaFree(kind_d);
+}
+
+void test_wait_blocks_and_orders(Fixture& f) {
+    int32_t* n_cpu_d = nullptr;
+    int32_t* order_d = nullptr;
+    int32_t* kind_d = nullptr;
+    float* w_d = nullptr;
+    cudaStream_t s = nullptr;
+    check(cudaMalloc((void**) &n_cpu_d, sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &order_d, (size_t) 2 * kTopk * sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &kind_d, (size_t) 2 * kTopk * sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &w_d, (size_t) 2 * kTopk * sizeof(float)) == cudaSuccess &&
+              cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking) == cudaSuccess,
+          "wait test setup");
+    // No CPU entries: wait must return with ack below seq.
+    int32_t count = 0;
+    check(cudaMemcpy(n_cpu_d, &count, sizeof count, cudaMemcpyHostToDevice) == cudaSuccess, "wait n_cpu=0 upload");
+    f.mb_h->ack = 0;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    mxfp4_device_wait(n_cpu_d, &f.mb_d->ack, 11, s);
+    bool returned = false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const cudaError_t q = cudaStreamQuery(s);
+        if (q == cudaSuccess) {
+            returned = true;
+            break;
+        }
+        check(q == cudaErrorNotReady, "wait no-CPU query");
+        if (q != cudaErrorNotReady) break;
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    check(returned, "wait no-CPU path returns with ack below seq");
+
+    // CPU entries: wait blocks the stream until ack; combine then reads host-written partials.
+    const int rows = 2, topk = kTopk, entries = rows * topk, latent = kLatent;
+    std::vector<int32_t> order((size_t) entries), kind((size_t) entries, 1);
+    std::vector<float> weights((size_t) entries), cpu_part((size_t) entries * latent);
+    std::vector<float> no_dev_part((size_t) entries * latent, 0.f);
+    for (int e = 0; e < entries; ++e) {
+        order[(size_t) e] = (int32_t) ((e * 3 + 1) % entries);
+        weights[(size_t) e] = 0.05f * (float) (e + 1);
+    }
+    for (size_t i = 0; i < cpu_part.size(); ++i) cpu_part[i] = std::sin((float) i * 0.017f) * 0.75f;
+    check(cudaMemcpy(order_d, order.data(), order.size() * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess &&
+              cudaMemcpy(kind_d, kind.data(), kind.size() * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess &&
+              cudaMemcpy(w_d, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
+          "wait combine inputs");
+    count = 1;
+    check(cudaMemcpy(n_cpu_d, &count, sizeof count, cudaMemcpyHostToDevice) == cudaSuccess, "wait n_cpu=1 upload");
+    f.mb_h->ack = 0;
+    for (size_t i = 0; i < (size_t) entries * latent; ++i) f.mb_h->partials[i] = 12345.0f;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    mxfp4_device_wait(n_cpu_d, &f.mb_d->ack, 17, s);
+    mxfp4_expert_combine_dev(order_d, kind_d, w_d, f.partials, f.mb_d->partials, rows, topk, latent, f.out, s);
+    bool completed_early = false;
+    auto poll_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+    while (std::chrono::steady_clock::now() < poll_end) {
+        const cudaError_t q = cudaStreamQuery(s);
+        if (q == cudaSuccess) {
+            completed_early = true;
+            break;
+        }
+        check(q == cudaErrorNotReady, "wait blocking query");
+        if (q != cudaErrorNotReady) break;
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    check(!completed_early, "wait blocks stream while ack below seq");
+    std::memcpy(f.mb_h->partials, cpu_part.data(), cpu_part.size() * sizeof(float));
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    *(volatile uint32_t*) &f.mb_h->ack = 17;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    check(cudaStreamSynchronize(s) == cudaSuccess, "wait ack release sync");
+    check_combine_reference("wait+combine host partials parity", rows, topk, latent, order, kind, weights,
+                            no_dev_part, cpu_part, f.out);
+    cudaStreamDestroy(s);
+    cudaFree(n_cpu_d);
+    cudaFree(order_d);
+    cudaFree(kind_d);
+    cudaFree(w_d);
+}
+
+void test_combined_wait_combine(Fixture& f, std::mt19937& rng) {
+    int32_t *n_cpu_d = nullptr, *order_d = nullptr, *kind_d = nullptr;
+    float* w_d = nullptr;
+    cudaStream_t s = nullptr;
+    check(cudaMalloc((void**) &n_cpu_d, sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &order_d, (size_t) kMaxT * kTopk * sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &kind_d, (size_t) kMaxT * kTopk * sizeof(int32_t)) == cudaSuccess &&
+              cudaMalloc((void**) &w_d, (size_t) kMaxT * kTopk * sizeof(float)) == cudaSuccess &&
+              cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking) == cudaSuccess,
+          "combined wait test setup");
+    std::uniform_real_distribution<float> wd(-0.3f, 0.3f);
+    std::uniform_real_distribution<float> pd(-1.5f, 1.5f);
+    for (int topk : {kTopk, 7}) {
+        const int rows = topk == kTopk ? 2 : 3;
+        const int entries = rows * topk;
+        const int latent = kLatent;
+        for (int mode = 0; mode < 3; ++mode) {
+            const bool zero_cpu = mode == 0;
+            const bool use_graph = mode == 2;
+            const uint32_t seq = 23u;
+            std::vector<int32_t> order((size_t) entries), kind((size_t) entries);
+            std::vector<float> weights((size_t) entries), dev_part((size_t) entries * latent),
+                cpu_part((size_t) entries * latent);
+            int nc = 0, nd = 0;
+            for (int e = 0; e < entries; ++e) {
+                const bool cpu = !zero_cpu && (e % 3 == 1);
+                kind[(size_t) e] = cpu ? 1 : 0;
+                order[(size_t) e] = cpu ? nc++ : nd++;
+                weights[(size_t) e] = wd(rng);
+            }
+            for (float& v : dev_part) v = pd(rng);
+            for (float& v : cpu_part) v = pd(rng);
+            check(cudaMemcpy(order_d, order.data(), order.size() * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                      cudaSuccess &&
+                      cudaMemcpy(kind_d, kind.data(), kind.size() * sizeof(int32_t), cudaMemcpyHostToDevice) ==
+                          cudaSuccess &&
+                      cudaMemcpy(w_d, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice) ==
+                          cudaSuccess &&
+                      cudaMemcpy(f.partials, dev_part.data(), dev_part.size() * sizeof(float),
+                                 cudaMemcpyHostToDevice) == cudaSuccess &&
+                      cudaMemcpy(n_cpu_d, &nc, sizeof nc, cudaMemcpyHostToDevice) == cudaSuccess,
+                  "combined wait inputs");
+            for (size_t i = 0; i < cpu_part.size(); ++i) f.mb_h->partials[i] = 12345.0f;
+            f.mb_h->ack = 0;
+            const uint32_t rel0 = 0;
+            check(cudaMemcpy(&f.plan->wait_release, &rel0, sizeof rel0, cudaMemcpyHostToDevice) == cudaSuccess,
+                  "combined wait release reset");
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            cudaGraph_t graph = nullptr;
+            cudaGraphExec_t ex = nullptr;
+            if (use_graph) {
+                check(cudaStreamSynchronize(s) == cudaSuccess, "combined graph pre sync");
+                check(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal) == cudaSuccess,
+                      "combined graph begin capture");
+                mxfp4_expert_combine_dev_wait(order_d, kind_d, w_d, f.partials, f.mb_d->partials, rows, topk, latent,
+                                              f.out, n_cpu_d, &f.mb_d->ack, seq, &f.plan->wait_release, s);
+                check(cudaStreamEndCapture(s, &graph) == cudaSuccess && graph != nullptr,
+                      "combined graph end capture");
+                check(cudaGraphInstantiate(&ex, graph, 0) == cudaSuccess && ex != nullptr,
+                      "combined graph instantiate");
+                if (graph != nullptr) cudaGraphDestroy(graph);
+                check(cudaGraphLaunch(ex, s) == cudaSuccess, "combined graph launch");
+            } else {
+                mxfp4_expert_combine_dev_wait(order_d, kind_d, w_d, f.partials, f.mb_d->partials, rows, topk, latent,
+                                              f.out, n_cpu_d, &f.mb_d->ack, seq, &f.plan->wait_release, s);
+            }
+            if (zero_cpu) {
+                bool returned = false;
+                auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (std::chrono::steady_clock::now() < deadline) {
+                    const cudaError_t q = cudaStreamQuery(s);
+                    if (q == cudaSuccess) {
+                        returned = true;
+                        break;
+                    }
+                    check(q == cudaErrorNotReady, "combined zero-CPU query");
+                    if (q != cudaErrorNotReady) break;
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                }
+                check(returned, "combined zero-CPU path returns with ack below seq");
+                check(cudaStreamSynchronize(s) == cudaSuccess, "combined zero-CPU sync");
+            } else {
+                bool completed_early = false;
+                auto poll_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+                while (std::chrono::steady_clock::now() < poll_end) {
+                    const cudaError_t q = cudaStreamQuery(s);
+                    if (q == cudaSuccess) {
+                        completed_early = true;
+                        break;
+                    }
+                    check(q == cudaErrorNotReady, "combined wait query");
+                    if (q != cudaErrorNotReady) break;
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+                }
+                check(!completed_early, "combined wait blocks until ack");
+                std::memcpy(f.mb_h->partials, cpu_part.data(), cpu_part.size() * sizeof(float));
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                *(volatile uint32_t*) &f.mb_h->ack = seq;
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                check(cudaStreamSynchronize(s) == cudaSuccess, "combined wait ack release sync");
+            }
+            const char* what = topk == kTopk ? "combined topk10 wait parity" : "combined fallback wait parity";
+            if (zero_cpu)
+                check_combine_reference("combined zero-CPU fast parity", rows, topk, latent, order, kind, weights,
+                                        dev_part, cpu_part, f.out);
+            else
+                check_combine_reference(what, rows, topk, latent, order, kind, weights, dev_part, cpu_part, f.out);
+            if (ex != nullptr) cudaGraphExecDestroy(ex);
+        }
+    }
+    cudaStreamDestroy(s);
+    cudaFree(n_cpu_d);
+    cudaFree(order_d);
+    cudaFree(kind_d);
+    cudaFree(w_d);
 }
 
 }  // namespace
@@ -656,6 +1358,36 @@ int main() {
         cudaFree(kv_h_new); cudaFree(raw); cudaFree(k); cudaFree(v); cudaFree(sc_old); cudaFree(sc_new);
         cudaFree(nw); cudaFree(nb); cudaFree(cell_dev); cudaFree(idx_old); cudaFree(idx_new); cudaFree(q); cudaFree(w);
     }
+    // Native IQ device-planned MoE kernels: plan task ordering, duplicate expert rows, bounds and bitwise parity with
+    // the existing grouped single-W path for every supported type pair.
+    {
+        std::mt19937 iq_rng(777);
+        check(hk::iq_native_device_plan_supported(16, 16) && hk::iq_native_device_plan_supported(17, 16) &&
+                  hk::iq_native_device_plan_supported(18, 18) && hk::iq_native_device_plan_supported(21, 21) &&
+                  hk::iq_native_device_plan_supported(22, 22),
+              "native IQ device-plan supported types");
+        check(!hk::iq_native_device_plan_supported(23, 23) && !hk::iq_native_device_plan_supported(16, 20) &&
+                  !hk::iq_native_device_plan_supported(40, 40),
+              "native IQ device-plan rejects unsupported types");
+        check(!hk::iq_native_single_w1_grouped_dev(23, hk::iq_row_bytes(23, kLatent), nullptr, nullptr, nullptr,
+                                                   nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
+              "native IQ devplan w1 rejects unsupported type");
+        check(!hk::iq_native_single_w2_grouped_dev(20, hk::iq_row_bytes(20, kHidden), 0, nullptr, nullptr, nullptr,
+                                                   nullptr, 0, nullptr, nullptr, 0, nullptr),
+              "native IQ devplan w2 rejects unsupported type");
+        check(hk::iq_native_single_w1_grouped_dev(16, hk::iq_row_bytes(16, kLatent), nullptr, nullptr, nullptr,
+                                                  nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
+              "native IQ devplan w1 no-op");
+        check(hk::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
+              "native IQ devplan act-quant no-op");
+        for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16}}) {
+            test_native_iq_pair(f, w1, w2, iq_rng);
+        }
+    }
+    test_plan_parity_all_T(f);
+    test_combine_parity_all_T(f, rng);
+    test_wait_blocks_and_orders(f);
+    test_combined_wait_combine(f, rng);
     if (failures == 0) std::printf("OK device_moe_gpu_test\n");
     return failures == 0 ? 0 : 1;
 }
