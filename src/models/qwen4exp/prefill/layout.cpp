@@ -168,17 +168,21 @@ MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
             std::max(mmq::q8_bytes((int64_t) (ts * K), N), fused::act_bytes((int64_t) T, N)),
             mmq::q8_bytes((int64_t) (ts * K), FF)};
 }
+struct Projections { float *logits, *gate, *up; uint16_t* hidden; };
+Projections take_projections(Alloc& a, size_t T, int64_t n_expert, bool& ok) {
+    return {a.take<float>(T * n_expert, ok), a.take<float>(T * FF, ok),
+            a.take<float>(T * FF, ok), a.take<uint16_t>(T * FF, ok)};
+}
 uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused) {
     const MmqPlan& mp = mmq_plan();
     const MoeBufs mb = moe_bufs(T, n_expert, fused);
     Alloc a; a.count_only = true; bool ok = true;
-    a.take<float>(T * n_expert, ok); a.take<float>(T * K, ok); a.take<int32_t>(T * K, ok); a.take<int32_t>(T * K, ok);
-    a.take<int32_t>(T * K, ok);
+    a.take<float>(T * K, ok); a.take<int32_t>(T * K, ok);
+    a.take<int32_t>(T * K, ok); a.take<int32_t>(T * K, ok);
     if (mp.fallback) a.take<uint16_t>(T * K * N, ok);
     a.take<float>(mb.gu, ok);
     if (mp.fallback) a.take<uint16_t>(T * K * FF, ok);
-    a.take<float>(T * K * N, ok); a.take<float>(T * FF, ok);
-    a.take<float>(T * FF, ok); a.take<uint16_t>(T * FF, ok); a.take<float>(T * N, ok); a.take<float>(T, ok);
+    a.take<float>(T * K * N, ok); a.take<float>(T * N, ok); a.take<float>(T, ok);
     if (mp.any) {
         a.take<uint8_t>(mb.xq, ok);
         a.take<float>(mb.h, ok);
@@ -209,21 +213,21 @@ bool Prefill::carve(size_t T, void* alloc) {
         // one region for the attention half's and the MoE half's scratch (see gdn_set_bytes)
         const bool fz = fused_layout(T, m.src != nullptr);
         const MoeBufs mb = moe_bufs(T, m.g->n_expert, fz);
+        const uint64_t moe = moe_set_bytes(T, m.g->n_expert, fz);
         const uint64_t region = std::max({gdn_set_bytes(T), qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch,
-                                                                           m.attn_batch, s), moe_set_bytes(T, m.g->n_expert, fz),
+                                                                           m.attn_batch, s), moe,
                                           hc_set_bytes(T)});
         uint8_t* base = o.take<uint8_t>((size_t) region, ok);
+        if (!base || !ok) return false;
         m.region = base;
         m.region_bytes = region;
-        {
-            // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
-            // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
-            Alloc h;
-            h.base = base; h.cap = region; h.owned = &m.owned;
-            m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
-            m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
-            m.emb = m.gated;
-        }
+        // The hyper-connection rows occupy the start of the region until the next mix.
+        // The embedding rows use the same space before the first layer.
+        Alloc h;
+        h.base = base; h.cap = region; h.owned = &m.owned;
+        m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
+        m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
+        m.emb = m.gated;
         Alloc a;
         a.base = base; a.cap = region; a.owned = &m.owned;
         m.qkv = (float*) a.take<uint8_t>(gdn_qkv_bytes(T), ok); m.z = a.take<float>(T * ZV, ok); m.ab = a.take<float>(T * 2 * HV, ok);
@@ -240,21 +244,28 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.attn_scratch = b.take<float>((size_t) m.attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(m.cap, s), ok);
         Alloc c;
         c.base = base; c.cap = region; c.owned = &m.owned;
-        m.logits = c.take<float>(T * m.g->n_expert, ok); m.w = c.take<float>(T * K, ok); m.ids = c.take<int32_t>(T * K, ok);
+        m.w = c.take<float>(T * K, ok); m.ids = c.take<int32_t>(T * K, ok);
         m.slot_dev = c.take<int32_t>(T * K, ok); m.src_dev = c.take<int32_t>(T * K, ok);
         const MmqPlan& mp = mmq_plan();
         m.Xs = mp.fallback ? c.take<uint16_t>(T * K * N, ok) : nullptr;
         m.GU = c.take<float>(mb.gu, ok);
         m.Hh = mp.fallback ? c.take<uint16_t>(T * K * FF, ok) : nullptr;
         m.Dm = c.take<float>(T * K * N, ok);
-        m.sgate = c.take<float>(T * FF, ok); m.sup = c.take<float>(T * FF, ok); m.sh_h = c.take<uint16_t>(T * FF, ok);
+        if (!m.Dm || K < 1) return false;
+        // Routing and the shared expert finish on m.cs before routed outputs start. Pack their
+        // projections in the front T * (K - 1) rows of Dm and leave the last T rows free.
+        Alloc early;
+        early.base = reinterpret_cast<uint8_t*>(m.Dm);
+        early.cap = T * (K - 1) * N * sizeof(float);
+        const auto p = take_projections(early, T, g.n_expert, ok);
+        m.logits = p.logits; m.sgate = p.gate; m.sup = p.up; m.sh_h = p.hidden;
         m.shared = c.take<float>(T * N, ok); m.sg = c.take<float>(T, ok);
         if (mp.any) {
             m.Xq = c.take<uint8_t>(mb.xq, ok);
             m.H = c.take<float>(mb.h, ok);
             m.Hq = c.take<uint8_t>(mb.hq, ok);
         }
-        if (base == nullptr) ok = false;
+        if (c.used != moe) return false;
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
@@ -376,6 +387,10 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
     o.take<uint8_t>(GEMM_WS, ok);
     ok = p.carve((size_t) chunk, &o) && ok;
+    ok = ok && m.logits == m.Dm && m.sgate >= m.logits + chunk * g.n_expert && m.sup >= m.sgate + chunk * FF &&
+         m.sh_h >= reinterpret_cast<uint16_t*>(m.sup + chunk * FF) &&
+         m.sh_h + chunk * FF <= reinterpret_cast<uint16_t*>(m.Dm + chunk * (K - 1) * N) &&
+         m.shared >= m.Dm + chunk * K * N && m.sg >= m.shared + chunk * N;
     if (used) *used = o.used;
     if (capacity) *capacity = cap;
     return ok && o.used <= cap;

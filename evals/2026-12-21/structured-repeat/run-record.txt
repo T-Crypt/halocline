@@ -1,0 +1,20 @@
+Cold structured comparison. RTX 4090 at 450 W. Driver 620.85.02.
+A: 93fa64f4fbb897049e1126c33fff22696a6f6ce6. B: 584900df4928e058adb95c4a0ddc6d2f71c630d7.
+The control benchmark ran both engines. Each arm started a fresh engine under a separate exclusive lease.
+Pack: QFN-UD-IQ4_XS-draft64.halo. SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+The service stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. See job.json for the executable hashes, working directory and exact commands.
+Use fresh destinations for both output arguments in each command. Run bench.py in A1 B1 B2 A2 order.
+Each log contains load averages and host counters before and after the command.
+From the extracted directory, run score.py with the path to evals/2026-12-20/card-220. See analysis.txt for the results.
+
+All arms used 6,411 expert slots, PCIe fraction 0.55 and no expert spill. Context was 32,768 with INT8 KV.
+Conversation, structured output and prose matched the earlier token, window, hit and lookup counts. Prose reached the length limit.
+The structured request stopped after 7,230 windows. Each arm recorded 878,045 hits in 3,470,400 expert lookups.
+Mean structured decode was 18.20205 versus 18.13340 ms/window. Mean passes/s were 54.93885 versus 55.14690.
+Both candidates were faster than both controls. The earlier 4.35% increase did not recur.
+The 16,676-token prefill came last. It reused no tokens. Mean engine prefill was 2,634.53 versus 2,654.915 tokens/s.
+The benchmark does not pass the decode seed to the prefill continuation. The continuations generated 25, 32, 32 and 32 tokens.
+Do not compare whole-request wall times or infer token identity from these counts.
+Startup took 15, 14, 14 and 33 seconds. The last control recorded 5,159,339 host swap-outs versus 640,346 in the first control.
+These counters cover the whole host and the entire run. They do not isolate decode. No speed claim.

@@ -1,0 +1,58 @@
+450 W. struct B candidate, A control. Times in ms per window unless noted.
+arm arena-MiB PCIe-GB/s decode verify wait pool pool-run stage remainder passes/s
+B1 RAM-backed lendable slots 779 excluded PP tail 32
+B1 44374 26.8 18.059900 18.024466 5.074896 12.584111 12.415747 0.009469 0.365458 55.371300
+  masks 32 CPUs. Thread counts 284 284 exited during read 0 0
+  main 1 migrations 70 involuntary switches 209 runqueue ms sum 4.279
+  other hot threads 15 migrations 139 involuntary switches 1884 runqueue ms sum 50.987
+  VmSwap KiB 1129376 1112112 process major faults 5269 read bytes 103600128
+  windows ending on CPUs 0-7 or 16-23 7230
+  end CPU changed 18 windows, verify mean 18.29561
+  involuntary switch 183 windows, verify mean 18.05649
+  major fault 56 windows, verify mean 17.99689
+A1 RAM-backed lendable slots 792 excluded PP tail 25
+A1 44406 26.8 18.289700 18.251901 5.103053 12.779810 12.607128 0.010518 0.369039 54.675600
+  masks 32 CPUs. Thread counts 284 284 exited during read 0 0
+  main 1 migrations 74 involuntary switches 1240 runqueue ms sum 23.285
+  other hot threads 15 migrations 267 involuntary switches 2780 runqueue ms sum 231.778
+  VmSwap KiB 1108764 1181196 process major faults 4663 read bytes 124432384
+  windows ending on CPUs 0-7 or 16-23 0
+  end CPU changed 38 windows, verify mean 18.79826
+  involuntary switch 422 windows, verify mean 18.60769
+  major fault 88 windows, verify mean 18.15423
+A2 RAM-backed lendable slots 792 excluded PP tail 32
+A2 44406 26.8 18.363300 18.329112 5.098577 12.859018 12.679440 0.013401 0.371517 54.456500
+  masks 32 CPUs. Thread counts 284 284 exited during read 0 0
+  main 1 migrations 85 involuntary switches 381 runqueue ms sum 9.407
+  other hot threads 15 migrations 221 involuntary switches 2133 runqueue ms sum 63.464
+  VmSwap KiB 1109324 1605120 process major faults 8712 read bytes 185536512
+  windows ending on CPUs 0-7 or 16-23 6826
+  end CPU changed 27 windows, verify mean 18.58233
+  involuntary switch 347 windows, verify mean 18.37435
+  major fault 442 windows, verify mean 18.33826
+B2 RAM-backed lendable slots 779 excluded PP tail 30
+B2 44374 26.8 18.372100 18.344885 5.097922 12.880419 12.707462 0.011017 0.366545 54.430400
+  masks 32 CPUs. Thread counts 284 284 exited during read 0 0
+  main 1 migrations 110 involuntary switches 1476 runqueue ms sum 13.698
+  other hot threads 15 migrations 202 involuntary switches 2872 runqueue ms sum 92.53
+  VmSwap KiB 1108880 1593108 process major faults 8567 read bytes 234971136
+  windows ending on CPUs 0-7 or 16-23 7230
+  end CPU changed 49 windows, verify mean 18.78676
+  involuntary switch 417 windows, verify mean 18.57434
+  major fault 488 windows, verify mean 18.25552
+Matched picks and routing counts: 7230 3a857f14c729cf5a2c9c00147bd883cfe55f634368055e2a1d5ac626a70ca5f9
+A 18.326500 18.290507 5.100815 12.819414 12.643284 0.011959 0.370278 54.566050
+B 18.216000 18.184676 5.086409 12.732265 12.561605 0.010243 0.366002 54.900850
+B-A -0.110500 -0.105831 -0.014406 -0.087149 -0.081679 -0.001716 -0.004276 0.334800
+Both B verifier times above both A: 437
+Same binary A second minus first 0.073600 0.077211 -0.004476 0.079209 0.072312 0.002883 0.002478 -0.219100
+  matched verifier and pool-run deltas: medians 0.106 0.107198 Pearson r 0.988752
+  unchanged main counters and same final L3 domain: 328 mean deltas 0.347905 0.352766
+Same binary B second minus first 0.312200 0.320420 0.023025 0.296308 0.291715 0.001547 0.001086 -0.940900
+  matched verifier and pool-run deltas: medians 0.262 0.237014 Pearson r 0.996525
+  unchanged main counters and same final L3 domain: 6161 mean deltas 0.305885 0.279579
+Common positions with unchanged main CPU, switch counts and page-fault counts: 5384
+B1 verify at common positions 18.030092
+A1 verify at common positions 18.232257
+A2 verify at common positions 18.333836
+B2 verify at common positions 18.334001
