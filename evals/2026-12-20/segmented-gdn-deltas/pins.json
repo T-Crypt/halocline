@@ -1,0 +1,9 @@
+{
+  "/home/sam/halo-review-796/qwen/192/build-card1127/bin/halocline": "67bd946d4efb2978e45af0ad89406b260fa5d2ee0a004f2e31183275c85f29ca",
+  "/home/sam/halo-review-796/qwen/192/build-card1127/bin/halocline-bench": "e318dafe1a4460ef444bf2e586e66cfd7896b4d250898a0a57b73b93dc2960c2",
+  "/home/sam/halo-review-796/qwen/192/build-card1127/dec_gdn_parity": "59a087dc028815eff600e2a62ec1c41d652538f0e4f66625505f0c5595eada77",
+  "/home/sam/halo-review-796/qwen/192/build-card1127/dec_commit_parity": "7f43cc09127210ec1042b8846c392526ce1b074f666c66e705ab3de9fbc77b81",
+  "/home/sam/halo-review-796/qwen/base/build/bin/halocline": "8d5106cb9bee50336462c403c2332187d793e0b0b40d0fea9ff4979e83ed5606",
+  "/home/sam/halo-review-796/qwen/base/build/bin/halocline-bench": "d1cfe8a20e982e8b2b8657d04c9dfb5e133f756d1ead84c78acc9df1faee96ad",
+  "/home/sam/halo-review-796/qwen/base/data/profiles/qwen4exp-48x512.prof": "c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50"
+}

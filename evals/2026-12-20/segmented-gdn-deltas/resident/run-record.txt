@@ -1,0 +1,18 @@
+Reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6
+Candidate: 28fb675c7e75dc319d92af5cdf9fb002569f1553
+See ../pins.json for binaries. QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Each phase used a separate exclusive lease. See *.host.gz for service state, start time, restarts and load.
+RTX 4090 at 450 W. All successful runs reported PCIe fraction 0.55. The solo comparison matched 900 greedy tokens at 6,411 GPU slots.
+The base could not capture slot 7 at --expert-cache 5500. See naturalREF0.err.gz. No batch measurement came from that launch.
+
+batch4900: both engines used --expert-cache 4900 with 5,709 GPU slots, no expert spill and 45.35 GiB of pinned expert data.
+The extended control stopped slot 1 at 1,469 tokens on each build. All eight replies matched between builds.
+The four cold runs matched ordered token IDs by slot, window shapes and draft counts. Shared prefixes also matched across slots.
+Each arm used 61 windows and accepted 30 of 41 drafts. The first six slots generated 64 tokens each. The last two generated 40 each.
+The engine reports rounded ms/window. Passes/s below are 1,000 divided by that value.
+arm    ms/window  passes/s
+REF0   36.61      27.3149
+NEW1   36.64      27.2926
+NEW2   35.93      27.8319
+REF3   37.68      26.5393
+The host swap counters moved. No speed claim. This result does not establish identity across slots at the earlier spill placement.

@@ -73,20 +73,20 @@ void gdn_l2_ahead(const uint32_t* stop, uint32_t stop_value, void* stream, const
 void gdn_conv_l2_seg(const SegRow* rows, size_t hist_off, const float* qkv, const float* conv_w, float* h, int channels,
                      int qk_heads, float eps, int n_rows, void* stream);
 /// gdn_step_norm_multi's verify form (state read, not written) over every segment of a window, one launch.
+/// Replaces V in h with the row's delta for commit. Regenerate h before repeating verification.
 /// state_off: floats from `gdn` to the layer's state.
-void gdn_step_norm_seg(const SegRow* rows, size_t state_off, const float* h, int conv_channels, const float* gate,
+void gdn_step_norm_seg(const SegRow* rows, size_t state_off, float* h, int conv_channels, const float* gate,
                        const float* beta, const float* z, const float* gamma, float eps, float* y, int h_k, int h_v,
                        int n_rows, void* stream);
-/// gdn_commit_layers over every segment of a window: segment s keeps rows[s.row0].n_keep rows of its own state.  The
-/// layers' rows (h, qkv, gate, beta) are laid out as in GdnCommitLayers with the window's rows in each; state of
-/// layer l at gdn + state_off + l * state_stride.
+/// Commit the accepted prefix of each segment from the matching gdn_step_norm_seg window.
+/// h holds Q, K and delta. Layer l starts at gdn + state_off + l * state_stride.
 struct GdnCommitSeg {
     const SegRow* rows = nullptr;
     size_t state_off = 0, state_stride = 0, h_stride = 0, gb_stride = 0;
-    const float *h = nullptr, *qkv = nullptr, *gate = nullptr, *beta = nullptr;
+    const float *h = nullptr, *qkv = nullptr, *gate = nullptr;
     int C = 0, h_k = 0, h_v = 0, n_layers = 0, n_rows = 0;
 };
-void gdn_commit_layers_seg(const GdnCommitSeg& a, void* stream, int blocks = 32);
+void gdn_commit_layers_seg(const GdnCommitSeg& a, void* stream);
 /// The PLE history of each row's slot as data: `slots[slot]` is that slot's history (`n` floats).  Gather: work row t =
 /// the slot's history; scatter: the slot's history = row (row0 + n_keep - 1) of `work` for each segment's first row
 /// (n_keep <= 0 leaves it).

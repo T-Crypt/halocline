@@ -1,0 +1,15 @@
+Head: 28f58ab825dbb3f40fb00e105834d16f7166fc52 (candidate; old and new kernels in the same binary).
+RTX 4090, 450 W, CUDA 13.5 Release sm_89. The command ran under a Berth calibrate-worker lease.
+Command: /home/sam/halo-work/build/192/dec_commit_parity --bench
+The production service was drained for the lease and restored after it.
+Host and GPU conditions before and after the command are in bench/host.txt.
+The parity check covered n_keep 0..8 for GDN state and conv and for the QSA indexer: BITWISE.
+
+Old gdn_commit_layers versus saved-delta gdn_commit_layers_seg, one eight-row segment:
+kept rows   old us/call   old GB/s   new us/call   new GB/s   speedup
+1           363.3         624        212.0         1068       1.714x
+4           436.2         519        225.5         1004       1.934x
+8           571.9         396        239.5         946        2.388x
+
+The old and new states matched bitwise in every row. Each figure is per-layer call time from the
+bench built into dec_commit_parity; raw output is in bench/stdout.

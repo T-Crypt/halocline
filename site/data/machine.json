@@ -138,7 +138,7 @@
     "host.cpu": "docs/internal/SPECS.md line 19",
     "host.ram_gb": "docs/internal/SPECS.md line 20",
     "host.threads": "docs/internal/SPECS.md line 19",
-    "labels.p99": "docs/precision/quality.md line 18",
+    "labels.p99": "docs/precision/quality.md line 25",
     "models.dense.arch": "docs/internal/SPECS.md line 42",
     "models.dense.name": "docs/internal/SPECS.md line 42",
     "models.dense.served_context": "README.md line 38",
