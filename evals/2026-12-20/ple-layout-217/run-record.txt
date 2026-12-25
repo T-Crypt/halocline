@@ -1,0 +1,27 @@
+RTX 4090, driver 620.85.02, power limit 450 W, sm_89 Release, WERROR=ON
+Model-free layout tests. No pack or serving process. Exclusive Berth lease calibrate-worker-1933.
+Service inactive before and after. ActiveEnterTimestamp Fri 2026-12-18 20:59:43 EST. NRestarts=0.
+Load average: before 1.84 6.81 13.92, admitted 1.84 6.81 13.92, released 1.63 6.60 13.77.
+base source before test patch: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+93342f829149553395f68c02cef040eaeace1a9c8a0fdf81766431b5514e9576  CMakeLists.txt
+ff2a18e06b1f22bc4f23a1110a18ccab1b3fc01ff2109a064a3bd068954635e7  tests/models/qwen4exp/prefill/prefill_layout_test.cpp
+99d28d0cc92ab9cf4ae12d5ad49a36063d36baf3c1a920749d29184db4855235  build/prefill_layout_test
+c49987ea91882b57642b51d71c487fe40889bb17ca0fb23976ca2de6141a9aa5  build/ple_bf16_parity
+[3/3] Linking CXX executable prefill_layout_test
+prefill_ple_fixture {'tests': '1', 'skipped': '0', 'failures': '0', 'disabled': '0'}
+196: PLE fixture: disabled=0 incomplete=0 ready=1
+ple_bf16_parity {'tests': '1', 'skipped': '0', 'failures': '0', 'disabled': '0'}
+candidate source before test patch: f334bfd71d6164348b65ea8c1fa115ea13a8bedf
+93342f829149553395f68c02cef040eaeace1a9c8a0fdf81766431b5514e9576  CMakeLists.txt
+38d77155bb54cec8c160fb4cd91f77d556d0266ec91aa663d4cd632b3abeac0d  tests/models/qwen4exp/prefill/prefill_layout_test.cpp
+0c4c0ebc63691c9e40014604215f34344c70babf6963b063770489c42d78edde  build/prefill_layout_test
+4e454440f7e0d33df76e479788ae732091eb76d3730c30e2c504c0e3805a1734  build/ple_bf16_parity
+[3/3] Linking CXX executable prefill_layout_test
+prefill_ple_fixture {'tests': '1', 'skipped': '0', 'failures': '0', 'disabled': '0'}
+196: PLE fixture: disabled=0 incomplete=0 ready=1
+ple_bf16_parity {'tests': '1', 'skipped': '0', 'failures': '0', 'disabled': '0'}
+cpu {'tests': '113', 'skipped': '0', 'failures': '0', 'disabled': '0'}
+Candidate tool tests under the same lease:
+test_identical_real_vocabulary (tools.test_tokenizer.PieceMemo.test_identical_real_vocabulary) ... skipped 'set HALO_TOKENIZER_DIR to also check the real vocabulary'
+Ran 73 tests in 2.349s
+OK (skipped=1)

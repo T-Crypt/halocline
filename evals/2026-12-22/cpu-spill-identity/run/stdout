@@ -1,0 +1,9 @@
+ref: 384 tokens, 3 requests, sha256 77bf48ec5a6b61a9a8b2b472f198bd92697b672f700e16ed9bddc4013e8f1d0a
+  conv: file_blobs=17848 file_mb=44232.7 prompt_ms=2113.8 produced=128
+  struct: file_blobs=17347 file_mb=42846.1 prompt_ms=751.6 produced=128
+  prose: file_blobs=2956 file_mb=7373.4 prompt_ms=139.0 produced=128
+new: 384 tokens, 3 requests, sha256 77bf48ec5a6b61a9a8b2b472f198bd92697b672f700e16ed9bddc4013e8f1d0a
+  conv: file_blobs=17848 file_mb=44232.7 prompt_ms=2147.3 produced=128
+  struct: file_blobs=17347 file_mb=42846.1 prompt_ms=748.0 produced=128
+  prose: file_blobs=2956 file_mb=7373.4 prompt_ms=146.4 produced=128
+GREEDY IDENTICAL

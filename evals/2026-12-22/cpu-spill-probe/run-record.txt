@@ -1,0 +1,13 @@
+Candidate: 0b0cb1e318d8691b2d8a0772ddd4c92bff888b02; reference: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3.
+Binaries: reference SHA-256 8f5b937c922769c3c16b5327cc1c641946e00f0822e5f33a1a5ea1488faf9e8e;
+candidate SHA-256 4af1d4cf086ea7327cf6134b4d8f08c9dce59263ed57b651679280689cc82167.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89, swap off, under a Berth calibrate-worker lease.
+One-shot generate command, identical flags for both builds in ref/command.json and new/command.json:
+--model QFN-UD-IQ4_XS-draft64.halo --tokens-file prompt256.ids --max-new 8 --gpu 0 --spec 7
+--adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof --kv int8 --expert-cache 5500
+--prefill 256 --resident-experts --resident-budget-gib 20 --prefill-cpu-share 1.0 --max-context 32768.
+Both builds report `FileExpertSource: RAM budget 20.00 GiB: 8762 of the 41.55 GiB of experts the GPU
+cache does not hold, by profile rank; the rest are read from the files` and `experts live in VRAM 14.7 GiB
+(26%), RAM 20.0 GiB (36%), file (SSD) 21.6 GiB (38%)`.
+The prefill line for both builds is positive for CPU experts: 255 tokens, experts streamed 5110/5109,
+resident 3383/3384, `on the CPU 3490 (share 1.00)`. Full stdout/stderr and host records are in ref/ and new/.

@@ -1,0 +1,149 @@
+UpdateCTestConfiguration  from :/dev/shm/halo217-ple/217/build/DartConfiguration.tcl
+Test project /dev/shm/halo217-ple/217/build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 197
+    Start 197: prefill_layout_nvfp4
+
+197: Test command: /dev/shm/halo217-ple/217/build/prefill_layout_test "nvfp4"
+197: Working Directory: /dev/shm/halo217-ple/217/build
+197: Test timeout computed to be: 120
+197: PLE kv=0 T=1 src=0 disabled needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=1 src=0 incomplete needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=1 src=0 ready needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=1 src=1 disabled needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=1 src=1 incomplete needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=1 src=1 ready needed=364612608 used=356224000 cap=356224000 fits=1
+197: PLE kv=0 T=63 src=0 disabled needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=0 T=63 src=0 incomplete needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=0 T=63 src=0 ready needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=0 T=63 src=1 disabled needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=0 T=63 src=1 incomplete needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=0 T=63 src=1 ready needed=381734144 used=373345536 cap=373345536 fits=1
+197: PLE kv=1 T=1 src=0 disabled needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=1 src=0 incomplete needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=1 src=0 ready needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=1 src=1 disabled needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=1 src=1 incomplete needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=1 src=1 ready needed=368939008 used=360550400 cap=360550400 fits=1
+197: PLE kv=1 T=63 src=0 disabled needed=386060544 used=377671936 cap=377671936 fits=1
+197: PLE kv=1 T=63 src=0 incomplete needed=386060544 used=377671936 cap=377671936 fits=1
+197: PLE kv=1 T=63 src=0 ready needed=386060544 used=377671936 cap=377671936 fits=1
+197: PLE kv=1 T=63 src=1 disabled needed=386060544 used=377671936 cap=377671936 fits=1
+197: PLE kv=1 T=63 src=1 incomplete needed=386060544 used=377671936 cap=377671936 fits=1
+197: PLE kv=1 T=63 src=1 ready needed=386060544 used=377671936 cap=377671936 fits=1
+197: layout nvfp4: 448 cases, 0 failed, least headroom 0 B
+1/4 Test #197: prefill_layout_nvfp4 .............   Passed    0.25 sec
+test 198
+    Start 198: prefill_layout_mixed
+
+198: Test command: /dev/shm/halo217-ple/217/build/prefill_layout_test "mixed"
+198: Working Directory: /dev/shm/halo217-ple/217/build
+198: Test timeout computed to be: 120
+198: PLE kv=0 T=1 src=0 disabled needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=1 src=0 incomplete needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=1 src=0 ready needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=1 src=1 disabled needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=1 src=1 incomplete needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=1 src=1 ready needed=379350016 used=370961408 cap=370961408 fits=1
+198: PLE kv=0 T=63 src=0 disabled needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=0 T=63 src=0 incomplete needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=0 T=63 src=0 ready needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=0 T=63 src=1 disabled needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=0 T=63 src=1 incomplete needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=0 T=63 src=1 ready needed=397085440 used=388696832 cap=388696832 fits=1
+198: PLE kv=1 T=1 src=0 disabled needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=1 src=0 incomplete needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=1 src=0 ready needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=1 src=1 disabled needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=1 src=1 incomplete needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=1 src=1 ready needed=383676416 used=375287808 cap=375287808 fits=1
+198: PLE kv=1 T=63 src=0 disabled needed=401411840 used=393023232 cap=393023232 fits=1
+198: PLE kv=1 T=63 src=0 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
+198: PLE kv=1 T=63 src=0 ready needed=401411840 used=393023232 cap=393023232 fits=1
+198: PLE kv=1 T=63 src=1 disabled needed=401411840 used=393023232 cap=393023232 fits=1
+198: PLE kv=1 T=63 src=1 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
+198: PLE kv=1 T=63 src=1 ready needed=401411840 used=393023232 cap=393023232 fits=1
+198: layout mixed: 448 cases, 0 failed, least headroom 0 B
+2/4 Test #198: prefill_layout_mixed .............   Passed    0.25 sec
+test 199
+    Start 199: prefill_layout_kquant
+
+199: Test command: /dev/shm/halo217-ple/217/build/prefill_layout_test "kquant"
+199: Working Directory: /dev/shm/halo217-ple/217/build
+199: Test timeout computed to be: 120
+199: PLE kv=0 T=1 src=0 disabled needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=1 src=0 incomplete needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=1 src=0 ready needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=1 src=1 disabled needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=1 src=1 incomplete needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=1 src=1 ready needed=379350016 used=370961408 cap=370961408 fits=1
+199: PLE kv=0 T=63 src=0 disabled needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=0 T=63 src=0 incomplete needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=0 T=63 src=0 ready needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=0 T=63 src=1 disabled needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=0 T=63 src=1 incomplete needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=0 T=63 src=1 ready needed=397085440 used=388696832 cap=388696832 fits=1
+199: PLE kv=1 T=1 src=0 disabled needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=1 src=0 incomplete needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=1 src=0 ready needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=1 src=1 disabled needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=1 src=1 incomplete needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=1 src=1 ready needed=383676416 used=375287808 cap=375287808 fits=1
+199: PLE kv=1 T=63 src=0 disabled needed=401411840 used=393023232 cap=393023232 fits=1
+199: PLE kv=1 T=63 src=0 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
+199: PLE kv=1 T=63 src=0 ready needed=401411840 used=393023232 cap=393023232 fits=1
+199: PLE kv=1 T=63 src=1 disabled needed=401411840 used=393023232 cap=393023232 fits=1
+199: PLE kv=1 T=63 src=1 incomplete needed=401411840 used=393023232 cap=393023232 fits=1
+199: PLE kv=1 T=63 src=1 ready needed=401411840 used=393023232 cap=393023232 fits=1
+199: layout kquant: 448 cases, 0 failed, least headroom 0 B
+3/4 Test #199: prefill_layout_kquant ............   Passed    0.26 sec
+test 200
+    Start 200: prefill_layout_q2
+
+200: Test command: /dev/shm/halo217-ple/217/build/prefill_layout_test "q2"
+200: Working Directory: /dev/shm/halo217-ple/217/build
+200: Test timeout computed to be: 120
+200: PLE kv=0 T=1 src=0 disabled needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=1 src=0 incomplete needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=1 src=0 ready needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=1 src=1 disabled needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=1 src=1 incomplete needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=1 src=1 ready needed=231879680 used=223491072 cap=223491072 fits=1
+200: PLE kv=0 T=63 src=0 disabled needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=0 T=63 src=0 incomplete needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=0 T=63 src=0 ready needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=0 T=63 src=1 disabled needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=0 T=63 src=1 incomplete needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=0 T=63 src=1 ready needed=243468800 used=235080192 cap=235080192 fits=1
+200: PLE kv=1 T=1 src=0 disabled needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=1 src=0 incomplete needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=1 src=0 ready needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=1 src=1 disabled needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=1 src=1 incomplete needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=1 src=1 ready needed=236206080 used=227817472 cap=227817472 fits=1
+200: PLE kv=1 T=63 src=0 disabled needed=247795200 used=239406592 cap=239406592 fits=1
+200: PLE kv=1 T=63 src=0 incomplete needed=247795200 used=239406592 cap=239406592 fits=1
+200: PLE kv=1 T=63 src=0 ready needed=247795200 used=239406592 cap=239406592 fits=1
+200: PLE kv=1 T=63 src=1 disabled needed=247795200 used=239406592 cap=239406592 fits=1
+200: PLE kv=1 T=63 src=1 incomplete needed=247795200 used=239406592 cap=239406592 fits=1
+200: PLE kv=1 T=63 src=1 ready needed=247795200 used=239406592 cap=239406592 fits=1
+200: layout q2: 448 cases, 0 failed, least headroom 0 B
+4/4 Test #200: prefill_layout_q2 ................   Passed    0.24 sec
+
+The following tests passed:
+	prefill_layout_nvfp4
+	prefill_layout_mixed
+	prefill_layout_kquant
+	prefill_layout_q2
+
+100% tests passed out of 4
+
+Label Time Summary:
+gpu    =   0.99 sec*proc (4 tests)
+
+Total Test time (real) =   1.00 sec
