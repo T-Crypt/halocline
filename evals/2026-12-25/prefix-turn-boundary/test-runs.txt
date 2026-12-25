@@ -1,0 +1,64 @@
+base request_prefill.cpp, branch tests:
+
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 48 8 48
+RESUME 2
+PT 8 3 8 48
+RESUME 2
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 3 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 1 8 1
+RESUME 2
+REUSED 0
+FAIL: a scanned turn boundary is not overwritten by the last token
+REUSED 0
+exit 1
+
+branch request_prefill.cpp, branch tests:
+
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 48 8 48
+RESUME 2
+PT 8 3 8 48
+RESUME 2
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 3 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 0 from token 2 on: the same bytes in other pieces (+1 tokens)
+PT 8 47 9 47
+RESUME 4
+halo serve: prompt kept the ids of slot 1 from token 2 on: the same bytes in other pieces (+2 tokens)
+PT 8 46 10 46
+halo batch: slot 1 gave back 6 tokens of this conversation (all it holds) in 0.0 ms
+RESUME 6
+PT 8 1 8 1
+RESUME 2
+REUSED 0
+REUSED 0
+exit 0

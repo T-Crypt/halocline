@@ -71,6 +71,34 @@ struct Read final : Request {
     }
 };
 
+struct BoundaryRead final : Request {
+    using Request::Request;
+    std::vector<int64_t> stops;
+    bool last_token = true;
+    Flow prepare_image() override { return Flow::proceed; }
+    Flow decode() override { std::abort(); }
+    Flow set_sampling() override { return Flow::proceed; }
+    Flow read_to(int64_t to) override {
+        stops.push_back(to);
+        at = to;
+        return Flow::proceed;
+    }
+    bool release_room() override { return true; }
+    bool checkpoint_mount(const ConvCheckpoint&) override { return true; }
+    bool turn_checkpoint_at_last_token() const override { return last_token; }
+    Flow boundaries() {
+        stops.clear();
+        ids = {0, 0, 9, 2, 5, 9, 3, 5};
+        n = (int64_t) ids.size();
+        resume = 0;
+        read_from = 0;
+        at = 0;
+        yielded_at = -1;
+        cancelled = false;
+        return read_prompt();
+    }
+};
+
 void replay(int spare, const Ids& other, int64_t expected, const char* label, bool clip = false, int64_t ctx = 64,
             bool solo = false) {
     halo::program::CommonOptions opts;
@@ -171,6 +199,26 @@ int main() {
         check(start[1].match == 2, "the exact start of the prompt still meets a media prompt");
         const auto full = scored(prompt, {}, true, true, 40);
         check(full[1].match == 0 && full[1].held == 8, "a held conversation is never the whole media prompt");
+    }
+    {   // A scanned turn boundary stays the checkpoint; a template without one falls back to the token before the
+        // generation prompt.
+        halo::program::CommonOptions opts;
+        opts.prompt_cache = 2;
+        opts.turn_token = 9;
+        opts.reply_role_token = -1;
+        opts.tail_role_token = -1;
+        opts.prompt_cache_root = 0;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        BoundaryRead read(r);
+        check(read.boundaries() == Flow::proceed && read.stops == std::vector<int64_t>({5, 7}),
+              "a scanned turn boundary is not overwritten by the last token");
+        r.o.turn_token = -1;
+        check(read.boundaries() == Flow::proceed && read.stops == std::vector<int64_t>({7}),
+              "a template without a turn token checkpoints before the last token");
     }
     return failures ? 1 : 0;
 }
