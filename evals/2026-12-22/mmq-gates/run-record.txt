@@ -1,0 +1,30 @@
+Candidate: 61c863cd3a1273763e760e5ed1cb9a9088f87fa1 (engine f10977e plus the padded IQ1 fixture).
+Reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6 for the prefill ABBA; main for the failure run.
+Binaries: reference halocline SHA-256 f698c93c5ce224527334dd2365ffc6daa252d657748e4a778bb18a16713de682;
+candidate halocline SHA-256 1b435a7db037aac3c6988aa575fb5505a098184b96bc809dc452616851cdf64a.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89. All GPU phases ran under Berth calibrate-worker leases.
+All host records and exact commands are in the run directories.
+
+1. Candidate prefill_mmq_kq_test memcheck and initcheck: both printed "prefill K-quant MMQ parity
+passed" and "ERROR SUMMARY: 0 errors" (memcheck/candidate/run and initcheck/candidate/run).
+2. Main pre-fix run: compute-sanitizer memcheck on build/main/prefill_mmq_kq_test exited 99 with
+282 errors. The first is "Invalid __global__ read of size 4 bytes" in mul_mat_q<12,8,false>, 1 byte
+after a 40-byte allocation (memcheck/main/run).
+3. IQ1 sanitizer: the padded IQ1 fixture (61c863c) and rebuilt prefill_mmq_iq1s_test (SHA-256
+35fbb18ed6865664056d20603c9916356deba29b91bcfae9cb281bfe1858408c) pass memcheck and initcheck
+with "ERROR SUMMARY: 0 errors"; all 8 quant cases and the allocation/row-order checks pass
+(iq1-memcheck/run and iq1-initcheck/run).
+4. Kernel profile: prefill_mmq_kq_test --bench --no-ref printed 49 timing rows for the seven
+K-quant pairings at 64..600 rows (profile/bench/stdout); plain parity passed (profile/plain/stdout).
+5. Frozen output hash: greedy identity with the reference and candidate engines on QFN-UD-IQ4_XS-draft64.halo
+matched 900 tokens across 3 requests with identical SHA-256
+d3f35e72895649ff98d0301d313073de1e15fd67b4766d57db22bd34767ca576 (identity/run). Placement was fixed:
+--expert-cache 5500 --resident-experts --resident-budget-gib 35 --adapt-swaps 0.
+6. Prefill ABBA: --gpu 0 --spec 7 --adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof
+--kv int8 --expert-cache 5500 --prefill 4096 --resident-experts --resident-budget-gib 35
+--max-context 32768, -t conv -p 16384 -r 1 --seed 7. All arms used 6411 slots and pcie_frac 0.55.
+Order A1 B1 B2 A2. Prefill engine tok/s: 2185.84, 2179.13, 2168.90, 2192.08 (A mean 2188.96,
+span 6.24; B mean 2174.015, span 10.23; delta -14.945). Conversation ms/window: 24.5820, 24.7220,
+26.0215, 24.8017 (A mean 24.69185, span 0.2197; B mean 25.37175, span 1.2995).
+The dense 27B pack named in the review is not present on this host; the ABBA used the available
+QFN-UD-IQ4_XS-draft64.halo pack.

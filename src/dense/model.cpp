@@ -67,6 +67,8 @@ std::string Geometry::check() const {
 }
 
 namespace {
+// MMQ reads a full tile of ids even past the last logical row; keep one widest tile of identity entries.
+constexpr int kIotaExtra = 128;
 
 // bytes of the decode window's scratch
 // the block drafter's rows in the window scratch
@@ -146,7 +148,7 @@ size_t window_bytes(const Geometry& g, const BlockDrafter& bd, int64_t max_conte
         wgemm_need(g, wp, wt);
         wg = 2 * act_slot(g) + (wp + wt + 1) * 4;
     }
-    return f * 4 + wg + q8_slot(g) + W * 4 * 6 + 76 * 256;
+    return f * 4 + wg + q8_slot(g) + (W + kIotaExtra) * 4 + 76 * 256;
 }
 
 size_t chunk_bytes(const Geometry& g, bool has_fp4, Drafter drafter) {
@@ -158,7 +160,7 @@ size_t chunk_bytes(const Geometry& g, bool has_fp4, Drafter drafter) {
     const size_t res = 3 + (drafter == Drafter::Mtp ? 2 : drafter == Drafter::Block ? 1 : 0);
     const size_t keep = (res * T * H + (drafter == Drafter::Mtp ? H : 0)) * 4 +
                         std::max(prefill::mmq::q8_bytes(T, (int64_t) widest), prefill::fp8::act_bytes(T, (int64_t) widest)) +
-                        (has_fp4 ? prefill::fp4_dense::act_bytes((int64_t) T, (int64_t) widest) : 0) + 2 * T * 4 + 5 * 256;
+                        (has_fp4 ? prefill::fp4_dense::act_bytes((int64_t) T, (int64_t) widest) : 0) + (2 * T + kIotaExtra) * 4 + 5 * 256;
     const size_t gdn = g.gdn_layers() ? (2 * T * C + 3 * T * VD + 4 * T * HV) * 4 + kernels::gdn_work_bytes(T) : 0;
     const size_t attn = g.attn_layers() ? T * (2 * AQ + 2 * (size_t) g.n_kv * g.head_dim + 3 * AQ) * 4 +
                                               kernels::gqa_prompt_split_floats((int64_t) T, g.n_head, kAttnSplits) * 4
@@ -563,7 +565,7 @@ void Model::vision_detach() {
     if (enc_lent) {
         if (encoder) encoder->detach();   // waits for the encoder's stream
         enc_lent = false;
-        prefill::mmq::iota(cs.iota, (int64_t) kChunk, nullptr);   // the one row set ensure_chunk wrote, written again
+        prefill::mmq::iota(cs.iota, (int64_t) (kChunk + kIotaExtra), nullptr);   // the one row set ensure_chunk wrote, written again
         cudaDeviceSynchronize();
         return;
     }
@@ -618,7 +620,7 @@ bool Model::ensure_chunk(std::string& err) {
     b.xq = pre_arena.take_bytes(std::max(prefill::mmq::q8_bytes(T, (int64_t) widest), prefill::fp8::act_bytes(T, (int64_t) widest)));
     b.tok = pre_arena.take<int32_t>(T);
     b.pos = pre_arena.take<int32_t>(3 * T);
-    b.iota = pre_arena.take<int32_t>(T);
+    b.iota = pre_arena.take<int32_t>(T + kIotaExtra);
     b.bounds = pre_arena.take<int32_t>(2);
     if (o.drafter == Drafter::Mtp) {
         b.cat = pre_arena.take<float>(T * H);
@@ -663,7 +665,7 @@ bool Model::ensure_chunk(std::string& err) {
         err = o.arch + ": the prompt workspaces do not fit their arena";
         return false;
     }
-    prefill::mmq::iota(b.iota, (int64_t) T, nullptr);
+    prefill::mmq::iota(b.iota, (int64_t) (T + kIotaExtra), nullptr);
     if (cudaDeviceSynchronize() != cudaSuccess) {
         err = o.arch + ": preparing the prompt kernels failed";
         return false;
@@ -764,7 +766,7 @@ ModelPtr make_model(const Geometry& g, const Weights& w, const Options& o, std::
     }
     b.y = a.take<float>(W * g.value_width());
     b.hl = a.take<float>(W * (size_t) g.n_vocab);
-    b.iota = a.take<int32_t>(W);
+    b.iota = a.take<int32_t>(W + kIotaExtra);
     b.bounds = a.take<int32_t>(2);
     b.pos0 = a.take<int32_t>(2);
     if (g.gdn_layers() > 0) {
@@ -787,7 +789,7 @@ ModelPtr make_model(const Geometry& g, const Weights& w, const Options& o, std::
         err = o.arch + ": clearing the decode scratch failed";
         return nullptr;
     }
-    prefill::mmq::iota(b.iota, kBatch, nullptr);
+    prefill::mmq::iota(b.iota, kBatch + kIotaExtra, nullptr);
     if (const int64_t kept = resident_cells(o.max_context, o.kv_resident); kept < o.max_context && g.attn_layers() > 0) {
         // the prompt chunks' VRAM copy of one layer's far cells, laid out as a session's far buffers
         const size_t cells = (size_t) (o.max_context - kept) * g.n_kv * g.head_dim;

@@ -76,5 +76,7 @@ bool fused_layout(size_t T, bool src);
 /// An NVFP4 pack's prompt experts take the MMQ path (int8 tiles from the pack's NVFP4 blocks, mmq_nvfp4.cu) for every
 /// chunk size: the FP4 block-scaled tensor-core path (sm_120a only) was removed with the other Blackwell-only code.
 size_t group_rows_cap(size_t T);
+// The identity row table's length: Stream-K fixup reads a full tile of ids past the last row.
+size_t identity_entries(size_t T);
 
 }  // namespace halo::prefill::detail

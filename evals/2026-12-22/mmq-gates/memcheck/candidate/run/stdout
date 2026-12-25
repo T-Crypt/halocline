@@ -1,0 +1,69 @@
+========= COMPUTE-SANITIZER
+Q4_K / Q5_1, plain activations: 256 tokens, 61 routed experts, up to 123 rows each
+  MMQ vs reference:      rel RMS 1.084e-02  worst row 2.239e-02  max abs 2.756e+00  max rel 1.194e+00
+  FP16 path vs reference: rel RMS 5.059e-04  worst row 8.266e-04  max abs 1.241e-01  max rel 5.634e-02
+  MMQ vs FP16 path:      rel RMS 1.085e-02  worst row 2.216e-02  max abs 2.729e+00  max rel 1.188e+00
+  rows alone and in another batch: 122 of 160 rows differ, worst max |diff| / row max 3.173e-07
+Q4_K / Q5_1, with outliers activations: 256 tokens, 61 routed experts, up to 124 rows each
+  MMQ vs reference:      rel RMS 1.513e-02  worst row 2.961e-02  max abs 1.083e+01  max rel 1.899e+00
+  FP16 path vs reference: rel RMS 5.076e-04  worst row 8.355e-04  max abs 3.095e-01  max rel 6.030e-02
+  MMQ vs FP16 path:      rel RMS 1.514e-02  worst row 2.955e-02  max abs 1.083e+01  max rel 1.897e+00
+  rows alone and in another batch: 116 of 160 rows differ, worst max |diff| / row max 8.192e-04
+Q4_K / Q5_0, plain activations: 256 tokens, 61 routed experts, up to 122 rows each
+  MMQ vs reference:      rel RMS 1.086e-02  worst row 2.018e-02  max abs 1.179e+00  max rel 1.455e+00
+  FP16 path vs reference: rel RMS 5.088e-04  worst row 8.982e-04  max abs 5.183e-02  max rel 5.489e-02
+  MMQ vs FP16 path:      rel RMS 1.087e-02  worst row 2.040e-02  max abs 1.192e+00  max rel 1.457e+00
+  rows alone and in another batch: 127 of 160 rows differ, worst max |diff| / row max 4.638e-07
+Q4_K / Q5_0, with outliers activations: 256 tokens, 61 routed experts, up to 125 rows each
+  MMQ vs reference:      rel RMS 1.487e-02  worst row 2.701e-02  max abs 4.260e+00  max rel 1.931e+00
+  FP16 path vs reference: rel RMS 5.111e-04  worst row 8.753e-04  max abs 1.290e-01  max rel 6.212e-02
+  MMQ vs FP16 path:      rel RMS 1.488e-02  worst row 2.717e-02  max abs 4.324e+00  max rel 1.898e+00
+  rows alone and in another batch: 129 of 160 rows differ, worst max |diff| / row max 5.974e-07
+Q4_K / Q8_0, plain activations: 256 tokens, 61 routed experts, up to 130 rows each
+  MMQ vs reference:      rel RMS 1.084e-02  worst row 1.780e-02  max abs 8.889e+00  max rel 1.386e+00
+  FP16 path vs reference: rel RMS 5.118e-04  worst row 9.143e-04  max abs 4.437e-01  max rel 5.841e-02
+  MMQ vs FP16 path:      rel RMS 1.085e-02  worst row 1.784e-02  max abs 8.908e+00  max rel 1.382e+00
+  rows alone and in another batch: 133 of 160 rows differ, worst max |diff| / row max 4.611e-07
+Q4_K / Q8_0, with outliers activations: 256 tokens, 61 routed experts, up to 125 rows each
+  MMQ vs reference:      rel RMS 1.478e-02  worst row 2.654e-02  max abs 3.584e+01  max rel 1.665e+00
+  FP16 path vs reference: rel RMS 5.141e-04  worst row 8.844e-04  max abs 9.594e-01  max rel 6.403e-02
+  MMQ vs FP16 path:      rel RMS 1.479e-02  worst row 2.654e-02  max abs 3.543e+01  max rel 1.644e+00
+  rows alone and in another batch: 126 of 160 rows differ, worst max |diff| / row max 4.627e-07
+Q5_K / Q8_0, plain activations: 256 tokens, 61 routed experts, up to 129 rows each
+  MMQ vs reference:      rel RMS 1.076e-02  worst row 1.917e-02  max abs 1.027e+01  max rel 1.229e+00
+  FP16 path vs reference: rel RMS 5.087e-04  worst row 8.827e-04  max abs 4.537e-01  max rel 5.932e-02
+  MMQ vs FP16 path:      rel RMS 1.077e-02  worst row 1.955e-02  max abs 1.016e+01  max rel 1.231e+00
+  rows alone and in another batch: 134 of 160 rows differ, worst max |diff| / row max 4.667e-07
+Q5_K / Q8_0, with outliers activations: 256 tokens, 61 routed experts, up to 126 rows each
+  MMQ vs reference:      rel RMS 1.480e-02  worst row 2.988e-02  max abs 3.334e+01  max rel 2.019e+00
+  FP16 path vs reference: rel RMS 5.128e-04  worst row 8.586e-04  max abs 1.205e+00  max rel 6.389e-02
+  MMQ vs FP16 path:      rel RMS 1.481e-02  worst row 2.986e-02  max abs 3.311e+01  max rel 2.012e+00
+  rows alone and in another batch: 129 of 160 rows differ, worst max |diff| / row max 5.615e-04
+Q6_K / Q8_0, plain activations: 256 tokens, 61 routed experts, up to 125 rows each
+  MMQ vs reference:      rel RMS 1.170e-02  worst row 1.996e-02  max abs 1.717e+00  max rel 1.259e+00
+  rows alone and in another batch: 128 of 160 rows differ, worst max |diff| / row max 3.873e-07
+Q6_K / Q8_0, with outliers activations: 256 tokens, 61 routed experts, up to 120 rows each
+  MMQ vs reference:      rel RMS 1.545e-02  worst row 2.861e-02  max abs 5.790e+00  max rel 1.755e+00
+  rows alone and in another batch: 128 of 160 rows differ, worst max |diff| / row max 4.370e-07
+Q2_K / Q8_0, plain activations: 256 tokens, 61 routed experts, up to 139 rows each
+  MMQ vs reference:      rel RMS 1.207e-02  worst row 2.186e-02  max abs 4.919e-02  max rel 1.472e+00
+  FP16 path vs reference: rel RMS 5.154e-04  worst row 9.275e-04  max abs 2.081e-03  max rel 5.655e-02
+  MMQ vs FP16 path:      rel RMS 1.208e-02  worst row 2.212e-02  max abs 4.977e-02  max rel 1.472e+00
+  rows alone and in another batch: 136 of 160 rows differ, worst max |diff| / row max 4.426e-04
+Q2_K / Q8_0, with outliers activations: 256 tokens, 61 routed experts, up to 131 rows each
+  MMQ vs reference:      rel RMS 1.985e-02  worst row 3.674e-02  max abs 2.048e-01  max rel 2.821e+00
+  FP16 path vs reference: rel RMS 5.181e-04  worst row 9.424e-04  max abs 5.361e-03  max rel 6.912e-02
+  MMQ vs FP16 path:      rel RMS 1.986e-02  worst row 3.676e-02  max abs 2.049e-01  max rel 2.827e+00
+  rows alone and in another batch: 134 of 160 rows differ, worst max |diff| / row max 3.747e-04
+Q3_K / Q8_0, plain activations: 256 tokens, 61 routed experts, up to 128 rows each
+  MMQ vs reference:      rel RMS 1.149e-02  worst row 2.228e-02  max abs 5.775e-02  max rel 1.341e+00
+  FP16 path vs reference: rel RMS 5.132e-04  worst row 8.220e-04  max abs 2.072e-03  max rel 5.652e-02
+  MMQ vs FP16 path:      rel RMS 1.150e-02  worst row 2.243e-02  max abs 5.815e-02  max rel 1.322e+00
+  rows alone and in another batch: 127 of 160 rows differ, worst max |diff| / row max 4.894e-07
+Q3_K / Q8_0, with outliers activations: 256 tokens, 61 routed experts, up to 120 rows each
+  MMQ vs reference:      rel RMS 1.583e-02  worst row 2.541e-02  max abs 2.391e-01  max rel 1.942e+00
+  FP16 path vs reference: rel RMS 5.191e-04  worst row 8.334e-04  max abs 7.335e-03  max rel 5.882e-02
+  MMQ vs FP16 path:      rel RMS 1.584e-02  worst row 2.539e-02  max abs 2.358e-01  max rel 1.957e+00
+  rows alone and in another batch: 123 of 160 rows differ, worst max |diff| / row max 5.722e-07
+prefill K-quant MMQ parity passed
+========= ERROR SUMMARY: 0 errors
