@@ -258,7 +258,8 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
         }
     }
     gr.split_captured = split;
-    gr.n = 0;
+    // Until capture succeeds, cleanup must cover even a pre graph whose post failed.
+    gr.n = g.n_layers;
 
     int64_t qsa_index = s.qsa_ord0;
     for (int64_t l = layer_lo; l < layer_hi; ++l) {
@@ -278,6 +279,7 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
                 return false;
             }
             if (cudaStreamBeginCapture(cs, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+                cudaStreamDestroy(cs);
                 err = "session_capture: begin failed at layer " + std::to_string(l);
                 return false;
             }
@@ -289,23 +291,21 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
                                 : block_layer_pre(tables, g, l, 0, 0, s.gdn, qst, s.qsa_bufs, s.moe, s.k,
                                                   s.block, (void*) cs, err, s.db, s.ple.ready() ? &s.ple : nullptr,
                                                   half, stage_prefix);
-            if (!ok) {
-                err = "session_capture: " + std::string(what) + " layer " + std::to_string(l) + ": " + err;
-                return false;
-            }
             cudaGraph_t graph = nullptr;
             const cudaError_t ce = cudaStreamEndCapture(cs, &graph);
             cudaStreamDestroy(cs);
-            if (ce != cudaSuccess) {
-                err = "session_capture: " + std::string(what) + " layer " + std::to_string(l) + ": " +
-                      cudaGetErrorString(ce) + " (a synchronous call in the layer?)";
+            if (!ok || ce != cudaSuccess) {
+                if (graph) cudaGraphDestroy(graph);
+                if (ok) err = std::string(cudaGetErrorString(ce)) + " (a synchronous call in the layer?)";
+                err = "session_capture: " + std::string(what) + " layer " + std::to_string(l) + ": " + err;
                 return false;
             }
-            if (cudaGraphInstantiate(out, graph, 0) != cudaSuccess) {
-                err = "session_capture: instantiate failed at layer " + std::to_string(l);
-                return false;
-            }
+            const cudaError_t ie = cudaGraphInstantiate(out, graph, 0);
             cudaGraphDestroy(graph);
+            if (ie != cudaSuccess) {
+                err = "session_capture: instantiate failed at layer " + std::to_string(l) + ": " + cudaGetErrorString(ie);
+                return false;
+            }
             return true;
         };
         if (!capture(/*post=*/false, &gr.execs[l], "pre")) return false;
@@ -319,9 +319,9 @@ bool session_capture(const WeightTable& tables, const ModelGeometry& g, SessionS
                 if (!capture(/*post=*/false, &gr.preP[k - 1][l], "preP", /*half=*/0, /*stage_prefix=*/k))
                     return false;
         }
-        ++gr.n;
         if (qsa) ++qsa_index;
     }
+    gr.n = std::max<int64_t>(0, layer_hi - layer_lo);
     gr.captured = true;
     gr.parts_dev = const_cast<float*>(parts);   // the address the graphs baked in; the loop copies here
     return true;
@@ -538,7 +538,8 @@ bool session_replay_stage_prefixes(const ModelGeometry& g, int64_t pos, int32_t 
 
 void session_graphs_free(SessionGraphs& gr) {
     if (gr.execs) {
-        for (int64_t i = 0; i < gr.n; ++i) cudaGraphExecDestroy(gr.execs[i]);
+        for (int64_t i = 0; i < gr.n; ++i)
+            if (gr.execs[i] != nullptr) cudaGraphExecDestroy(gr.execs[i]);
         delete[] gr.execs;
     }
     if (gr.posts) {
