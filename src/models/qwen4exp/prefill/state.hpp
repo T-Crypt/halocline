@@ -127,8 +127,9 @@ struct Prefill::Impl {
     uint8_t* region = nullptr;               // the attention/MoE scratch region (idle while the PLE block runs)
     uint64_t region_bytes = 0;
     PrefillStats* stats = nullptr;
-    // KV streaming: one layer's whole K/V, staged from the host copy per layer and chunk (identity layout)
+    // KV streaming: one layer's prefix in logical page order. The identity table covers the full context.
     halo::kernels::KvHostPools stage;
+    int64_t stage_cells = 0;
     int32_t* ident_table = nullptr;
     int device = -1;
     // the chunk's token ids on the device, for one batched embedding gather

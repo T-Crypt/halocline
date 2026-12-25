@@ -1,0 +1,22 @@
+RTX 4090, 450 W. Cold native ABBA in two consecutive exclusive leases: A1 B1, then B2 A2.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+B: 2f58f5ffaf9a09ee90ec358283285b510899aac4
+Only a source comment and evidence changed between B and 96344e3.
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Extract raw.tar.gz for job.json, lease records, load, commands, engine output and window logs.
+The leases record service state, restart count, driver and link state. Each launch started at Gen1 x16.
+All arms used PCIe fraction 0.55, 6,411 slots, streamed INT8 KV and no spill.
+
+From the repository root, run each arm under an exclusive lease with a new output directory:
+python3 stream.py ENGINE MODEL OUTPUT
+Run summarize.py in the directory containing A1, B1, B2 and A2.
+Use DONE for engine times and all W records for verification. This is not halocline-bench.
+
+See summary.txt for all measured rows and means.
+
+The fixture adds a fixed nonce and the conversation question to four copies of the prefill body.
+Each prompt reads the first 66,627 tokens in chunks and uses verifier windows for the final header.
+The old conversation alone has turn boundaries at indices 0 and 31, then six more tokens before the final token.
+See data/bench/conv.ids, src/program/serve/request_prefill.cpp and src/models/qwen4exp/serve/{prompt_windows,qfn_prompt}.cpp.
+Both parts satisfy the default 64-token short-read limit. Neither calls lend on this solo text path.
+This comparison does not clear the earlier cold timing result or test the spill path.

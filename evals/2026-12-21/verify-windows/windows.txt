@@ -1,0 +1,9 @@
+cold verifier microseconds at the same index. Reference is the mean of A1 and A2.
+B1 positive 466 of 957 median -1.5 mean 77.905 sum 74555.0 largest 1182.5 sum of ten largest 10346.0
+B2 positive 257 of 957 median -17.0 mean 3.825 sum 3661.0 largest 995.0 sum of ten largest 6337.5
+conversation-repeat verifier microseconds at the same index. Reference is the mean of A1 and A2.
+B1 positive 861 of 957 median 81.0 mean 91.062 sum 87146.0 largest 872.0 sum of ten largest 7027.0
+B2 positive 367 of 957 median -10.5 mean -0.515 sum -493.0 largest 2843.0 sum of ten largest 8534.0
+conversation-order verifier microseconds at the same index. Reference is the mean of A1 and A2.
+B1 positive 910 of 957 median 63.5 mean 66.022 sum 63183.5 largest 570.5 sum of ten largest 3944.0
+B2 positive 336 of 957 median -13.0 mean -4.801 sum -4594.5 largest 1012.0 sum of ten largest 4077.5

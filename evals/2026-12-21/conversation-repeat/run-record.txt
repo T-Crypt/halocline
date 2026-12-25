@@ -1,0 +1,24 @@
+Cold conversation comparison. RTX 4090 at 450 W. Driver 620.85.02.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3. B: 2f58f5ffaf9a09ee90ec358283285b510899aac4.
+The later prompt edit changes a comment only. The control benchmark ran both engines.
+Pack: QFN-UD-IQ4_XS-draft64.halo. SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+The service stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. See job.json for the executable hashes, working directory and exact commands.
+Under an exclusive lease, use fresh destinations for both output arguments in each command. Run bench.py in A1 B1 B2 A2 order.
+Each arm started a fresh engine. Its log contains load averages and host counters before and after the command.
+From the extracted directory, run score.py with the path to evals/2026-12-20/card-212/cold. See analysis.txt for the results.
+
+All arms used 6,411 expert slots, PCIe fraction 0.55 and no expert spill. Context was 65,536 with 20,480 resident INT8 cells.
+The 38-token conversation stopped after 957 windows. Each arm recorded 299,145 hits in 459,360 expert lookups.
+The 33,323-token prefill followed the conversation. Neither request reused tokens. The benchmark does not capture output IDs.
+Mean decode was 11.72000 versus 11.77475 ms/window. Mean passes/s were 85.3243 versus 84.9289.
+The 0.05475 ms/window increase exceeded the 0.03460 control span. B2 was inside the control range.
+Mean verifier time rose by 0.045273 ms/window. The first 319 windows contributed a smaller mean increase than the last 638.
+Mean prefill was 2,501.84 versus 2,579.41 tokens/s. The controls differed by 154.40 tokens/s.
+Host swap counters rose in every arm. These whole-run counters cannot attribute the decode difference. No speed claim.
+
+The previous local verify.sh failure remains unattributed. This is not a successful rerun of that command.
+At 6fc2f62, the platform boundary, model layering, stderr logging and CUDA include checks passed.
+CTest listed 243 labelled tests locally. All had a CPU or GPU label.
+Hosted CPU job https://github.com/T-Crypt/halocline/actions/runs/50776240732/job/156690980315 reported zero failures in 111 tests.
+Hosted server job https://github.com/T-Crypt/halocline/actions/runs/50776240732/job/156690980036 ran 1,169 tests with five skips.

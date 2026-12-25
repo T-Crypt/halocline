@@ -1,0 +1,19 @@
+Candidate: 4866335fde60379ba3e6076efd228618936c981f
+Reference: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+Binaries: reference SHA-256 8f5b937c922769c3c16b5327cc1c641946e00f0822e5f33a1a5ea1488faf9e8e;
+candidate SHA-256 6366d9a020937bf16a120d7ac66c0168b9c94da407c826526928ad49671b0140.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89. Swap off, fixed placement:
+--expert-cache 5500 --resident-experts --resident-budget-gib 35 --adapt-swaps 0.
+Each arm ran stream.py on the 66,634-token prompt with --kv int8 --kv-resident 20480
+--max-context 262144 --spec 0 --prefill 4096, INT8 KV, 6,411 expert slots, PCIe fraction 0.55.
+All four arms stopped naturally after 1,032 generated tokens (at least 256 decoded); IDs and
+hits/lookups/RAM/file counts are identical across arms: 1032 unique 402, hits 333022,
+lookups 495360, RAM blobs 160001, file blobs 2337. All engine logs record KV streaming 20480 of
+262144 cells and the 35 GiB RAM budget.
+Order A1 B1 B2 A2. B1's first run had a degraded PCIe probe (0.19, staged share off) and was
+rerun after `halocline-bench --hardware` reported 26.8 GB/s; the rerun reports pcie_frac 0.55
+and is used here. A1 and A2 are reference; B1 and B2 are candidate.
+summary.txt has the exact table. Means: prefill A 2284.77216 vs B 2296.39885 tok/s (delta
++11.62669, A control span 1.69217); decode A 12.18401 vs B 12.12679 ms/window (delta -0.05722,
+A control span 0.11337; B same-binary span 0.01289). Raw engine stdout/draft logs are in A1/,
+B1/, B2/, A2/; run records and commands are in each directory and command.json.

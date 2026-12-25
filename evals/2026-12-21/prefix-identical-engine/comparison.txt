@@ -1,0 +1,9 @@
+450 W. Same engine in all positions: 9bbba28d8ecd4c66661796d3c22e954a9986b387cbd142008c86c7fa100d7c57
+A1 conv ms/window 11.7145 passes/s 85.3641 probe GB/s 26.8 host swap-ins 2012 engine major faults 12077
+B1 conv ms/window 11.6905 passes/s 85.5396 probe GB/s 26.8 host swap-ins 874 engine major faults 417
+B2 conv ms/window 11.7075 passes/s 85.4152 probe GB/s 26.8 host swap-ins 4216 engine major faults 1
+A2 conv ms/window 11.7204 passes/s 85.3215 probe GB/s 26.8 host swap-ins 9352 engine major faults 12087
+context, resident cells, arena MiB, cache MiB: 65536 20480 44473 15037
+outer and inner means 11.71745 11.699 delta % -0.157 outer span 0.0059 full span 0.0299
+B1 verifier us above outer midpoint at 130 of 957 positions, median delta -30.5
+B2 verifier us above outer midpoint at 306 of 957 positions, median delta -14.0
