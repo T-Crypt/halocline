@@ -917,11 +917,13 @@ __global__ void indexer_scores_fp8_kernel(const uint8_t* __restrict__ q_codes, c
     if (lane == 0) scores[s] = total;
 }
 
-// Scores every physical slot of the ring drafter cache against the draft query for position `*cell_dev + add`.
-// Slots outside the active window get -inf so the existing static top-k selects only live ring cells.
+// Scores the drafter ring against the draft query for position `*cell_dev + add`, writing scores in logical order
+// (0 = oldest live position) and storing n_pos - 1 in `*npos_dev` for the dynamic top-k.  The active window has
+// n_pos = min(cell + 1, window) entries; physical slot s maps to logical rel = (s - slot_start) mod cells.
 __global__ void mtp_indexer_scores_fp8_ring_dyn_kernel(
     const uint8_t* __restrict__ q_codes, const float* __restrict__ weights_out, const uint8_t* __restrict__ rows,
-    const int32_t* __restrict__ cell_dev, int add, int window, int cells, float* __restrict__ scores) {
+    const int32_t* __restrict__ cell_dev, int add, int window, int cells, float* __restrict__ scores,
+    int32_t* __restrict__ npos_dev) {
     extern __shared__ float s_q[];
     const int tid = (int) threadIdx.x;
     for (int i = tid; i < 4 * kIdxDim; i += (int) blockDim.x) s_q[i] = e4m3_to_f32(q_codes[i]);
@@ -931,13 +933,10 @@ __global__ void mtp_indexer_scores_fp8_ring_dyn_kernel(
     const int start = window > 0 && cell + 1 > window ? cell + 1 - window : 0;
     const int n_pos = cell + 1 - start;
     const int slot_start = window > 0 ? start % cells : start;
-    const float neg_inf = -__int_as_float(0x7f800000);
+    if (blockIdx.x == 0 && tid == 0 && npos_dev != nullptr) *npos_dev = n_pos > 0 ? n_pos - 1 : 0;
     for (int s = (int) blockIdx.x * 8 + warp; s < cells; s += (int) gridDim.x * 8) {
         const int rel = (s - slot_start + cells) % cells;
-        if (n_pos <= 0 || rel >= n_pos) {
-            if (lane == 0) scores[s] = neg_inf;
-            continue;
-        }
+        if (n_pos <= 0 || rel >= n_pos) continue;
         const uint8_t* row = rows + (size_t) s * kIdxRowBytes;
         const float kscale = reinterpret_cast<const float*>(row + kIdxDim)[0];
         float kv[4];
@@ -953,8 +952,18 @@ __global__ void mtp_indexer_scores_fp8_ring_dyn_kernel(
             }
             if (lane == 0) total += fmaxf(dot * kscale, 0.0f) * weights_out[h];
         }
-        if (lane == 0) scores[s] = total;
+        if (lane == 0) scores[rel] = total;
     }
+}
+
+__global__ void indexer_ring_add_mod_dyn_kernel(int32_t* __restrict__ idx, int n, const int32_t* __restrict__ cell_dev,
+                                                int add, int window, int cells) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    const int cell = *cell_dev + add;
+    const int start = window > 0 && cell + 1 > window ? cell + 1 - window : 0;
+    const int slot_start = window > 0 ? start % cells : start;
+    idx[i] = (idx[i] + slot_start) % cells;
 }
 
 __global__ void indexer_scores_fp8_rows_kernel(const uint8_t* __restrict__ q_codes,
@@ -1284,7 +1293,7 @@ void indexer_scores_fp8_rows_dyn(const uint8_t* q_codes, const float* weights_ou
 
 void mtp_indexer_scores_fp8_ring_dyn(const uint8_t* q_codes, const float* weights_out, const uint8_t* rows,
                                      const int32_t* cell_dev, int add, int window, int cells, float* scores,
-                                     void* stream) {
+                                     int32_t* npos_dev, void* stream) {
     if (cells <= 0 || window <= 0 || cells < window || cell_dev == nullptr) {
         halo::log::error("halo mistral5",
                          "mtp_indexer_scores_fp8_ring_dyn: bad geometry window=%d cells=%d", window, cells);
@@ -1293,8 +1302,20 @@ void mtp_indexer_scores_fp8_ring_dyn(const uint8_t* q_codes, const float* weight
     const unsigned blocks = (unsigned) ((cells + 7) / 8);
     const size_t shmem = 4 * kIdxDim * sizeof(float);
     mtp_indexer_scores_fp8_ring_dyn_kernel<<<blocks, 256, shmem, (cudaStream_t) stream>>>(
-        q_codes, weights_out, rows, cell_dev, add, window, cells, scores);
+        q_codes, weights_out, rows, cell_dev, add, window, cells, scores, npos_dev);
     check("mtp_indexer_scores_fp8_ring_dyn");
+}
+
+void indexer_ring_add_mod_dyn(int32_t* idx, int n, const int32_t* cell_dev, int add, int window, int cells,
+                              void* stream) {
+    if (n <= 0 || cell_dev == nullptr || window <= 0 || cells < window) {
+        halo::log::error("halo mistral5", "indexer_ring_add_mod_dyn: bad geometry n=%d window=%d cells=%d", n, window,
+                         cells);
+        std::abort();
+    }
+    const int blocks = (n + 255) / 256;
+    indexer_ring_add_mod_dyn_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(idx, n, cell_dev, add, window, cells);
+    check("indexer_ring_add_mod_dyn");
 }
 
 }  // namespace halo::models::mistral5::kernels

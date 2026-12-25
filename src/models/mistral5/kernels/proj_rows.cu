@@ -413,6 +413,94 @@ __global__ void relu2_inplace_kernel(float* y, int64_t n) {
     y[i] = ::halo::kernels::f32_from_bf16(::halo::kernels::native_bf16_from_f32(r * r));
 }
 
+namespace {
+struct BF16BatchArgs {
+    const uint16_t* w[kBF16BatchMax];
+    float* y[kBF16BatchMax];
+    int n_out[kBF16BatchMax];
+    int row0[kBF16BatchMax + 1];
+    int n;
+    int total_rows;
+};
+constexpr int kBF16BatchWidth = kBF16BatchMax;
+
+__global__ void __launch_bounds__(256) bf16_batch_mmvf_kernel(BF16BatchArgs a, int n_in, int n_tok,
+                                                              const float* __restrict__ x) {
+    const int global_row = (int) blockIdx.x;
+    if (global_row >= a.total_rows) return;
+    int m = 0;
+    while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
+    const int row = global_row - a.row0[m];
+    const int t = (int) threadIdx.x;
+    const uint16_t* wrow = a.w[m] + (size_t) row * (size_t) n_in;
+    const uint32_t* weights2 = reinterpret_cast<const uint32_t*>(wrow);
+    __shared__ float partials[kBF16BatchWidth][32];
+    if (t < 32)
+#pragma unroll
+        for (int k = 0; k < kBF16BatchWidth; ++k) partials[k][t] = 0.0f;
+    __syncthreads();
+    float acc[kBF16BatchWidth];
+#pragma unroll
+    for (int k = 0; k < kBF16BatchWidth; ++k) acc[k] = 0.0f;
+    for (int pair = t; pair < n_in / 2; pair += 256) {
+        const uint32_t weight = weights2[pair];
+        const float w0 = f32_from_bf16((uint16_t) weight), w1 = f32_from_bf16((uint16_t) (weight >> 16));
+#pragma unroll
+        for (int k = 0; k < kBF16BatchWidth; ++k) {
+            if (k < n_tok) {
+                const float2 input = reinterpret_cast<const float2*>(x + (size_t) k * n_in)[pair];
+                acc[k] = __fmaf_rn(w0, input.x, acc[k]);
+                acc[k] = __fmaf_rn(w1, input.y, acc[k]);
+            }
+        }
+    }
+#pragma unroll
+    for (int k = 0; k < kBF16BatchWidth; ++k)
+        if (k < n_tok) acc[k] = mmvf_warp_sum(acc[k]);
+    if ((t & 31) == 0)
+#pragma unroll
+        for (int k = 0; k < kBF16BatchWidth; ++k)
+            if (k < n_tok) partials[k][t / 32] = acc[k];
+    __syncthreads();
+    if (t < 32)
+#pragma unroll
+        for (int k = 0; k < kBF16BatchWidth; ++k)
+            if (k < n_tok) acc[k] = mmvf_warp_sum(partials[k][t]);
+    if (t == 0)
+#pragma unroll
+        for (int k = 0; k < kBF16BatchWidth; ++k)
+            if (k < n_tok) a.y[m][(size_t) k * (size_t) a.n_out[m] + row] = acc[k];
+}
+}  // namespace
+
+bool bf16_proj_batch(const float* x, int n_in, int n_tok, const BF16BatchDesc* matrices, int n_matrices, void* stream) {
+    if (x == nullptr || matrices == nullptr || n_in < 1024 || (n_in & 511) != 0 || n_tok < 1 || n_tok > 8 ||
+        n_matrices < 1 || n_matrices > kBF16BatchMax || (((uintptr_t) x) & 7u) != 0)
+        return false;
+    BF16BatchArgs a{};
+    int total = 0;
+    for (int i = 0; i < n_matrices; ++i) {
+        const BF16BatchDesc& d = matrices[i];
+        if (d.w == nullptr || d.y == nullptr || d.n_out <= 0 || (((uintptr_t) d.w) & 3u) != 0 || d.n_out > 0x3fffffff - total)
+            return false;
+        a.w[i] = d.w;
+        a.y[i] = d.y;
+        a.n_out[i] = d.n_out;
+        a.row0[i] = total;
+        total += d.n_out;
+    }
+    a.n = n_matrices;
+    a.total_rows = total;
+    a.row0[n_matrices] = total;
+    bf16_batch_mmvf_kernel<<<(unsigned) total, 256, 0, (cudaStream_t) stream>>>(a, n_in, n_tok, x);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        halo::log::error("halo mistral5", "bf16_proj_batch: %s", cudaGetErrorString(e));
+        std::abort();
+    }
+    return true;
+}
+
 void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream) {
     if (n_in <= 0 || (n_in & 7) != 0 || n_out < 1024 || n_tok < 1 || n_tok > 8 ||
         (reinterpret_cast<uintptr_t>(x) & 15u) != 0 || (reinterpret_cast<uintptr_t>(w) & 15u) != 0) {

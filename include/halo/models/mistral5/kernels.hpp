@@ -20,19 +20,22 @@ void round_bf16_inplace(float* x, int64_t n, void* stream);
 void wide_init(const float* embed, int H, int rows, uint16_t* streams, void* stream);
 void wide_init(const uint16_t* embed, int H, int rows, uint16_t* streams, void* stream);
 
-// RMSNorm over one vector with a BF16 weight.
-void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream);
+// RMSNorm over one vector with a BF16 weight. Optional q8_out receives n/32 Q8_1 blocks at q8_block_offset.
+void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream, void* q8_out = nullptr,
+                 int q8_block_offset = 0);
 
 // Each row has three BF16 streams of width H. The read, write and retention gates are shared across rows.
+// q8_out (optional, H==3072) receives the output row's Q8_1 blocks in the same kernel.
 void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, int rows,
-                   float eps, float* out, void* stream);
+                   float eps, float* out, void* stream, void* q8_out = nullptr);
 void wide_write(uint16_t* streams, const float* update, const uint16_t* write_logit, const uint16_t* retention_logit, int H,
                 int rows, float max_forget, const float* add, void* stream);
 /// Fused wide write followed by the next wide read and RMSNorm for 1..8 row windows, bitwise equal to the separate calls.
+/// q8_out (optional, H==3072) receives the next norm's Q8_1 blocks from the same kernel.
 void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
                      const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
                      const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
-                     void* stream);
+                     void* stream, void* q8_out = nullptr);
 
 // Causal depthwise conv of width 4 followed by SiLU. hist is [3][C] oldest first; conv_w is [C][4] BF16.
 void conv4_silu(const float* raw, float* hist, const uint16_t* conv_w, int C, float* out, void* stream);
@@ -110,14 +113,16 @@ void gdp_recurrence_window(const float* q, const float* k, const float* v, const
                            float* state, float* gdp_slot, size_t slot_stride, float* out, size_t out_stride, void* stream);
 
 // RMSNormGated over groups of group_size (x * silu(gate), RMS norm per group, multiply weight). weight: BF16.
+// Optional q8_out receives the output Q8_1 blocks in the same launch (group_size a multiple of 32).
 void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
-                          float* out, void* stream);
+                          float* out, void* stream, void* q8_out = nullptr);
 
 // The same gated RMSNorm for T rows: one block per group per row, x and gate at
 // T rows of row_stride, out at T rows of out_stride, and the shared weight at g * group_size + thread.
-// The rows share nothing.
+// The rows share nothing. q8_out (optional) receives every output row's Q8_1 blocks.
 void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size,
-                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream);
+                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream,
+                                 void* q8_out = nullptr);
 
 // LayerNorm over one vector of n values with BF16 weight and bias.
 void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, float eps, float* out, void* stream);
@@ -125,6 +130,11 @@ void layernorm_vec(const float* x, const uint16_t* w, const uint16_t* b, int n, 
 // Indexer scores against n cached positions: scores[s] = sum_h weights[h] * weights_scale * relu(q_h . k_cache[s]).
 void indexer_scores(const float* q, const float* weights, float weights_scale, const uint16_t* k_cache, int n, int heads,
                     int head_dim, float* scores, void* stream);
+void store_indexer_k_norm_bf16_cell_mod(uint16_t* base, const int32_t* cell_dev, int add, int mod, const float* raw,
+                                        const uint16_t* norm_w, const uint16_t* norm_b, float eps, void* stream);
+void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, float wscale, const uint16_t* rows,
+                                      const int32_t* cell_dev, int add, int window, int cells, float* scores,
+                                      int32_t* npos_dev, void* stream);
 // Score up to 128 adjacent rows in tiles of eight. Each position's key is
 // read and converted once for the whole tile. Row r reads q + r * q_row_stride, weights + r * w_row_stride, scores
 // scores + r * score_row_stride, and its causal length is n_base + r * n_inc, the indexer_topk row convention.
@@ -151,7 +161,8 @@ void embed_rmsnorm2_rows(const uint16_t* table, const float* hidden, int H, int 
                          const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
 void embed_rmsnorm2_f32_rows(const float* embed, const float* hidden, int H, int rows, float eps,
                              const uint16_t* w_e, const uint16_t* w_h, float* cat, void* stream);
-void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream);
+void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream,
+                  void* q8_out = nullptr);
 void layernorm_rows(const float* x, const uint16_t* w, const uint16_t* b, int n, int rows, float eps, float* out,
                     void* stream);
 void store_sparse_kv_rows(uint16_t* k_cache, uint16_t* v_cache, int p0, const float* k, const float* v, int head_dim,
@@ -172,6 +183,10 @@ void store_indexer_k(uint16_t* k_cache, int pos, const float* k, int head_dim, v
 // with j >= rows-in-tile skip work but never a barrier; idx is only read for j < k when it is not null.
 void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx, int k, int rows,
                  int heads, int head_dim, float scale, float* out, void* stream, int64_t cache_row_stride = 0);
+/// sparse_attn whose selection length is read from device (`*k_dev + 1`, capped at 2048), for captured MTP steps.
+void sparse_attn_dyn_k(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
+                       const int32_t* k_dev, int rows, int heads, int head_dim, float scale, float* out, void* stream,
+                       int64_t cache_row_stride = 0);
 
 // The tile kernel stays internal to ops.cu: naming a host function after a __global__ makes CUDA 13.5
 // reject the kernel's own launch, so the gpu parity test reaches the frozen per-head kernel through the
@@ -207,6 +222,16 @@ void gdp_project_window(GdpProjections matrices, const float* x, int rows, void*
 // with the same per-column arithmetic order as bf16_proj.  Bit-identical per column to bf16_proj.
 void bf16_proj_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
 void bf16_proj_small_rows(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* stream);
+constexpr int kBF16BatchMax = 8;
+struct BF16BatchDesc {
+    const uint16_t* w = nullptr;
+    float* y = nullptr;
+    int n_out = 0;
+};
+/// Batches up to kBF16BatchMax BF16 matrices sharing one float activation and width (n_in a multiple of 512,
+/// >=1024) into one 256-thread-block launch; same arithmetic as bf16_gemv_fp32_mmvf_multi. Returns false without
+/// launching when the shape, count or alignment is unsupported.
+bool bf16_proj_batch(const float* x, int n_in, int n_tok, const BF16BatchDesc* matrices, int n_matrices, void* stream);
 void bf16_proj_map_rows(const uint16_t* w, const int32_t* map, const float* x, float* y, int n_in, int n_out,
                         int n_tok, void* stream);
 /// Same projection with clamped_relu2 and the BF16 rounding points applied to the output.
@@ -335,7 +360,9 @@ void indexer_scores_fp8_rows_dyn(const uint8_t* q_codes, const float* weights_ou
                                  void* stream);
 void mtp_indexer_scores_fp8_ring_dyn(const uint8_t* q_codes, const float* weights_out, const uint8_t* rows,
                                      const int32_t* cell_dev, int add, int window, int cells, float* scores,
-                                     void* stream);
+                                     int32_t* npos_dev, void* stream);
+void indexer_ring_add_mod_dyn(int32_t* idx, int n, const int32_t* cell_dev, int add, int window, int cells,
+                              void* stream);
 void indexer_topk_dyn(const float* scores, int n_rows, const int32_t* pos_dev, int base_off, int stride_off,
                       int n_inc, int k, int32_t* out_idx, void* stream);
 size_t indexer_topk_workspace_bytes();

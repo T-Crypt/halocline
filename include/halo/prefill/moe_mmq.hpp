@@ -104,6 +104,24 @@ struct GatherGroup {
 bool gather_native_group(const GatherGroup& g, size_t up_off, size_t gate_bytes, size_t down_off, size_t d_bytes,
                          void* gu_dst, size_t gu_stride, void* d_dst, size_t d_stride, void* stream,
                          size_t tail_off = 0, void* tail_dst = nullptr, size_t up_bytes = 0);
+
+/// A bounded batch of native expert blobs at scattered addresses for one MMQ batch: `src[i]` is expert i's blob,
+/// `rows[i]` its routed row count and `bounds` the prefix sums ([0] = 0) over those rows.
+struct BlobGroup {
+    static constexpr int kMax = 16;
+    const uint8_t* src[kMax] = {};
+    int32_t rows[kMax] = {};        // per-expert row count for bounds
+    int32_t bounds[kMax + 1] = {};  // [0]=0, prefix sums of rows
+    int n = 0;
+};
+constexpr int kBlobGroupMax = BlobGroup::kMax;
+/// Copies each src[i] blob (`blob_bytes`) to dst + i * dst_stride in 16-byte copies and the group's n + 1 prefix-sum
+/// bounds to bounds_dst.  Returns false (nothing launched) when n < 1 or n > kMax, dst or bounds_dst is null, a
+/// src pointer is null, blob_bytes is zero or not 16-byte aligned, dst_stride < blob_bytes or not 16-byte aligned,
+/// dst or a src pointer is not 16-byte aligned, bounds_dst is not 4-byte aligned, a row is negative, or the prefix
+/// sums do not fit int32.  Enqueues on stream without a host synchronisation.
+bool copy_blob_group(const BlobGroup& group, size_t blob_bytes, void* dst, size_t dst_stride, void* bounds_dst,
+                     void* stream);
 /// A the engine-pack Q2_0 expert blob (codes and fp16 scales in separate planes, gate/up rows interleaved) into GGUF
 /// Q2_0 blocks: gate/up [1280, 2560] at `gu_dst` (rows stay interleaved), down [2560, 640] at `d_dst`.  Same values.
 void gather_q2(const uint8_t* blob, void* gu_dst, void* d_dst, void* stream);

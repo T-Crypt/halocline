@@ -62,6 +62,23 @@ __global__ void copy1_kernel(const uint8_t* __restrict__ a, int64_t na, const ui
     else if (i < na + nb + nc + 16 && t != nullptr) t_dst[i - na - nb - nc] = t[i - na - nb - nc];
 }
 
+struct BlobGroupArgs {
+    const uint8_t* src[BlobGroup::kMax];
+    int32_t bounds[BlobGroup::kMax + 1];
+    int64_t blob_words;
+    int64_t dst_stride_words;
+    int n;
+};
+__global__ void copy_blob_group_kernel(BlobGroupArgs ga, uint4* __restrict__ dst, int32_t* __restrict__ bounds_dst) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x <= (unsigned) ga.n)
+        bounds_dst[threadIdx.x] = ga.bounds[threadIdx.x];
+    const int q = (int) blockIdx.y;
+    const uint4* __restrict__ src = (const uint4*) ga.src[q];
+    uint4* __restrict__ out = dst + (int64_t) q * ga.dst_stride_words;
+    const int64_t step = (int64_t) gridDim.x * blockDim.x;
+    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < ga.blob_words; i += step) out[i] = src[i];
+}
+
 // Pack blob: gate/up codes [1280][640 B], down codes [2560][160 B], gate/up scales [1280][40] f16, down scales
 // [2560][10] f16 (the layout of prefill/kernels.cu's blob_dequant_kernel).  A GGUF Q2_0 block is {f16 d; 16 code
 // bytes} with the same 2-bit codes in the same order, so a block is a scale and a 16-byte run of codes.
@@ -398,6 +415,38 @@ bool gather_native_group(const GatherGroup& g, size_t up_off, size_t gate_bytes,
     copy16_group_kernel<<<dim3(blocks(na + nb + nc + 1), (unsigned) (g.n - g.first)), 256, 0, (cudaStream_t) stream>>>(
         ga, g.first, na, nb, nc, (uint4*) gu_dst, (uint4*) d_dst);
     ck(cudaGetLastError(), "gather_native_group");
+    return true;
+}
+
+bool copy_blob_group(const BlobGroup& group, size_t blob_bytes, void* dst, size_t dst_stride, void* bounds_dst,
+                     void* stream) {
+    if (group.n < 1 || group.n > BlobGroup::kMax || dst == nullptr || bounds_dst == nullptr) return false;
+    if (blob_bytes == 0 || (blob_bytes & 15) != 0 || (dst_stride & 15) != 0 || dst_stride < blob_bytes) return false;
+    if (((uintptr_t) dst | (uintptr_t) blob_bytes | (uintptr_t) dst_stride) & 15) return false;
+    if ((uintptr_t) bounds_dst & 3) return false;
+    if (group.n > 1 && dst_stride > (SIZE_MAX - blob_bytes) / (size_t) (group.n - 1)) return false;
+    BlobGroupArgs a{};
+    int32_t prefix[BlobGroup::kMax + 1] = {};
+    int64_t acc = 0;
+    bool any_bounds = false;
+    for (int i = 0; i < group.n; ++i) {
+        if (group.src[i] == nullptr || ((uintptr_t) group.src[i] & 15) != 0 || group.rows[i] < 0) return false;
+        acc += group.rows[i];
+        if (acc > INT32_MAX) return false;
+        a.src[i] = group.src[i];
+        prefix[i + 1] = (int32_t) acc;
+    }
+    for (int i = 0; i <= group.n; ++i) any_bounds |= group.bounds[i] != 0;
+    for (int i = 0; i <= group.n; ++i) a.bounds[i] = any_bounds ? group.bounds[i] : prefix[i];
+    a.blob_words = (int64_t) (blob_bytes / 16);
+    a.dst_stride_words = (int64_t) (dst_stride / 16);
+    a.n = group.n;
+    int64_t gx = (a.blob_words + 255) / 256;
+    if (gx < 1) gx = 1;
+    if (gx > 65535) gx = 65535;   // grid-stride kernel copies the rest
+    copy_blob_group_kernel<<<dim3((unsigned) gx, (unsigned) group.n), 256, 0, (cudaStream_t) stream>>>(
+        a, (uint4*) dst, (int32_t*) bounds_dst);
+    ck(cudaGetLastError(), "copy_blob_group");
     return true;
 }
 

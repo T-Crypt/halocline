@@ -5,6 +5,7 @@
 // 3cf03257f219afbe7334045ff7c6a06ac68c627d; MIT, Copyright (c) 2023-2026 The ggml authors, see
 // THIRD_PARTY_LICENSES).  The block structs and codebook grids are halo/ggml/ggml_common.h.
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/dp4a.hpp"
 #include "halo/kernels/packed_byte.hpp"
 #include "halo/kernels/q8_1_finite.hpp"
@@ -1549,6 +1550,66 @@ __global__ void __launch_bounds__(128) mmvq_multi_kernel(const uint8_t* __restri
     }
 }
 
+// One launch over several native matrices that share the activation: each row block picks its matrix from the
+// host-built descriptor table by row prefix.  Every column uses Split<TY>::load once per block and applies it to
+// the same ncols activations in the same order as mmvq_multi_kernel, so the results are bitwise identical.
+constexpr int kBatchWidth = 8;
+struct MmvqBatchArgs {
+    const uint8_t* w[kBatchWidth];
+    float* y[kBatchWidth];
+    int type[kBatchWidth];
+    int n_out[kBatchWidth];
+    int row0[kBatchWidth + 1];
+    size_t rb[kBatchWidth];
+    int n;
+    int total_rows;
+};
+
+template<int TY>
+__device__ __forceinline__ void batch_row_dot(const uint8_t* __restrict__ w, size_t rb,
+                                              const block_q8_1* __restrict__ x, int n_in, int ncols, int lane,
+                                              float* __restrict__ y, int n_out, int row) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    const int nb = n_in / F::qk, xb = n_in / 32;
+    const uint8_t* wr = w + (size_t) row * rb;
+    float s[kBatchWidth];
+#pragma unroll
+    for (int c = 0; c < kBatchWidth; ++c) s[c] = 0.0f;
+    for (int k = lane; k < nb * F::ipb; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W ww = S::template load<false>(wr, kbx, iqs, nullptr);
+#pragma unroll
+        for (int c = 0; c < kBatchWidth; ++c)
+            if (c < ncols) s[c] += S::apply(ww, x + (size_t) c * xb + kbx * (F::qk / 32), iqs);
+    }
+#pragma unroll
+    for (int c = 0; c < kBatchWidth; ++c)
+        if (c < ncols) s[c] = warp_sum(s[c]);
+#pragma unroll
+    for (int c = 0; c < kBatchWidth; ++c)
+        if (c < ncols && lane == c) y[(size_t) c * n_out + row] = s[c];
+}
+
+__global__ void __launch_bounds__(128) mmvq_batch_kernel(MmvqBatchArgs a, int n_in, int ncols,
+                                                         const block_q8_1* __restrict__ x) {
+    const int global_row = blockIdx.x * 4 + threadIdx.y;
+    if (global_row >= a.total_rows) return;
+    int m = 0;
+    while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
+    const int row = global_row - a.row0[m];
+    const int lane = threadIdx.x;
+    switch (a.type[m]) {
+#define BATCH_CASE(T)                                                                                                 \
+    case T:                                                                                                           \
+        batch_row_dot<T>(a.w[m], a.rb[m], x, n_in, ncols, lane, a.y[m], a.n_out[m], row);                             \
+        break;
+        MMVQ_FMTS(BATCH_CASE)
+#undef BATCH_CASE
+        default: break;
+    }
+}
+
 // ---------------------------------------------------------------- grouped native experts
 constexpr int GU_ROWS = 8;     // rows per block (one warp each)
 
@@ -2466,6 +2527,14 @@ __global__ void quantize_q8_1_kernel(const float* __restrict__ x, block_q8_1* __
     q8_1_store(x[i], y, i);
 }
 
+__global__ void quantize_q8_1_indexed_kernel(const float* __restrict__ x, const int32_t* __restrict__ row_ids,
+                                             block_q8_1* __restrict__ y, long long n, long long n_cols) {
+    const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const long long row = i / n_cols, col = i - row * n_cols;
+    q8_1_store(x[(size_t) row_ids[row] * (size_t) n_cols + (size_t) col], y, i);
+}
+
 // quantize_q8_1_kernel whose blocks past `qblocks` copy `n_words` words from src to dst instead
 __global__ void quantize_q8_1_copy_kernel(const float* __restrict__ x, block_q8_1* __restrict__ y, long long n,
                                           unsigned qblocks, const uint32_t* __restrict__ src, uint32_t* __restrict__ dst,
@@ -2478,6 +2547,18 @@ __global__ void quantize_q8_1_copy_kernel(const float* __restrict__ x, block_q8_
     const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     q8_1_store(x[i], y, i);
+}
+
+__global__ void clamped_relu2_quant_q8_1_kernel(const float* __restrict__ in, int n, float* __restrict__ out,
+                                                block_q8_1* __restrict__ y) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    const float v = in[i];
+    const float c = f32_from_bf16(native_bf16_from_f32(16.0f * __tanhf(v / 16.0f)));
+    const float r = c > 0.0f ? c : 0.0f;
+    const float o = f32_from_bf16(native_bf16_from_f32(r * r));
+    out[i] = o;
+    q8_1_store(o, y, i);
 }
 
 // swiglu_entries_kernel and quantize_q8_1_kernel in one pass, over the call's own entries only:
@@ -2918,7 +2999,14 @@ bool gu_mma_usable(const NativeExpertLayout& L) {
 }
 // iq_mmvq's IQ3_S calls of 2..8 columns with n_in % 512 == 0 on mmvq_iq3s_mma_kernel where the device runs it (the
 // same bits); iq_set_mmvq_mma turns it on for tests.
-bool g_mmvq_mma = false;
+bool env_mmvq_mma() {
+    static const bool on = []() {
+        const char* e = std::getenv("MMVQ_MMA");
+        return e != nullptr && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+bool g_mmvq_mma = env_mmvq_mma();
 // the fewest columns that take it
 int g_mmvq_mma_min_t = 4;
 std::atomic<long> g_mmvq_mma_launches{0};
@@ -3056,6 +3144,70 @@ void launch_down(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, c
     else native_down_multi_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
 }
 
+// ---------------------------------------------------------------- grouped single-W1 clamped-ReLU^2 native IQ experts
+// Entry e is blockIdx.y.  W1 is 4096 rows of 768 inputs, W2 768 rows of 4096 inputs.  Each warp is one row dot
+// through row_dot, the same accumulation order as iq_mmvq's columns; blob_ptrs and rows are read on the device.
+constexpr int kNativeSingleLatent = 768, kNativeSingleHidden = 4096;
+
+__device__ __forceinline__ float iq_bf_round(float x) {
+    return f32_from_bf16(native_bf16_from_f32(x));
+}
+
+__device__ __forceinline__ float iq_clamped_relu2_value(float v) {
+    const float c = iq_bf_round(16.0f * __tanhf(v / 16.0f));
+    const float r = c > 0.0f ? c : 0.0f;
+    return iq_bf_round(r * r);
+}
+
+template<int TY>
+__global__ void __launch_bounds__(128) iq_native_single_w1_kernel(const uint64_t* __restrict__ blob_ptrs,
+                                                                  const int32_t* __restrict__ rows,
+                                                                  const block_q8_1* __restrict__ xq,
+                                                                  float* __restrict__ h, size_t row_bytes) {
+    const int e = blockIdx.y;
+    const int row = blockIdx.x * 4 + threadIdx.y;
+    if (row >= kNativeSingleHidden) return;
+    const int lane = threadIdx.x;
+    const int nb = kNativeSingleLatent / Fmt<TY>::qk;
+    const uint8_t* wr = (const uint8_t*) (uintptr_t) blob_ptrs[e] + (size_t) row * row_bytes;
+    const block_q8_1* x = xq + (size_t) rows[e] * (kNativeSingleLatent / 32);
+    const float s = row_dot<TY>(wr, x, nb, lane);
+    if (lane == 0) h[(size_t) e * kNativeSingleHidden + row] = s;
+}
+
+template<int TY>
+__global__ void __launch_bounds__(128) iq_native_single_w2_kernel(const uint64_t* __restrict__ blob_ptrs,
+                                                                  const block_q8_1* __restrict__ hq,
+                                                                  float* __restrict__ partials, size_t row_bytes,
+                                                                  size_t w1_bytes) {
+    const int e = blockIdx.y;
+    const int row = blockIdx.x * 4 + threadIdx.y;
+    if (row >= kNativeSingleLatent) return;
+    const int lane = threadIdx.x;
+    const int nb = kNativeSingleHidden / Fmt<TY>::qk;
+    const uint8_t* wr =
+        (const uint8_t*) (uintptr_t) blob_ptrs[e] + w1_bytes + (size_t) row * row_bytes;
+    const block_q8_1* x = hq + (size_t) e * (kNativeSingleHidden / 32);
+    const float s = row_dot<TY>(wr, x, nb, lane);
+    if (lane == 0) partials[(size_t) e * kNativeSingleLatent + row] = s;
+}
+
+__global__ void __launch_bounds__(256) iq_native_act_quant_grouped_kernel(const float* __restrict__ h,
+                                                                          block_q8_1* __restrict__ hq) {
+    const int e = blockIdx.y;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int qb = blockIdx.x * 8 + warp;
+    if (qb >= kNativeSingleHidden / 32) return;
+    const long long i = (long long) e * kNativeSingleHidden + (long long) qb * 32 + lane;
+    q8_1_store(iq_clamped_relu2_value(h[i]), hq, i);
+}
+
+__global__ void iq_native_clamped_relu2_kernel(const float* __restrict__ in, int n, float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    out[i] = iq_clamped_relu2_value(in[i]);
+}
+
 }  // namespace
 
 #ifndef IQ_DEV_ONLY   // host side: another translation unit takes only the device code above
@@ -3105,6 +3257,19 @@ void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y,
     check("quantize_q8_1_rows");
 }
 
+void quantize_q8_1_rows_indexed(const float* x, const int32_t* row_ids, int64_t n_rows, int64_t n_cols, void* y,
+                                void* stream) {
+    if (n_rows <= 0) return;
+    if (n_cols <= 0 || (n_cols & 31) != 0) {
+        halo::log::error("halo", "quantize_q8_1_rows_indexed: bad width %lld", (long long) n_cols);
+        std::exit(1);
+    }
+    const long long n = (long long) n_rows * n_cols;
+    quantize_q8_1_indexed_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(
+        x, row_ids, (block_q8_1*) y, n, n_cols);
+    check("quantize_q8_1_rows_indexed");
+}
+
 void quantize_q8_1_rows_copy(const float* x, int64_t n_rows, int64_t n_cols, void* y, const void* src, void* dst,
                              int n_words, void* stream) {
     const long long n = (long long) n_rows * n_cols;
@@ -3127,6 +3292,152 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
         default: halo::log::error("halo", "iq_mmvq: type %d is not supported", t); std::exit(1);
     }
     check("iq_mmvq");
+}
+
+namespace {
+int batch_qk(int t) noexcept {
+    switch (t) {
+        case 20:
+        case 7:
+        case 6:
+        case 8: return 32;
+        case 42: return 64;
+        case 16:
+        case 17:
+        case 18:
+        case 19:
+        case 21:
+        case 22:
+        case 23:
+        case 29:
+        case 10:
+        case 11:
+        case 12:
+        case 13:
+        case 40: return 256;
+        default: return 0;
+    }
+}
+}  // namespace
+
+bool iq_mmvq_batch(const void* x_q8_1, int n_in, int ncols, const MmvqBatchDesc* matrices, int n_matrices,
+                   void* stream) {
+    if (x_q8_1 == nullptr || matrices == nullptr || n_in <= 0 || (n_in & 31) != 0 || ncols < 1 ||
+        ncols > kBatchWidth || n_matrices < 1 || n_matrices > kMmvqBatchMax ||
+        (((uintptr_t) x_q8_1) & 3u) != 0)
+        return false;
+    MmvqBatchArgs a{};
+    int total = 0;
+    for (int i = 0; i < n_matrices; ++i) {
+        const MmvqBatchDesc& d = matrices[i];
+        const int qk = batch_qk(d.type);
+        if (qk == 0 || n_in % qk != 0 || d.w == nullptr || d.y == nullptr || d.n_out <= 0 ||
+            (((uintptr_t) d.w | (uintptr_t) d.y) & 3u) != 0 || d.n_out > INT32_MAX - total)
+            return false;
+        const size_t rb = iq_row_bytes(d.type, n_in);
+        if (rb == 0) return false;
+        a.w[i] = static_cast<const uint8_t*>(d.w);
+        a.y[i] = d.y;
+        a.type[i] = d.type;
+        a.n_out[i] = d.n_out;
+        a.rb[i] = rb;
+        a.row0[i] = total;
+        total += d.n_out;
+    }
+    a.n = n_matrices;
+    a.total_rows = total;
+    a.row0[n_matrices] = total;
+    mmvq_batch_kernel<<<(unsigned) ((total + 3) / 4), dim3(32, 4), 0, (cudaStream_t) stream>>>(
+        a, n_in, ncols, static_cast<const block_q8_1*>(x_q8_1));
+    check("iq_mmvq_batch");
+    return true;
+}
+
+namespace {
+template<int TY>
+void launch_native_single_w1(const uint64_t* blob_ptrs, const int32_t* rows, int entries, const void* xq,
+                             float* h, size_t row_bytes, cudaStream_t s) {
+    const dim3 grid((unsigned) ((kNativeSingleHidden + 3) / 4), (unsigned) entries), block(32, 4);
+    iq_native_single_w1_kernel<TY><<<grid, block, 0, s>>>(blob_ptrs, rows, (const block_q8_1*) xq, h, row_bytes);
+}
+template<int TY>
+void launch_native_single_w2(const uint64_t* blob_ptrs, int entries, const void* hq, float* partials,
+                             size_t row_bytes, size_t w1_bytes, cudaStream_t s) {
+    const dim3 grid((unsigned) ((kNativeSingleLatent + 3) / 4), (unsigned) entries), block(32, 4);
+    iq_native_single_w2_kernel<TY><<<grid, block, 0, s>>>(blob_ptrs, (const block_q8_1*) hq, partials, row_bytes,
+                                                          w1_bytes);
+}
+}  // namespace
+
+void iq_native_single_w1_grouped(int w1_type, size_t w1_row_bytes, const uint64_t* blob_ptrs, const int32_t* rows,
+                                 int entries, int n_tokens, const void* xq_scratch, float* h_scratch, void* stream) {
+    if (entries <= 0) return;
+    if (n_tokens <= 0 || w1_row_bytes == 0 || entries > 65535) {
+        halo::log::error("halo", "iq_native_single_w1_grouped: bad arguments (entries %d, n_tokens %d)", entries,
+                         n_tokens);
+        std::exit(1);
+    }
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w1_type) {
+#define SINGLE_W1_CASE(T) case T: launch_native_single_w1<T>(blob_ptrs, rows, entries, xq_scratch, h_scratch, w1_row_bytes, s); break;
+        SINGLE_W1_CASE(16)
+        SINGLE_W1_CASE(17)
+        SINGLE_W1_CASE(18)
+        SINGLE_W1_CASE(21)
+        SINGLE_W1_CASE(22)
+#undef SINGLE_W1_CASE
+        default: halo::log::error("halo", "iq_native_single_w1_grouped: type %d is not supported", w1_type); std::exit(1);
+    }
+    check("iq_native_single_w1_grouped");
+}
+
+void iq_native_act_quant_grouped(const float* h_scratch, int entries, void* hq_scratch, void* stream) {
+    if (entries <= 0) return;
+    if (entries > 65535) {
+        halo::log::error("halo", "iq_native_act_quant_grouped: bad entries %d", entries);
+        std::exit(1);
+    }
+    const dim3 grid((unsigned) ((kNativeSingleHidden / 32 + 7) / 8), (unsigned) entries);
+    iq_native_act_quant_grouped_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(h_scratch, (block_q8_1*) hq_scratch);
+    check("iq_native_act_quant_grouped");
+}
+
+void iq_native_clamped_relu2(const float* in, int n, float* out, void* stream) {
+    if (n <= 0) return;
+    iq_native_clamped_relu2_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(in, n, out);
+    check("iq_native_clamped_relu2");
+}
+
+void iq_clamped_relu2_quant(const float* in, int n, float* out, void* q8, void* stream) {
+    if (n <= 0) return;
+    if ((n & 31) != 0 || in == nullptr || out == nullptr || q8 == nullptr) {
+        halo::log::error("halo", "iq_clamped_relu2_quant: bad geometry n=%d", n);
+        std::exit(1);
+    }
+    clamped_relu2_quant_q8_1_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(
+        in, n, out, static_cast<block_q8_1*>(q8));
+    check("iq_clamped_relu2_quant");
+}
+
+void iq_native_single_w2_grouped(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* blob_ptrs,
+                                 int entries, const void* hq_scratch, float* partials, void* stream) {
+    if (entries <= 0) return;
+    if (w2_row_bytes == 0 || entries > 65535) {
+        halo::log::error("halo", "iq_native_single_w2_grouped: bad arguments (entries %d)", entries);
+        std::exit(1);
+    }
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w2_type) {
+#define SINGLE_W2_CASE(T) case T: launch_native_single_w2<T>(blob_ptrs, entries, hq_scratch, partials, w2_row_bytes, w1_bytes, s); break;
+        SINGLE_W2_CASE(16)
+        SINGLE_W2_CASE(17)
+        SINGLE_W2_CASE(18)
+        SINGLE_W2_CASE(21)
+        SINGLE_W2_CASE(22)
+#undef SINGLE_W2_CASE
+        default: halo::log::error("halo", "iq_native_single_w2_grouped: type %d is not supported", w2_type); std::exit(1);
+    }
+    check("iq_native_single_w2_grouped");
 }
 
 void iq_dequant_f16(int t, const void* src, int64_t n, uint16_t* dst, void* stream, const float* scale) {

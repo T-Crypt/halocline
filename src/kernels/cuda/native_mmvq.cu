@@ -1610,7 +1610,14 @@ __global__ void __launch_bounds__(256, 2) native_iq4_xs_mma_kernel(const IQ4XSBl
 
 // ncols > 1 IQ4_XS in exact mode on native_iq4_xs_mma_kernel where the device runs it (the same bits);
 // native_mmvq_set_mma turns it on for tests.
-bool g_mmvq_mma = false;
+bool env_mmvq_mma() {
+    static const bool on = []() {
+        const char* e = std::getenv("MMVQ_MMA");
+        return e != nullptr && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
+    }();
+    return on;
+}
+bool g_mmvq_mma = env_mmvq_mma();
 // the fewest columns that take it (one more where the projection narrows its input)
 int g_mmvq_mma_min_t = 4;
 std::atomic<long> g_mmvq_mma_launches{0};

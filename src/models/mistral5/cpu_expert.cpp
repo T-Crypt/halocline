@@ -1,5 +1,8 @@
 #include "cpu_expert.hpp"
 
+#include "halo/kernels/cpu/expert_layout.hpp"
+#include "halo/kernels/cpu/iq_avx512.hpp"
+
 #include <immintrin.h>
 
 #include <algorithm>
@@ -495,7 +498,9 @@ CPU_AVX512_BF16 inline void w1_bf16_block8(const uint16_t* w8, const uint16_t* x
     }
     for (int j = 0; j < TB; ++j) {
         float v[8];
+#if defined(__clang__)
 #pragma unroll
+#endif
         for (int q = 0; q < 8; ++q) v[q] = _mm512_reduce_add_ps(acc[q][j]);
         activate8(h + (size_t) (t + j) * kHidden + r, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
     }
@@ -1221,6 +1226,50 @@ bool cpu_bf16_w1_on() {
     return on;
 }
 
+constexpr int kNativeMaxTok = 8;
+
+CPU_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuTask& task, float* wrow) {
+    if (task.n <= 0) return;
+    const void* act_ptrs[kNativeMaxTok];
+    float* out_ptrs[kNativeMaxTok];
+    for (int j0 = 0; j0 < task.n; j0 += kNativeMaxTok) {
+        const int nt = std::min(kNativeMaxTok, task.n - j0);
+        for (int t = 0; t < nt; ++t) {
+            act_ptrs[t] = fmt.xq + (size_t) task.rows[j0 + t] * (size_t) kCpuNativeXqBytes;
+            out_ptrs[t] = wrow + (size_t) t * kHidden;
+        }
+        halo::kernels::cpu::iq512_rows(fmt.w1_type, task.blob, fmt.w1_row_bytes, kLatent, act_ptrs, nt, out_ptrs,
+                                       task.row0, task.row1);
+        for (int t = 0; t < nt; ++t) {
+            float* row = wrow + (size_t) t * kHidden;
+            uint8_t* dst = task.hq + (size_t) (j0 + t) * (size_t) kCpuNativeHqBytes;
+            for (int r = task.row0; r < task.row1; r += 256) {
+                float* block = row + r;
+                for (int i = 0; i < 256; i += 16)
+                    _mm512_storeu_ps(block + i, activate_ps(_mm512_loadu_ps(block + i)));
+                halo::kernels::cpu::quantize_q8_K_avx512(block, dst + (size_t) (r / 256) * 292, 256);
+            }
+        }
+    }
+}
+
+void native_w2_task(const CpuNativeFmt& fmt, const CpuTask& task) {
+    if (task.n <= 0) return;
+    const void* act_ptrs[kNativeMaxTok];
+    float* out_ptrs[kNativeMaxTok];
+    const uint8_t* w2 = task.blob + fmt.w1_bytes;
+    for (int j0 = 0; j0 < task.n; j0 += kNativeMaxTok) {
+        const int nt = std::min(kNativeMaxTok, task.n - j0);
+        for (int t = 0; t < nt; ++t) {
+            const int j = j0 + t;
+            act_ptrs[t] = task.hq + (size_t) j * (size_t) kCpuNativeHqBytes;
+            out_ptrs[t] = task.out + (size_t) j * kLatent;
+        }
+        halo::kernels::cpu::iq512_rows(fmt.w2_type, w2, fmt.w2_row_bytes, kHidden, act_ptrs, nt, out_ptrs,
+                                       task.row0, task.row1);
+    }
+}
+
 }  // namespace
 
 void mxfp4_permute_down_colmajor_host(uint8_t* blob) {
@@ -1284,6 +1333,8 @@ struct CpuExpertPool::Impl {
     std::atomic<int> active{0};
     int idle = 0;
     bool colmajor_down = false;
+    bool native_mode = false;
+    CpuNativeFmt native_fmt;
 
     void run_tasks(Scratch& s) {
         bool finish = false;
@@ -1291,8 +1342,12 @@ struct CpuExpertPool::Impl {
             const int i = next1.fetch_add(1, std::memory_order_relaxed);
             if (i < (int) w1.size()) {
                 const CpuTask& task = w1[(size_t) i];
-                w1_range(task.blob, task.x, task.rows, task.n, task.row0, task.row1, s.wrow.data(), task.h,
-                         &s.split);
+                if (native_mode) {
+                    native_w1_task(native_fmt, task, s.wrow.data());
+                } else {
+                    w1_range(task.blob, task.x, task.rows, task.n, task.row0, task.row1, s.wrow.data(), task.h,
+                             &s.split);
+                }
                 const int g = task.group;
                 GroupState& gs = groups[g];
                 if (gs.w1_done.fetch_add(1, std::memory_order_acq_rel) + 1 == gs.w1_total)
@@ -1310,8 +1365,12 @@ struct CpuExpertPool::Impl {
                 const int j = gs.next2.fetch_add(1, std::memory_order_relaxed);
                 if (j >= gs.w2_count) continue;
                 const CpuTask& task = w2[(size_t) (gs.w2_begin + j)];
-                w2_range(task.blob, task.h, task.n, task.row0, task.row1, s.wrow.data(), task.out, &s.split,
-                         colmajor_down);
+                if (native_mode) {
+                    native_w2_task(native_fmt, task);
+                } else {
+                    w2_range(task.blob, task.h, task.n, task.row0, task.row1, s.wrow.data(), task.out, &s.split,
+                             colmajor_down);
+                }
                 worked = true;
                 if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == total_tasks) finish = true;
                 break;
@@ -1341,6 +1400,46 @@ struct CpuExpertPool::Impl {
         }
     }
     int max_group = 0;
+
+    void publish(const std::vector<CpuTask>& w1_in, const std::vector<CpuTask>& w2_in, bool native,
+                 const CpuNativeFmt* fmt) {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            w1 = w1_in;
+            w2 = w2_in;
+            native_mode = native;
+            if (fmt != nullptr) native_fmt = *fmt;
+            next1.store(0, std::memory_order_relaxed);
+            completed.store(0, std::memory_order_relaxed);
+            total_tasks = (int) w1.size() + (int) w2.size();
+            int max_group_value = 0;
+            for (const CpuTask& t : w1) max_group_value = std::max(max_group_value, t.group);
+            for (const CpuTask& t : w2) max_group_value = std::max(max_group_value, t.group);
+            if (max_group_value >= kMaxGroups) max_group_value = kMaxGroups - 1;
+            max_group = max_group_value;
+            for (int g = 0; g <= max_group; ++g) {
+                GroupState& gs = groups[g];
+                gs.w1_done.store(0, std::memory_order_relaxed);
+                gs.next2.store(0, std::memory_order_relaxed);
+                gs.ready.store(0, std::memory_order_relaxed);
+                gs.w1_total = 0;
+                gs.w2_begin = 0;
+                gs.w2_count = 0;
+            }
+            for (const CpuTask& t : w1) ++groups[t.group].w1_total;
+            for (int i = 0; i < (int) w2.size(); ++i) {
+                GroupState& gs = groups[w2[(size_t) i].group];
+                if (gs.w2_count == 0) gs.w2_begin = i;
+                ++gs.w2_count;
+            }
+            for (int g = 0; g <= max_group; ++g)
+                if (groups[g].w1_total == 0) groups[g].ready.store(1, std::memory_order_relaxed);
+            idle = 0;
+            epoch++;
+            running = true;
+        }
+        wake.notify_all();
+    }
 };
 
 CpuExpertPool::CpuExpertPool(int workers, bool enabled) : impl_(std::make_unique<Impl>()) {
@@ -1400,6 +1499,20 @@ void CpuExpertPool::set_active_workers(int workers) {
 
 bool cpu_expert_usable() { return host_avx512_ok(); }
 
+bool cpu_native_iq_supported(int w1_type, int w2_type) {
+    return halo::kernels::cpu::cpu_avx512_ok() && halo::kernels::cpu::iq512_supported(w1_type) &&
+           halo::kernels::cpu::iq512_supported(w2_type);
+}
+
+bool cpu_native_quant_x(const float* x, int n, uint8_t* dst) {
+    if (!halo::kernels::cpu::cpu_avx512_ok() || n < 0) return false;
+    if (n > 0 && (x == nullptr || dst == nullptr)) return false;
+    for (int j = 0; j < n; ++j)
+        halo::kernels::cpu::quantize_q8_K_avx512(x + (size_t) j * kLatent,
+                                                 dst + (size_t) j * kCpuNativeXqBytes, kLatent);
+    return true;
+}
+
 void cpu_mxfp4_expert_once(const uint8_t* blob, const float* x, const int32_t* rows, int n, float* out) {
     if (!cpu_expert_usable() || n <= 0) return;
     AlignedFloatVector wrow(8 * kHidden), h((size_t) n * kHidden);
@@ -1446,40 +1559,25 @@ double cpu_mxfp4_probe_us(CpuExpertPool& pool, const uint8_t* const* blobs, size
 
 void CpuExpertPool::start(const std::vector<CpuTask>& w1, const std::vector<CpuTask>& w2) {
     if (!impl_->usable || (w1.empty() && w2.empty())) return;
-    {
-        std::lock_guard<std::mutex> lock(impl_->mu);
-        impl_->w1 = w1;
-        impl_->w2 = w2;
-        impl_->next1.store(0, std::memory_order_relaxed);
-        impl_->completed.store(0, std::memory_order_relaxed);
-        impl_->total_tasks = (int) w1.size() + (int) w2.size();
-        int max_group = 0;
-        for (const CpuTask& t : w1) max_group = std::max(max_group, t.group);
-        for (const CpuTask& t : w2) max_group = std::max(max_group, t.group);
-        if (max_group >= Impl::kMaxGroups) max_group = Impl::kMaxGroups - 1;
-        impl_->max_group = max_group;
-        for (int g = 0; g <= max_group; ++g) {
-            Impl::GroupState& gs = impl_->groups[g];
-            gs.w1_done.store(0, std::memory_order_relaxed);
-            gs.next2.store(0, std::memory_order_relaxed);
-            gs.ready.store(0, std::memory_order_relaxed);
-            gs.w1_total = 0;
-            gs.w2_begin = 0;
-            gs.w2_count = 0;
-        }
-        for (const CpuTask& t : w1) ++impl_->groups[t.group].w1_total;
-        for (int i = 0; i < (int) w2.size(); ++i) {
-            Impl::GroupState& gs = impl_->groups[w2[(size_t) i].group];
-            if (gs.w2_count == 0) gs.w2_begin = i;
-            ++gs.w2_count;
-        }
-        for (int g = 0; g <= max_group; ++g)
-            if (impl_->groups[g].w1_total == 0) impl_->groups[g].ready.store(1, std::memory_order_relaxed);
-        impl_->idle = 0;
-        impl_->epoch++;
-        impl_->running = true;
+    impl_->publish(w1, w2, false, nullptr);
+}
+
+void CpuExpertPool::start_native(const CpuNativeFmt& fmt, const std::vector<CpuTask>& w1,
+                                 const std::vector<CpuTask>& w2) {
+    if (!impl_->usable || (w1.empty() && w2.empty())) return;
+    if (!cpu_native_iq_supported(fmt.w1_type, fmt.w2_type) || fmt.xq == nullptr) return;
+    for (const CpuTask& t : w1) {
+        if (t.n < 0 || t.row0 < 0 || t.row1 < t.row0 || t.row1 > kHidden) return;
+        if ((t.row0 & 255) != 0 || (t.row1 & 255) != 0) return;
+        if (t.group < 0 || t.group >= Impl::kMaxGroups) return;
+        if (t.n > 0 && (t.hq == nullptr || t.blob == nullptr || t.rows == nullptr)) return;
     }
-    impl_->wake.notify_all();
+    for (const CpuTask& t : w2) {
+        if (t.n < 0 || t.row0 < 0 || t.row1 < t.row0 || t.row1 > kLatent) return;
+        if (t.group < 0 || t.group >= Impl::kMaxGroups) return;
+        if (t.n > 0 && (t.hq == nullptr || t.blob == nullptr || t.out == nullptr)) return;
+    }
+    impl_->publish(w1, w2, true, &fmt);
 }
 
 void CpuExpertPool::wait() {

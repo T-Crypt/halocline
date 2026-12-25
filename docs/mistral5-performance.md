@@ -1,6 +1,6 @@
 # Mistral 5 Nano on the RTX 4090: performance and roadmap
 
-**Current prefill: Q8_0 MMQ dense projections with split-BF16 fallback, one-term BF16 grouped experts (`HALO_MISTRAL_MOE_TERMS=2` for two), and the tensor-core WY GDP scan.**
+**Current prefill: Q8_0 MMQ dense projections with split-BF16 fallback, one-term BF16 grouped experts (`HALO_MISTRAL_MOE_TERMS=2` for two), and the tensor-core WY GDP scan. The compact native pack batches native IQ expert MMQ products in groups of up to 16 experts with a staged device gather.**
 **Decode and projection weights: BF16X near-lossless by default. `--trunk bf16` keeps the stored BF16 trunk, `--trunk bf16x-lossless` adds sparse overflow tables for exact BF16 weights, and `--trunk mxfp8` selects runtime MXFP8 block-32 quantization of the 112 `qscale_weight` matrices.** The opt-in MXFP8 path is lossy: a 16-token prompt diagnostic kept top-1 agreement at 100% with first-row KL 0.02518; an earlier 20-chunk MXFP8 pack gate measured KLD 0.00372 and top-1 97.27%.
 On the 59,995,682,610-byte Mistral5 pack, BF16X covers all 443 block-aligned BF16 tensors (9.452 GiB, 99.95% of BF16 bytes); with the packed GPU row layout, `bf16x` stores 6.81 GiB at 11.52 bpw with 2.087% clamped elements and 99.437% exact bits. `bf16x-lossless` adds the same row layout and 411 MiB of CSR overflow tables, and reconstructs every BF16 bit. On the 4x500k server, `bf16x` reduced GPU weights 7.96 to 5.72 GiB and grew the expert cache from 4,037 to 4,733 slots; after adding the packed GPU row layout it uses 5.73 GiB and 4,836 slots (15.05 GiB) with the three-slot slot-full-context layout. Lossless reduced GPU weights to about 6.07 GiB before the row-layout padding and grew it to 4,622 slots. Both modes loaded and served requests; the first 96-token check measured 82.2 tok/s (near-lossless) and 74.1 to 75.3 tok/s (lossless) against 68.1 tok/s for the initial BF16 check. Lossless weights restored all four greedy tokens and all four top-1 logits on the fixed-cache 16-token diagnostic; logits still differed by up to 0.58 from the different decode-kernel summation order and expert placement. On four natural wikitext test chunks (1,020 scored rows, rows 256..510), near-lossless against lossless with the same compressed decode kernels and fixed placement measured KLD mean 0.00115, median 0.00024, p99 0.01365, max 0.05487, and top-1 agreement 99.80%; this isolates weight compression from kernel summation order.
 The projection fallback splits each activation into two BF16 terms. Grouped experts use one BF16
@@ -147,7 +147,12 @@ activation vector keeps read-only caching. On a warmed four-token microbenchmark
 For 1-8 row decode windows, the wide residual write and the next sublayer's wide read plus RMSNorm
 run in one 256-thread block per row (`wide_write_read`), bitwise equal to the separate kernels. The
 H=3072 kernels store the residual streams as packed BF16x4 vectors and read/write the update,
-output, and norm vectors as float4, including the separate-write and fused paths. On paired
+output, and norm vectors as float4, including the separate-write and fused paths. Q8_1 activation
+quantization is fused into those wide readers/writers and into gated RMSNorm, RMSNorm rows/vectors
+and the clamped-ReLU² epilogue for both single and batched windows, with bitwise parity against the
+separate quantize launch. The BF16 matrices sharing the GDP input and the sparse K/V/indexer input
+use one `bf16_proj_batch` launch with the same per-row arithmetic as `bf16_gemv_fp32_mmvf_multi`.
+On paired
 49,379-token prompts the total `d_wide` GPU event time fell from 791.8 ms to 768.8 ms (-2.9%),
 with identical prompt wall time within the CPU-MoE noise.
 Small-row dense and shared-expert `w1` projections apply `clamped_relu2` and its BF16 rounding points
@@ -229,28 +234,71 @@ source-quantized, so the config does not pass `--draft-vocab`; the MTP draft hea
 The live 1,000,000-token load reports `1081 tensors, 2.45 GiB on the GPU; experts 32.09 GiB (mapped file)`,
 `split-BF16 + Q8_0 MMQ + one-term MoE tensor prefill`, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096 cells`,
 `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4611.5 MiB`, `expert scratch 102.0 MiB`,
-`expert cache: 5871 slots (18.28 GiB), first layer 325, last 176, draft 64, shared by 3 sessions`,
-`resident RAM mode: 19.96 GiB of experts in RAM (page-locked), 5871 in the GPU cache`, and
-`788 MiB of VRAM free with everything loaded`. With `--spec 0` the loader skips every `mtp_*` tensor and maps only the
-28 target expert layers. With `--spec 4` it maps the MTP layer and its initial 64-slot draft quota. Server mode applies
-the adaptive expert tier every decode window with up to 16 swaps and decay 0.85; the saved expert-profile file is loaded
-on start when present. MTP drafts when one slot is active; with two or more active slots verification rows compete with
-fresh batch rows, so the server leaves MTP idle and preserves the non-drafting rate.
+`expert cache: 8698 slots (18.29 GiB), first layer 486, last 260, draft 64, shared by 3 sessions`,
+`resident RAM mode: 14.04 GiB of experts in RAM (page-locked), 8698 in the GPU cache`, and
+`800 MiB of VRAM free with everything loaded`. Native target expert groups above eight rows batch their MMQ
+products in groups of up to 16 experts using a staged 16-byte gather (`copy_blob_group`), keeping the same MMQ
+arithmetic; smaller groups use iq_mmvq. During decode, native IQ decode/verify windows use the grouped single-W1
+clamped-ReLU² path (one W1 launch, one activation+quantize launch and one W2 launch over all routed entries,
+bitwise equal to the per-entry iq_mmvq sequence), with up to 8-row trunk projections routed through native_mmvq
+for Q8_0, Q4_K and IQ4_XS and the four quantized GDP input matrices issued in one heterogeneous `iq_mmvq_batch`
+launch. Q8_1 activation quantization is fused into wide residual read/write, gated RMSNorm, RMSNorm rows/vectors
+and the clamped-ReLU² epilogue, using the same block arithmetic and warp reduction order as the separate
+quantizer. Native target experts and the embedded MXFP4 MTP layer offload resident-RAM misses to the 11-worker CPU
+pool (Q8_K activations, clamped ReLU² with BF16 rounding) while resident GPU work runs on the async MoE stream;
+the projection Q8_1 activation cache reuses unchanged inputs. The embedded MXFP4 MTP layer uses the
+device-planned MoE tail and its CPU mailbox even with native IQ target layers (`HALO_MISTRAL_MTP_DEV=0` disables it
+for comparison). MTP drafter FP8 indexer scoring uses the tensor-core row kernel; the captured drafter graph scores
+the ring in logical position order, runs the multi-CTA dynamic top-k with its count-zero tail and uses a
+device-count sparse-attention kernel, so graph replay starts at position 1. The same logical-ring scoring,
+count-zero-filled top-k, device-count attention and fused norm-indexer-store path works for BF16 KV as well as
+FP8 KV. Graphs are pre-captured in
+`prepare()` for 2- and 3-draft chains, the MoE service runs inline after the graph launch, and slot-pointer and
+residency-table uploads skip unchanged snapshots. `MMVQ_MMA=1` enables the IQ3_S/IQ4_XS tensor-core multi-column
+paths at startup. Single-row target FP8 indexer scoring uses the tensor-core row kernel. Prompt-end cache regrowth
+keeps the borrowed slots as free slots and decode admits needed experts lazily from retained RAM homes; no eager
+2.1 GiB refill or synchronous RAM-home compaction runs inside decode. With `--spec 0` the loader skips every
+`mtp_*` tensor and maps only the 28 target expert layers. With `--spec 4` it maps the MTP layer and its initial
+64-slot draft quota. Server mode applies the adaptive expert tier every decode window with up to 16 swaps and decay
+0.85; the saved expert-profile file is loaded on start when present. MTP drafts when one slot is active; with two
+or more active slots verification rows compete with fresh batch rows, so the server leaves MTP idle and preserves
+the non-drafting rate.
+
+Live compact-pack measurements after the native-expert grouped/CPU/stream/MTP-tail fixes: a 26-token prompt
+streamed 128 tokens at 181.5 tok/s on a warm repeat (127.5 tok/s cold first request) with 54/102 MTP drafts
+accepted, 91.8% cache hit rate and 0.0% PCIe share; a fresh 22,122-token prompt read in 4,446 ms (4,976 tok/s)
+and decoded 96 tokens at 156.5 tok/s with 49/71 drafts accepted and 0.0% PCIe share; cached-prefix repeats decoded
+at 166.1 tok/s. A fresh 31,714-token prompt read in 6,024 ms (5,265 tok/s) and decoded at 153.0 tok/s with 48/76
+drafts accepted and 87.3% cache hit rate. Earlier baselines measured 84.6 tok/s short and 57.4 tok/s on the
+31,422-token request; the 31,422-token prompt read at 4,923 tok/s in the MMQ-only build.
+
+The next pass adds native expert MMQ batching for prefill, fused producer/Q8_1 kernels, GDP projection batching,
+native_mmvq routing for the Q8_0/Q4_K/IQ4_XS trunk matrices, and dynamic MTP graph replay from short contexts.
+On a clean repeat the short warm prompt measured 186.3 tok/s median; a fresh 22,122-token prompt read in
+4,048-4,170 ms (5,305-5,464 tok/s) and decoded at 153-169 tok/s depending on draft acceptance and host CPU load,
+with cached repeats reaching 182-187 tok/s under the same profile. A fresh 31,714-token prompt read in 5,590-5,722 ms
+(5,542-5,674 tok/s). The opt-in profile of the dominant 3-row verify window measured 11.5 ms wall / 11.8 ms GPU:
+projection `e_proj` 5.44 ms GPU (46%), MoE `f_moe` 2.28 ms GPU / 9.25 ms host wall, sparse attention 1.44 ms,
+GDP 0.84 ms, wide residual 0.76 ms, indexer 0.52 ms and head 0.46 ms; a 1-row window measured 8.07 ms wall /
+8.30 ms GPU with `e_proj` 4.49 ms. The profile sync overhead and the absence of graph replay inflate these
+wall figures slightly. Earlier profile measurements before this pass reported `e_proj` 6.84 ms and `f_moe` 1.03 ms
+GPU / 7.86 ms wall on a different window mix.
 
 Measured live-load budget on the RTX 4090 (24 GiB):
 
 | Consumer | Size |
 |---|---:|
 | GPU trunk weights | 2.45 GiB (source-quantized trunk, stored BF16 matrices) |
-| Expert cache | 5,871 slots (18.28 GiB; 64 initial draft slots with `--spec 4`, 32 floor) |
-| Expert resident RAM | 19.96 GiB page-locked (5,871 experts remain in the GPU cache) |
+| Expert cache | 8,698 slots (18.29 GiB; 64 initial draft slots with `--spec 4`, 32 floor) |
+| Expert resident RAM | 14.04 GiB page-locked (8,698 experts remain in the GPU cache) |
+| Retained RAM homes after prompt borrow | up to about 2.1 GiB page-locked until the next fresh prompt releases cached homes |
 | Target and MTP KV pinned tail | 3.91 GiB per slot in host RAM (`kv` FP8, `kv-resident 5120`) |
 | Host embedding cache | 1.50 GiB host RAM (stored BF16) |
 | Indexer elastic floor | 16 MiB VRAM per slot at load, grows on demand |
 | Borrowed prefill scratch | 4,611.5 MiB reported at load, released after the prompt |
 | Tensor-core scratch | 384.0 MiB x16 plus 72.0 MiB weight16 |
 | Expert scratch | 102.0 MiB |
-| Free VRAM after load | 788 MiB |
+| Free VRAM after load | 800 MiB |
 
 ### Earlier 60 GB MXFP4-pack configuration and measurements
 
@@ -610,7 +658,11 @@ settled.
 ## CPU expert assist
 
 On x86-64 CPUs with AVX-512F/BW/VL/DQ, Mistral5 sizes its CPU pool with the shared `auto_pool_workers`
-layout. Grouped-MoE experts
+layout. In native IQ packs, resident-RAM target experts that are not in the GPU cache can run on the same pool
+during decode and verify windows (`T <= 8`): the blob is read directly as single W1 + clamped ReLU² + W2 with
+256-row W1 scheduling and IQ row kernels using Q8_K activations. This differs from the GPU native path's Q8_1
+activation rounding by roughly `1e-3` relative; `HALO_MISTRAL_CPU=0` disables both native and MXFP4 host experts.
+The embedded MXFP4 MTP layer also uses the pool for its decode misses. Grouped-MoE MXFP4 experts
 excluded from VRAM residency (the ones that would stream through scratch) are computed from the mapped MXFP4
 blobs on the host while the GPU computes resident experts. The host copies `moe_latent_in_` once per
 layer. It computes w1 with FP32 accumulation and w2 with the reference BF16 activation rounding. It

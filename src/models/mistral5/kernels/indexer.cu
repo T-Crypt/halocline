@@ -188,6 +188,86 @@ __global__ void indexer_topk_kernel(const float* __restrict__ scores, int64_t ro
         out[i] = (int32_t) (0xFFFFFFFFu - (uint32_t) (s_keys[i] & 0xFFFFFFFFu));
 }
 
+__device__ uint16_t f_to_bf16(float x) { return ::halo::kernels::native_bf16_from_f32(x); }
+
+__global__ void store_indexer_k_norm_bf16_cell_mod_kernel(const float* __restrict__ raw,
+                                                          const uint16_t* __restrict__ w,
+                                                          const uint16_t* __restrict__ b, float eps,
+                                                          uint16_t* __restrict__ base,
+                                                          const int32_t* __restrict__ cell_dev, int add, int mod) {
+    __shared__ float red[8];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const int cell = *cell_dev + add;
+    const int slot = mod > 0 ? cell % mod : cell;
+    uint16_t* out = base + (size_t) slot * 128;
+    float sum = 0.f;
+    for (int i = tid; i < 128; i += nt) sum += raw[i];
+    sum = warp_sum(sum);
+    if (lane == 0) red[warp] = sum;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = s / 128.0f;
+    }
+    __syncthreads();
+    const float mean = red[0];
+    float var = 0.f;
+    for (int i = tid; i < 128; i += nt) {
+        const float d = raw[i] - mean;
+        var += d * d;
+    }
+    var = warp_sum(var);
+    __syncthreads();
+    if (lane == 0) red[warp] = var;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / 128.0f + eps);
+    }
+    __syncthreads();
+    const float rstd = red[0];
+    for (int i = tid; i < 128; i += nt)
+        out[i] = f_to_bf16((raw[i] - mean) * rstd * f32_from_bf16(w[i]) + f32_from_bf16(b[i]));
+}
+
+__global__ void mtp_indexer_scores_bf16_ring_dyn_kernel(
+    const float* __restrict__ q, const float* __restrict__ weights, float wscale, const uint16_t* __restrict__ rows,
+    const int32_t* __restrict__ cell_dev, int add, int window, int cells, float* __restrict__ scores,
+    int32_t* __restrict__ npos_dev) {
+    extern __shared__ float s_q[];
+    const int tid = (int) threadIdx.x;
+    for (int i = tid; i < 4 * 128; i += (int) blockDim.x) s_q[i] = q[i];
+    __syncthreads();
+    const int warp = tid >> 5, lane = tid & 31;
+    const int cell = *cell_dev + add;
+    const int start = window > 0 && cell + 1 > window ? cell + 1 - window : 0;
+    const int n_pos = cell + 1 - start;
+    const int slot_start = window > 0 ? start % cells : start;
+    if (blockIdx.x == 0 && tid == 0 && npos_dev != nullptr) *npos_dev = n_pos > 0 ? n_pos - 1 : 0;
+    for (int s = (int) blockIdx.x * 8 + warp; s < cells; s += (int) gridDim.x * 8) {
+        const int rel = (s - slot_start + cells) % cells;
+        if (n_pos <= 0 || rel >= n_pos) continue;
+        const uint16_t* kk = rows + (size_t) s * 128;
+        float kv[4];
+#pragma unroll
+        for (int w = 0; w < 4; ++w) kv[w] = f32_from_bf16(kk[w * 32 + lane]);
+        float total = 0.f;
+        for (int h = 0; h < 4; ++h) {
+            float dot = 0.f;
+#pragma unroll
+            for (int w = 0; w < 4; ++w) {
+                const float part = warp_sum(s_q[h * 128 + w * 32 + lane] * kv[w]);
+                if (lane == 0) dot += part;
+            }
+            if (lane == 0) total += fmaxf(dot, 0.f) * weights[h];
+        }
+        if (lane == 0) scores[rel] = total * wscale;
+    }
+}
+
 }  // namespace
 
 __global__ void sum_heads_kernel(const float* __restrict__ dots, const float* __restrict__ weights, int width,
@@ -221,6 +301,31 @@ void indexer_scores(const float* q, const float* weights, float weights_scale, c
     indexer_scores_kernel<<<grid, threads, shmem, (cudaStream_t) stream>>>(q, weights, weights_scale, k_cache, n, heads,
                                                                          head_dim, scores);
     check("indexer_scores");
+}
+
+void store_indexer_k_norm_bf16_cell_mod(uint16_t* base, const int32_t* cell_dev, int add, int mod, const float* raw,
+                                        const uint16_t* norm_w, const uint16_t* norm_b, float eps, void* stream) {
+    if (base == nullptr || cell_dev == nullptr || raw == nullptr || mod <= 0) {
+        halo::log::error("halo mistral5", "store_indexer_k_norm_bf16_cell_mod: bad arguments");
+        std::abort();
+    }
+    store_indexer_k_norm_bf16_cell_mod_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(
+        raw, norm_w, norm_b, eps, base, cell_dev, add, mod);
+    check("store_indexer_k_norm_bf16_cell_mod");
+}
+
+void mtp_indexer_scores_bf16_ring_dyn(const float* q, const float* weights, float wscale, const uint16_t* rows,
+                                      const int32_t* cell_dev, int add, int window, int cells, float* scores,
+                                      int32_t* npos_dev, void* stream) {
+    if (cells <= 0 || window <= 0 || cells < window || cell_dev == nullptr) {
+        halo::log::error("halo mistral5", "mtp_indexer_scores_bf16_ring_dyn: bad geometry window=%d cells=%d", window,
+                         cells);
+        std::abort();
+    }
+    const unsigned blocks = (unsigned) ((cells + 7) / 8);
+    mtp_indexer_scores_bf16_ring_dyn_kernel<<<blocks, 256, 4 * 128 * sizeof(float), (cudaStream_t) stream>>>(
+        q, weights, wscale, rows, cell_dev, add, window, cells, scores, npos_dev);
+    check("mtp_indexer_scores_bf16_ring_dyn");
 }
 
 // A tile of adjacent verification rows scores against the same BF16 key cache in one launch. Each warp owns one
@@ -480,12 +585,14 @@ __global__ void topk_ws_collect_kernel(const float* __restrict__ scores, const i
     }
 }
 
-__global__ void topk_ws_sort_kernel(const uint64_t* keys, int rows, int k, int32_t* out_idx) {
+__global__ void topk_ws_sort_kernel(const uint64_t* __restrict__ keys, const uint32_t* __restrict__ count, int rows,
+                                    int k, int32_t* __restrict__ out_idx) {
     __shared__ uint64_t s[kTopkMax];
     const int row = (int) blockIdx.x;
     if (row >= rows) return;
     const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
-    for (int i = tid; i < k; i += nt) s[i] = keys[(size_t) row * (size_t) k + i];
+    const int have = (int) count[row];
+    for (int i = tid; i < k; i += nt) s[i] = i < have ? keys[(size_t) row * (size_t) k + i] : 0ull;
     __syncthreads();
     bitonic_sort_desc(s, k);
     for (int i = tid; i < k; i += nt)
@@ -534,7 +641,7 @@ void indexer_topk_dyn_ws(const float* scores, int n_rows, const int32_t* pos_dev
     topk_ws_collect_kernel<<<hist_grid, 256, 0, st>>>(scores, pos_dev, base_off, stride_off, n_inc, k, prefix,
                                                       count, keys, compact_keys, use_compact, compact_n);
     check("indexer_topk_dyn_ws collect");
-    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, n_rows, k, out_idx);
+    topk_ws_sort_kernel<<<n_rows, 512, 0, st>>>(keys, count, n_rows, k, out_idx);
     check("indexer_topk_dyn_ws sort");
 }
 

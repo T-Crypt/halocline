@@ -2,8 +2,10 @@
 #include "halo/models/mistral5/kernels.hpp"
 
 #include "halo/kernels/bf16_bits.hpp"
+#include "halo/kernels/q8_1_finite.hpp"
 #include "halo/log.hpp"
 
+#include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
 #include <cmath>
@@ -16,6 +18,31 @@ namespace {
 __device__ __forceinline__ float bf_to_f(uint16_t h) { return ::halo::kernels::f32_from_bf16(h); }
 __device__ __forceinline__ uint16_t f_to_bf(float x) { return ::halo::kernels::native_bf16_from_f32(x); }
 __device__ __forceinline__ float bf_round(float x) { return bf_to_f(f_to_bf(x)); }
+
+struct Q81Block {
+    half2 ds;
+    int8_t qs[32];
+};
+static_assert(sizeof(Q81Block) == 36 && alignof(Q81Block) == 4);
+
+// Same arithmetic and warp order as iq_kernels.cu's quantize_q8_1_kernel for one 32-value block held by a warp.
+__device__ __forceinline__ void q8_store_lane(float xi, Q81Block* __restrict__ dst, int lane) {
+    float amax = fabsf(xi), sum = xi;
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
+        sum += __shfl_xor_sync(0xffffffffu, sum, o);
+    }
+    const float d = ::halo::kernels::q8_1_finite(amax / 127.0f);
+    dst->qs[lane] = ::halo::kernels::q8_1_quant(xi, d, amax);
+    if (lane == 0) dst->ds = ::halo::kernels::q8_1_ds(d, sum);
+}
+
+__device__ __forceinline__ void q8_quant_shared(const float* __restrict__ src, int n_blocks, Q81Block* __restrict__ dst,
+                                                int tid) {
+    const int warp = tid >> 5, lane = tid & 31;
+    for (int b = warp; b < n_blocks; b += 8) q8_store_lane(src[b * 32 + lane], dst + b, lane);
+}
 
 inline void check(const char* what) {
     const cudaError_t e = cudaGetLastError();
@@ -93,6 +120,33 @@ __global__ void rmsnorm_kernel(const float* __restrict__ x, const uint16_t* __re
     for (int i = tid; i < n; i += nt) out[i] = x[i] * inv * bf_to_f(w[i]);
 }
 
+__global__ void rmsnorm_vec_q8_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, int n, float eps,
+                                      float* __restrict__ out, Q81Block* __restrict__ q8_out) {
+    __shared__ float red[8];
+    extern __shared__ float s_out[];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    float sq = 0.f;
+    for (int i = tid; i < n; i += nt) sq += x[i] * x[i];
+    sq = warp_sum(sq);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / (float) n + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+    for (int i = tid; i < n; i += nt) {
+        const float v = x[i] * inv * bf_to_f(w[i]);
+        out[i] = v;
+        s_out[i] = v;
+    }
+    __syncthreads();
+    q8_quant_shared(s_out, n / 32, q8_out, tid);
+}
+
 // ---- wide residual read + RMSNorm
 __global__ void wide_read_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
                                  const uint16_t* __restrict__ norm_w, int H, float eps, float* __restrict__ out) {
@@ -146,7 +200,7 @@ template <int H>
 __device__ __forceinline__ void wide_read_fixed_compute(const uint16_t* __restrict__ streams,
                                                         const uint16_t* __restrict__ norm_w, float eps,
                                                         float* __restrict__ out, float* red, const float fac[3],
-                                                        int tid) {
+                                                        int tid, float* __restrict__ s_out = nullptr) {
     static_assert(H % 1024 == 0);
     constexpr int kChunks = H / (256 * 4);
     float vals[kChunks * 4];
@@ -188,6 +242,7 @@ __device__ __forceinline__ void wide_read_fixed_compute(const uint16_t* __restri
         o.z = vals[c * 4 + 2] * inv * n[2];
         o.w = vals[c * 4 + 3] * inv * n[3];
         *reinterpret_cast<float4*>(out + base) = o;
+        if (s_out != nullptr) *reinterpret_cast<float4*>(s_out + base) = o;
     }
 }
 
@@ -225,13 +280,16 @@ __device__ __forceinline__ void wide_write_fixed_compute(uint16_t* __restrict__ 
     }
 }
 
-template <int H>
+template <int H, bool QUANT>
 __global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, const uint16_t* __restrict__ read_logit,
-                                       const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out) {
+                                       const uint16_t* __restrict__ norm_w, float eps, float* __restrict__ out,
+                                       Q81Block* __restrict__ q8_out) {
     streams += (size_t) blockIdx.x * 3 * H;
     out += (size_t) blockIdx.x * H;
+    if constexpr (QUANT) q8_out += (size_t) blockIdx.x * (H / 32);
     __shared__ float red[8];
     __shared__ float s_fac[3];
+    alignas(16) __shared__ float s_out[QUANT ? H : 1];
     const int tid = (int) threadIdx.x;
     if (tid == 0) {
         for (int s = 0; s < 3; ++s)
@@ -239,7 +297,11 @@ __global__ void wide_read_fixed_kernel(const uint16_t* __restrict__ streams, con
     }
     __syncthreads();
     const float fac[3] = {s_fac[0], s_fac[1], s_fac[2]};
-    wide_read_fixed_compute<H>(streams, norm_w, eps, out, red, fac, tid);
+    wide_read_fixed_compute<H>(streams, norm_w, eps, out, red, fac, tid, QUANT ? s_out : nullptr);
+    if constexpr (QUANT) {
+        __syncthreads();
+        q8_quant_shared(s_out, H / 32, q8_out, tid);
+    }
 }
 
 __global__ void wide_write_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
@@ -290,14 +352,14 @@ __global__ void wide_write_fixed_kernel(uint16_t* __restrict__ streams, const fl
     wide_write_fixed_compute<H>(streams, update, add, wfac, rfac, tid);
 }
 
-template <int H>
+template <int H, bool QUANT>
 __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, const float* __restrict__ update,
                                              const uint16_t* __restrict__ write_logit,
                                              const uint16_t* __restrict__ retention_logit, float max_forget,
                                              const float* __restrict__ add,
                                              const uint16_t* __restrict__ next_read_logit,
                                              const uint16_t* __restrict__ next_norm_w, float eps,
-                                             float* __restrict__ next_out) {
+                                             float* __restrict__ next_out, Q81Block* __restrict__ q8_out) {
     static_assert(H % 1024 == 0);
     const int row = (int) blockIdx.x;
     const int tid = (int) threadIdx.x;
@@ -305,8 +367,10 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
     update += (size_t) row * H;
     if (add != nullptr) add += (size_t) row * H;
     next_out += (size_t) row * H;
+    if constexpr (QUANT) q8_out += (size_t) row * (H / 32);
     __shared__ float red[8];
     __shared__ float sw[3], sr[3], sf[3];
+    alignas(16) __shared__ float s_out[QUANT ? H : 1];
     if (tid == 0) {
         for (int s = 0; s < 3; ++s) {
             sw[s] = bf_round(2.f * silence_sigmoid(bf_to_f(write_logit[s])));
@@ -320,7 +384,11 @@ __global__ void wide_write_read_fixed_kernel(uint16_t* __restrict__ streams, con
     wide_write_fixed_compute<H>(streams, update, add, wfac, rfac, tid);
     __syncthreads();
     const float fac[3] = {sf[0], sf[1], sf[2]};
-    wide_read_fixed_compute<H>(streams, next_norm_w, eps, next_out, red, fac, tid);
+    wide_read_fixed_compute<H>(streams, next_norm_w, eps, next_out, red, fac, tid, QUANT ? s_out : nullptr);
+    if constexpr (QUANT) {
+        __syncthreads();
+        q8_quant_shared(s_out, H / 32, q8_out, tid);
+    }
 }
 
 // ---- clamped relu^2
@@ -356,7 +424,8 @@ __global__ void conv4_kernel(const float* __restrict__ raw, float* __restrict__ 
 
 // ---- gated RMSNorm per group
 __global__ void rmsnorm_gated_kernel(const float* __restrict__ x, const float* __restrict__ gate,
-                                     const uint16_t* __restrict__ w, int groups, int gs, float eps, float* __restrict__ out) {
+                                     const uint16_t* __restrict__ w, int groups, int gs, float eps, float* __restrict__ out,
+                                     Q81Block* __restrict__ q8_out) {
     const int g = (int) blockIdx.x;
     const int t = (int) threadIdx.x;
     __shared__ float red[8];
@@ -380,7 +449,9 @@ __global__ void rmsnorm_gated_kernel(const float* __restrict__ x, const float* _
     __syncthreads();
     if (t < gs) {
         const int i = g * gs + t;
-        out[i] = xv * red[0] * bf_to_f(w[i]);
+        const float o = xv * red[0] * bf_to_f(w[i]);
+        out[i] = o;
+        if (q8_out != nullptr) q8_store_lane(o, q8_out + i / 32, lane);
     }
 }
 
@@ -538,6 +609,35 @@ __global__ void rmsnorm_rows_kernel(const float* __restrict__ x, const uint16_t*
     for (int i = tid; i < n; i += nt) out[(size_t) row * n + i] = xr[i] * inv * bf_to_f(w[i]);
 }
 
+__global__ void rmsnorm_rows_q8_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w, int n, float eps,
+                                       float* __restrict__ out, Q81Block* __restrict__ q8_out) {
+    const int row = (int) blockIdx.x;
+    __shared__ float red[8];
+    extern __shared__ float s_out[];
+    const int tid = (int) threadIdx.x, nt = (int) blockDim.x;
+    const int warp = tid >> 5, lane = tid & 31;
+    const float* xr = x + (size_t) row * n;
+    float sq = 0.f;
+    for (int i = tid; i < n; i += nt) sq += xr[i] * xr[i];
+    sq = warp_sum(sq);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    if (tid == 0) {
+        float s = 0.f;
+        for (int i = 0; i < nt / 32; ++i) s += red[i];
+        red[0] = rsqrtf(s / (float) n + eps);
+    }
+    __syncthreads();
+    const float inv = red[0];
+    for (int i = tid; i < n; i += nt) {
+        const float v = xr[i] * inv * bf_to_f(w[i]);
+        out[(size_t) row * n + i] = v;
+        s_out[i] = v;
+    }
+    __syncthreads();
+    q8_quant_shared(s_out, n / 32, q8_out + (size_t) row * (n / 32), tid);
+}
+
 // One block per row: LayerNorm over one row of an n-row input into the matching output row.
 __global__ void layernorm_rows_kernel(const float* __restrict__ x, const uint16_t* __restrict__ w,
                                       const uint16_t* __restrict__ b, int n, float eps, float* __restrict__ out) {
@@ -677,8 +777,9 @@ __global__ void sparse_attn_kernel(const float* __restrict__ q, const uint16_t* 
 // references the kernel by name. bf_to_f and warp_sum above are the shared rounding helpers it uses.
 
 __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint16_t* __restrict__ kc,
-                                        const uint16_t* __restrict__ vc, const int32_t* __restrict__ idx, int kk,
-                                        float scale, float* __restrict__ out, int64_t cache_row_stride) {
+                                        const uint16_t* __restrict__ vc, const int32_t* __restrict__ idx, int k_in,
+                                        const int32_t* __restrict__ k_dev, float scale, float* __restrict__ out,
+                                        int64_t cache_row_stride) {
     extern __shared__ float dyn[];
     const int row = (int) blockIdx.y;
     const size_t cache_offset = (size_t) row * (size_t) cache_row_stride;
@@ -688,7 +789,7 @@ __global__ void sparse_attn_tile_kernel(const float* __restrict__ q, const uint1
     q += offset;
     out += offset;
     if (idx) idx += (size_t) row * 2048;
-    kk = min(kk + row, 2048);
+    const int kk = k_dev ? min(*k_dev + 1 + row, 2048) : min(k_in + row, 2048);
     float* s_ = dyn;                                       // [G][2048] scores, then probabilities
     float* q_ = s_ + kSparseTileG * 2048;                  // [G][kSparseQStride] query rows
     uint32_t* tile = reinterpret_cast<uint32_t*>(q_ + kSparseTileG * kSparseQStride);  // [C][129 words] one gathered row
@@ -1011,15 +1112,26 @@ void wide_init(const uint16_t* embed, int H, int rows, uint16_t* streams, void* 
     check("wide_init");
 }
 
-void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream) {
-    rmsnorm_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(x, w, n, eps, out);
+void rmsnorm_vec(const float* x, const uint16_t* w, int n, float eps, float* out, void* stream, void* q8_out,
+                 int q8_block_offset) {
+    if (q8_out != nullptr && n > 0 && (n & 31) == 0 && q8_block_offset >= 0 &&
+        (size_t) n * sizeof(float) <= 48 * 1024)
+        rmsnorm_vec_q8_kernel<<<1, 256, (size_t) n * sizeof(float), (cudaStream_t) stream>>>(
+            x, w, n, eps, out, static_cast<Q81Block*>(q8_out) + q8_block_offset);
+    else
+        rmsnorm_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(x, w, n, eps, out);
     check("rmsnorm_vec");
 }
 
 void wide_read_rms(const uint16_t* streams, const uint16_t* read_logit, const uint16_t* norm_w, int H, int rows,
-                   float eps, float* out, void* stream) {
-    if (H == 3072)
-        wide_read_fixed_kernel<3072><<<rows, 256, 0, (cudaStream_t) stream>>>(streams, read_logit, norm_w, eps, out);
+                   float eps, float* out, void* stream, void* q8_out) {
+    if (H == 3072
+        && q8_out != nullptr)
+        wide_read_fixed_kernel<3072, true><<<rows, 256, 0, (cudaStream_t) stream>>>(
+            streams, read_logit, norm_w, eps, out, static_cast<Q81Block*>(q8_out));
+    else if (H == 3072)
+        wide_read_fixed_kernel<3072, false><<<rows, 256, 0, (cudaStream_t) stream>>>(
+            streams, read_logit, norm_w, eps, out, nullptr);
     else
         wide_read_kernel<<<rows, 256, (size_t) H * sizeof(float), (cudaStream_t) stream>>>(streams, read_logit, norm_w, H,
                                                                                          eps, out);
@@ -1043,11 +1155,18 @@ void wide_write(uint16_t* streams, const float* update, const uint16_t* write_lo
 void wide_write_read(uint16_t* streams, const float* update, const uint16_t* write_logit,
                      const uint16_t* retention_logit, int H, int rows, float max_forget, const float* add,
                      const uint16_t* next_read_logit, const uint16_t* next_norm_w, float eps, float* next_out,
-                     void* stream) {
-    if (H == 3072) {
-        wide_write_read_fixed_kernel<3072><<<rows, 256, 0, (cudaStream_t) stream>>>(
+                     void* stream, void* q8_out) {
+    if (H == 3072 && q8_out != nullptr) {
+        wide_write_read_fixed_kernel<3072, true><<<rows, 256, 0, (cudaStream_t) stream>>>(
             streams, update, write_logit, retention_logit, max_forget, add, next_read_logit, next_norm_w, eps,
-            next_out);
+            next_out, static_cast<Q81Block*>(q8_out));
+        check("wide_write_read");
+        return;
+    }
+    if (H == 3072) {
+        wide_write_read_fixed_kernel<3072, false><<<rows, 256, 0, (cudaStream_t) stream>>>(
+            streams, update, write_logit, retention_logit, max_forget, add, next_read_logit, next_norm_w, eps,
+            next_out, nullptr);
         check("wide_write_read");
         return;
     }
@@ -1714,8 +1833,9 @@ void gdp_recurrence_batch(const GdpBatchSeg* segs, int nseg, const uint16_t* a_l
 }
 
 void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size, float eps,
-                          float* out, void* stream) {
-    rmsnorm_gated_kernel<<<groups, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size, eps, out);
+                          float* out, void* stream, void* q8_out) {
+    rmsnorm_gated_kernel<<<groups, group_size, 0, (cudaStream_t) stream>>>(
+        x, gate, weight, groups, group_size, eps, out, static_cast<Q81Block*>(q8_out));
     check("rmsnorm_gated_groups");
 }
 
@@ -1723,7 +1843,8 @@ void rmsnorm_gated_groups(const float* x, const float* gate, const uint16_t* wei
 // row t = blockIdx.x / groups. The group arithmetic is unchanged and per-row, so the rows share nothing.
 __global__ void rmsnorm_gated_window_kernel(const float* __restrict__ x, const float* __restrict__ gate,
                                             const uint16_t* __restrict__ w, int groups, int gs, float eps,
-                                            float* __restrict__ out, size_t row_stride, size_t out_stride, int T) {
+                                            float* __restrict__ out, size_t row_stride, size_t out_stride, int T,
+                                            Q81Block* __restrict__ q8_out) {
     const int t = (int) blockIdx.x / groups;
     const int g = (int) blockIdx.x % groups;
     if (t >= T) return;
@@ -1749,18 +1870,22 @@ __global__ void rmsnorm_gated_window_kernel(const float* __restrict__ x, const f
     }
     __syncthreads();
     if (th < gs) {
-        out[(size_t) t * out_stride + (size_t) g * gs + th] = xv * red[0] * bf_to_f(w[(size_t) g * gs + th]);
+        const size_t o = (size_t) t * out_stride + (size_t) g * gs + th;
+        const float v = xv * red[0] * bf_to_f(w[(size_t) g * gs + th]);
+        out[o] = v;
+        if (q8_out != nullptr) q8_store_lane(v, q8_out + o / 32, lane);
     }
 }
 
 void rmsnorm_gated_groups_window(const float* x, const float* gate, const uint16_t* weight, int groups, int group_size,
-                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream) {
+                                 float eps, int T, size_t row_stride, float* out, size_t out_stride, void* stream,
+                                 void* q8_out) {
     if (T < 1) {
         halo::log::error("halo mistral5", "gdp_window: bad rows T=%d", T);
         std::abort();
     }
-    rmsnorm_gated_window_kernel<<<groups * T, group_size, 0, (cudaStream_t) stream>>>(x, gate, weight, groups, group_size,
-                                                                                      eps, out, row_stride, out_stride, T);
+    rmsnorm_gated_window_kernel<<<groups * T, group_size, 0, (cudaStream_t) stream>>>(
+        x, gate, weight, groups, group_size, eps, out, row_stride, out_stride, T, static_cast<Q81Block*>(q8_out));
     check("rmsnorm_gated_groups_window");
 }
 
@@ -1840,8 +1965,13 @@ void embed_rmsnorm2_f32_rows(const float* embed, const float* hidden, int H, int
     check("embed_rmsnorm2_f32_rows");
 }
 
-void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream) {
-    rmsnorm_rows_kernel<<<rows, 256, 0, (cudaStream_t) stream>>>(x, w, n, eps, out);
+void rmsnorm_rows(const float* x, const uint16_t* w, int n, int rows, float eps, float* out, void* stream,
+                  void* q8_out) {
+    if (q8_out != nullptr && n > 0 && (n & 31) == 0 && (size_t) n * sizeof(float) <= 48 * 1024)
+        rmsnorm_rows_q8_kernel<<<rows, 256, (size_t) n * sizeof(float), (cudaStream_t) stream>>>(
+            x, w, n, eps, out, static_cast<Q81Block*>(q8_out));
+    else
+        rmsnorm_rows_kernel<<<rows, 256, 0, (cudaStream_t) stream>>>(x, w, n, eps, out);
     check("rmsnorm_rows");
 }
 
@@ -1900,9 +2030,33 @@ void sparse_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cach
                                                              cache_row_stride);
     } else {
         sparse_attn_tile_kernel<<<dim3(heads / kSparseTileG, rows), 256, (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC),
-                                   (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, scale, out, cache_row_stride);
+                                   (cudaStream_t) stream>>>(q, k_cache, v_cache, idx, k, nullptr, scale, out,
+                                                            cache_row_stride);
     }
     check("sparse_attn");
+}
+
+void sparse_attn_dyn_k(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, const int32_t* idx,
+                       const int32_t* k_dev, int rows, int heads, int head_dim, float scale, float* out, void* stream,
+                       int64_t cache_row_stride) {
+    if (head_dim != 256 || rows <= 0 || heads % kSparseTileG != 0 || cache_row_stride < 0 || k_dev == nullptr) {
+        halo::log::error("halo mistral5", "sparse_attn_dyn_k: bad geometry rows=%d heads=%d head_dim=%d", rows, heads,
+                         head_dim);
+        std::abort();
+    }
+    static bool attr_set = false;
+    if (!attr_set) {
+        if (cudaFuncSetAttribute(sparse_attn_tile_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                 (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC)) != cudaSuccess) {
+            halo::log::error("halo mistral5", "sparse_attn_dyn_k: shared memory request failed");
+            std::abort();
+        }
+        attr_set = true;
+    }
+    sparse_attn_tile_kernel<<<dim3(heads / kSparseTileG, rows), 256,
+                               (int) sparse_tile_shared_bytes(kSparseTileG, kSparseTileC), (cudaStream_t) stream>>>(
+        q, k_cache, v_cache, idx, 2048, k_dev, scale, out, cache_row_stride);
+    check("sparse_attn_dyn_k");
 }
 
 // Test-only entry for the frozen per-head kernel: the gpu parity test's bitwise reference (SHARED-KV-TILES.md

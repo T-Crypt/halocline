@@ -388,6 +388,217 @@ void check_grouped(int gu, int dt, int64_t H, int64_t FF, cudaStream_t s, std::m
     }
 }
 
+void check_q8_1_indexed(cudaStream_t s, std::mt19937& rng) {
+    const int rows = 8, cols = 768;
+    const auto x = random_x((size_t) rows * cols, rng);
+    std::vector<int32_t> ids((size_t) rows);
+    std::iota(ids.begin(), ids.end(), 0);
+    std::shuffle(ids.begin(), ids.end(), rng);
+    std::vector<float> gathered(x.size());
+    for (int r = 0; r < rows; ++r)
+        std::copy_n(x.begin() + (size_t) ids[(size_t) r] * cols, cols, gathered.begin() + (size_t) r * cols);
+    float* dx = dalloc<float>(x.size());
+    float* dg = dalloc<float>(gathered.size());
+    int32_t* di = dalloc<int32_t>((size_t) rows);
+    const size_t bytes = (size_t) rows * (cols / 32) * 36;
+    uint8_t* dr = dalloc<uint8_t>(bytes);
+    uint8_t* dn = dalloc<uint8_t>(bytes);
+    ck(cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "x");
+    ck(cudaMemcpy(dg, gathered.data(), gathered.size() * 4, cudaMemcpyHostToDevice), "gathered");
+    ck(cudaMemcpy(di, ids.data(), ids.size() * 4, cudaMemcpyHostToDevice), "ids");
+    k::quantize_q8_1_rows(dg, rows, cols, dr, s);
+    k::quantize_q8_1_rows_indexed(dx, di, rows, cols, dn, s);
+    ck(cudaStreamSynchronize(s), "sync");
+    std::vector<uint8_t> r(bytes), n(bytes);
+    ck(cudaMemcpy(r.data(), dr, bytes, cudaMemcpyDeviceToHost), "ref");
+    ck(cudaMemcpy(n.data(), dn, bytes, cudaMemcpyDeviceToHost), "new");
+    const bool ok = std::memcmp(r.data(), n.data(), bytes) == 0;
+    std::printf("quantize_q8_1_rows_indexed %d x %d: %s\n", rows, cols, ok ? "bitwise equal" : "FAIL");
+    if (!ok) ++g_fail;
+    cudaFree(dx); cudaFree(dg); cudaFree(di); cudaFree(dr); cudaFree(dn);
+}
+
+// ------------------------------------------------------------------ (4) grouped single-W1 clamped-ReLU^2 path
+// Compared against the current per-group sequence (quantize_q8_1_rows_indexed + iq_mmvq, clamped_relu2,
+// quantize_q8_1_rows, iq_mmvq).  The activation uses iq_native_clamped_relu2, the exact device clamped_relu2
+// formula (the model_mistral5 library is not linked into this target), so every stage is checked bitwise.
+void check_single_grouped(int w1, int w2, cudaStream_t s, std::mt19937& rng) {
+    constexpr int kH = 768, kFF = 4096, kMaxTok = 4, kMaxEnt = 8;
+    const size_t rb1 = k::iq_row_bytes(w1, kH), rb2 = k::iq_row_bytes(w2, kFF);
+    const size_t w1_bytes = rb1 * (size_t) kFF;
+    const size_t xq_tok = (size_t) (kH / 32) * 36, hq_row = (size_t) (kFF / 32) * 36;
+    // two synthetic experts; adjacent and separated duplicate pointers across entries 1..8
+    const int pat[kMaxEnt] = {0, 0, 1, 0, 1, 1, 0, 1};
+    uint8_t* dblob[2] = {};
+    uint64_t blob_addr[2] = {};
+    for (int b = 0; b < 2; ++b) {
+        auto blob = random_rows(w1, kFF, kH, rng);
+        const auto down = random_rows(w2, kH, kFF, rng);
+        blob.insert(blob.end(), down.begin(), down.end());
+        const size_t off = (size_t) b * 2;   // 0 and 2: blob pointers need not be 4-byte aligned
+        dblob[b] = dalloc<uint8_t>(off + blob.size());
+        ck(cudaMemcpy(dblob[b] + off, blob.data(), blob.size(), cudaMemcpyHostToDevice), "blob");
+        blob_addr[b] = (uint64_t) (uintptr_t) (dblob[b] + off);
+    }
+    uint64_t* dptr = dalloc<uint64_t>(kMaxEnt);
+    int32_t* drows = dalloc<int32_t>(kMaxEnt);
+    int32_t* dids = dalloc<int32_t>(kMaxTok);
+    float* dx = dalloc<float>((size_t) kMaxTok * kH);
+    uint8_t* dxq = dalloc<uint8_t>((size_t) kMaxTok * xq_tok);
+    uint8_t* dxq_grp = dalloc<uint8_t>((size_t) kMaxEnt * xq_tok);
+    float* dh_new = dalloc<float>((size_t) kMaxEnt * kFF);
+    uint8_t* dhq_new = dalloc<uint8_t>((size_t) kMaxEnt * hq_row);
+    float* dpart_new = dalloc<float>((size_t) kMaxEnt * kH);
+    float* dh_ref = dalloc<float>((size_t) kMaxEnt * kFF);
+    uint8_t* dhq_ref = dalloc<uint8_t>((size_t) kMaxEnt * hq_row);
+    float* dpart_ref = dalloc<float>((size_t) kMaxEnt * kH);
+    float* dpart_stage = dalloc<float>((size_t) kMaxEnt * kH);
+    const int32_t ids[kMaxTok] = {0, 1, 2, 3};
+    ck(cudaMemcpy(dids, ids, sizeof ids, cudaMemcpyHostToDevice), "ids");
+
+    long long total_w1_diff = 0, total_w2_stage_diff = 0, total_hq_diff = 0, total_full_diff = 0;
+    long long total_floats = 0;
+    double worst_max_rel = 0.0, worst_mean_rel = 0.0;
+    int bad = 0;
+    for (int nt = 1; nt <= kMaxTok; ++nt) {
+        const auto xh = random_x((size_t) nt * kH, rng);
+        ck(cudaMemcpy(dx, xh.data(), xh.size() * 4, cudaMemcpyHostToDevice), "x");
+        for (int ent = 1; ent <= kMaxEnt; ++ent) {
+            std::vector<uint64_t> ptrs((size_t) ent);
+            std::vector<int32_t> rows((size_t) ent);
+            for (int e = 0; e < ent; ++e) {
+                ptrs[(size_t) e] = blob_addr[pat[e]];
+                rows[(size_t) e] = e == 0 ? 0 : (e == 1 ? 0 : e % nt);   // duplicate token rows
+            }
+            ck(cudaMemcpy(dptr, ptrs.data(), ptrs.size() * 8, cudaMemcpyHostToDevice), "dptr");
+            ck(cudaMemcpy(drows, rows.data(), rows.size() * 4, cudaMemcpyHostToDevice), "rows");
+            const size_t h_floats = (size_t) ent * kFF, p_floats = (size_t) ent * kH;
+            const size_t hq_bytes = (size_t) ent * hq_row;
+            ck(cudaMemsetAsync(dh_new, 0xFE, (size_t) kMaxEnt * kFF * 4, s), "memset");
+            ck(cudaMemsetAsync(dhq_new, 0xFE, (size_t) kMaxEnt * hq_row, s), "memset");
+            ck(cudaMemsetAsync(dpart_new, 0xFE, (size_t) kMaxEnt * kH * 4, s), "memset");
+
+            k::quantize_q8_1_rows_indexed(dx, dids, nt, kH, dxq, s);
+            k::iq_native_single_w1_grouped(w1, rb1, dptr, drows, ent, nt, dxq, dh_new, s);
+            k::iq_native_act_quant_grouped(dh_new, ent, dhq_new, s);
+            k::iq_native_single_w2_grouped(w2, rb2, w1_bytes, dptr, ent, dhq_new, dpart_new, s);
+            ck(cudaStreamSynchronize(s), "sync new");
+
+            bool tail_ok = true;
+            if (ent < kMaxEnt) {
+                std::vector<uint8_t> htail((size_t) (kMaxEnt - ent) * kFF * 4),
+                    qtail((size_t) (kMaxEnt - ent) * hq_row),
+                    ptail((size_t) (kMaxEnt - ent) * kH * 4);
+                ck(cudaMemcpy(htail.data(), dh_new + h_floats, htail.size(), cudaMemcpyDeviceToHost), "htail");
+                ck(cudaMemcpy(qtail.data(), dhq_new + hq_bytes, qtail.size(), cudaMemcpyDeviceToHost), "qtail");
+                ck(cudaMemcpy(ptail.data(), dpart_new + p_floats, ptail.size(), cudaMemcpyDeviceToHost), "ptail");
+                for (uint8_t v : htail) tail_ok = tail_ok && v == 0xFE;
+                for (uint8_t v : qtail) tail_ok = tail_ok && v == 0xFE;
+                for (uint8_t v : ptail) tail_ok = tail_ok && v == 0xFE;
+            }
+
+            // current path: per-group quantize_q8_1_rows_indexed + iq_mmvq, clamped_relu2, quantize_q8_1_rows, iq_mmvq
+            for (int e0 = 0; e0 < ent;) {
+                int e1 = e0 + 1;
+                while (e1 < ent && pat[e1] == pat[e0]) ++e1;
+                const int n = e1 - e0;
+                k::quantize_q8_1_rows_indexed(dx, drows + e0, n, kH, dxq_grp, s);
+                k::iq_mmvq(w1, (const void*) (uintptr_t) ptrs[(size_t) e0], dxq_grp, dh_ref + (size_t) e0 * kFF, kH,
+                           kFF, n, s);
+                e0 = e1;
+            }
+            ck(cudaStreamSynchronize(s), "sync ref w1");
+            std::vector<float> h_new_host(h_floats), h_ref_host(h_floats);
+            ck(cudaMemcpy(h_new_host.data(), dh_new, h_floats * 4, cudaMemcpyDeviceToHost), "h_new");
+            ck(cudaMemcpy(h_ref_host.data(), dh_ref, h_floats * 4, cudaMemcpyDeviceToHost), "h_ref");
+            long long w1_diff = 0;
+            bool finite = true;
+            for (size_t i = 0; i < h_floats; ++i) {
+                w1_diff += std::memcmp(&h_new_host[i], &h_ref_host[i], 4) != 0;
+                finite = finite && std::isfinite(h_new_host[i]);
+            }
+            k::iq_native_clamped_relu2(dh_ref, (int) h_floats, dh_ref, s);
+            k::quantize_q8_1_rows(dh_ref, ent, kFF, dhq_ref, s);
+            for (int e0 = 0; e0 < ent;) {
+                int e1 = e0 + 1;
+                while (e1 < ent && pat[e1] == pat[e0]) ++e1;
+                const int n = e1 - e0;
+                const void* w2p = (const void*) (uintptr_t) (ptrs[(size_t) e0] + w1_bytes);
+                k::iq_mmvq(w2, w2p, dhq_ref + (size_t) e0 * hq_row, dpart_ref + (size_t) e0 * kH, kFF, kH, n, s);
+                k::iq_mmvq(w2, w2p, dhq_new + (size_t) e0 * hq_row, dpart_stage + (size_t) e0 * kH, kFF, kH, n, s);
+                e0 = e1;
+            }
+            ck(cudaStreamSynchronize(s), "sync ref w2");
+
+            std::vector<uint8_t> hq_new_host(hq_bytes), hq_ref_host(hq_bytes);
+            ck(cudaMemcpy(hq_new_host.data(), dhq_new, hq_bytes, cudaMemcpyDeviceToHost), "hq_new");
+            ck(cudaMemcpy(hq_ref_host.data(), dhq_ref, hq_bytes, cudaMemcpyDeviceToHost), "hq_ref");
+            long long hq_diff = 0;
+            for (size_t i = 0; i < hq_bytes; ++i) hq_diff += hq_new_host[i] != hq_ref_host[i];
+            std::vector<float> p_new(p_floats), p_ref(p_floats), p_stage(p_floats);
+            ck(cudaMemcpy(p_new.data(), dpart_new, p_floats * 4, cudaMemcpyDeviceToHost), "p_new");
+            ck(cudaMemcpy(p_ref.data(), dpart_ref, p_floats * 4, cudaMemcpyDeviceToHost), "p_ref");
+            ck(cudaMemcpy(p_stage.data(), dpart_stage, p_floats * 4, cudaMemcpyDeviceToHost), "p_stage");
+            long long w2_stage_diff = 0, full_diff = 0;
+            double sum_abs_diff = 0.0, sum_abs_ref = 0.0, max_rel = 0.0;
+            for (size_t i = 0; i < p_floats; ++i) {
+                w2_stage_diff += std::memcmp(&p_new[i], &p_stage[i], 4) != 0;
+                full_diff += std::memcmp(&p_new[i], &p_ref[i], 4) != 0;
+                finite = finite && std::isfinite(p_new[i]) && std::isfinite(p_ref[i]);
+                const double d = std::fabs((double) p_new[i] - (double) p_ref[i]);
+                sum_abs_diff += d;
+                sum_abs_ref += std::fabs((double) p_ref[i]);
+                max_rel = std::max(max_rel, d / (std::fabs((double) p_ref[i]) + 1e-6));
+            }
+            const double mean_rel = sum_abs_diff / (sum_abs_ref + 1e-30);
+            total_w1_diff += w1_diff;
+            total_w2_stage_diff += w2_stage_diff;
+            total_hq_diff += hq_diff;
+            total_full_diff += full_diff;
+            total_floats += (long long) p_floats;
+            worst_max_rel = std::max(worst_max_rel, max_rel);
+            worst_mean_rel = std::max(worst_mean_rel, mean_rel);
+            const bool cfg_ok = w1_diff == 0 && w2_stage_diff == 0 && hq_diff == 0 && full_diff == 0 && tail_ok &&
+                                finite;
+            if (!cfg_ok) {
+                std::printf("  %-8s/%-8s nt %d ent %d: w1_diff %lld w2_stage_diff %lld hq_diff %lld full_diff %lld "
+                            "tail %s finite %s mean rel %.2e max rel %.2e  FAIL\n",
+                            name_of(w1), name_of(w2), nt, ent, w1_diff, w2_stage_diff, hq_diff, full_diff,
+                            tail_ok ? "ok" : "BAD", finite ? "ok" : "BAD", mean_rel, max_rel);
+                ++bad;
+            }
+        }
+    }
+    std::printf("%-8s/%-8s single-W1 grouped (n_tokens 1..4, entries 1..8): W1 %s, W2(same hq) %s, full path %s "
+                "(%lld/%lld floats differ, max rel %.2e, mean rel %.2e, hq bytes differ %lld)\n",
+                name_of(w1), name_of(w2), total_w1_diff == 0 ? "bitwise" : "DIFF",
+                total_w2_stage_diff == 0 ? "bitwise" : "DIFF",
+                total_full_diff == 0 && total_hq_diff == 0 ? "bitwise" : "not bitwise", total_full_diff, total_floats,
+                worst_max_rel, worst_mean_rel, total_hq_diff);
+    g_fail += bad;
+    for (auto* p : dblob) cudaFree(p);
+    cudaFree(dptr); cudaFree(drows); cudaFree(dids); cudaFree(dx); cudaFree(dxq); cudaFree(dxq_grp);
+    cudaFree(dh_new); cudaFree(dhq_new); cudaFree(dpart_new);
+    cudaFree(dh_ref); cudaFree(dhq_ref); cudaFree(dpart_ref); cudaFree(dpart_stage);
+}
+
+void check_single_grouped_noop(cudaStream_t s) {
+    const int kH = 768, kFF = 4096;
+    float* dpart = dalloc<float>(16);
+    ck(cudaMemset(dpart, 0xAB, 16 * 4), "memset");
+    k::iq_native_single_w1_grouped(16, k::iq_row_bytes(16, kH), nullptr, nullptr, 0, 1, nullptr, nullptr, s);
+    k::iq_native_act_quant_grouped(nullptr, 0, nullptr, s);
+    k::iq_native_single_w2_grouped(16, k::iq_row_bytes(16, kFF), 0, nullptr, 0, nullptr, dpart, s);
+    ck(cudaStreamSynchronize(s), "sync");
+    std::vector<uint8_t> got(16 * 4);
+    ck(cudaMemcpy(got.data(), dpart, got.size(), cudaMemcpyDeviceToHost), "got");
+    bool ok = true;
+    for (uint8_t v : got) ok = ok && v == 0xAB;
+    std::printf("single-W1 grouped entries==0: %s\n", ok ? "no-op" : "FAIL (wrote output)");
+    if (!ok) ++g_fail;
+    cudaFree(dpart);
+}
+
 // ------------------------------------------------------------------------------------------------ --bench
 float time_ms(cudaStream_t s, int it, const auto& fn) {
     cudaEvent_t e0, e1;
@@ -564,7 +775,12 @@ int main(int argc, char** argv) {
     check_grouped(40, 40, 2560, 640, s, rng);                               // NVFP4: its own pair, with the scale tail
     check_grouped(40, 40, 1024, 512, s, rng);
     check_mmvq_mma(s, rng);
+    check_q8_1_indexed(s, rng);
     check_q8_1_finite(s, rng);
+    for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {22, 22}, {18, 18}, {21, 21}, {17, 16}}) {
+        check_single_grouped(w1, w2, s, rng);   // five IQ types plus the compact pack's IQ2_XS/IQ2_XXS mix
+    }
+    check_single_grouped_noop(s);
     if (do_bench) bench(s, rng);
     std::printf("iq_multi_parity: %d failures\n", g_fail);
     cudaStreamDestroy(s);

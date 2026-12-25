@@ -21,6 +21,9 @@ size_t iq_row_bytes(int ggml_type, int64_t n) noexcept;
 
 /// q8_1 blocks for `n_rows` rows of `n_cols` floats (n_cols a multiple of 32): y is n_rows * n_cols/32 blocks.
 void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y, void* stream);
+/// quantize_q8_1_rows for rows selected by a device row-id map: output row i is input row row_ids[i].
+void quantize_q8_1_rows_indexed(const float* x, const int32_t* row_ids, int64_t n_rows, int64_t n_cols, void* y,
+                                void* stream);
 /// quantize_q8_1_rows that also copies `n_words` 32-bit words from `src` to `dst` in the same launch.  Every pointer
 /// may be mapped host memory: the card's SMs read it, so a copy queued on the card's copy engines does not delay it.
 void quantize_q8_1_rows_copy(const float* x, int64_t n_rows, int64_t n_cols, void* y, const void* src, void* dst,
@@ -28,6 +31,41 @@ void quantize_q8_1_rows_copy(const float* x, int64_t n_rows, int64_t n_cols, voi
 
 /// y[c][r] = W[r] . x[c] for `ncols` columns of q8_1 activations (x stride n_in/32 blocks per column).
 void iq_mmvq(int ggml_type, const void* w, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream);
+
+/// Up to kMmvqBatchMax native matrices sharing one Q8_1 activation and input width, decoded in one launch.
+/// Each descriptor keeps the exact arithmetic and output layout of iq_mmvq; returns false without launching when
+/// a type, shape, count or alignment is unsupported, so the caller can fall back to individual iq_mmvq calls.
+constexpr int kMmvqBatchMax = 8;
+struct MmvqBatchDesc {
+    const void* w = nullptr;
+    float* y = nullptr;
+    int type = -1;
+    int n_out = 0;
+};
+bool iq_mmvq_batch(const void* x_q8_1, int n_in, int ncols, const MmvqBatchDesc* matrices, int n_matrices,
+                   void* stream);
+
+/// Grouped single-W1 clamped-ReLU^2 native IQ expert path for a decode/verify window.  `blob_ptrs` and `rows` are
+/// device-readable arrays of `entries` elements.  Entry i reads W1 rows at blob_ptrs[i] (4096 rows of 768 inputs,
+/// w1_row_bytes per row) against token row rows[i]'s q8_1 activation in xq_scratch (24 blocks per token) and writes
+/// 4096 floats to h_scratch + i * 4096.  One launch; entries <= 0 is a no-op.
+void iq_native_single_w1_grouped(int w1_type, size_t w1_row_bytes, const uint64_t* blob_ptrs, const int32_t* rows,
+                                 int entries, int n_tokens, const void* xq_scratch, float* h_scratch, void* stream);
+/// Applies clamped ReLU^2 (the clamped_relu2 BF16 rounding points) to each of `entries` rows of 4096 floats in
+/// h_scratch and quantizes each row to 128 q8_1 blocks at hq_scratch + i * 4608 bytes.  One launch; entries <= 0 is
+/// a no-op.
+void iq_native_act_quant_grouped(const float* h_scratch, int entries, void* hq_scratch, void* stream);
+/// Clamped ReLU^2 with the model's BF16 rounding points: out[i] = bf(r * r), r = max(bf(16 * tanh(in[i] / 16)), 0).
+/// `in` and `out` may alias.  One launch; n <= 0 is a no-op.
+void iq_native_clamped_relu2(const float* in, int n, float* out, void* stream);
+/// Clamped ReLU^2 with the model's BF16 rounding points, also writing the same Q8_1 blocks quantize_q8_1_rows
+/// writes for the activated values.  `n` is a multiple of 32 and >= 1; `in`/`out` may alias; `q8` has n/32 blocks.
+void iq_clamped_relu2_quant(const float* in, int n, float* out, void* q8, void* stream);
+/// Grouped single-W2 for the same entries: entry i reads W2 rows at blob_ptrs[i] + w1_bytes (768 rows of 4096
+/// inputs, w2_row_bytes per row) against hq_scratch + i * 4608 bytes and writes 768 floats to partials + i * 768.
+/// One launch; entries <= 0 is a no-op.
+void iq_native_single_w2_grouped(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* blob_ptrs,
+                                 int entries, const void* hq_scratch, float* partials, void* stream);
 
 /// Dequantize `n` contiguous values (n a multiple of 256) to fp16 / fp32.  `scale` (device, NVFP4 only): the
 /// matrix's FP32 scale, applied in fp32 before the fp16 rounding.
