@@ -1,0 +1,13 @@
+The RTX 4090 ran at a 450 W limit. Each arm used a new engine.
+The serving unit stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 13:40:07 EST. NRestarts: 0.
+Each host file gives Unix time, load averages, GPU, driver and power limit.
+Pack: QFN-UD-IQ4_XS-draft64.halo (Unsloth v3.1).
+SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+See pins.json for the program and profile hashes. The head field identifies the fixture checkout.
+The parent run record identifies the engine builds. A is 93fa64f. B is 8677792.
+All JSON reports identify the same A benchmark driver, not the engine under test.
+Each engine used 6411 GPU slots without spill. The request specified 5500 slots.
+The greedy check compared token IDs. The timing reports give counts, not IDs.
+All conversation runs stopped at 957 tokens. B2 took 422 windows. The other runs took 421.
+Read ms_per_window and passes_per_s for decode. Read engine_tok_s for prefill.
+The results do not establish a speed gain.

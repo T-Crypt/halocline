@@ -1,0 +1,5 @@
+Head: ff71b07 (merged main 2e8e16d into qwen4exp/split-sizing-slack).
+Build: ninja reported no work after the merge; prefill_layout_test SHA-256
+bb7fd3a43d4218f6dd4e1d0cbff34632199b6057c687184ecc055ea120f6c783.
+All five modes pass with least headroom 0 B on the RTX 4090 host: nvfp4 512/512,
+mixed 512/512, kquant 512/512, q2 512/512, fused_iq 256/256 failed 0.
