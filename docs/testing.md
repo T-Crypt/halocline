@@ -42,6 +42,43 @@ Each row is a gate that is missing or has been run once. "Blocks" says what cann
 | Strata KLD | retired with Strata 0.2.10 on 2026-11-18; that engine is no longer served | not planned | nothing |
 | Concurrency and cancellation | one slot is the supported mode; cancellation and reconnect paths are untested under load | scripted concurrent clients, aborts mid-stream, no stuck leases | multi-client serving |
 
+### Speculative sampling on the sparse path (2026-12-18)
+
+A sampled request without its own seed keeps the sparse path's drafts by speculative sampling: row t keeps draft d with
+probability min(1, p(d) / q(d)) and otherwise draws the residual max(p - q, 0) (`include/halo/kernels/speculative_pick.hpp`,
+the rule `sampler.cu` runs). A request with a seed, and temperature 0, take the old path. The sparse drafter's drafts
+are argmax picks, a point mass q: such a draft is kept with probability p(d), the same rate as the row's own draw
+landing on it, so the acceptance rate moves only once the drafter draws its drafts from q. Three checks cover it:
+
+- CPU, every change: `ctest -R spec_sampling_law_test` enumerates the rule's output law exactly on vocabularies of 4
+  to 8 and over whole windows, and runs a seeded chi-square of the serve loop's order. It also shows that a window
+  width that reads the same round's acceptance, or a q handed over without its represented-mass denominator, breaks
+  the law. Passed on 2026-12-18 (`feat/spec-exact-sampling`).
+- GPU, the kernel against p: `ctest -L gpu -R sampler_drawn_parity` (`sampler_parity --drawn`) under a GPU lease. Not
+  run for this change.
+- GPU, end to end: `tools/sampling_dist/` against a sparse pack, the reference build (`origin/main`) and the candidate
+  served in turn on the same port with the same flags. Only unseeded requests draw drafts, so the unseeded arm is the
+  gate; the seeded arm must match reference A exactly, since a seeded request takes the old path. Sparse runs need
+  `--prompt-cache 0 --short-read 0 --prefill-cpu-share 0 --adapt-every 0 --adapt-swaps 0` to pin expert residency
+  (issue #214); without them, two runs of one build fail the test. Passed on 2026-12-19
+  (`evals/2026-12-19/sampling-law-drawn-mtp/`):
+
+```sh
+SD=tools/sampling_dist/sampling_dist.py
+# reference build: halocline serve PACK.halo --host 127.0.0.1 --port 8091 --prompt-cache 0 --short-read 0 \
+#   --prefill-cpu-share 0 --adapt-every 0 --adapt-swaps 0
+python $SD run --url http://127.0.0.1:8091 --model NAME --no-seed --requests 400 --max-tokens 8 --out ref-a.jsonl
+python $SD run --url http://127.0.0.1:8091 --model NAME --no-seed --requests 400 --max-tokens 8 --out ref-b.jsonl
+python $SD run --url http://127.0.0.1:8091 --model NAME --seeds 0-31  --out ref-seeded.jsonl
+python $SD run --url http://127.0.0.1:8091 --model NAME --seeds 32-63 --out ref-seeded-b.jsonl
+# candidate build, the same command line
+python $SD run --url http://127.0.0.1:8091 --model NAME --no-seed --requests 400 --max-tokens 8 --out cand.jsonl
+python $SD run --url http://127.0.0.1:8091 --model NAME --seeds 0-31  --out cand-seeded.jsonl
+python $SD compare --no-seed ref-a.jsonl cand.jsonl         # unseeded gate: no per-position test rejects
+python $SD compare --no-seed ref-a.jsonl ref-b.jsonl        # null control: the reference build twice
+python $SD compare ref-seeded.jsonl ref-seeded-b.jsonl cand-seeded.jsonl   # seeded: every difference 0
+```
+
 ## BF16 comparison: what is and is not possible here
 
 The reference is a file, not a running model. `flashnext-bf16-base.kld` holds the BF16 next-token distribution for 100

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "halo/kernels/draft_draw.hpp"
 #include "../../../program/serve/request.hpp"
 #include "qfn_state.hpp"
 
@@ -122,6 +123,14 @@ private:
     int64_t relaxed_kept{};
     std::vector<int32_t> drafts{};
     std::vector<float> dprob{};
+    // drawn drafts (speculative sampling, a sampled request without its own seed): the MTP draws each from q and the
+    // verifier keeps them by their own q; the last round's q per draft sits beside its drafts.  The draw state is this
+    // request's own and is threaded through draft_from.
+    bool mtp_drawn{};
+    halo::kernels::DraftDrawState draw_state{};
+    bool own_window{};   // the current window's drafts are the MTP's, not a lookup proposal's
+    std::vector<int32_t> qids{};
+    std::vector<float> qprob{};
     halo::core::DraftCumAdapt cum_adapt{};   // this request's draft threshold
     std::vector<int32_t> sbuf{};
     int64_t sfx_windows{};

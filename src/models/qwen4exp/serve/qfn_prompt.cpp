@@ -33,6 +33,17 @@ Flow QfnRequest::set_sampling() {
     for (size_t i = ids.size(); i-- > 0;)
         if (ids[i] == runtime_.o.relax_call_open || ids[i] == runtime_.o.relax_call_close) { in_call = ids[i] == runtime_.o.relax_call_open; break; }
     relaxed_kept = 0;
+    // drawn drafts: a sampled request without its own seed, outside relaxed acceptance and the quality gate, and not
+    // a batch slot (the batch path compares drafts with its own draws).  The MTP draws from q on its own graphs; a
+    // round whose head is not the proxy's still makes argmax drafts, which q reports as a point mass.  The draw state
+    // is this request's own: an in-slot request leaves the shared drafter and every other request's draw stream alone.
+    mtp_drawn = req_sp.draw_drafts && !req_sp.greedy && req_sp.temperature > 0.0f && !relax_on && ppl == nullptr &&
+                !in_slot;
+    draw_state.begin(mtp_drawn, req_sp.temperature, req_sp.seed);
+    if (mtp_drawn && !runtime_.mtp.prepare_draw(runtime_.err)) {
+        std::printf("ERR %s\n", runtime_.err.c_str());
+        return Flow::next;
+    }
     runtime_.drive.d.pcie_num = std::max(0, std::min(256, (int) (runtime_.o.pcie_frac * 256.0 + 0.5)));
     hist_n = req_sp.penalty_last_n;
     runtime_.ver.set_history(hist_n > 0 ? runtime_.d_hist : nullptr, hist_n);

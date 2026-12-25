@@ -1,0 +1,8 @@
+pos 0: chi2 31.3  permutation p 0.8416
+pos 1: chi2 135.5  permutation p 0.0396
+pos 2: chi2 142.4  permutation p 0.0297
+pos 3: chi2 154.4  permutation p 0.2178
+pos 4: chi2 161.6  permutation p 0.2376
+pos 5: chi2 199.3  permutation p 0.1485
+pos 6: chi2 184.6  permutation p 0.1287
+pos 7: chi2 228.2  permutation p 0.0297

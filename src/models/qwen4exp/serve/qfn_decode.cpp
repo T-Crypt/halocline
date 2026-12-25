@@ -44,6 +44,9 @@ void QfnRequest::seed_tiers() {
 void QfnRequest::decode_state_begin() {
     drafts = std::vector<int32_t>((size_t) std::max(runtime_.S, halo::core::kMtpChainMax), 0);
     dprob = std::vector<float>((size_t) std::max(runtime_.S, halo::core::kMtpChainMax), 0.0f);
+    qids = std::vector<int32_t>((size_t) std::max(runtime_.S, halo::core::kMtpChainMax) * halo::kernels::kDraftQ, -1);
+    qprob = std::vector<float>((size_t) std::max(runtime_.S, halo::core::kMtpChainMax) * halo::kernels::kDraftQ, 0.0f);
+    own_window = false;
     sbuf = std::vector<int32_t>((size_t) runtime_.S, 0);
     if (runtime_.o.suffix_draft > 0) {
         runtime_.sfx->reset();
@@ -96,8 +99,10 @@ inline void QfnRequest::lookup_window(int& T, bool& from_sfx, int& sfx_match) {
         if (runtime_.o.suffix_draft > 0 && !first_window && ppl == nullptr) {
             const int k = runtime_.sfx->propose(runtime_.S - 1, sbuf.data());
             sfx_match = runtime_.sfx->last_match();
-            if (k > 0 && sbuf[0] == drafts[0]) {
-                const halo::spec::DraftPolicy::Pick pk = runtime_.policy->choose(T, k, sfx_match);
+            // drawn drafts: no first-token test (it reads draft 0's own value) and the lookup is weighed against what
+            // draft 0's place reads (DraftPolicy::choose, drawn)
+            if (k > 0 && (mtp_drawn || sbuf[0] == drafts[0])) {
+                const halo::spec::DraftPolicy::Pick pk = runtime_.policy->choose(T, k, sfx_match, mtp_drawn);
                 if (pk.lookup) { T = pk.t; from_sfx = true; }
             }
         }
@@ -105,6 +110,7 @@ inline void QfnRequest::lookup_window(int& T, bool& from_sfx, int& sfx_match) {
 
 inline void QfnRequest::fill_drafts(int T, bool from_sfx) {
         for (int i = 1; i < T; ++i) window[(size_t) i] = from_sfx ? sbuf[(size_t) i - 1] : drafts[(size_t) i - 1];
+        own_window = !from_sfx;
 }
 
 inline int QfnRequest::before_window(int T, int64_t) {
@@ -184,6 +190,13 @@ inline bool QfnRequest::run_window(int T, int e0) {
         // kept lists, which the drafter notes as candidates)
         if (first_window && e0 > 0 && ppl == nullptr && !runtime_.logit_hash && req_temperature <= 0.0f)
             cv->set_head_from(e0);
+        // a window of drafts after the last kept token (no prompt rows folded in) keeps them by speculative sampling
+        // when the request samples and lets its drafts be drawn; the quality gate and relaxed acceptance keep their rules
+        const bool drawn_window = halo::kernels::drawn_window_on(mtp_drawn, e0, ppl != nullptr, relax_on);
+        cv->set_drawn_drafts(drawn_window);
+        // the drafts' own q: the MTP's last round's, row for row, when this window verifies the MTP's drafts
+        if (own_window && T > 1 && drawn_window)
+            cv->set_draft_q(qids.data(), qprob.data(), runtime_.err);
         return cv->run(T, window.data(), p, runtime_.win_pool_fn, runtime_.win_pool_user, outv.data(), runtime_.err);
 }
 
@@ -283,7 +296,23 @@ inline bool QfnRequest::draft_next(int T, int a, int e0, bool from_sfx, bool wil
             runtime_.mtp.set_host_th(cum_adapt.th());
             if (const int32_t* top = cv->top_ids())
                 runtime_.mtp.note_candidates(top, (a + 1) * halo::core::Verifier::kTopIds);
-            drafted = runtime_.mtp.draft_from(cv->final_R_all(), T, outv.data(), p, a, drafts.data(), runtime_.err, dprob.data(), &n_chain);
+            bool round_drawn = false;
+            drafted = runtime_.mtp.draft_from(cv->final_R_all(), T, outv.data(), p, a, drafts.data(), runtime_.err, dprob.data(), &n_chain,
+                                              &draw_state, &round_drawn);
+            if (drafted) {   // each draft's q: the MTP's own for the drafts it drew, a point mass otherwise
+                const int nq = (int) (qids.size() / halo::kernels::kDraftQ);
+                for (int j = 0; j < nq; ++j) {
+                    int32_t* qi = qids.data() + (size_t) j * halo::kernels::kDraftQ;
+                    float* qp = qprob.data() + (size_t) j * halo::kernels::kDraftQ;
+                    if (mtp_drawn && j < n_chain) {
+                        runtime_.mtp.draft_q(j, qi, qp, round_drawn);
+                    } else {
+                        for (int i = 0; i < halo::kernels::kDraftQ; ++i) { qi[i] = -1; qp[i] = 0.0f; }
+                        qi[0] = drafts[(size_t) j];
+                        qp[0] = 1.0f;
+                    }
+                }
+            }
             runtime_.mtp.set_launch_hook(nullptr);
             if (tk_log != nullptr && drafted) {
                 for (int j = 0; j < 16 && j < runtime_.S_mtp; ++j) {
