@@ -12,6 +12,7 @@
 #include "halo/models/qwen4exp/geometry.hpp"
 #include "halo/kernels/cpu/native_expert.hpp"
 #include "halo/models/qwen4exp/prefill/prefill.hpp"
+#include "halo/models/qwen4exp/kernels/qsa.hpp"
 
 #include <cuda_runtime.h>
 
@@ -66,8 +67,37 @@ int main(int argc, char** argv) {
         qs.max_cells = 300000;
         qs.kv_mode = kv_mode;
         qs.kv_int8 = true;
-        qs.n_pages = 1024;
+        const int64_t page = halo::kernels::qsa_real_shapes().page_size;
+        qs.n_pages = (qs.max_cells + page - 1) / page;
         ss.qsa_states = &qs;
+        // At 256 rows QSA dominates. A resumed read can need a much longer prefix than its chunk.
+        const uint64_t full = Prefill::bytes_needed(g, ss, 256);
+        const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
+        for (int64_t end : {1, 4093, 4096, 4097, 299999, 300000}) {
+            const uint64_t cells = (end + page - 1) / page * page;
+            auto aligned = [](uint64_t bytes) { return (bytes + 255) & ~255ull; };
+            auto pool = [&](uint64_t count) {
+                const uint64_t codes = count * g.n_head_kv * g.head_dim;
+                return 2 * (aligned(codes) + aligned(codes / 64 * sizeof(uint16_t)));
+            };
+            const uint64_t saved = kv_mode ? pool(qs.max_cells) - pool(cells) : 0;
+            uint64_t used = 0, cap = 0;
+            ++cases;
+            if (Prefill::bytes_needed(g, ss, 256, end) + saved != full ||
+                !Prefill::layout_fits(g, ss, 256, true, &used, &cap, end) || used != cap ||
+                Prefill::bytes_needed(g, ss, 32768, end) + saved != large ||
+                !Prefill::layout_fits(g, ss, 32768, true, &used, &cap, end) || used != cap) {
+                ++fails;
+                std::printf("  FAIL prefix layout=%s kv_mode=%d end=%lld\n", mode.c_str(), kv_mode, (long long) end);
+            }
+        }
+        if (kv_mode) {
+            ++cases;
+            if (Prefill::layout_fits(g, ss, 256, true, nullptr, nullptr, qs.max_cells + 1)) {
+                ++fails;
+                std::printf("  FAIL oversized prefix layout=%s\n", mode.c_str());
+            }
+        }
         for (int64_t stream_min : {int64_t{1024}, int64_t{6144}}) {
             Prefill::set_stream_all_min(stream_min);
             for (int ring : {9, 40, 256, 384}) {

@@ -52,12 +52,16 @@ bool fused_ring() {
     return all;
 }
 
-// the staging pool of a streamed session: every page of one layer (same sequence in init and bytes_needed)
-void take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
-                halo::kernels::KvHostPools& st, bool& ok) {
+// The host copy includes the last partial page. Count and carve the same complete pages.
+// The staging pool of a streamed session: the requested prefix's pages of one layer (same sequence in init and bytes_needed)
+int64_t take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
+                   halo::kernels::KvHostPools& st, bool& ok, int64_t prefix_cells) {
     const core::QsaState& q0 = ss.qsa_states[ss.qsa_primary()];
-    if (q0.kv_mode != 1) return;
-    const size_t rows = (size_t) q0.n_pages * s.n_head_kv * s.page_size;
+    if (q0.kv_mode != 1) return 0;
+    const int64_t requested = prefix_cells > 0 ? 1 + (prefix_cells - 1) / s.page_size : q0.n_pages;
+    if (prefix_cells < 0 || requested > q0.n_pages) ok = false;
+    const int64_t pages = std::min(requested, q0.n_pages);
+    const size_t rows = (size_t) pages * s.n_head_kv * s.page_size;
     if (q0.kv_q4) {
         st.k_q4 = o.take<uint8_t>(rows * halo::kernels::kv_q4_bytes_per_head((int) s.head_dim), ok);
         st.v_q4 = o.take<uint8_t>(rows * halo::kernels::kv_q4_bytes_per_head((int) s.head_dim), ok);
@@ -70,7 +74,33 @@ void take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::Qsa
         st.k_pool = o.take<uint16_t>(rows * s.head_dim, ok);
         st.v_pool = o.take<uint16_t>(rows * s.head_dim, ok);
     }
+    return pages * s.page_size;
 }
+
+// Each QSA layer rebuilds the prefix and consumes it on the compute stream. Its pools follow
+// the QSA scratch, so GDN and MoE can reuse them. PLE and draft K/V batch by scratch alone.
+struct Region { uint8_t* base; uint64_t scratch; int64_t cells; };
+static Region take_region(Alloc& o, uint64_t qsa, uint64_t other, const core::SessionState& ss,
+                          const halo::kernels::QsaShapes& s, halo::kernels::KvHostPools& stage,
+                          bool& ok, int64_t prefix_cells) {
+    Alloc b;
+    b.count_only = true;
+    b.used = qsa;
+    stage = {};
+    const int64_t cells = take_stage(b, ss, s, stage, ok, prefix_cells);
+    const uint64_t scratch = std::max(qsa, other);
+    const uint64_t stage_bytes = b.used - qsa;
+    auto* base = o.take<uint8_t>(scratch + stage_bytes, ok);
+    if (base && cells) {
+        b.count_only = false;
+        b.base = base;
+        b.cap = qsa + stage_bytes;
+        b.used = qsa;
+        take_stage(b, ss, s, stage, ok, prefix_cells);
+    }
+    return {base, scratch, cells};
+}
+
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table) {
     halo::kernels::QsaAttnPools p;
     p.k_pool = h.k_pool; p.v_pool = h.v_pool; p.k_q = h.k_q; p.v_q = h.v_q; p.k_scale = h.k_scale; p.v_scale = h.v_scale;
@@ -189,7 +219,7 @@ uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused) {
 
 }
 
-bool Prefill::carve(size_t T, void* alloc) {
+bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
     Impl& m = *impl_;
     Alloc& o = *static_cast<Alloc*>(alloc);
     const core::ModelGeometry& g = *m.g;
@@ -209,12 +239,13 @@ bool Prefill::carve(size_t T, void* alloc) {
         // one region for the attention half's and the MoE half's scratch (see gdn_set_bytes)
         const bool fz = fused_layout(T, m.src != nullptr);
         const MoeBufs mb = moe_bufs(T, m.g->n_expert, fz);
-        const uint64_t region = std::max({gdn_set_bytes(T), qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch,
-                                                                           m.attn_batch, s), moe_set_bytes(T, m.g->n_expert, fz),
-                                          hc_set_bytes(T)});
-        uint8_t* base = o.take<uint8_t>((size_t) region, ok);
+        const uint64_t qsa = qsa_set_bytes(T, m.cap, m.max_blocks, m.sel_batch, m.attn_batch, s);
+        const uint64_t other = std::max({gdn_set_bytes(T), moe_set_bytes(T, g.n_expert, fz), hc_set_bytes(T)});
+        const auto [base, region, cells] = take_region(o, qsa, other, ss, s, m.stage, ok, prefix_cells);
+        if (!base || !ok) return false;
         m.region = base;
         m.region_bytes = region;
+        m.stage_cells = cells;
         {
             // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
             // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
@@ -230,7 +261,7 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.gate = a.take<float>(T * HV, ok); m.beta = a.take<float>(T * HV, ok); m.hbuf = a.take<float>(T * C, ok);
         m.y = a.take<float>(T * ZV, ok); m.y_h = a.take<uint16_t>(T * ZV, ok);
         Alloc b;
-        b.base = base; b.cap = region; b.owned = &m.owned;
+        b.base = base; b.cap = qsa; b.owned = &m.owned;
         m.Kc = b.take<float>(T * 512, ok); m.Vc = b.take<float>(T * 512, ok); m.Qf = b.take<float>(T * 2 * QD, ok);
         m.q = b.take<float>(T * QD, ok); m.idx_raw = b.take<float>(T * (size_t) s.idx_dim, ok);
         m.q_idx = b.take<float>(T * (size_t) s.idx_n_head * (size_t) s.idx_dim, ok);
@@ -254,7 +285,6 @@ bool Prefill::carve(size_t T, void* alloc) {
             m.H = c.take<float>(mb.h, ok);
             m.Hq = c.take<uint8_t>(mb.hq, ok);
         }
-        if (base == nullptr) ok = false;
     }
     for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
@@ -277,12 +307,15 @@ bool Prefill::carve(size_t T, void* alloc) {
         m.ple_emb = o.take<float>(T * N, ok);
         m.ple_norm = o.take<float>((size_t) halo::kernels::ple_hc_dim(), ok);
     }
-    take_stage(o, ss, s, m.stage, ok);
     m.T = (int64_t) T;
     return ok;
 }
 
-bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::string& err) {
+bool Prefill::stage_covers(int64_t pos0, int64_t n) const {
+    return pos0 >= 0 && n >= 0 && (impl_->stage_cells == 0 || n <= impl_->stage_cells - pos0);
+}
+
+bool Prefill::relayout(int64_t chunk, int64_t prefix_cells, void* borrow, uint64_t borrow_bytes, std::string& err) {
     Impl& m = *impl_;
     if (!m.borrowed || borrow == nullptr || chunk <= 0 || chunk > m.T_max) {
         err = "prefill: relayout needs borrowed buffers and a chunk of at most " + std::to_string(m.T_max);
@@ -300,7 +333,7 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
     uint16_t* gs = o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
     void* ws = o.take<uint8_t>(GEMM_WS, ok);
     if (ok) m.gemm.rebind(gs, GEMM_SCRATCH, ws, GEMM_WS);
-    if (!ok || !carve((size_t) chunk, &o)) {
+    if (!ok || !carve((size_t) chunk, &o, prefix_cells)) {
         err = "prefill: device buffers for a chunk of " + std::to_string(chunk) + " tokens do not fit";
         return false;
     }
@@ -319,7 +352,8 @@ double Prefill::pinned_share() { return g_pinned_share; }
 
 namespace { constexpr uint64_t kSizingSlack = 8u << 20; }   // alignment slack of a borrowed region
 
-uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk) {
+uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::SessionState& ss, int64_t chunk,
+                               int64_t prefix_cells) {
     set_dims(g);
     // the same allocation sequence as `init`, counted
     const size_t T = (size_t) chunk;
@@ -338,9 +372,11 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
     s.idx_dim = g.idx_key_dim;
     const int64_t cap = halo::kernels::qsa_selection_width(halo::kernels::kTopkMaxCells, s);
     const int64_t max_blocks = ss.qsa_states[ss.qsa_primary()].max_cells / s.idx_block + 2;
-    o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
-                                       moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
-                                       hc_set_bytes(T)}), ok);
+    const uint64_t qsa = qsa_set_bytes(T, cap, max_blocks, 256, 32, s);
+    const uint64_t other = std::max({gdn_set_bytes(T), moe_set_bytes(T, g.n_expert, fused_layout(T, true)),
+                                     hc_set_bytes(T)});
+    halo::kernels::KvHostPools stage;
+    take_region(o, qsa, other, ss, s, stage, ok, prefix_cells);
     for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
@@ -354,20 +390,18 @@ uint64_t Prefill::bytes_needed(const core::ModelGeometry& g, const core::Session
         f(T * N);
         f((size_t) halo::kernels::ple_hc_dim());
     }
-    halo::kernels::KvHostPools stage;
-    take_stage(o, ss, s, stage, ok);
     return o.used + kSizingSlack;
 }
 
 bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, int64_t chunk, bool with_source,
-                          uint64_t* used, uint64_t* capacity) {
+                          uint64_t* used, uint64_t* capacity, int64_t prefix_cells) {
     set_dims(g);
     Prefill p;
     Impl& m = *p.impl_;
     m.g = &g;
     m.ss = &ss;
     m.src = with_source ? reinterpret_cast<core::ExpertSource*>(alignof(std::max_align_t)) : nullptr;   // only tested for null
-    const uint64_t cap = bytes_needed(g, ss, chunk) - kSizingSlack;   // the layout must fit the count itself
+    const uint64_t cap = bytes_needed(g, ss, chunk, prefix_cells) - kSizingSlack;   // the layout must fit the count itself
     bool ok = true;
     Alloc o;
     o.base = reinterpret_cast<uint8_t*>(uint64_t{1} << 20);   // never dereferenced
@@ -375,7 +409,11 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     o.owned = &m.owned;
     o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
     o.take<uint8_t>(GEMM_WS, ok);
-    ok = p.carve((size_t) chunk, &o) && ok;
+    ok = p.carve((size_t) chunk, &o, prefix_cells) && ok;
+    if (m.stage_cells > 0) {
+        const int64_t last = m.stage_cells - 1;
+        ok = ok && p.stage_covers(0, prefix_cells) && p.stage_covers(last, 1) && !p.stage_covers(last, 2);
+    }
     if (used) *used = o.used;
     if (capacity) *capacity = cap;
     return ok && o.used <= cap;
