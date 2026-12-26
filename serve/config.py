@@ -266,10 +266,13 @@ def parse_settings(ap: argparse.ArgumentParser, cli: list[str], server_argv=(), 
     for act in ap._actions:                                # a repeatable command-line option replaces the file's
         if isinstance(act, argparse._AppendAction) and getattr(a_cli, act.dest) != act.default:
             setattr(a, act.dest, getattr(a_cli, act.dest))
+    for flag in ("--batch", "--slots"):
+        if flag not in file_words and flag not in cli_words:
+            continue
+        if a.parallel and a.parallel > 1:
+            raise ValueError(f"parallel and engine {flag} both set: use parallel")
+        raise ValueError(f"engine {flag} is not a server setting: use --parallel N")
     if a.parallel and a.parallel > 1:
-        for flag in ("--batch", "--slots"):
-            if flag in file_words or flag in cli_words:
-                raise ValueError(f"parallel and engine {flag} both set: use parallel")
         (cli_words if a_cli.parallel else file_words).extend(["--batch", str(a.parallel)])
         if not a.slot_full_context:
             # --max-context is shared by the slots, as in llama.cpp: each holds an equal part (the solo path, used while

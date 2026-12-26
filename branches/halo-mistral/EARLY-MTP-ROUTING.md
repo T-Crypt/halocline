@@ -17,15 +17,15 @@ In `src/models/mistral5/model.cpp`, compare `Session::mtp_step` with `Session::f
 ### Measuring the wait
 
 The draft step's wait is the `cudaEventSynchronize(router_event_)` in `mtp_step`, immediately before `prepare_experts(kMtpLayer, ...)`.
-`router_event_` is created with `cudaEventDisableTiming` (`model.cpp:917`), so the event answers ordering only. It cannot time itself.
+`router_event_` is created with `cudaEventDisableTiming` (`model.cpp:924`), so the event answers ordering only. It cannot time itself.
 
 Measure it with two `std::chrono::steady_clock::now()` reads around that one wait, and sum the deltas into a session member
-`timing_draft_wait_ms_`. Report it in the existing `mistral5 timing:` line the destructor writes when `HALO_MISTRAL_TIMING` is
-set (`model.cpp:890-898`). No new environment variable and no new flag: the counter rides the line the branch already prints.
+`timing_draft_wait_ms_`. Report it in the existing `mistral5 timing:` line the destructor writes when `--diag-mistral-timing` is
+set (`model.cpp:892-899`). No new environment variable and no new flag: the counter rides the line the branch already prints.
 The draft step runs once per drafted token, so the line reports it per token beside `sparse_sync` and `router_sync`.
 
 `timing_router_sync_ms_` cannot serve as a proxy. `forward_rows` increments it only for the target router's wait
-(`model.cpp:2063`), so a delta read across a draft step is always zero.
+(`model.cpp:2071-2073`), so a delta read across a draft step is always zero.
 
 ### Validation and rejection
 

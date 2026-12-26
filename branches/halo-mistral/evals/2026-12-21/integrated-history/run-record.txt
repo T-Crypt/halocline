@@ -1,0 +1,29 @@
+Mistral 5 history. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: 5adcf5b05daa77d3328c6a7dc3a199d0921b716b.
+Candidate tree: ebf8f0c589284aac5a3d7b675d7aa6db2af769d3. The build ran before the merge commit. Use the tree and executable hashes for identification.
+RTX 4090, 450 W limit, driver 620.85.02. CUDA sm_89, Release. Both builds include all three adapters.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+The service stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. Run mscore.py there to reproduce analysis.txt.
+See build.log and control.log for the commands. compile.txt records individual Ninja edges with ccache, not isolated clean builds.
+Use sass.py with the control checkout, candidate checkout and a new directory. The script reads each checkout's build directory.
+See job.json for the pins, commands and working directory. Each lease log identifies its selected executables and load averages.
+Use exclusive leases and fresh destinations. Use the supplied conv.ids as the sole conversation fixture for the benchmark.
+The control benchmark started a fresh engine per arm. Order: A1 B1 B2 A2. Seed: 43. Context: 8,192. BF16 KV.
+The benchmark reports counts, not token IDs. The separate greedy check uses the three repository fixtures.
+
+The Release build completed without warnings. All 115 CPU tests passed. See host.txt for the server flag check and earlier Python results.
+The GPU selection included the CPU fixture iq_parity_fixtures. The three groups covered 53, 62 and 24 cases without overlap.
+Of 139 results, 134 passed, four skipped and one failed. See analysis.txt and gpu1/log.
+The adapter count failed here and on the unchanged control. The control log and lease come from the integrated unpack comparison.
+Both generated lists include mistral5. The count in tests/model/adapter_builtin_test.cpp:24-46 covers only qwen4exp and qwen35.
+The SASS comparison covers eight objects. Only ops.cu changed. All 44 existing functions matched. It adds five row kernels.
+The history test matched the per-row kernels bitwise. Maximum errors against double were 1.079e-06 absolute and 7.931e-06 relative.
+See gpu1/log for the five microbench lines. They cover normalization and stores, not the full projection chain.
+With --spec 4 and 124 expert slots per layer, all 900 greedy IDs matched. Each reply reached the 300-token cap.
+Greedy accepted/offered counts by prompt: control 216/229, 206/264, 59/128. Candidate 216/229, 205/257, 56/120.
+The separate cold benchmark stopped at 568 tokens in each arm. Each arm used the same placement as the greedy comparison.
+In ABBA order, windows: 273, 246, 240, 244. Accepted/offered: 296/403, 323/448, 329/430, 325/435.
+Decode ms/window: 60.6421, 53.8447, 51.6417, 51.4586. Passes/s: 16.4902, 18.5719, 19.3642, 19.4331.
+Mean ms/window: 56.05035 versus 52.74320. The control span was 9.1835 ms/window. The last control was fastest.
+Draft counts, expert lookups and host paging varied. The timing does not isolate a gain from history batching.
+No frozen Mistral BF16 comparison was available. The quality profile forces --spec 0 and cannot exercise active draft history.

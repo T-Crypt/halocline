@@ -52,4 +52,21 @@ struct IssuedTrade {
 /// whose slot `to` an issued copy may have overwritten, becomes `miss`.
 void settle_trades(int32_t* table, int32_t n, const std::vector<IssuedTrade>& issued, bool landed, int32_t miss);
 
+/// Reconciles the residency table and prompt loan after `shrink` ran, including when it shrank part of the cache
+/// before returning false.  Entries at or past `live` become misses and join `vram_evicted`; the table upload and
+/// loan relend run before `shrunk` is returned.
+template <typename Upload, typename Relend>
+bool finish_shrink(bool shrunk, std::vector<int32_t>& host_res, int64_t live,
+                   std::vector<std::pair<int32_t, int32_t>>& vram_evicted, int32_t miss,
+                   Upload&& upload, Relend&& relend) {
+    for (size_t i = 0; i < host_res.size(); ++i)
+        if (host_res[i] >= live) {
+            vram_evicted.emplace_back((int32_t) i, host_res[i]);
+            host_res[i] = miss;
+        }
+    upload();
+    relend();
+    return shrunk;
+}
+
 }  // namespace halo::models::qwen4exp::serve

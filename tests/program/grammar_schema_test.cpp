@@ -3,6 +3,7 @@
 #include "tool_form_fixture.hpp"
 #include "halo/program/grammar/grammar.hpp"
 #include "halo/program/grammar/schema.hpp"
+#include "halo/program/mistral_forms.hpp"
 
 #include <cstdio>
 #include <string>
@@ -441,6 +442,64 @@ static void test_boolean_schemas() {
           err.find("false") != std::string::npos);
 }
 
+static void test_mistral_tools() {
+    ToolForm saved = tool_form();
+    set_tool_form(halo::program::mistral5_tool_form());
+    std::string err;
+    std::string gbnf = tool_call_gbnf(kTools, ToolGrammarOptions{}, err);
+    CHECK(!gbnf.empty());
+    auto g = Grammar::parse(gbnf, err);
+    if (!g) std::printf("%s\n%s\n", err.c_str(), gbnf.c_str());
+    CHECK(g);
+    if (!g) {
+        set_tool_form(saved);
+        return;
+    }
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true})"));
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"days":-3,"unit":"c"})"));
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"tags":["a","b"]})"));
+    CHECK(ok(g, R"([TOOL_CALLS]ping[ARGS]{})"));
+    CHECK(ok(g, R"([TOOL_CALLS]set_flag[ARGS]{"on":false,"note":"hi there"})"));
+    CHECK(ok(g, R"([TOOL_CALLS]ping[ARGS]{}[TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true})"));
+    CHECK(ok(g, "[TOOL_CALLS]ping[ARGS]{}\n[TOOL_CALLS]ping[ARGS]{}"));
+    // Tool names, required properties and declared types are enforced.
+    CHECK(!pre(g, "[TOOL_CALLS]get_wether"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":"true"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"unit":"k"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"extra":1})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]ping[ARGS]{"x":1})"));
+    // References resolve inside the selected function's parameters schema.
+    auto refs = Grammar::parse(
+        tool_call_gbnf(
+            R"([{"name":"w","parameters":{"type":"object","properties":{"p":{"$ref":"#/$defs/s"}},"required":["p"],"$defs":{"s":{"type":"string"}}}}])",
+            ToolGrammarOptions{},
+            err),
+        err);
+    CHECK(refs && ok(refs, R"([TOOL_CALLS]w[ARGS]{"p":"x"})") && !pre(refs, R"([TOOL_CALLS]w[ARGS]{"p":1})"));
+    // The strict answer schema can share the root with Mistral calls.
+    ToolGrammarOptions combined;
+    combined.answer_schema = R"({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]})";
+    auto both = Grammar::parse(tool_call_gbnf(kTools, combined, err), err);
+    CHECK(both && ok(both, R"({"answer":"ok"})") && ok(both, R"([TOOL_CALLS]ping[ARGS]{})"));
+    // One call only when multiple_calls is false.
+    ToolGrammarOptions one;
+    one.multiple_calls = false;
+    auto g1 = Grammar::parse(tool_call_gbnf(kTools, one, err), err);
+    CHECK(g1 && ok(g1, R"([TOOL_CALLS]ping[ARGS]{})") &&
+          !pre(g1, R"([TOOL_CALLS]ping[ARGS]{}[TOOL_CALLS])"));
+    // Text and reasoning stay free until [TOOL_CALLS] starts the grammar.
+    Triggers tr;
+    tr.words = {tool_form().trigger};
+    GrammarState s(g, tr);
+    CHECK(!s.active());
+    CHECK(s.accept("I will check the weather. [TOOL"));
+    CHECK(!s.active());
+    CHECK(s.accept("_CALLS]ping[ARGS]{}"));
+    CHECK(s.active() && s.accepting());
+    set_tool_form(saved);
+}
+
 int main() {
     set_test_tool_form();
     test_request();
@@ -455,6 +514,7 @@ int main() {
     test_control_escapes();
     test_multibyte_text_end();
     test_boolean_schemas();
+    test_mistral_tools();
     if (g_fail) { std::printf("grammar_schema_test: %d failures\n", g_fail); return 1; }
     std::printf("grammar_schema_test: ok\n");
     return 0;

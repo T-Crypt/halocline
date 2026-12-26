@@ -12,16 +12,22 @@
     python3 tools/convert/convert.py --gguf QWEN35.gguf --out MODEL.halo [--mmproj MMPROJ.gguf | --no-vision] [--name NAME] [--force]
         (a dense qwen35 GGUF: every tensor copied as stored, tools/convert/gguf_qwen35.py; check with
          python3 tools/convert/gguf_qwen35.py verify MODEL.halo QWEN35.gguf)
+    python3 tools/convert/convert.py --gguf NEMOCHONK.gguf [--mtp-source MTP.gguf] [--mmproj MMPROJ.gguf] --out MODEL.halo \\
+        [--name NAME] [--force] [--dry-run]
+        (one NemoChonk GGUF, compact: quantized trunk and native IQ experts, plus optional companion MTP and mmproj
+         GGUFs; tools/convert/mistral5_gguf.py; no --sections-from, --no-vision or drafter)
 
 Inputs
-  --gguf FILE        the model's GGUF: shard 1 of a split model (the others are found beside it) or --gguf per shard
+  --gguf FILE        the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard,
+                     or one NemoChonk file
   --sections-from BASE.halo  with --gguf: the drafter, DSpark and vision sections are copied from BASE byte for byte
                      (BASE's vocabulary must be the GGUF's); replaces --mmproj, --mtp-*, --draft-vocab and --dspark. A
                      tensor with a section of its own (the Engram table) whose shard stops after its header is copied
                      from BASE's section of the same tensor
   --mmproj FILE      the vision projector GGUF (required unless --no-vision)
   --dspark FILE      deepseek41 only: the DSpark drafter GGUF, stored whole as the dspark/gguf section
-  --mtp-source DIR   the draft layer's BF16 tensors from `mtp_fetch.py fetch --out DIR`; without it there is no drafter
+  --mtp-source PATH  qwen: the draft layer's BF16 tensors from `mtp_fetch.py fetch --out DIR`; NemoChonk: the
+                     companion MTP GGUF file (for example mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf)
   --mtp-dense FILE   a tuned `mtp/dense` section (raw bytes, same layout as the source; needs --mtp-source); the packs
                      with a self-distilled MTP layer carry one. Its size is checked and its SHA-256 goes to meta.mtp.
                      With --sections-from and --checkpoint it replaces the mtp/dense copied from BASE (same size required)
@@ -72,11 +78,12 @@ Options
   --name NAME        the model's name, reported by the server
   --compat-bf16      convert small projections stored in another form to BF16 (round-to-nearest-even, recorded in
                      meta.conversions)
-  --no-vision        leave out the vision projector
+  --no-vision        leave out the vision projector (a NemoChonk pack omits it without --mmproj; this option is refused)
   --force            overwrite --out
 
-Every mode writes a version 2 file; its `hc8` section is computed from the file's own hyper-connection matrices
-(tools/convert/hc8.py). Sections are listed in include/halo/core/model_format.hpp. Everything is streamed.
+Every mode writes a version 2 file. A pack whose model has hyper-connection matrices carries an `hc8` section
+computed from those matrices (tools/convert/hc8.py). Sections are listed in include/halo/core/model_format.hpp.
+Everything is streamed.
 """
 from __future__ import annotations
 
@@ -201,9 +208,12 @@ def export_tokenizer(first_gguf: Path, out_dir: Path) -> list[Path]:
 
 
 def source_architecture(first_gguf: Path) -> str | None:
-    """`general.architecture` from the first shard's header."""
+    """`general.architecture` from the first shard's header; a malformed GGUF ends the conversion cleanly."""
     from gguf_reader import GGUFFile
-    return GGUFFile(first_gguf).metadata.get("general.architecture")
+    try:
+        return GGUFFile(first_gguf).metadata.get("general.architecture")
+    except (OSError, ValueError, KeyError, struct.error) as e:
+        die(f"{first_gguf}: {e}")
 
 
 def source_tensors(model: S.SourceModel, own_sections=()):
@@ -772,14 +782,17 @@ def main():
                     help="with --checkpoint or --gguf: the drafter and vision projector come from this .halo; everything "
                          "else from the checkpoint or the GGUF")
     ap.add_argument("--gguf", action="append", metavar="FILE",
-                    help="the model's GGUF: shard 1 of a split model (the others are found beside it), or repeat per shard")
-    ap.add_argument("--mmproj", help="vision projector GGUF (required unless --no-vision)")
+                    help="the model's GGUF: shard 1 of a split model (the others are found beside it), --gguf per shard, "
+                         "or one NemoChonk file")
+    ap.add_argument("--mmproj", help="vision projector GGUF (qwen: required unless --no-vision; NemoChonk: optional BF16 Pixtral)")
     ap.add_argument("--dspark", metavar="FILE", help="deepseek41: the DSpark drafter GGUF, stored whole as dspark/gguf")
     ap.add_argument("--into", metavar="PACK.halo", help="with --dspark: add it to this pack, whose other sections stay as they are")
     ap.add_argument("--undo-dir", metavar="DIR", help="with --into: a new directory for what --roll-back restores")
     ap.add_argument("--roll-back", action="store_true", help="with --into and --undo-dir: restore the pack as it was")
     ap.add_argument("--out", help="the .halo file to write")
-    ap.add_argument("--mtp-source", metavar="DIR", help="the drafter's BF16 tensors written by tools/convert/mtp_fetch.py fetch")
+    ap.add_argument("--mtp-source", metavar="PATH",
+                    help="qwen: the drafter's BF16 tensors written by tools/convert/mtp_fetch.py fetch; "
+                         "NemoChonk: the companion MTP GGUF file")
     ap.add_argument("--drop-nextn", action="store_true",
                     help="drop the source's nextn layer and build without a drafter (no --mtp-source)")
     ap.add_argument("--mtp-dense", metavar="FILE", help="a tuned (self-distilled) mtp/dense section to embed (needs --mtp-source)")
@@ -787,7 +800,8 @@ def main():
     ap.add_argument("--name")
     ap.add_argument("--compat-bf16", action="store_true",
                     help="convert small projections stored in another form to BF16 (rounds)")
-    ap.add_argument("--no-vision", action="store_true")
+    ap.add_argument("--no-vision", action="store_true",
+                    help="leave out the vision projector (a NemoChonk pack omits it when --mmproj is not given)")
     ap.add_argument("--requant-dense-q6k", metavar="PACK.halo",
                     help="copy PACK with its Q8_0 dense projections requantized to Q6_K")
     ap.add_argument("--checkpoint", metavar="DIR",
@@ -797,7 +811,7 @@ def main():
                     help="with --checkpoint and --sections-from: Q8_0 projections instead of Q6_K")
     ap.add_argument("--stream-shards", action="store_true",
                     help="with --checkpoint and a deepseek41 --sections-from: shards arrive in file order and are deleted once used")
-    ap.add_argument("--workers", type=int, default=16, help="with --checkpoint: converter processes")
+    ap.add_argument("--workers", type=int, default=None, help="with --checkpoint: converter processes (default 16)")
     ap.add_argument("--drafter", metavar="DIR", help="with a qwen35 --checkpoint: a DFlash 2 block drafter (z-lab's "
                     "DFlash2DraftModel safetensors and config.json) added as dflash.* tensors")
     ap.add_argument("--head", choices=("fp8", "nvfp4"),
@@ -805,8 +819,11 @@ def main():
                          "(default) or to NVFP4")
     ap.add_argument("--force", action="store_true", help="overwrite --out")
     ap.add_argument("--dry-run", action="store_true",
-                    help="with --gguf: print every section's offset and size and write nothing")
+                    help="with --gguf: print the planned section sizes and write nothing")
     a = ap.parse_args()
+    workers_given = a.workers is not None
+    if a.workers is None:
+        a.workers = 16
     if a.into or a.roll_back or a.undo_dir:
         if not a.into or not a.undo_dir or bool(a.dspark) == a.roll_back or a.out or a.gguf or a.sections_from or a.checkpoint or a.requant_dense_q6k:
             ap.error("--into takes --undo-dir and either --dspark or --roll-back, and nothing else")
@@ -847,13 +864,29 @@ def main():
         ap.error("--gguf is required")
     if not Path(a.gguf[0]).is_file():
         ap.error(f"missing input: {a.gguf[0]}")
-    if source_architecture(Path(a.gguf[0])) == "qwen35":   # dense: every tensor copied as stored (gguf_qwen35.py)
+    source_arch = source_architecture(Path(a.gguf[0]))
+    if source_arch == "qwen35":   # dense: every tensor copied as stored (gguf_qwen35.py)
         if a.sections_from or a.mtp_source or a.mtp_dense or a.draft_vocab or a.dspark or a.compat_bf16:
             ap.error("a qwen35 --gguf takes only --mmproj, --no-vision, --name, --out, --force and --dry-run")
         import gguf_qwen35
         gguf_qwen35.build(a, Job, fingerprint, die, export_tokenizer)
         return
-    arch = A.for_architecture(source_architecture(Path(a.gguf[0])))
+    if source_arch == "nemochonk":   # compact Mistral5 pack from one GGUF plus optional MTP and mmproj GGUFs
+        bad = [opt for opt, given in (
+            ("--sections-from", a.sections_from),
+            ("--mtp-dense", a.mtp_dense),
+            ("--draft-vocab", a.draft_vocab), ("--drop-nextn", a.drop_nextn),
+            ("--compat-bf16", a.compat_bf16), ("--dspark", a.dspark),
+            ("--no-vision", a.no_vision), ("--workers", workers_given),
+            ("--drafter", a.drafter), ("--head", a.head),
+        ) if given]
+        if bad:
+            ap.error("a nemochonk --gguf takes only --name, --out, --force, --dry-run, --mtp-source and --mmproj; "
+                     f"not {', '.join(bad)}")
+        import mistral5_gguf
+        mistral5_gguf.build(a, Job, fingerprint, die, export_tokenizer)
+        return
+    arch = A.for_architecture(source_arch)
     if arch.side_sections:
         a.name = a.name or arch.default_name(a.gguf[0], {}, bool(a.sections_from))
         if not a.no_vision and not a.mmproj and not a.sections_from:

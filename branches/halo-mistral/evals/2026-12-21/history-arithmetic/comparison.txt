@@ -1,0 +1,9 @@
+Before: changed elements in cat, linear, norm, K, V, raw index, index, stored K/V, stored index, tail: [0, 95231, 95229, 7936, 7935, 3968, 3968, 7714, 1951, 0]
+TC 0 tile 1 prefixes 32 splits 31 exact, reset and guards passed, slots/layer 122
+greedy slots/layer 122 122 matched (tokens, accepted, offered) [(300, 218, 243), (300, 191, 324), (300, 54, 738)]
+draft slots/layer 122 122 matched (tokens, accepted, offered) [(568, 342, 678)]
+Matched windows 227 draft IDs, log probabilities and confidences 678 10af37a7e029e66510991bcf69d116a1cd6c06aea1feb984455c7cf017c735c7
+TC 1 tile 0 prefixes 32 splits 31 exact, reset and guards passed, slots/layer 121
+greedy slots/layer 121 122 matched (tokens, accepted, offered) [(300, 217, 246), (300, 74, 681), (300, 116, 549)]
+draft slots/layer 122 122 matched (tokens, accepted, offered) [(548, 320, 681)]
+Matched windows 228 draft IDs, log probabilities and confidences 681 c94ce171a7c7b74b9e7631bdc8ebe589db50f8452ad70797451a25308ed30da9

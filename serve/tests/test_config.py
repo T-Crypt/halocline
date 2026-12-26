@@ -450,6 +450,13 @@ class SlotContext(unittest.TestCase):
         _, _, file_words, cli_words = parse(["--parallel", "2"])
         self.assertEqual(flag_value(cli_words, "--batch"), "2")
 
+    def test_direct_batch_and_slots_flags_are_refused(self):
+        for flag in ("--batch", "--slots"):
+            with self.assertRaisesRegex(ValueError, f"engine {flag} is not a server setting: use --parallel N"):
+                parse([flag, "2"])
+            with self.assertRaisesRegex(ValueError, f"engine {flag} is not a server setting: use --parallel N"):
+                parse([], {"engine": {flag: 2}})
+
     def test_engine_line_shows_the_division(self):
         ap = build_parser()
         a, _, file_words, cli_words = parse_settings(ap, ["--parallel", "4", "--max-context", "65536"])
@@ -543,6 +550,12 @@ class EveryOption(unittest.TestCase):
                 continue
             cli = [flag, "5"] if takes_value else [flag]
             cfgv = 5 if takes_value else True
+            if flag in ("--batch", "--slots"):
+                with self.assertRaisesRegex(ValueError, f"engine {flag} is not a server setting: use --parallel N"):
+                    parse(cli)
+                with self.assertRaisesRegex(ValueError, f"engine {flag} is not a server setting: use --parallel N"):
+                    parse([], {"engine": {flag: cfgv}})
+                continue
             _, _, _, cli_words = parse(cli)
             _, _, file_words, _ = parse([], {"engine": {flag: cfgv}})
             self.assertEqual(cli_words[:1], [flag], flag)

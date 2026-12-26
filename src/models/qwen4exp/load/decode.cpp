@@ -1,5 +1,6 @@
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
+#include "halo/core/pcie_probe.hpp"
 
 namespace halo::models::qwen4exp::generate {
 
@@ -86,9 +87,7 @@ int decode(Context& context) {
         ver.set_sampling(sp);   // the CLI's own sampling; no penalties here
         if (use_mtp) mtp.begin_request(o.tokens.data(), (int64_t) o.tokens.size());
         drive.d.plan = ver.plan_sink();
-        drive.d.pcie_num = (int) (o.pcie_frac * 256.0 + 0.5);
-        if (drive.d.pcie_num < 0) drive.d.pcie_num = 0;
-        if (drive.d.pcie_num > 256) drive.d.pcie_num = 256;
+        drive.d.pcie_num = halo::core::pcie_num_for_frac(o.pcie_frac);
         const int64_t pcie0 = drive.d.pcie_experts;
         // CS-T: the file tier since the decode began (the prompt path's copies are before this)
         const int64_t files0 = src.file_reads(), ram0 = src.ram_reads();

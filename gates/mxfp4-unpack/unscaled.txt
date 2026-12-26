@@ -1,0 +1,11 @@
+tests/kernels/narrow_bf16_parity.cu.o, CUDA 13.5, Release sm_89
+Before: retained #139 test object. The test source matches 20d1888 and 615bad9.
+After: add the unscaled pair comparison. No change to the production objects.
+tools/halocline/sass_gate.py: sass_hash and func_hashes
+Raw symbols, hashes and commands: branches/halo-mistral/evals/2026-12-21/unpack-windows/raw.tar.gz, build.txt
+
+before            after             scope
+13b16e172a3367ba  18b5d0f7f3e86007  object
+3db7ff872dfdc255  3db7ff872dfdc255  e2m1
+e26767ca6543cf5c  e26767ca6543cf5c  e4m3
+                  5c57a442755adbff  unscaled_pairs

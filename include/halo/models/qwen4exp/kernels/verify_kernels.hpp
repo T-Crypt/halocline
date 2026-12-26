@@ -16,6 +16,7 @@
 
 #include <cstdint>
 
+#include "halo/kernels/expert_fetch.hpp"
 #include "halo/kernels/gdn_window.hpp"
 #include "halo/models/qwen4exp/kernels/resident_tabs.hpp"
 
@@ -149,13 +150,6 @@ void embedding_gather_dev(const uint8_t* codes, const float* scales, const float
 void broadcast_streams(const float* x, float* R, int64_t n_embd, int hc, int n_tok, void* stream);
 /// dst[:n] = src[(*index) * stride + :n]  (index read from device memory; a negative index copies nothing).
 void copy_indexed(float* dst, const float* src, int64_t stride, const int32_t* index, int64_t n, void* stream);
-
-/// Plan v0.3 P6: copy *n (device memory) blobs of `blob_bytes` from mapped host memory (src[k], device aliases)
-/// into dst + k * blob_bytes with coalesced 16-byte loads - the PCIe share of a layer's missed experts, staged
-/// into VRAM before the grouped expert kernel reads them.  Launched for a capacity of `cap` blobs.
-void fetch_blobs(const unsigned long long* src, const int32_t* n, uint8_t* dst, int64_t blob_bytes, int cap, void* stream);
-/// ptr[k] = base + k * blob_bytes for k < *n (the staged copies `fetch_blobs` made).
-void rebase_ptrs(unsigned long long* ptr, const int32_t* n, uint8_t* base, int64_t blob_bytes, void* stream);
 
 // ---- the MTP draft layer (src/core/mtp/)
 /// R[t][c][:] = h[t][c][:] + e[t][:]  (the embedding branch added to every stream).

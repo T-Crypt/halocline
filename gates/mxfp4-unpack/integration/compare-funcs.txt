@@ -1,0 +1,6 @@
+only in new: CMakeFiles/narrow_bf16_parity.dir/tests/kernels/narrow_bf16_parity.cu.o _ZN50_ANON_21_narrow_bf16_parity_cu_main14unscaled_pairsEPjS0_
+DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w1_kernelEPKPKhPKfPfiii
+DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o _ZN4halo6models8mistral57kernels40_ANON_9w2_kernelEPKPKhPKfS9_Pfii
+DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w1_group_kernelEPKmPKiiiPKfPfii
+DIFFERS: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o _ZN4halo6models8mistral57kernels47_ANON_15w2_group_kernelEPKmPKiiiPKfPfii
+37 identical, 4 differ, 0 gone, 1 new

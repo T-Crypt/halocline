@@ -4,6 +4,7 @@
 
 #include "halo/core/ram_load.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -52,7 +53,21 @@ struct AutoPlan {
 };
 
 /// The pool size used when no worker count is given.
-int auto_pool_workers(const AutoInputs& in, AutoAffinity affinity);
+inline int auto_pool_workers(const AutoInputs& in, AutoAffinity affinity) {
+    int n = in.worker_cores;
+    if (in.hybrid && affinity != AutoAffinity::All) {
+        // The P-cores but the host's. The auto affinity adds half the E-cores: they run the expert kernels slower,
+        // but a layer's CPU share is split into many small tasks, so each one still shortens it.
+        n = (std::max)(1, in.p_cores - 1);
+        if (affinity == AutoAffinity::Auto) n += in.e_cores / 2;
+    }
+    // A CPU quota throttles the whole group once spent: the workers and the host thread together must fit it.
+    if (in.cpu_quota > 0) {
+        const int fit = (std::max)(1, (int) in.cpu_quota - 1);
+        if (fit < n) n = fit;
+    }
+    return (std::max)(1, n);
+}
 
 AutoPlan choose_auto(const AutoInputs& in);
 

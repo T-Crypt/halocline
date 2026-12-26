@@ -365,6 +365,7 @@ class Assembler:
         self.prompt_tokens = prompt_tokens
         self.seq = 0
         self.item = None                             # the open output item
+        self._text_parts: list[str] = []             # the open item's unjoined text or arguments
         self.lps: list[dict] = []                    # the answer tokens' logprobs not yet in a delta
         # Halocline's: a reasoning item's and each call item's tokens, on the item as `logprobs`
         self.want_lp = req.get(LOGPROBS_KEY) is not None
@@ -392,7 +393,19 @@ class Assembler:
         return e
 
     def snapshot(self) -> dict:
+        self._flush_text()
         return copy.deepcopy(self.response)
+
+    def _flush_text(self, item=None) -> None:
+        if not self._text_parts:
+            return
+        item = item if item is not None else self.item
+        text = "".join(self._text_parts)
+        self._text_parts.clear()
+        if item["type"] == "function_call":
+            item["arguments"] += text
+        else:
+            item["content"][0]["text"] += text
 
     def start(self) -> list[dict]:
         return [self.event("response.created", response=self.snapshot()),
@@ -425,6 +438,7 @@ class Assembler:
         item, self.item = self.item, None
         if item is None:
             return []
+        self._flush_text(item)
         at, out = self.response["output"].index(item), []
         item["status"] = status
         if self.want_lp and item in self.calls:
@@ -471,7 +485,7 @@ class Assembler:
                 out += self.close()
                 out += self._open({"id": new_id("rs"), "type": "reasoning", "status": "in_progress", "summary": [],
                                    "content": [{"type": "reasoning_text", "text": ""}]})
-            self.item["content"][0]["text"] += ev.text
+            self._text_parts.append(ev.text)
             extra = {}
             if self.want_lp:
                 self.item["logprobs"] += self.lps_reasoning
@@ -485,7 +499,7 @@ class Assembler:
                 out += self.close()
                 out += self._open({"id": new_id("msg"), "type": "message", "status": "in_progress",
                                    "role": "assistant", "content": []})
-            self.item["content"][0]["text"] += ev.text
+            self._text_parts.append(ev.text)
             self.item["content"][0]["logprobs"] += self.lps
             out.append(self.event("response.output_text.delta", item_id=self.item["id"], output_index=self.index,
                                   content_index=0, delta=ev.text, logprobs=self.lps))
@@ -498,7 +512,7 @@ class Assembler:
             if item is None or item.get("call_id") != ev.call.id:
                 return out
             if item["type"] == "function_call":         # a custom tool's input is sent whole, at its end
-                item["arguments"] += ev.text
+                self._text_parts.append(ev.text)
                 extra = {}
                 if self.want_lp and item in self.calls:   # the call's tokens so far ride its delta
                     got = self.lps_tools.pop(self.calls.index(item), [])
@@ -565,6 +579,7 @@ class Assembler:
     def failed(self, message: str, code: str = "server_error") -> dict:
         """response.failed: an error after the stream started (the HTTP status is already sent)."""
         if self.item is not None:
+            self._flush_text(self.item)
             self.item["status"] = "incomplete"
             self.item = None
         self.response["status"] = "failed"

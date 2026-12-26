@@ -2,6 +2,332 @@
 #include "halo/protocol.hpp"
 #include "state.hpp"
 
+namespace halo::protocol {
+
+// One tokenizer worker owns text_tokenizer.encode, so stdin framing (and STOP/BYIELD/BSTOP/PMATCH/PFREE lines) keeps
+// running while a prompt tokenizes. Jobs are FIFO; lines that enter `in_lines` get an input-order sequence and are
+// released only when every earlier line is ready, so a rewritten GENT line never passes a control line read after it.
+struct InputReader::Impl {
+    enum class Kind { prompt, prompt_ids, gent };
+    struct Job {
+        Kind kind = Kind::prompt;
+        uint64_t line_seq = 0;
+        bool barrier = false;  // no in_lines line, but later lines wait for this job's state change/reply
+        std::string line;      // PROMPTI: the whole input line
+        std::string head;      // GENT/SGENT/BGENT: the rewritten line's prefix
+        std::string payload;
+        std::vector<halo::program::Tokenizer::Span> spans;
+        std::string error;     // immediate "ERR_GENT ..." result (header, note, cut payload)
+        size_t bytes = 0;
+    };
+
+    Callbacks cb;
+    Options opt;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<Job> jobs;
+    size_t queued_job_bytes = 0;
+    bool worker_stop = false;
+    bool closing = false;
+    std::thread worker;
+    struct PendingLine {
+        bool has_line = false;
+        std::string line;
+    };
+    std::map<uint64_t, PendingLine> pending_lines;
+    size_t pending_line_bytes = 0;
+    uint64_t next_line_seq = 0;
+
+    Impl(Callbacks cb_, Options opt_) : cb(std::move(cb_)), opt(std::move(opt_)) {}
+    ~Impl() { abort_worker(); }
+
+    bool stopping() const { return cb.stop_requested && cb.stop_requested(); }
+
+    void abort_locked() {
+        worker_stop = true;
+        jobs.clear();
+        queued_job_bytes = 0;
+    }
+
+    void abort_worker() {
+        if (!worker.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            abort_locked();
+            cv.notify_all();
+        }
+        worker.join();
+    }
+
+    bool enqueue_job(Job&& job, bool& aborted) {
+        std::unique_lock<std::mutex> lk(mu);
+        const auto space = [&] {
+            if (jobs.size() >= opt.max_jobs) return false;
+            return queued_job_bytes == 0 || queued_job_bytes + job.bytes <= opt.max_job_bytes;
+        };
+        cv.wait(lk, [&] { return worker_stop || stopping() || space(); });
+        if (worker_stop || stopping()) {
+            aborted = true;
+            return false;
+        }
+        queued_job_bytes += job.bytes;
+        jobs.push_back(std::move(job));
+        cv.notify_all();
+        return true;
+    }
+
+    void deliver(uint64_t seq, std::string line, bool has_line) {
+        std::unique_lock<std::mutex> lk(mu);
+        const auto room = [&] {
+            if (!has_line) return true;
+            if (pending_lines.size() >= opt.max_ordered_lines) return false;
+            return pending_line_bytes == 0 || pending_line_bytes + line.size() <= opt.max_ordered_bytes;
+        };
+        while (seq != next_line_seq) {
+            if (worker_stop || stopping()) return;
+            if (room()) break;
+            cv.wait(lk, [&] { return seq == next_line_seq || worker_stop || stopping() || room(); });
+        }
+        if (seq != next_line_seq) {
+            if (worker_stop || stopping()) return;
+            pending_line_bytes += has_line ? line.size() : 0;
+            pending_lines.emplace(seq, PendingLine{has_line, has_line ? std::move(line) : std::string{}});
+            return;
+        }
+        if (has_line && cb.queue_line) cb.queue_line(std::move(line));
+        ++next_line_seq;
+        for (;;) {
+            const auto it = pending_lines.find(next_line_seq);
+            if (it == pending_lines.end()) break;
+            const size_t n = it->second.line.size();
+            const bool has = it->second.has_line;
+            std::string next = std::move(it->second.line);
+            pending_lines.erase(it);
+            pending_line_bytes -= n;
+            if (has && cb.queue_line) cb.queue_line(std::move(next));
+            ++next_line_seq;
+        }
+        cv.notify_all();
+    }
+
+    void deliver_line(uint64_t seq, std::string line) { deliver(seq, std::move(line), true); }
+    void release_order(uint64_t seq) { deliver(seq, {}, false); }
+
+    void process_job(Job& job) {
+        if (job.kind == Kind::prompt_ids) {
+            if (cb.prompt_ids) cb.prompt_ids(job.line);
+            if (job.barrier) release_order(job.line_seq);
+            return;
+        }
+        std::string out;
+        if (!job.error.empty()) {
+            out = std::move(job.error);
+        } else {
+            std::vector<int32_t> tids;
+            std::string terr;
+            if (!cb.encode(job.payload, true, job.spans, tids, terr)) {
+                out = "ERR_GENT tokenizer: " + terr;
+            } else if (job.kind == Kind::prompt) {
+                const size_t n = tids.size();
+                const uint64_t handle = cb.hold_prompt(std::move(tids));
+                if (cb.write_stdout)
+                    cb.write_stdout("PROMPT " + std::to_string((unsigned long long) handle) + " " +
+                                    std::to_string(n) + "\n");
+                return;
+            } else {
+                const uint64_t seq = cb.hold_gent(std::move(tids));
+                out = job.head + " @" + std::to_string((unsigned long long) seq);
+            }
+        }
+        if (job.kind == Kind::prompt) {
+            const std::string msg = out.rfind("ERR_GENT ", 0) == 0 ? out.substr(9) : out;
+            if (cb.write_stdout) cb.write_stdout("PROMPT ERR " + msg + "\n");
+            if (job.barrier) release_order(job.line_seq);
+        } else {
+            deliver_line(job.line_seq, std::move(out));
+        }
+    }
+
+    void worker_loop() {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait(lk, [&] { return worker_stop || closing || !jobs.empty(); });
+                if (worker_stop) break;
+                if (jobs.empty()) break;   // closing and drained
+                job = std::move(jobs.front());
+                jobs.pop_front();
+                queued_job_bytes -= job.bytes;
+                cv.notify_all();
+            }
+            process_job(job);
+            if (stopping()) {
+                std::lock_guard<std::mutex> lk(mu);
+                abort_locked();
+                cv.notify_all();
+                break;
+            }
+        }
+    }
+
+    void finish_worker(bool abort) {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (abort) abort_locked();
+            else closing = true;
+            cv.notify_all();
+        }
+        if (worker.joinable()) worker.join();
+    }
+
+    void run() {
+        worker = std::thread([this] { worker_loop(); });
+        bool hard_stop = false;
+        bool aborted = false;
+        std::string buf;
+        std::string line;
+        char chunk[4096];
+        uint64_t next_seq = 0;
+
+        const auto read_chunk = [&]() -> std::ptrdiff_t {
+            const std::ptrdiff_t n = cb.read_some(chunk, sizeof chunk);
+            if (n == -2) hard_stop = true;
+            return n;
+        };
+        const auto getline_fd = [&](std::string& out) -> bool {
+            for (;;) {
+                const size_t nlpos = buf.find('\n');
+                if (nlpos != std::string::npos) {
+                    out.assign(buf, 0, nlpos);
+                    buf.erase(0, nlpos + 1);
+                    return true;
+                }
+                const std::ptrdiff_t n = read_chunk();
+                if (n == -2) return false;
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) {
+                    if (buf.empty()) return false;
+                    out.swap(buf);
+                    buf.clear();
+                    return true;
+                }
+                buf.append(chunk, (size_t) n);
+            }
+        };
+        const auto read_exact = [&](size_t n, std::string& out) -> bool {
+            while (buf.size() < n) {
+                const std::ptrdiff_t got = read_chunk();
+                if (got < 0 && errno == EINTR) continue;
+                if (got <= 0) return false;
+                buf.append(chunk, (size_t) got);
+            }
+            out.assign(buf, 0, n);
+            buf.erase(0, n);
+            return true;
+        };
+
+        while (getline_fd(line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line == "STOP") {
+                if (cb.stop) cb.stop();
+                continue;
+            }
+            if (line.rfind("PROMPTI", 0) == 0) {
+                Job job;
+                job.kind = Kind::prompt_ids;
+                job.line_seq = next_seq++;
+                job.barrier = true;
+                job.line = std::move(line);
+                job.bytes = job.line.size();
+                if (!enqueue_job(std::move(job), aborted)) break;
+                continue;
+            }
+            if (line.rfind("GENT ", 0) == 0 || line.rfind("SGENT ", 0) == 0 || line.rfind("BGENT ", 0) == 0 ||
+                line.rfind("PROMPT ", 0) == 0) {
+                // PROMPT <nbytes> [plain=a:b,...] + text answers PROMPT <handle> <n> (or PROMPT ERR <why>).
+                // GENT/SGENT/BGENT <...> <max_new> [k=v ...] <nbytes> [plain=a:b,...] + text rewrites to
+                // GEN/SGEN/BGEN with "@<seq>" where the ids would be. False below: the input ended inside the payload.
+                const bool prompt = line.rfind("PROMPT ", 0) == 0;
+                Job job;
+                job.kind = prompt ? Kind::prompt : Kind::gent;
+                if (!prompt) job.line_seq = next_seq++;
+                bool framed = true;
+                std::vector<std::string> tk;
+                {
+                    std::istringstream is(line);
+                    for (std::string w; is >> w;) tk.push_back(w);
+                }
+                const size_t lead = tk[0] == "PROMPT" ? 1 : tk[0] == "GENT" ? 2 : 3;
+                std::string head = tk[0] == "PROMPT" ? tk[0] : tk[0].substr(0, tk[0].size() - 1);
+                long long nbytes = -1;
+                std::string plain_text;
+                for (size_t i = 1; i < tk.size(); ++i) {
+                    if (i < lead) head += " " + tk[i];
+                    else if (tk[i].rfind("plain=", 0) == 0) plain_text = tk[i].substr(6);
+                    else if (tk[i].find('=') != std::string::npos) head += " " + tk[i];
+                    else if (nbytes < 0) nbytes = std::atoll(tk[i].c_str());
+                }
+                if (!prompt) job.head = std::move(head);
+                if (tk.size() < lead || nbytes < 0 || nbytes > (1LL << 31)) {
+                    job.error = "ERR_GENT bad header: GENT <max_new> [k=v ...] <nbytes> [plain=a:b,...]";
+                } else {
+                    std::string payload;
+                    if (!read_exact((size_t) nbytes, payload)) {
+                        job.error = "ERR_GENT the prompt text was cut short";
+                        framed = false;
+                    } else if (!opt.tokenizer_note.empty()) {
+                        job.error = "ERR_GENT " + opt.tokenizer_note;
+                    } else {
+                        std::vector<halo::program::Tokenizer::Span> spans;
+                        for (size_t p = 0; p < plain_text.size();) {
+                            char* e1 = nullptr;
+                            const unsigned long long a = std::strtoull(plain_text.c_str() + p, &e1, 10);
+                            if (*e1 != ':') break;
+                            char* e2 = nullptr;
+                            const unsigned long long b = std::strtoull(e1 + 1, &e2, 10);
+                            spans.push_back({(size_t) a, (size_t) b});
+                            p = (size_t) (e2 - plain_text.c_str());
+                            if (p < plain_text.size() && plain_text[p] == ',') ++p;
+                        }
+                        job.payload = std::move(payload);
+                        job.spans = std::move(spans);
+                    }
+                }
+                if (prompt && !job.error.empty()) {
+                    job.line_seq = next_seq++;
+                    job.barrier = true;
+                }
+                job.bytes = job.payload.size() + job.line.size() + job.head.size() + job.error.size();
+                if (!enqueue_job(std::move(job), aborted)) break;
+                if (!framed) break;
+                continue;
+            }
+            const uint64_t seq = next_seq++;
+            deliver_line(seq, std::move(line));
+            if (stopping()) {
+                aborted = true;
+                break;
+            }
+        }
+        const bool stop_now = hard_stop || aborted || stopping();
+        finish_worker(stop_now);
+        if (stop_now || stopping()) {
+            std::lock_guard<std::mutex> lk(mu);
+            pending_lines.clear();
+            pending_line_bytes = 0;
+        }
+        if (cb.input_ended) cb.input_ended();
+    }
+};
+
+InputReader::InputReader(Callbacks cb, Options opt)
+    : impl_(std::make_unique<Impl>(std::move(cb), std::move(opt))) {}
+InputReader::~InputReader() = default;
+void InputReader::run() { impl_->run(); }
+
+}  // namespace halo::protocol
+
 namespace halo::program::serve {
 
 // ---- what the watchdog prints before it stops a stalled engine
@@ -144,146 +470,53 @@ int Runtime::init_protocol() {
     // stdin is read on its own thread, so a STOP line reaches a request that is still running (the client went
     // away, or pressed Esc): the flag is checked between prompt chunks and between verify windows.
     reader_stop_.store(false);
-    reader_ = std::thread([&] {
+    reader_ = std::thread([this] {
         // read(2) on the descriptor, not std::cin: glibc's exit() flushes every stdio stream and waits for
         // stdin's lock, which getline holds while it waits for input - an engine ending on an error (every
         // std::exit) would hang in exit(), and the server would wait for it forever
-        std::string l, buf;
-        char chunk[4096];
+        halo::protocol::InputReader::Callbacks cb;
         // the next bytes of stdin, waited for in slices so that the runtime's end stops this thread before its state
         // goes; -2 when it has
-        auto read_some = [&]() -> std::ptrdiff_t {
+        cb.read_some = [this](char* dst, size_t n) -> std::ptrdiff_t {
             while (!halo::platform::pipe_wait_readable(0, 100))
                 if (reader_stop_.load()) return -2;
-            return (std::ptrdiff_t) halo::platform::pipe_read(0, chunk, sizeof chunk);
+            return (std::ptrdiff_t) halo::platform::pipe_read(0, dst, n);
         };
-        auto getline_fd = [&](std::string& out) -> bool {
-            for (;;) {
-                const size_t nlpos = buf.find('\n');
-                if (nlpos != std::string::npos) {
-                    out.assign(buf, 0, nlpos);
-                    buf.erase(0, nlpos + 1);
-                    return true;
-                }
-                const std::ptrdiff_t n = read_some();
-                if (n == -2) return false;
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) {
-                    if (buf.empty()) return false;
-                    out.swap(buf);
-                    buf.clear();
-                    return true;
-                }
-                buf.append(chunk, (size_t) n);
-            }
+        cb.stop_requested = [this] { return reader_stop_.load(); };
+        cb.stop = [this] { stop_req.store(true); };
+        cb.encode = [this](std::string_view payload, bool parse_special,
+                           const std::vector<halo::program::Tokenizer::Span>& spans, std::vector<int32_t>& ids,
+                           std::string& terr) {
+            return text_tokenizer.encode(payload, parse_special, spans, ids, terr);
         };
-        // exactly n raw bytes: what the line reader already holds, then the pipe
-        auto read_exact = [&](size_t n, std::string& out) -> bool {
-            while (buf.size() < n) {
-                const std::ptrdiff_t got = read_some();
-                if (got < 0 && errno == EINTR) continue;
-                if (got <= 0) return false;
-                buf.append(chunk, (size_t) got);
-            }
-            out.assign(buf, 0, n);
-            buf.erase(0, n);
-            return true;
+        cb.hold_prompt = [this](std::vector<int32_t>&& ids) -> uint64_t {
+            return hold_prompt(HeldPrompt{std::move(ids), false});
         };
-        // PROMPT <nbytes> [plain=a:b,...] + nbytes of text: the same, held by handle and answered at once "PROMPT
-        // <handle> <n>" (or "PROMPT ERR <why>"); the main loop never sees it.  PROMPTI [img] <ids> likewise.
-        // GENT/SGENT/BGENT <...> <max_new> [k=v ...] <nbytes> [plain=a:b,...] + nbytes of UTF-8: tokenize here and hand
-        // the main loop the matching GEN/SGEN/BGEN line, with "@<seq>" where the ids would be.  False: the input ends
-        // inside the payload.
-        auto take_text = [&](const std::string& head_line, std::string& line_out) -> bool {
-            std::vector<std::string> tk;
-            {
-                std::istringstream is(head_line);
-                for (std::string w; is >> w;) tk.push_back(w);
-            }
-            const size_t lead = tk[0] == "PROMPT" ? 1 : tk[0] == "GENT" ? 2 : 3;   // the command, [the slot,] max_new
-            std::string head = tk[0] == "PROMPT" ? tk[0] : tk[0].substr(0, tk[0].size() - 1);
-            long long nbytes = -1;
-            std::string plain_text;
-            for (size_t i = 1; i < tk.size(); ++i) {
-                if (i < lead) head += " " + tk[i];
-                else if (tk[i].rfind("plain=", 0) == 0) plain_text = tk[i].substr(6);
-                else if (tk[i].find('=') != std::string::npos) head += " " + tk[i];
-                else if (nbytes < 0) nbytes = std::atoll(tk[i].c_str());
-            }
-            if (tk.size() < lead || nbytes < 0 || nbytes > (1LL << 31)) {
-                line_out = "ERR_GENT bad header: GENT <max_new> [k=v ...] <nbytes> [plain=a:b,...]";
-                return true;
-            }
-            std::string payload;
-            if (!read_exact((size_t) nbytes, payload)) { line_out = "ERR_GENT the prompt text was cut short"; return false; }
-            if (!text_tokenizer_note.empty()) { line_out = "ERR_GENT " + text_tokenizer_note; return true; }
-            std::vector<halo::program::Tokenizer::Span> spans;
-            for (size_t p = 0; p < plain_text.size();) {
-                char* e1 = nullptr;
-                const unsigned long long a = std::strtoull(plain_text.c_str() + p, &e1, 10);
-                if (*e1 != ':') break;
-                char* e2 = nullptr;
-                const unsigned long long b = std::strtoull(e1 + 1, &e2, 10);
-                spans.push_back({(size_t) a, (size_t) b});
-                p = (size_t) (e2 - plain_text.c_str());
-                if (p < plain_text.size() && plain_text[p] == ',') ++p;
-            }
-            std::vector<int32_t> tids;
-            std::string terr;
-            if (!text_tokenizer.encode(payload, true, spans, tids, terr)) { line_out = "ERR_GENT tokenizer: " + terr; return true; }
-            if (tk[0] == "PROMPT") {
-                const size_t n = tids.size();
-                const uint64_t handle = hold_prompt({std::move(tids), false});
-                std::printf("PROMPT %llu %zu\n", (unsigned long long) handle, n);
-                std::fflush(stdout);
-                line_out.clear();
-                return true;
-            }
+        cb.hold_gent = [this](std::vector<int32_t>&& ids) -> uint64_t {
             std::lock_guard<std::mutex> lk(gent_mu);
             const uint64_t seq = ++gent_seq;
-            gent_ids[seq] = std::move(tids);
+            gent_ids[seq] = std::move(ids);
             while (gent_ids.size() > 8) gent_ids.erase(gent_ids.begin());   // a request that never claimed its ids
-            line_out = head + " @" + std::to_string(seq);
-            return true;
+            return seq;
         };
-        while (getline_fd(l)) {
-            if (!l.empty() && l.back() == '\r') l.pop_back();
-            if (l == "STOP") { stop_req.store(true); continue; }
-            if (l.rfind("PROMPTI", 0) == 0) {
-                take_prompt_ids(l);
-                continue;
-            }
-            if (l.rfind("GENT ", 0) == 0 || l.rfind("SGENT ", 0) == 0 || l.rfind("BGENT ", 0) == 0 ||
-                l.rfind("PROMPT ", 0) == 0) {
-                const bool prompt = l.rfind("PROMPT ", 0) == 0;
-                std::string rewritten;
-                const bool framed = take_text(l, rewritten);
-                if (prompt && !rewritten.empty()) {   // refused: said at once, like the answer
-                    std::printf("PROMPT ERR %s\n", rewritten.rfind("ERR_GENT ", 0) == 0 ? rewritten.c_str() + 9 : rewritten.c_str());
-                    std::fflush(stdout);
-                    rewritten.clear();
-                }
-                if (prompt) {
-                    if (!framed) break;
-                    continue;
-                }
-                l = rewritten;
-                if (!framed) {   // the input ended inside the payload: report it
-                    std::lock_guard<std::mutex> lk(in_mu);
-                    in_lines.push_back(l);
-                    in_cv.notify_one();
-                    break;
-                }
-            }
+        cb.prompt_ids = [this](const std::string& line) { take_prompt_ids(line); };
+        cb.write_stdout = [](const std::string& line) { halo::protocol::emit_text(line); };
+        cb.queue_line = [this](std::string&& line) {
             std::lock_guard<std::mutex> lk(in_mu);
-            in_lines.push_back(l);
+            in_lines.push_back(std::move(line));
             in_cv.notify_one();
-        }
-        stdin_lost.store(true);
-        stop_req.store(true);
-        std::lock_guard<std::mutex> lk(in_mu);
-        in_eof = true;
-        in_cv.notify_one();
+        };
+        cb.input_ended = [this] {
+            stdin_lost.store(true);
+            stop_req.store(true);
+            std::lock_guard<std::mutex> lk(in_mu);
+            in_eof = true;
+            in_cv.notify_one();
+        };
+        halo::protocol::InputReader::Options opt;
+        opt.tokenizer_note = text_tokenizer_note;
+        halo::protocol::InputReader reader(std::move(cb), std::move(opt));
+        reader.run();
     });
 
     // a request also stops when the RAM guard judges the RAM critical; `ram_stop` keeps that it did, so the request

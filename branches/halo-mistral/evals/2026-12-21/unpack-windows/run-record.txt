@@ -1,0 +1,27 @@
+RTX 4090, 450 W. CUDA 13.5, Release sm_89. No model or speed measurement.
+Parent: 20d1888afd9c0c69c34e468a9e3f4bffd538ec54. Candidate source before the test: 615bad90dd18ae79f7d08f3b0da3db32f4004f48.
+The candidate uses the retained 48706cd expert objects. Subsequent changes through 615bad9 did not change them.
+Extract raw.tar.gz for build commands, object and executable hashes, launch arguments, service state, load, logs and exits.
+The build checks both expert objects against their archive members. The clean CUDA test compiled in 1.316 seconds.
+See gates/mxfp4-unpack/unscaled.txt for the test SASS comparison.
+
+Use absolute paths to Release Ninja builds with the prefill parity target and tests enabled.
+Keep the narrow_bf16_parity object from 615bad9 in the candidate build for the before hashes.
+Use the new test source in that checkout. Give OUT a new absolute path.
+python3 -B build139.py PARENT CANDIDATE OUT
+
+With exclusive GPU access and production inactive, run these commands in OUT:
+./negative
+./pairs
+./parent frozen
+./candidate frozen
+
+The scratch header reversed the low zero sign at 0x08.
+Exit 1: only byte 0x08, half 0 failed. The clean test exited 0 with zero failures.
+Both kernels in the old test kept their SASS hashes. The new test checks 512 float words against both references.
+
+The two window runs exited 0. The target matched all 41,728 floats from ../unpack-standalone/burst/control0.bin.gz.
+Seed 1419 generates ten expert blobs, then the target and its neighbors. Each rotation moves the same target to another position.
+Widths 1 through 9 and 16 cover 61 rotations and 541 row comparisons per build.
+All grouped W1 activations and final combined rows matched their single-row results bitwise.
+The maximum absolute and relative differences from the frozen GPU target were zero. This is not a new CPU comparison.

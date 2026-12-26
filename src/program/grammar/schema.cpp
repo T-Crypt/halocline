@@ -296,6 +296,24 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
         }
         const JsonValue* params = tool->get("parameters");
         if (!params) params = tool->get("input_schema");
+        std::string fn_id = "fn" + std::to_string(ti);
+        if (form.arguments == ToolArguments::JsonObject) {
+            JsonValue fallback;
+            fallback.type = Type::Object;
+            fallback.set("type", json_string("object"));
+            const JsonValue& schema = params && params->is(Type::Object) ? *params : fallback;
+            try {
+                SchemaDocument d = build_schema_document(schema, &schema);
+                const std::string args = c.add_schema(fn_id + "-args", *d.root);
+                fns.push_back(c.add_rule(
+                    fn_id,
+                    literal(form.fn_open + nm->s + form.fn_mid) + " " + args + " " + literal(form.fn_close)));
+            } catch (const std::exception& e) {
+                err = "tools: " + nm->s + ": " + e.what();
+                return "";
+            }
+            continue;
+        }
         JsonValue flat;
         if (flatten_union(params, flat)) params = &flat;
         const JsonValue* props = params && params->is(Type::Object) ? params->get("properties") : nullptr;
@@ -303,7 +321,6 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
         if (const JsonValue* r = params && params->is(Type::Object) ? params->get("required") : nullptr) {
             for (const JsonValue& n : r->items) if (n.is(Type::String)) required.insert(n.s);
         }
-        std::string fn_id = "fn" + std::to_string(ti);
         std::vector<std::string> req_items, opt_items;
         if (props && props->is(Type::Object)) {
             for (const auto& m : props->members) {

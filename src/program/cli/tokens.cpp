@@ -5,20 +5,23 @@
 #include <charconv>
 #include <fstream>
 #include <iterator>
-#include <sstream>
 
 namespace halo::program::cli {
 
 bool parse_i64_list(const char* s, std::vector<int64_t>& out, std::string& err) {
     out.clear();
-    std::string text(s);
-    for (char& c : text) if (c == ',') c = ' ';
-    std::istringstream input(text);
-    std::string token;
-    while (input >> token) {
+    auto is_sep = [](char c) {
+        return c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
+    };
+    const char* p = s;
+    while (true) {
+        while (*p != '\0' && is_sep(*p)) ++p;
+        if (*p == '\0') break;
+        const char* const begin = p;
+        while (*p != '\0' && !is_sep(*p)) ++p;
         int32_t id = 0;
-        const auto parsed = std::from_chars(token.data(), token.data() + token.size(), id);
-        if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() || id < 0) {
+        const auto parsed = std::from_chars(begin, p, id);
+        if (parsed.ec != std::errc{} || parsed.ptr != p || id < 0) {
             err = "invalid token id: expected an integer in [0, 2147483647]";
             out.clear();
             return false;

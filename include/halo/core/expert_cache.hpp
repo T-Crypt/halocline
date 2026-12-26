@@ -71,8 +71,18 @@ public:
     /// slots of the given sizes, back to back (a native pack's blobs differ per layer, and a profile-filled tier never
     /// moves an expert to another layer's slot, so each slot keeps its first size).
     bool open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_layers, int64_t n_expert, std::string& err);
+    /// Uniform blobs, with an explicit number of slots for each layer (a model's own per-layer cache geometry).
+    bool open_layered(const std::vector<int32_t>& layer_slots, int64_t n_expert, int64_t blob_bytes,
+                      std::string& err);
+    /// Per-layer slot counts with one blob size per layer: each slot's capacity is its owning layer's blob size.
+    /// Slots keep the same logical per-layer ranges as `open_layered`, and physical storage interleaves the
+    /// layers by ordinal so a segmented shrink drops the tail of every layer.
+    bool open_layered_sized(const std::vector<int32_t>& layer_slots, const std::vector<int64_t>& layer_blob_bytes,
+                            int64_t n_expert, std::string& err);
     /// Byte offset of each slot in the arena (null for uniform slots).
     const uint64_t* slot_offsets() const { return off_.empty() ? nullptr : off_.data(); }
+    /// The bytes one slot can hold (its owning layer's blob size when slots are sized).
+    int64_t slot_capacity(int32_t slot) const;
     void close();
 
     bool valid() const { return base_ != nullptr; }
@@ -81,9 +91,10 @@ public:
     /// `full_slots()` is what `open` allocated.
     int64_t slots() const { return live_slots_; }
     int64_t full_slots() const { return slots_; }
-    /// Slots actually claimed.  Not the same as `slots()` - the cache does not evict, so a run that routes
-    /// fewer distinct experts than there are slots leaves the rest empty.
-    int64_t resident() const { return per_layer_ ? admitted_ : next_free_; }
+    /// Resident `(layer, expert)` entries across every placement path (admit, evict, place, place_global,
+    /// replace).  Not the same as `slots()` - the cache does not evict, so a run that routes fewer distinct
+    /// experts than there are slots leaves the rest empty.
+    int64_t resident() const { return resident_count_; }
     /// The bytes of `slots()` (all of the arena unless shrunk); `full_bytes()`: of every slot.
     int64_t bytes() const { return slot_end(live_slots_); }
     int64_t full_bytes() const { return slot_end(slots_); }
@@ -124,16 +135,29 @@ public:
     /// `(layer, expert)` -> slot index, or `kNotResident`.  Bounds-checked: a bad layer or expert returns
     /// `kNotResident` rather than reading whatever is adjacent in the table.
     int32_t slot_of(int64_t layer, int64_t expert) const;
+    /// Host residency table snapshot for windows that classify experts on the GPU.
+    const int32_t* residency_table() const { return residency_.data(); }
+    size_t residency_table_size() const { return residency_.size(); }
     /// Claims the next free slot for `(layer, expert)`.  Returns the slot, or `kNotResident` when the cache is
     /// full - **it never evicts**, because an eviction policy has to be chosen from measurements, and a placeholder policy would set the hit
     /// rate that everything downstream is then sized against.
     int32_t admit(int64_t layer, int64_t expert);
+    /// Removes one expert from the residency table; the caller owns slot reuse.
+    void evict(int64_t layer, int64_t expert);
+    /// Publishes `(layer, expert)` at a caller-chosen slot within that layer's slot range.
+    bool place(int64_t layer, int32_t slot, int64_t expert);
+    /// Publishes `(layer, expert)` at any valid slot; the caller owns slot assignment across layers.
+    bool place_global(int64_t layer, int32_t slot, int64_t expert);
 
     /// Publish a same-layer replacement after its slot copy has completed.
     void replace(int64_t layer, int32_t old_expert, int32_t new_expert) {
+        if (old_expert == new_expert) return;
         auto& old = residency_[(size_t) layer * n_expert_ + old_expert];
-        residency_[(size_t) layer * n_expert_ + new_expert] = old;
+        auto& fresh = residency_[(size_t) layer * n_expert_ + new_expert];
+        if (fresh != kNotResident) --resident_count_;
+        fresh = old;
         old = kNotResident;
+        mark_residency_changed();
     }
 
     /// **GIVE EACH LAYER ITS OWN SLOTS.**
@@ -158,6 +182,10 @@ public:
     /// The device address of one slot.
     uint8_t* device_slot(int32_t slot);
     const uint8_t* device_slot(int32_t slot) const;
+    /// Whether `slot` lies in the VRAM backed after a segmented shrink.
+    bool slot_backed(int32_t slot) const;
+    /// Whether `slot` lies in the first `live` physical slots (the count slots_after_shrink returns).
+    bool slot_backed_within(int32_t slot, int64_t live) const;
 
     /// Copies `(layer, expert)`'s blob from `host_blob` into `slot` on `stream`.  Asynchronous: the caller orders it.
     /// Returns false if the indices are out of range rather than reading past the arena.
@@ -183,6 +211,10 @@ public:
 
     /// Slots filled so far, for the startup report.
     int64_t fills() const { return fills_.load(); }
+    /// Increments whenever slot addresses or backed-slot extent change (shrink, grow, open, close).
+    uint64_t address_version() const { return address_version_; }
+    /// Increments whenever residency changes (admit, evict, place, replace).
+    uint64_t residency_version() const { return residency_version_; }
 
 private:
     int64_t slot_end(int64_t n) const { return off_.empty() ? n * blob_ : (int64_t) off_[(size_t) n]; }
@@ -196,6 +228,9 @@ private:
     std::vector<unsigned long long> segs_;   // each segment's physical handle (0: unmapped)
     std::vector<int64_t> seg_size_;   // each segment's size (the last one may be shorter)
     std::vector<int64_t> seg_off_;    // each segment's offset in the arena
+    std::vector<int32_t> phys_of_;    // layered caches: logical slot -> physical slot (round-robin across layers)
+    std::vector<int32_t> layer_live_hi_;  // layered caches: live logical range end of each layer
+    void update_layered_live();
     int64_t tail_req_ = 0;   // the elastic tail asked for (0: none)
     int64_t head_end_ = 0;   // where the granule-sized tail segments start
     int64_t mapped_segs_ = 0;   // segments [0, mapped_segs_) are backed
@@ -209,8 +244,18 @@ private:
     /// `per_layer_` off (the default) leaves `next_free_` as the only admission counter.
     bool per_layer_ = false;
     std::vector<int32_t> layer_next_;   ///< [n_layers] -> that layer's next free slot
+    std::vector<int32_t> layer_lo_, layer_hi_;   ///< explicit per-layer ranges from open_layered
     std::vector<uint64_t> off_;   // slot offsets (slots + 1 entries) when sized
-    int64_t admitted_ = 0;
+    std::vector<int64_t> cap_;    ///< [slots] per-slot capacity when sized (empty: blob_)
+    std::vector<int64_t> layer_blob_bytes_;   ///< [n_layers] per-layer blob size for open_layered_sized
+    int64_t resident_count_ = 0;
+    uint64_t address_version_ = 1;
+    uint64_t residency_version_ = 1;
+    void mark_address_changed() {
+        ++address_version_;
+        ++residency_version_;
+    }
+    void mark_residency_changed() { ++residency_version_; }
 };
 
 }  // namespace halo::core

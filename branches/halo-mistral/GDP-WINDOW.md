@@ -1,4 +1,23 @@
-# GDP window kernels for 2..4 row verification
+# GDP prefill and verification
+
+`Session::gdp_sequence` combines six BF16 input projections in one launch for one to four rows without tensor cores.
+Larger blocks use tiled projections. Exact multi-row blocks use five additional launches per GDP layer:
+
+1. `conv4_silu_window` processes q, k and v separately. Only the first eight-row tile reads and updates live history. Other tiles read their predecessors from the input.
+2. `gdp_recurrence_window` keeps each state row in registers, including for single-token decode. Shared memory transposes the state for reads and writes.
+3. `rmsnorm_gated_groups_window` processes all groups and rows together.
+
+With split-BF16 prefill, blocks above eight rows normalize queries and keys before the scan.
+Eight lanes share each value channel. This changes FP32 reduction order and stores only the final recurrent state.
+
+Prefill passes null slot pointers and zero strides. It updates only live state, even in a session with a drafter.
+Verification accepts two to four rows. Slot zero holds the initial state. Row `t` writes slot `t + 1` except on the last row.
+The last row updates live state. `state_restore_slot` selects the committed state after partial acceptance.
+
+`mistral5_gdp_window_test` checks single-token decode, 17-row prefill and verification against a scalar recurrence, bit for bit.
+`mistral5_gdp_window_guard_test` checks launch guards. The four-row limit applies only when saving intermediate states.
+
+## Original verification design at `20d1888`
 
 Implementation and design notes for the upstream Mistral 5 (`mistral5`) pull request. Base:
 `halo-mistral` at `20d1888`. The branch implements these kernels; the 2026-12-19 follow-up fixes the

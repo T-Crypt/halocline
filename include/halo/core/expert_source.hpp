@@ -41,6 +41,21 @@ struct ExpertLayout;
 
 namespace halo::core {
 
+/// The RAM kept free before a resident expert copy: the configured headroom and the engine's RAM reserve, whichever
+/// is larger, plus the driver's page tracking for host buffers the engine already holds.
+uint64_t resident_headroom_bytes(uint64_t configured_headroom);
+
+struct ResidentRamRoom {
+    uint64_t available = 0;
+    uint64_t cache_keep = 0;
+    uint64_t headroom = 0;   ///< the base headroom plus the OS file-cache floor
+    uint64_t room = 0;       ///< bytes a resident copy may take
+};
+
+/// Sizes a resident expert copy with the shared headroom, file-cache floor and pinned-tracking rules.
+ResidentRamRoom resident_ram_room(uint64_t available, uint64_t configured_headroom, bool pinned,
+                                  uint64_t complement_bytes, const FileCache& file_cache);
+
 namespace detail {
 
 /// Sentinel used by the pure complement planner for a blob that remains in the mmap fallback.
@@ -164,7 +179,7 @@ public:
         (void) layer; (void) expert; (void) fd; (void) offset; return false;
     }
 
-    /// The blob's bytes into `dst` (blob_bytes(layer) of them).
+    /// Copies `(layer, expert)`'s blob into `dst` (the source's blob size for `layer`).
     virtual bool copy_blob(int64_t layer, int64_t expert, uint8_t* dst);
     /// Asks the OS for these pairs' bytes ahead of the `blob` calls that read them.  False (nothing asked) by default.
     virtual bool advise_pairs(const std::pair<int32_t, int32_t>* pairs, int64_t n) const {
@@ -180,11 +195,33 @@ public:
     virtual bool read_blobs(const std::pair<int32_t, int32_t>* pairs, int64_t n, const BlobSink& sink, std::string& err);
 };
 
+class FileExpertSource;
+
+/// One expert slot a VRAM shrink is about to remove.  The slot is copied to a RAM home when it has no resident
+/// copy already; the caller shrinks the cache after this succeeds.
+struct ExpertHomePlace {
+    int32_t layer = 0;
+    int32_t expert = 0;
+    int32_t slot = 0;
+};
+
+/// Copies the listed cache slots that have no resident copy into `source`'s RAM homes and commits them.  Slots
+/// already resident in RAM are skipped.  `blob_bytes(layer)` gives each expert's byte count.  Returns true with
+/// `moved` when every required copy landed; on failure no pending homes remain.
+bool home_experts(FileExpertSource& source, const ExpertCache& cache,
+                  const std::vector<ExpertHomePlace>& places,
+                  const std::function<uint64_t(int32_t)>& blob_bytes, size_t* moved, std::string& err);
+
 /// Copies the pairs' blobs into the cache's slots (`slots[i]` for `pairs[i]`) on `device`, reading through
 /// `src.read_blobs` and overlapping the reads with the host-to-device copies.  `on_bytes` is told each blob's size as
 /// it lands (from several threads).  The copies are complete when this returns.
 bool fill_cache_slots(ExpertSource& src, ExpertCache& cache, int device, const std::pair<int32_t, int32_t>* pairs,
                       const int32_t* slots, int64_t n, const std::function<void(uint64_t)>& on_bytes, std::string& err);
+/// fill_cache_slots for a uniform-blob cache (a model whose expert layout is not the native QFN layout); `blob_bytes`
+/// is each expert's size, and the cache's own slot size is used for the copy.
+bool fill_cache_slots_uniform(ExpertSource& src, ExpertCache& cache, int device,
+                              const std::pair<int32_t, int32_t>* pairs, const int32_t* slots, int64_t n,
+                              uint64_t blob_bytes, const std::function<void(uint64_t)>& on_bytes, std::string& err);
 
 /// What the GPU computes in a verify window's layer, written by the pool (mapped host memory) right after the ring
 /// and published before the CPU starts its own share.  Groups of entries that share a blob; the blob is a VRAM slot or
@@ -223,9 +260,10 @@ void expert_hit_run(void* user, void* stream, HitPhase phase, const int32_t* ids
 
 /// **A FILE-BACKED SOURCE: the experts section, memory-mapped, no cache.**
 ///
-/// The experts section holds exactly `n_layers x n_expert` blobs of `BLOB` bytes, so the index is `layer * n_expert + expert`
-/// with NO padding.  A mapping is therefore the whole implementation: the blob pointer is base plus a multiply, and
-/// the page fault that follows is the read.
+/// The experts section holds exactly `n_layers x n_expert` blobs with NO padding, laid out per layer: layer `l`
+/// begins at `layer_offsets_[l]` and its expert `e` is `e * layer_blob_bytes_[l]` bytes into it.  The index is
+/// `layer * n_expert + expert`; the blob pointer is the mapping base plus that layer's offset and expert stride, and
+/// the page fault that follows is the read.  A uniform-blob layout is the case where every layer has the same size.
 ///
 /// With enough RAM a warm OS page cache holds the whole file, so after the first token a read is a DRAM read, not a
 /// disk read; the first token's reads come off the disk and are the cold-path cost.
@@ -243,6 +281,14 @@ public:
     /// The size check is not a formality: a short file would fault at the END of a long sequence, and an over-long one
     /// means the file is not the one the geometry came from.  Refuses with the two numbers.
     bool open(const FileRange& experts, int64_t n_layers, int64_t n_expert, std::string& err);
+    /// Maps a uniform-blob experts section for models with their own expert layout (Mistral5).
+    bool open_uniform(const FileRange& experts, int64_t n_layers, int64_t n_expert, uint64_t blob_bytes,
+                      std::string& err);
+    /// Maps a compact per-layer experts section: layer `l` holds `n_expert` blobs of `layer_blob_bytes[l]` bytes,
+    /// contiguously in layer order.  Rejects an empty geometry, a size vector whose length is not `n_layers`, zero
+    /// layer sizes and any per-blob or total byte count that overflows.  On failure the source is left unmapped.
+    bool open_layers(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                     const std::vector<uint64_t>& layer_blob_bytes, std::string& err);
     /// Pin a compact host mirror of experts absent from a fully filled static GPU cache. The mmap remains open as a
     /// fallback for later cache reloads. This is opt-in because the complement may still be a large allocation.
     ///
@@ -267,6 +313,17 @@ public:
         const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs = {}, int64_t lend_from_slot = -1,
         uint64_t headroom_bytes = 8ull << 30, uint64_t budget_bytes = 0,
         const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr);
+    /// As pin_cache_complement, with the GPU-held pairs and slot sizes supplied directly by a model whose cache is
+    /// not an ExpertCache.  An empty slot_bytes vector means the caller has no lend region.  `pair_slot`, when
+    /// non-empty, has one slot index in `[0, slot_bytes.size())` for every primary GPU pair; a non-empty lend region
+    /// requires it.
+    bool pin_cache_complement_pairs(
+        const std::vector<std::pair<int32_t, int32_t>>& primary_gpu_pairs,
+        const std::vector<uint64_t>& slot_bytes, std::string& err, bool pin = true,
+        const std::vector<std::pair<int32_t, int32_t>>& additional_gpu_pairs = {}, int64_t lend_from_slot = -1,
+        uint64_t headroom_bytes = 8ull << 30, uint64_t budget_bytes = 0,
+        const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr,
+        const std::vector<int32_t>& pair_slot = {});
     void close();
 
     bool mapped() const { return base_ != nullptr; }
@@ -379,9 +436,10 @@ public:
     uint64_t places_generation() const override { return places_gen_; }
     bool pcie_layer(int64_t layer) const override;
     bool copy_blob(int64_t layer, int64_t expert, uint8_t* dst) override;
-    /// Overlaps block-aligned unbuffered reads through small pinned stages.  A blob whose read comes back short or
-    /// failed, and a file system without unbuffered reads, take the mapped copy instead, whose pages are given back
-    /// once the sink has them so a full fill does not leave the pack resident.  A sink that fails stops the read.
+    /// Overlaps block-aligned unbuffered reads through small pinned stages sized for the largest layer blob in the
+    /// request.  A blob whose read comes back short or failed, and a file system without unbuffered reads, take the
+    /// mapped copy instead, whose pages are given back once the sink has them so a full fill does not leave the pack
+    /// resident.  A sink that fails stops the read.
     bool read_blobs(const std::pair<int32_t, int32_t>* pairs, int64_t n, const BlobSink& sink, std::string& err) override;
 
     /// Blobs touched, for the driver to report.  With `h = 0` this is `48 * k` per token and the number is only
@@ -392,6 +450,9 @@ private:
     struct AdviseWorker;
     mutable std::unique_ptr<AdviseWorker> advise_worker_;
     mutable std::once_flag advise_once_;
+    bool open_geometry(const FileRange& experts, int64_t n_layers, int64_t n_expert,
+                       std::vector<uint64_t> layer_offsets, std::vector<uint64_t> layer_blob_bytes, uint64_t want,
+                       std::string& err);
     const uint8_t* mapped_blob(int64_t layer, int64_t expert) const;
     /// The blob's bytes from the mapped file into `dst`.
     bool copy_from_files(int64_t layer, int64_t expert, uint8_t* dst) const;
@@ -406,6 +467,7 @@ private:
     int64_t n_layers_ = 0;
     int64_t n_expert_ = 0;
     uint64_t mapped_bytes_ = 0;
+    /// Per-layer byte offsets from base_ and per-expert blob bytes; both have n_layers_ elements when mapped.
     std::vector<uint64_t> layer_offsets_, layer_blob_bytes_;
     void* complement_arena_ = nullptr;
     const uint8_t* complement_host_ = nullptr;

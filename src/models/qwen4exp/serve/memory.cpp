@@ -45,38 +45,19 @@ bool QfnRuntime::home_given_up(int64_t live, std::string& e) {
         int64_t c = 0;
         from = std::min<int64_t>(live, loan_plan(live, c));
     }
-    std::vector<std::pair<int32_t, int32_t>> give;
-    std::vector<int32_t> slots;
+    std::vector<halo::core::ExpertHomePlace> places;
     for (size_t i = 0; i < host_res.size(); ++i) {
-        const int64_t layer = (int64_t) i / g.n_expert, ex = (int64_t) i % g.n_expert;
-        if (host_res[i] >= from && !src.has_resident(layer, ex)) {
-            give.emplace_back((int32_t) layer, (int32_t) ex);
-            slots.push_back(host_res[i]);
-        }
+        if (host_res[i] >= from)
+            places.push_back({(int32_t) (i / g.n_expert), (int32_t) (i % g.n_expert), host_res[i]});
     }
-    if (give.empty()) return true;
-    std::vector<uint8_t*> dst;
-    if (!src.homes_take(give, e, dst)) return false;
-    for (size_t k = 0; k < give.size(); ++k) {
-        const size_t bytes = (size_t) halo::kernels::cpu::expert_layout().blob_bytes(give[k].first);
-        if (cudaMemcpyAsync(dst[k], xcache.device_slot(slots[k]), bytes, cudaMemcpyDeviceToHost, 0) != cudaSuccess) {
-            e = std::string("copying an expert to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
-            (void) cudaDeviceSynchronize();   // queued copies stop writing before their regions are freed
-            (void) cudaGetLastError();
-            src.homes_abort();
-            return false;
-        }
-    }
-    if (cudaDeviceSynchronize() != cudaSuccess) {
-        e = std::string("copying the experts to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
-        (void) cudaDeviceSynchronize();
-        (void) cudaGetLastError();
-        src.homes_abort();
-        return false;
-    }
-    src.homes_commit();
-    halo::log::info("halo serve", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", give.size(),
-                 (double) src.homes_bytes() / 1048576.0);
+    size_t moved = 0;
+    const auto bytes = [](int32_t layer) {
+        return (uint64_t) halo::kernels::cpu::expert_layout().blob_bytes(layer);
+    };
+    if (!halo::core::home_experts(src, xcache, places, bytes, &moved, e)) return false;
+    if (moved > 0)
+        halo::log::info("halo serve", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", moved,
+                     (double) src.homes_bytes() / 1048576.0);
     return true;
 }
 
@@ -126,13 +107,9 @@ bool QfnRuntime::vram_command(const std::string& cmd, std::string& e, bool for_s
         // the homes are committed by now: whatever the shrink left or took is followed from the cache itself
         const bool shrunk = xcache.shrink(keep, e);
         const int64_t live = xcache.slots();
-        for (size_t i = 0; i < host_res.size(); ++i)
-            if (host_res[i] >= live) {
-                vram_evicted.emplace_back((int32_t) i, host_res[i]);
-                host_res[i] = halo::core::kNotResident;
-            }
-        res_upload();
-        if (!shrunk) return false;
+        if (!finish_shrink(shrunk, host_res, live, vram_evicted, halo::core::kNotResident,
+                           [&] { res_upload(); }, [&] { relend(); }))
+            return false;
     } else if (mapped < xcache.full_bytes()) {
         std::string gerr;
         if (!xcache.grow(mapped + ((int64_t) free_b - want_free), gerr)) note = " (" + gerr + ")";

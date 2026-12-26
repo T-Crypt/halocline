@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/conversation.cpp - conversation operations for the persistent engine.
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "halo/protocol.hpp"
+#include "halo/core/pcie_probe.hpp"
 #include "qfn_state.hpp"
 #include "halo/models/qwen4exp/decode/kv_arena.hpp"
 
@@ -506,7 +507,7 @@ int QfnRuntime::init_conversations() {
         return true;
     };
     drive.d.plan = ver.plan_sink();
-    drive.d.pcie_num = std::max(0, std::min(256, (int) (o.pcie_frac * 256.0 + 0.5)));
+    drive.d.pcie_num = halo::core::pcie_num_for_frac(o.pcie_frac);
     return 0;
 }
 

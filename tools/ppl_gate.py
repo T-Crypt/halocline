@@ -155,7 +155,7 @@ def set_args(args: list[str], extra: list[str]) -> list[str]:
 
 
 def default_spec(model: str) -> str:
-    """The gate's verify-window default. mistral5 has no adaptive swaps and no batched ppl gate base yet: one row."""
+    """The gate's verify-window default. mistral5 has no batched ppl gate base yet: one row."""
     try:
         return "0" if greedy_identity.arch_of(model) == "mistral5" else "5"
     except (OSError, ValueError, KeyError):

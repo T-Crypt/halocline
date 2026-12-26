@@ -54,6 +54,10 @@ without them.
 
 ## Thinking
 
+- **Mistral 5:** the v15 template has only low, high and max effort. A request that turns thinking off
+  (`enable_thinking: false`, an effort of `none`, or `reasoning_budget: 0`) renders `reasoning_effort: "low"` and ends
+  the prompt with an empty `[THINK][/THINK]` block. Assistant turns without thinking in that request's history
+  get the same empty block.
 - **Budget:** `answer-room` keeps output tokens for the close and the answer by limiting the thinking to the cap minus the reserve. A smaller
   budget (the request's, else the entry's `reasoning-budget-tokens`) still wins. Reserved space does not guarantee a complete answer.
   - `auto` (the default): the reserve is `min(max(512, cap // 4), cap // 2)`. An 8,192-token cap allows 6,144 thinking tokens and keeps

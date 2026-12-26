@@ -10,11 +10,14 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
 
 namespace parked = halo::models::mistral5::parked;
+namespace fp8 = halo::models::mistral5::fp8;
 
 int failures = 0;
 int checks = 0;
@@ -188,6 +191,377 @@ void test_row_marks_survive_a_cut() {
     CHECK(marks_ok);
 }
 
+halo::core::ConversationKv make_fp8_layer(int64_t positions) {
+    halo::core::ConversationKv k;
+    k.format = parked::kFormatFp8Rows;
+    k.cells = positions;
+    k.heads = parked::kHeads;
+    k.head_dim = kSparseHeadDim;
+    k.page_size = parked::kPageSize;
+    k.idx_dim = kIdxDim;
+    k.k.resize_for_overwrite((size_t) positions * (size_t) fp8::kKvRowBytes);
+    k.k_scale.resize_for_overwrite((size_t) positions * (size_t) fp8::kIndexerRowBytes);
+    return k;
+}
+
+halo::core::ConversationKv make_drafter_layer(int64_t positions, bool fp8_index) {
+    halo::core::ConversationKv k;
+    k.format = fp8_index ? parked::kFormat16BitFp8Index : parked::kFormat16Bit;
+    k.cells = positions;
+    k.heads = parked::kHeads;
+    k.head_dim = kSparseHeadDim;
+    k.page_size = parked::kPageSize;
+    k.idx_dim = kIdxDim;
+    k.k.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
+    k.v.resize_for_overwrite(parked::kv_plane_bytes(kSparseHeadDim, positions));
+    k.k_scale.resize_for_overwrite(fp8_index ? (size_t) positions * (size_t) fp8::kIndexerRowBytes
+                                            : parked::scale_bytes(kIdxDim, positions));
+    return k;
+}
+
+void test_fp8_and_drafter() {
+    CHECK(parked::fp8_layer_bytes(kPositions) ==
+          (size_t) kPositions * (size_t) (fp8::kKvRowBytes + fp8::kIndexerRowBytes));
+    const auto f = make_fp8_layer(kPositions);
+    CHECK(parked::image_matches_fp8(f, kSparseHeadDim, kIdxDim, kPositions));
+    CHECK(!parked::image_matches(f, kSparseHeadDim, kIdxDim, kPositions));
+    CHECK(!parked::image_matches_fp8(f, kSparseHeadDim, kIdxDim, kPositions + 1));
+    auto wrong = f;
+    wrong.v.resize_for_overwrite(1);
+    CHECK(!parked::image_matches_fp8(wrong, kSparseHeadDim, kIdxDim, kPositions));
+    wrong = f;
+    wrong.k.resize(wrong.k.size() - 1);
+    CHECK(!parked::image_matches_fp8(wrong, kSparseHeadDim, kIdxDim, kPositions));
+    const auto d = make_drafter_layer(kPositions, false);
+    const auto df = make_drafter_layer(kPositions, true);
+    CHECK(parked::image_matches_drafter(d, kSparseHeadDim, kIdxDim, kPositions, false));
+    CHECK(!parked::image_matches_drafter(d, kSparseHeadDim, kIdxDim, kPositions, true));
+    CHECK(parked::image_matches_drafter(df, kSparseHeadDim, kIdxDim, kPositions, true));
+    CHECK(!parked::image_matches_drafter(df, kSparseHeadDim, kIdxDim, kPositions, false));
+    auto short_idx = df;
+    short_idx.k_scale.resize(short_idx.k_scale.size() - 1);
+    CHECK(!parked::image_matches_drafter(short_idx, kSparseHeadDim, kIdxDim, kPositions, true));
+
+    std::vector<halo::core::ConversationKv> mixed;
+    for (int si = 0; si < kSparseLayers; ++si) mixed.push_back(make_fp8_layer(kPositions));
+    mixed.push_back(df);
+    CHECK(store_writes_as_blocks(mixed, kPositions));
+}
+
+halo::core::ConversationKvShape target_shape(bool fp8) {
+    halo::core::ConversationKvShape s;
+    s.heads = parked::kHeads;
+    s.head_dim = kSparseHeadDim;
+    s.idx_dim = kIdxDim;
+    s.page_size = parked::kPageSize;
+    if (fp8) {
+        s.format = parked::kFormatFp8Rows;
+        s.row_bytes = {(size_t) fp8::kKvRowBytes, 0, (size_t) fp8::kIndexerRowBytes, 0, 0};
+    } else {
+        s.format = parked::kFormat16Bit;
+        s.row_bytes = {(size_t) kSparseHeadDim * 2, (size_t) kSparseHeadDim * 2, (size_t) kIdxDim * 2, 0, 0};
+    }
+    return s;
+}
+
+halo::core::ConversationKvShape drafter_shape(bool fp8) {
+    halo::core::ConversationKvShape s;
+    s.format = fp8 ? parked::kFormat16BitFp8Index : parked::kFormat16Bit;
+    s.heads = parked::kHeads;
+    s.head_dim = kSparseHeadDim;
+    s.idx_dim = kIdxDim;
+    s.page_size = parked::kPageSize;
+    s.row_bytes = {(size_t) kSparseHeadDim * 2, (size_t) kSparseHeadDim * 2,
+                   fp8 ? (size_t) fp8::kIndexerRowBytes : (size_t) kIdxDim * 2, 0, 0};
+    return s;
+}
+
+struct LayerSource {
+    std::array<std::vector<uint8_t>, 5> buf;
+};
+
+LayerSource make_source(const halo::core::ConversationKvShape& shape, int64_t cells, uint8_t salt) {
+    LayerSource s;
+    for (size_t i = 0; i < 5; ++i) {
+        const size_t n = shape.row_bytes[i] * (size_t) cells;
+        s.buf[i].resize(n);
+        for (size_t j = 0; j < n; ++j) s.buf[i][j] = (uint8_t) (salt + i * 37 + j * 7 + j / 251);
+    }
+    return s;
+}
+
+auto fill_from(const LayerSource& src) {
+    return [&src](int buf, halo::core::ConversationBuffer& dst, size_t off, size_t bytes) {
+        if (bytes == 0) return true;
+        return dst.visit(off, bytes, [&](uint8_t* p, size_t n, size_t at) {
+            std::memcpy(p, src.buf[(size_t) buf].data() + at, n);
+            return true;
+        });
+    };
+}
+
+size_t payload_bytes(const halo::core::ConversationKvShape& shape, int64_t cells) {
+    size_t n = 0;
+    for (size_t i = 0; i < 5; ++i) n += shape.row_bytes[i] * (size_t) cells;
+    return n;
+}
+
+bool same_layer(const halo::core::ConversationKv& a, const halo::core::ConversationKv& b) {
+    return a.format == b.format && a.cells == b.cells && a.heads == b.heads && a.head_dim == b.head_dim &&
+           a.page_size == b.page_size && a.pooled_rows == b.pooled_rows && a.idx_dim == b.idx_dim && a.k == b.k &&
+           a.v == b.v && a.k_scale == b.k_scale && a.v_scale == b.v_scale && a.pooled == b.pooled;
+}
+
+bool layer_bytes_equal(const halo::core::ConversationBuffer& a, const std::vector<uint8_t>& b, size_t from,
+                       size_t to) {
+    if (a.size() != b.size() || to > a.size()) return false;
+    bool ok = true;
+    a.visit(from, to - from, [&](const uint8_t* p, size_t n, size_t at) {
+        if (std::memcmp(p, b.data() + at, n) != 0) ok = false;
+        return true;
+    });
+    return ok;
+}
+
+const uint8_t* first_byte(const halo::core::ConversationBuffer& b) {
+    const uint8_t* p = nullptr;
+    if (!b.empty()) b.visit(0, 1, [&](const uint8_t* q, size_t, size_t) { p = q; return true; });
+    return p;
+}
+
+void test_reuse_save_layers() {
+    struct Case {
+        halo::core::ConversationKvShape shape;
+        bool target;
+        bool fp8;
+    };
+    const Case cases[] = {{target_shape(false), true, false},
+                          {target_shape(true), true, true},
+                          {drafter_shape(false), false, false},
+                          {drafter_shape(true), false, true}};
+    const int64_t old_pos = 100, new_pos = 120, unchanged = 80;
+    for (const Case& c : cases) {
+        const auto& shape = c.shape;
+        const LayerSource old_src = make_source(shape, old_pos, 11);
+        halo::core::ConversationKv retained;
+        size_t reused = 0;
+        CHECK(halo::core::conversation_kv_save_layer(retained, false, shape, old_pos, 0, fill_from(old_src),
+                                                     &reused) == halo::core::ConversationKvSave::fresh);
+        CHECK(reused == 0);
+        CHECK(retained.cells == old_pos && retained.format == shape.format && retained.heads == parked::kHeads &&
+              retained.head_dim == kSparseHeadDim && retained.page_size == parked::kPageSize &&
+              retained.idx_dim == kIdxDim && retained.pooled_rows == 0);
+        // The layout still passes the parked-image rules.
+        if (c.target)
+            CHECK(c.fp8 ? parked::image_matches_fp8(retained, kSparseHeadDim, kIdxDim, old_pos)
+                        : parked::image_matches(retained, kSparseHeadDim, kIdxDim, old_pos));
+        else
+            CHECK(parked::image_matches_drafter(retained, kSparseHeadDim, kIdxDim, old_pos, c.fp8));
+
+        // Unchanged full extent: nothing is copied and the image equals a fresh full capture.
+        halo::core::ConversationKv same = retained;
+        int fills = 0;
+        const auto count_fill = [&](int buf, halo::core::ConversationBuffer& dst, size_t off, size_t bytes) {
+            ++fills;
+            return fill_from(old_src)(buf, dst, off, bytes);
+        };
+        reused = 0;
+        CHECK(halo::core::conversation_kv_save_layer(same, true, shape, old_pos, old_pos, count_fill, &reused) ==
+              halo::core::ConversationKvSave::reused);
+        CHECK(fills == 0);
+        CHECK(reused == payload_bytes(shape, old_pos));
+        halo::core::ConversationKv fresh_full;
+        CHECK(halo::core::conversation_kv_save_layer(fresh_full, false, shape, old_pos, 0, fill_from(old_src)) ==
+              halo::core::ConversationKvSave::fresh);
+        CHECK(same_layer(same, fresh_full));
+
+        // Partial suffix after growth: the retained prefix stays byte-identical, only its suffix is copied.
+        const LayerSource new_src = make_source(shape, new_pos, 41);
+        halo::core::ConversationKv grown = retained;
+        const uint8_t* k_before = first_byte(grown.k);
+        size_t copied = 0, kept = 0;
+        const auto log_fill = [&](int buf, halo::core::ConversationBuffer& dst, size_t off, size_t bytes) {
+            const size_t keep_bytes = (size_t) unchanged * shape.row_bytes[(size_t) buf];
+            if (off < keep_bytes) return false;
+            copied += bytes;
+            return fill_from(new_src)(buf, dst, off, bytes);
+        };
+        reused = 0;
+        CHECK(halo::core::conversation_kv_save_layer(grown, true, shape, new_pos, unchanged, log_fill, &reused) ==
+              halo::core::ConversationKvSave::reused);
+        CHECK(grown.cells == new_pos && grown.format == shape.format);
+        CHECK(reused == (size_t) unchanged * (shape.row_bytes[0] + shape.row_bytes[1] + shape.row_bytes[2]));
+        CHECK(copied == payload_bytes(shape, new_pos) - payload_bytes(shape, unchanged));
+        kept = payload_bytes(shape, unchanged);
+        CHECK(kept > 0 && reused == kept);
+        const halo::core::ConversationBuffer* gb[5] = {&grown.k, &grown.v, &grown.k_scale, &grown.v_scale,
+                                                       &grown.pooled};
+        for (size_t i = 0; i < 5; ++i) {
+            const size_t row = shape.row_bytes[i];
+            const size_t keep = (size_t) unchanged * row;
+            const size_t total = (size_t) new_pos * row;
+            CHECK(gb[i]->size() == total);
+            if (row == 0) continue;
+            bool prefix_same_as_new = true, suffix_ok = true, old_prefix_ok = true;
+            gb[i]->visit(0, keep, [&](const uint8_t* p, size_t n, size_t at) {
+                if (std::memcmp(p, new_src.buf[i].data() + at, n) != 0) prefix_same_as_new = false;
+                if (std::memcmp(p, old_src.buf[i].data() + at, n) != 0) old_prefix_ok = false;
+                return true;
+            });
+            gb[i]->visit(keep, total - keep, [&](const uint8_t* p, size_t n, size_t at) {
+                if (std::memcmp(p, new_src.buf[i].data() + at, n) != 0) suffix_ok = false;
+                return true;
+            });
+            CHECK(!prefix_same_as_new && old_prefix_ok && suffix_ok);   // not overwritten by the differing source prefix
+        }
+        CHECK(grown.k.empty() || first_byte(grown.k) == k_before);   // growth keeps retained payload storage
+        // With the source's prefix equal to the retained image, the incremental image equals a full capture.
+        LayerSource aligned = new_src;
+        for (size_t i = 0; i < 5; ++i) {
+            const size_t keep = (size_t) unchanged * shape.row_bytes[i];
+            const halo::core::ConversationBuffer* ob2[5] = {&retained.k, &retained.v, &retained.k_scale,
+                                                            &retained.v_scale, &retained.pooled};
+            if (keep > 0) ob2[i]->read(aligned.buf[i].data(), 0, keep);
+        }
+        halo::core::ConversationKv reference;
+        CHECK(halo::core::conversation_kv_save_layer(reference, false, shape, new_pos, 0, fill_from(aligned)) ==
+              halo::core::ConversationKvSave::fresh);
+        CHECK(same_layer(grown, reference));
+        if (c.target)
+            CHECK(c.fp8 ? parked::image_matches_fp8(grown, kSparseHeadDim, kIdxDim, new_pos)
+                        : parked::image_matches(grown, kSparseHeadDim, kIdxDim, new_pos));
+        else
+            CHECK(parked::image_matches_drafter(grown, kSparseHeadDim, kIdxDim, new_pos, c.fp8));
+        CHECK(layer_bytes_equal(grown.k, aligned.buf[0], 0, aligned.buf[0].size()));
+    }
+}
+
+void test_reuse_dirty_and_invalidation() {
+    halo::core::ConversationKvReuseState st;
+    st.restored(100);
+    CHECK(st.matches_restore(100) && !st.matches_restore(99));
+    CHECK(st.target_prefix(50) == 50 && st.drafter_prefix(50) == 50);
+    st.mark_target_rows(80);
+    CHECK(st.target_prefix(90) == 80 && st.target_dirty() == 80);
+    st.mark_target_rows(30);
+    CHECK(st.target_prefix(90) == 30);   // earliest rewrite wins
+    st.mark_target_rows(70);
+    CHECK(st.target_prefix(90) == 30);   // a later rewrite does not raise the floor
+    st.mark_drafter_rows(99);
+    CHECK(st.drafter_prefix(100) == 99 && st.target_prefix(100) == 30);
+    st.restored(100);
+    st.mark_target_rows(60);
+    st.mark_drafter_rows(99);
+    CHECK(st.target_prefix(80) == 60 && st.drafter_prefix(80) == 80);
+    st.reset();
+    CHECK(!st.matches_restore(100) && st.target_prefix(100) == 0 && st.drafter_prefix(100) == 0);
+    st.restored(40);   // a shorter image restore rebases the extent
+    CHECK(!st.matches_restore(100) && st.matches_restore(40));
+    st.mark_target_rows(0);
+    CHECK(st.target_prefix(30) == 0);
+
+    // A rewrite from row 0 invalidates the prefix: the whole image is copied, matching a fresh capture.
+    const auto shape = target_shape(false);
+    const int64_t old_pos = 20, new_pos = 24;
+    const LayerSource old_src = make_source(shape, old_pos, 5);
+    halo::core::ConversationKv retained;
+    CHECK(halo::core::conversation_kv_save_layer(retained, false, shape, old_pos, 0, fill_from(old_src)) ==
+          halo::core::ConversationKvSave::fresh);
+    st.restored(old_pos);
+    st.mark_target_rows(0);
+    const int64_t keep = st.target_prefix(10);
+    CHECK(keep == 0);
+    const LayerSource new_src = make_source(shape, new_pos, 77);
+    halo::core::ConversationKv dirtied = retained;
+    size_t copied = 0, reused = 0;
+    const auto count_fill = [&](int buf, halo::core::ConversationBuffer& dst, size_t off, size_t bytes) {
+        if (off != 0) return false;
+        copied += bytes;
+        return fill_from(new_src)(buf, dst, off, bytes);
+    };
+    CHECK(halo::core::conversation_kv_save_layer(dirtied, true, shape, new_pos, keep, count_fill, &reused) ==
+          halo::core::ConversationKvSave::reused);
+    CHECK(reused == 0 && copied == payload_bytes(shape, new_pos));
+    halo::core::ConversationKv fresh;
+    CHECK(halo::core::conversation_kv_save_layer(fresh, false, shape, new_pos, 0, fill_from(new_src)) ==
+          halo::core::ConversationKvSave::fresh);
+    CHECK(same_layer(dirtied, fresh));
+    const halo::core::ConversationBuffer* db[5] = {&dirtied.k, &dirtied.v, &dirtied.k_scale, &dirtied.v_scale,
+                                                   &dirtied.pooled};
+    for (size_t i = 0; i < 5; ++i) CHECK(layer_bytes_equal(*db[i], new_src.buf[i], 0, new_src.buf[i].size()));
+    // Reset invalidates the baseline used by reuse-aware capture.
+    st.reset();
+    CHECK(!st.matches_restore(old_pos));
+}
+
+void test_reuse_accounting() {
+    const auto tshape = target_shape(false);
+    const auto dshape = drafter_shape(false);
+    const std::vector<halo::core::ConversationKvShape> shapes = {tshape, tshape, dshape};
+    const int64_t captured = 64, positions = 80;
+    std::vector<halo::core::ConversationKv> kv(3);
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        const LayerSource src = make_source(shapes[i], captured, (uint8_t) (i * 13 + 3));
+        CHECK(halo::core::conversation_kv_save_layer(kv[i], false, shapes[i], captured, 0, fill_from(src)) ==
+              halo::core::ConversationKvSave::fresh);
+    }
+    halo::core::ConversationKvReuse reuse;
+    reuse.kv = std::move(kv);
+    reuse.captured_tokens = captured;
+    reuse.unchanged_tokens = captured;
+    size_t peak = 0;
+    CHECK(halo::core::conversation_kv_reuse_peak(reuse, shapes, positions, peak));
+    const size_t dir_bytes = reuse.kv.capacity() * sizeof(halo::core::ConversationKv);
+    size_t expected = dir_bytes;
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        const halo::core::ConversationBuffer* b[5] = {&reuse.kv[i].k, &reuse.kv[i].v, &reuse.kv[i].k_scale,
+                                                      &reuse.kv[i].v_scale, &reuse.kv[i].pooled};
+        for (size_t j = 0; j < 5; ++j)
+            expected += b[j]->allocation_peak(shapes[i].row_bytes[j] * (size_t) positions);
+    }
+    CHECK(peak == expected);
+    CHECK(peak >= (size_t) captured * (shapes[0].row_bytes[0] + shapes[0].row_bytes[1] + shapes[0].row_bytes[2]));
+
+    // Malformed retained images are refused by the admission helper.
+    {
+        auto bad = reuse;
+        bad.unchanged_tokens = positions + 1;
+        size_t n = 0;
+        CHECK(!halo::core::conversation_kv_reuse_peak(bad, shapes, positions, n));
+        bad = reuse;
+        bad.kv[0].format = 99;
+        CHECK(!halo::core::conversation_kv_reuse_peak(bad, shapes, positions, n));
+        bad = reuse;
+        bad.kv.back().k.resize(bad.kv.back().k.size() - 1);
+        CHECK(!halo::core::conversation_kv_reuse_peak(bad, shapes, positions, n));
+    }
+
+    // The cache retains the restored buffers, limits the reusable prefix, and releases their accounting on take.
+    int owner = 0, other = 1;
+    const size_t held = reuse.bytes();
+    halo::core::ConversationCache cache(peak + held, 2);
+    cache.retain(std::move(reuse.kv), captured, &owner);
+    CHECK(cache.retained_bytes() == held);
+    cache.limit_reuse(48);
+    auto got = cache.take_reuse(&other);
+    CHECK(got.kv.empty() && cache.retained_bytes() == 0);
+    cache.retain(std::move(got.kv), captured, &owner);
+    CHECK(cache.retained_bytes() == 0);
+    // retain with owner and take it back with a clamped prefix
+    std::vector<halo::core::ConversationKv> again(3);
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        const LayerSource src = make_source(shapes[i], captured, 9);
+        CHECK(halo::core::conversation_kv_save_layer(again[i], false, shapes[i], captured, 0, fill_from(src)) ==
+              halo::core::ConversationKvSave::fresh);
+    }
+    cache.retain(std::move(again), captured, &owner);
+    CHECK(cache.retained_bytes() > 0);
+    cache.limit_reuse(48);
+    auto r = cache.take_reuse(&owner);
+    CHECK(r.unchanged_tokens == 48 && r.captured_tokens == captured && r.kv.size() == 3);
+    CHECK(cache.retained_bytes() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -195,6 +569,10 @@ int main() {
     test_store_rule();
     test_matches_and_refusals();
     test_row_marks_survive_a_cut();
+    test_fp8_and_drafter();
+    test_reuse_save_layers();
+    test_reuse_dirty_and_invalidation();
+    test_reuse_accounting();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;
 }

@@ -306,6 +306,23 @@ int main() {
         std::printf("loan_moves_test: %lld moves given up partway, %lld with issued trades, %lld false entries the old "
                     "way\n", (long long) cases, (long long) gave_up, (long long) old_bad);
     }
+    // a partial shrink that returns false still needs the residency table and prompt loan reconciled
+    {
+        std::vector<int32_t> host_res = {0, 1, 2, 4, 5, 7, -1};
+        std::vector<LentEntry> vram_evicted = {{0, 1}};
+        int uploads = 0, relends = 0;
+        const bool ok = finish_shrink(false, host_res, 5, vram_evicted, -1,
+                                      [&] { ++uploads; }, [&] { ++relends; });
+        CHECK(!ok);
+        CHECK(uploads == 1 && relends == 1);
+        const std::vector<int32_t> want = {0, 1, 2, 4, -1, -1, -1};
+        CHECK(host_res == want);
+        const std::vector<LentEntry> evicted = {{0, 1}, {4, 5}, {5, 7}};
+        CHECK(vram_evicted == evicted);
+        uploads = relends = 0;
+        CHECK(finish_shrink(true, host_res, 5, vram_evicted, -1, [&] { ++uploads; }, [&] { ++relends; }));
+        CHECK(uploads == 1 && relends == 1 && host_res == want && vram_evicted == evicted);
+    }
     if (g_fail == 0) std::printf("loan_moves_test: all passed\n");
     return g_fail == 0 ? 0 : 1;
 }

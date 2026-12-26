@@ -1,7 +1,8 @@
 // src/models/mistral5/kernels/mxfp4.cu - routed expert FFN on packed MXFP4 expert blobs.
 #include "halo/models/mistral5/kernels.hpp"
 
-#include "halo/kernels/bf16_bits.hpp"
+#include "mxfp_scale.cuh"
+#include "halo/kernels/narrow_bf16.cuh"
 #include "halo/log.hpp"
 
 #include <cuda_runtime.h>
@@ -11,7 +12,8 @@
 
 namespace halo::models::mistral5::kernels {
 namespace {
-using ::halo::kernels::bf16_from_f32;
+using ::halo::kernels::native_bf16_from_f32;
+using ::halo::kernels::e2m1x2_f32;
 using ::halo::kernels::f32_from_bf16;
 
 constexpr int kW1Bytes = 4096 * 384;
@@ -19,16 +21,6 @@ constexpr int kW1Scales = 4096 * 24;
 constexpr int kW2Off = kW1Bytes + kW1Scales;
 constexpr int kW2Bytes = 768 * 2048;
 constexpr int kW2ScalesOff = kW2Off + kW2Bytes;
-
-__device__ __forceinline__ float e2m1(uint8_t v) {
-    const float mag[8] = {0.f, 0.5f, 1.f, 1.5f, 2.f, 3.f, 4.f, 6.f};
-    const float x = mag[v & 7u];
-    return (v & 8u) ? -x : x;
-}
-
-__device__ __forceinline__ float group_scale(uint8_t b) {
-    return ldexpf(1.0f, (int) b - 127);
-}
 
 __device__ __forceinline__ float warp_sum(float v) {
     for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFu, v, off);
@@ -48,40 +40,57 @@ __global__ void w1_kernel(const uint8_t* const* __restrict__ blobs, const float*
     for (int b = lane; b < 384; b += 32) {
         const uint8_t c = codes[b];
         const float sc = group_scale(scales[b >> 4]);
-        acc += sc * (e2m1(c & 15u) * x[2 * b] + e2m1(c >> 4) * x[2 * b + 1]);
+        float lo, hi;
+        e2m1x2_f32(c, lo, hi);
+        const float slo = sc * lo;
+        const float shi = sc * hi;
+        const float2 pair = reinterpret_cast<const float2*>(x)[b];
+        acc = __fmaf_rn(slo, pair.x, acc);
+        acc = __fmaf_rn(shi, pair.y, acc);
     }
     acc = warp_sum(acc);
     if (lane == 0) {
         // clamped relu^2: 16*tanh(x/16), rounded to BF16, then relu squared and rounded to BF16.
         const float cl = 16.f * tanhf(acc / 16.f);
-        const float cb = f32_from_bf16(bf16_from_f32(cl));
+        const float cb = f32_from_bf16(native_bf16_from_f32(cl));
         const float r0 = cb > 0.f ? cb : 0.f;
         const float sq = r0 * r0;
-        h[(size_t) e * hidden + r] = f32_from_bf16(bf16_from_f32(sq));
+        h[(size_t) e * hidden + r] = f32_from_bf16(native_bf16_from_f32(sq));
     }
 }
 
 __global__ void w2_kernel(const uint8_t* const* __restrict__ blobs, const float* __restrict__ h, const float* __restrict__ weights,
-                          float* __restrict__ out, int n_exp, int latent) {
-    const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
-    const int row = (int) blockIdx.x * (int) (blockDim.x >> 5) + warp;
-    if (row >= latent) return;
-    float total = 0.f;
-    for (int e = 0; e < n_exp; ++e) {
+                          float* __restrict__ out, int n_exp) {
+    const int warp = (int) threadIdx.x >> 5, lane = (int) threadIdx.x & 31;
+    const int row = (int) blockIdx.x;
+    extern __shared__ float partial[];
+    for (int e = warp; e < n_exp; e += 5) {
         const uint8_t* blob = blobs[e];
         const uint8_t* codes = blob + kW2Off + (size_t) row * 2048;
         const uint8_t* scales = blob + kW2ScalesOff + (size_t) row * 128;
         const float* xe = h + (size_t) e * 4096;
         float acc = 0.f;
+        #pragma unroll 8
         for (int b = lane; b < 2048; b += 32) {
             const uint8_t c = codes[b];
             const float sc = group_scale(scales[b >> 4]);
-            acc += sc * (e2m1(c & 15u) * xe[2 * b] + e2m1(c >> 4) * xe[2 * b + 1]);
+            float lo, hi;
+            e2m1x2_f32(c, lo, hi);
+            const float slo = sc * lo;
+            const float shi = sc * hi;
+            const float2 pair = reinterpret_cast<const float2*>(xe)[b];
+            acc = __fmaf_rn(slo, pair.x, acc);
+            acc = __fmaf_rn(shi, pair.y, acc);
         }
         acc = warp_sum(acc);
-        if (lane == 0) total += weights[e] * acc;
+        if (lane == 0) partial[e] = acc;
     }
-    if (lane == 0) out[row] = total;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float total = 0.f;
+        for (int e = 0; e < n_exp; ++e) total = __fmaf_rn(weights[e], partial[e], total);
+        out[row] = total;
+    }
 }
 
 inline void check(const char* what) {
@@ -104,8 +113,7 @@ void mxfp4_expert_ffn(const uint8_t* const* blobs, int n_exp, const float* x, co
     const unsigned g1 = (unsigned) ((n_exp * hidden + warps - 1) / warps);
     w1_kernel<<<g1, threads, 0, (cudaStream_t) stream>>>(blobs, x, scratch_h, n_exp, latent, hidden);
     check("mxfp4 w1");
-    const unsigned g2 = (unsigned) ((latent + warps - 1) / warps);
-    w2_kernel<<<g2, threads, 0, (cudaStream_t) stream>>>(blobs, scratch_h, weights, out, n_exp, latent);
+    w2_kernel<<<latent, 5 * 32, (size_t) n_exp * sizeof(float), (cudaStream_t) stream>>>(blobs, scratch_h, weights, out, n_exp);
     check("mxfp4 w2");
 }
 

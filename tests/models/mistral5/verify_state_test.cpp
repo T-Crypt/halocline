@@ -1,7 +1,8 @@
 // tests/models/mistral5/verify_state_test.cpp - the verify window's state-slot schedule and the session reset's
 // cache clear extents, host only.
-// Slot 0 is the state before row 0; slot row + 1 is the state after row `row`; the primary state is after row T - 1.
-// A window that keeps `n` rows commits slot n, or the primary state when n == T.
+// Slot row + 1 is the state after row `row` (slots 1..T - 1); the primary state is after row T - 1. No slot is saved
+// before row 0: zero kept rows is rejected by settle, and a window that keeps `n` rows (1..T) commits slot n, or the
+// primary state when n == T.
 // The reset checks drive the session's own interval walk (for_each_clear_span, CacheMarks) over a host stand-in for
 // the sparse caches: the same classes, the same capacity strides, one stand-in byte per cache byte.
 #include "models/mistral5/state_slots.hpp"
@@ -169,11 +170,10 @@ bool reset(FakeCache& f, size_t& spans, size_t& bytes, size_t fail_at = kNoFailu
 
 int main() {
     for (int T = 1; T <= 4; ++T) {
-        for (int row = 0; row < T - 1; ++row) check(state_slot_after_row(row) == row + 1, "slot after row");
-        check(state_slot_after_row(T - 1) == T, "the last row stays primary");
         for (int kept = 0; kept <= T; ++kept) {
             const int slot = state_restore_slot(kept, T);
-            if (kept == T) check(slot == -1, "all rows kept: primary state");
+            if (kept == 0) check(slot == -1, "zero kept rows: no pre-window state slot");
+            else if (kept == T) check(slot == -1, "all rows kept: primary state");
             else check(slot == kept, "partial window: slot kept");
         }
     }

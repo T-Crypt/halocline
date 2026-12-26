@@ -105,13 +105,18 @@ Flow Request::restore() {
     // slot 0 is the solo session: what an idle slot 0 holds is the live conversation, in place
     if (runtime_.slot0_solo() && !in_slot && !runtime_.bs.empty() && runtime_.bs[0].cached && !runtime_.bs[0].active) {
         BSlot& s0 = runtime_.bs[0];
+        own_partial = s0.partial;
+        own_partial_from0 = s0.partial_from0;
+        own_partial_chunk = s0.partial_chunk;
         runtime_.live = std::move(s0.ids);
         runtime_.live_imgs = std::move(s0.imgs);
         runtime_.live_ok = runtime_.o.prompt_cache > 0;
         runtime_.cvec_cached = s0.cvec;
+        runtime_.checks.clear();
         for (ConvCheckpoint& c : s0.checks) runtime_.checks.push_back(std::move(c));
         s0.checks.clear();
         s0.cached = false;
+        s0.partial = false;
         if (!slot_draft_in(0)) runtime_.live_ok = false;   // the draft K/V with it
     }
     resume = 0;
@@ -205,8 +210,15 @@ Flow Request::restore() {
             // would continue goes back to the cache, the live one stays as it is (a batch slot's request ends
             // in its prompt read, which hands the slot back)
             if ((runtime_.stop_req.load() || runtime_.stdin_lost.load()) && !in_slot && runtime_.admit_slot < 0) {
-                if (incoming && incoming->from_slot) runtime_.conversations->put_slot(std::move(*incoming), runtime_.bs.size());
-                else if (incoming) (void) runtime_.conversations->put(std::move(*incoming));
+                if (incoming && incoming->from_slot) {
+                    runtime_.conversations->put_slot(std::move(*incoming), runtime_.bs.size());
+                } else if (incoming) {
+                    bool stored = runtime_.conversations->put(std::move(*incoming));
+                    if (!stored && runtime_.disk.enabled())
+                        stored = runtime_.disk.put(std::move(*incoming), runtime_.kDiskQueueCap);
+                    if (!stored)
+                        halo::log::warn("halo serve", "conversation cache: a stopped request's conversation was not parked");
+                }
                 halo::log::info("halo serve", "RAM wait: the request was stopped after %.1f s",
                                   waited() / 1000.0);
                 halo::log::info("halo serve", "prompt %lld tokens = 0 reused + 0 of %lld read in 0 ms "

@@ -1,0 +1,18 @@
+RTX 4090, 450 W. CUDA 13.5.79, sm_89. No model, engine or timing run.
+Source: 5cc921bb9b610f0282590c574dc93507841361d4, src/models/mistral5/kernels/ops.cu.
+Extract raw.tar.gz for build.txt, command vectors and binary hashes in job.json, lease state, exit codes and logs.
+
+Build outside the checkout:
+bash barrier.sh CHECKOUT NEW_DIRECTORY
+Under an exclusive lease, run this command for each row below:
+compute-sanitizer --tool racecheck --racecheck-report analysis --error-exitcode 86 BINARY MODE
+
+Frozen: original ref. Exit 86. Racecheck reported one error between the store at line 355 and the read at line 360.
+The report grouped 5,072 hazards. The kernel produced 2,048 incorrect outputs of 4,096 under instrumentation.
+Synchronized: barrier ref. Exit 0. No reported hazards or incorrect outputs.
+Tile: original tile. Exit 0. No reported hazards or incorrect outputs.
+
+For k=64, zero queries and keys give exact probabilities of 1/64.
+Half the values are 1 and half are 3. Every component must equal 2.
+The scratch copy adds only a block barrier after the probability stores. It is not the frozen reference.
+This result does not measure the frequency of errors without instrumentation or explain the historical CPU differences.

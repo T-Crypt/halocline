@@ -1,5 +1,5 @@
-// include/halo/kernels/narrow_bf16.cuh - FP8 E4M3 and FP4 E2M1 codes as bf16x2 for a kernel's mma operands.  Device
-// code only (no kernel): include from a .cu.
+// include/halo/kernels/narrow_bf16.cuh - FP8 E4M3 and FP4 E2M1 codes as bf16x2 for a kernel's mma operands, and one E2M1
+// pair as f32 for a kernel that accumulates in f32.  Device code only (no kernel): include from a .cu.
 //
 // Every E4M3 and E2M1 value is exact in bf16.  `cvt.rn.bf16x2.e4m3x2` and `cvt.rn.bf16x2.e2m1x2` (one instruction
 // each) need PTX ISA 9.2, CUDA 13.2: the ptxas of CUDA 13.0 and 13.1 rejects them.  There the codes go to f16x2
@@ -36,6 +36,17 @@ __device__ __forceinline__ unsigned e2m1x2_permute(unsigned w, int i, unsigned h
     asm("prmt.b32 %0, %1, %2, %3;" : "=r"(h) : "r"(hi_0), "r"(hi_1), "r"(sel << 4));   // bytes 1, 3 (0, 2: code 0's 0x00)
     asm("prmt.b32 %0, %1, %2, %3;" : "=r"(l) : "r"(lo_0), "r"(lo_1), "r"(sel));        // bytes 0, 2 (1, 3: code 0's 0x00)
     return h | l | ((b & 0x08u) << 12) | ((b & 0x80u) << 24);
+}
+
+/// the byte c (two E2M1 codes, the low nibble the lower half) as two f32 values, exact and with no conversion: the tables
+/// are the eight magnitudes' bf16 patterns (below, and the same ones `e2m1x8_bf16x2_scaled` uses), and a bf16 pattern is
+/// the top half of the same value's f32 pattern, so each half of the permuted pair widens by a shift.  Signed zero stays
+/// signed (code 8 gives 0x80000000), and both codes come from the one byte the caller already owns.
+__device__ __forceinline__ void e2m1x2_f32(unsigned c, float& lo, float& hi) {
+    // bf16 patterns of 0, 0.5, 1, 1.5, 2, 3, 4, 6: 0x0000 0x3f00 0x3f80 0x3fc0 0x4000 0x4040 0x4080 0x40c0
+    const unsigned p = e2m1x2_permute(c, 0, 0x3f3f3f00u, 0x40404040u, 0xc0800000u, 0xc0804000u);
+    lo = __uint_as_float(p << 16);
+    hi = __uint_as_float(p & 0xffff0000u);
 }
 
 /// f16x2 as bf16x2, for values bf16 holds exactly (each half through f32)

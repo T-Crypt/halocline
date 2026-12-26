@@ -9,6 +9,7 @@ copy, converter verify mode, corruption detection, truncation/model errors, dete
 blob geometry, and the real hybrid pattern weight-layer map.
 """
 import base64
+import copy
 import hashlib
 import io
 import json
@@ -601,6 +602,7 @@ class Mistral5ConvertTest(unittest.TestCase):
         self.assertEqual(kv["clip.vision.patch_size"], 14)
         self.assertEqual(kv["clip.vision.spatial_merge_size"], 2)
         self.assertEqual(kv["clip.vision.block_count"], 30)
+        self.assertIs(kv["clip.projector.gelu_tanh_approximate"], True)
         self.assertEqual(len(tensors), 5)
         names = {t["name"] for t in tensors}
         self.assertEqual(names, {n for n in self.fx.tensors if n.startswith(M.VISION_PREFIXES)})
@@ -622,6 +624,16 @@ class Mistral5ConvertTest(unittest.TestCase):
         data[off + size - 5] ^= 0x01
         bad.write_bytes(bytes(data))
         self.assertNotEqual(M.verify_pack(bad, self.ck_dir, verbose=False), [])
+
+    def test_vision_gelu_flag_is_validated(self):
+        params = copy.deepcopy(self.fx.params)
+        params["vision_encoder"].pop("projector_gelu_tanh_approximate", None)
+        self.assertIs(M.vision_hparams(params)["gelu_tanh_approximate"], True)
+        params["vision_encoder"]["projector_gelu_tanh_approximate"] = True
+        self.assertIs(M.vision_hparams(params)["gelu_tanh_approximate"], True)
+        params["vision_encoder"]["projector_gelu_tanh_approximate"] = False
+        with self.assertRaisesRegex(M.ConvertError, "gelu_tanh_approximate"):
+            M.vision_hparams(params)
 
     def test_mxfp8_trunk_quantization_and_verify(self):
         out = self.t / "mx.halo"

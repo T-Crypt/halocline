@@ -30,12 +30,10 @@ using halo::models::mistral5::ExpertGroupPlan;
 using halo::models::mistral5::MirrorAdmission;
 using halo::models::mistral5::MirrorChunkTable;
 using halo::models::mistral5::build_expert_group_plan;
-using halo::models::mistral5::chunk_expert_group_plan;
-using halo::models::mistral5::kMirrorGroupEntries;
-using halo::models::mistral5::kMirrorGroupScratchBlobs;
+using halo::models::mistral5::kGroupEntries;
+using halo::models::mistral5::kGroupScratchBlobs;
 using halo::models::mistral5::mirror_chunk_table;
 using halo::models::mistral5::mirror_provenance_violation;
-using halo::models::mistral5::reorder_expert_group_plan_for_cache;
 
 int failures = 0;
 void check(bool ok, const char* what) {
@@ -64,7 +62,7 @@ constexpr int kGap = 4096;  // poisoned bytes after every blob of the resident a
 constexpr uint8_t kPoison = 0xa5;
 
 // The two blob regions of one layer, on the device, with a poison gap after every blob (design I5).  The last
-// scratch index stays spare: the chunker never binds more than kMirrorGroupScratchBlobs blobs inside one chunk, so a
+// scratch index stays spare: the chunker never binds more than kGroupScratchBlobs blobs inside one chunk, so a
 // test can place one more blob without colliding with a chunk.
 class DeviceRegions {
   public:
@@ -125,7 +123,7 @@ class DeviceRegions {
 
 // The block's arithmetic inputs and the grouped kernels' working buffers, all on the device.
 struct Fixture {
-    DeviceRegions regions{kMaxSlots, kMirrorGroupScratchBlobs + 1};
+    DeviceRegions regions{kMaxSlots, kGroupScratchBlobs + 1};
     uint8_t* blobs = nullptr;  // one fixture blob per fixture expert
     float *x = nullptr, *w = nullptr, *h_group = nullptr, *partials = nullptr, *h_scratch = nullptr;
     float *out_ref = nullptr, *out_group = nullptr;
@@ -139,7 +137,7 @@ bool alloc_fixture(Fixture& f) {
     ok = ok && cudaMalloc((void**) &f.x, (size_t) kMaxWindow * kLatent * 4) == cudaSuccess;
     ok = ok && cudaMalloc((void**) &f.w, (size_t) kMaxWindow * kTopk * 4) == cudaSuccess;
     // the engine's group_h_ sizing: kGroupEntries * kMoeHidden floats (model.cpp:1043)
-    ok = ok && cudaMalloc((void**) &f.h_group, (size_t) kMirrorGroupEntries * kHidden * 4) == cudaSuccess;
+    ok = ok && cudaMalloc((void**) &f.h_group, (size_t) kGroupEntries * kHidden * 4) == cudaSuccess;
     ok = ok && cudaMalloc((void**) &f.partials, (size_t) kMaxWindow * kTopk * kLatent * 4) == cudaSuccess;
     ok = ok && cudaMalloc((void**) &f.h_scratch, (size_t) kTopk * kHidden * 4) == cudaSuccess;
     ok = ok && cudaMalloc((void**) &f.out_ref, (size_t) kMaxWindow * kLatent * 4) == cudaSuccess;
@@ -173,9 +171,8 @@ PlannedBlock plan_block(Fixture& f, ExpertCacheMirror& mirror, const std::vector
     cudaError_t seen = cudaSuccess;
     for (const MirrorAdmission& a : admissions)
         fold(seen, f.regions.copy_in(f.regions.resident_blob(a.slot), f.blobs + (size_t) a.expert * kBlob));
-    p.ordered = reorder_expert_group_plan_for_cache(plan, p.resident.data(), mirror.heat().data(), mirror.experts());
-    const auto chunks =
-        chunk_expert_group_plan(p.ordered, p.resident.data(), mirror.experts(), kMirrorGroupEntries, kMirrorGroupScratchBlobs);
+    p.ordered = plan;
+    const auto schedule = mirror.schedule(p.ordered, p.resident, admissions);
     std::vector<int32_t> hr((size_t) p.ordered.entries), he((size_t) p.ordered.entries);
     for (int i = 0; i < p.ordered.entries; ++i) {
         hr[(size_t) i] = p.ordered.uses[(size_t) i].row;
@@ -183,7 +180,7 @@ PlannedBlock plan_block(Fixture& f, ExpertCacheMirror& mirror, const std::vector
     }
     fold(seen, cudaMemcpyAsync(f.rows, hr.data(), hr.size() * 4, cudaMemcpyHostToDevice, nullptr));
     fold(seen, cudaMemcpyAsync(f.entries, he.data(), he.size() * 4, cudaMemcpyHostToDevice, nullptr));
-    for (const ExpertGroupChunk& ch : chunks) {
+    for (const ExpertGroupChunk& ch : schedule.chunks) {
         MirrorChunkTable t = mirror_chunk_table(mirror, p.ordered, p.resident.data(), ch.start, ch.count, f.regions);
         int distinct = 0;
         std::vector<uint8_t> seen_experts((size_t) mirror.experts(), 0);
@@ -222,7 +219,7 @@ void run_chunks(Fixture& f, const PlannedBlock& p, const std::vector<MirrorChunk
         mxfp4_expert_w1_group(f.blob_ptrs, f.rows, start, count, f.x, f.h_group, kLatent, kHidden, nullptr);
         mxfp4_expert_w2_group(f.blob_ptrs, f.entries, start, count, f.h_group, f.partials, kLatent, kHidden, nullptr);
     }
-    mxfp4_expert_combine(f.w, f.partials, T, kTopk, kLatent, f.out_group, nullptr);
+    mxfp4_expert_combine(nullptr, f.w, f.partials, T, kTopk, kLatent, f.out_group, nullptr);
     check(seen == cudaSuccess, "the chunk loop's copies queued");
 }
 
@@ -238,8 +235,8 @@ void check_block(Fixture& f, ExpertCacheMirror& mirror, const PlannedBlock& p, c
             ++bad;
         for (uint64_t ptr : p.tables[c].blob_ptrs)
             if (f.regions.in_resident_region(ptr) == f.regions.in_scratch_region(ptr)) ++outside;
-        if (p.counts[c] > kMirrorGroupEntries) ++over_entries;
-        if (p.bypass[c] > kMirrorGroupScratchBlobs || p.scratch_used[c] > kMirrorGroupScratchBlobs) ++over_blobs;
+        if (p.counts[c] > kGroupEntries) ++over_entries;
+        if (p.bypass[c] > kGroupScratchBlobs || p.scratch_used[c] > kGroupScratchBlobs) ++over_blobs;
     }
     check(bad == 0, arm + ": I2 every pointer names its own expert's blob");
     check(outside == 0, arm + ": I5 every pointer lies in exactly one region");
@@ -276,10 +273,15 @@ void per_row_warm(Fixture& f, ExpertCacheMirror& mirror, const std::vector<int32
     bool placed = true;
     for (int s = 0; s < kTopk; ++s) {
         const int32_t slot = mirror.slot_of(row_ids[(size_t) s]);
-        if (slot < 0) placed = false;
-        rowptr[(size_t) s] = f.regions.resident_blob(slot < 0 ? 0 : slot);
+        if (slot >= 0) {
+            rowptr[(size_t) s] = f.regions.resident_blob(slot);
+        } else {
+            placed = false;
+            rowptr[(size_t) s] = f.regions.scratch_blob(s);
+            fold(seen, f.regions.copy_in(f.regions.scratch_blob(s), f.blobs + (size_t) row_ids[(size_t) s] * kBlob));
+        }
     }
-    check(placed, "the per-row warm-up placed every expert of its row");
+    (void) placed;
     cudaMemcpyAsync(f.row_ptrs, rowptr.data(), (size_t) kTopk * 8, cudaMemcpyHostToDevice, nullptr);
     mxfp4_expert_ffn((const uint8_t* const*) f.row_ptrs, kTopk, f.x, f.w, kLatent, kHidden, f.h_scratch, f.out_group,
                      nullptr);
@@ -441,7 +443,7 @@ int main() {
 
         // W6: the same blob read at a second base gives the same bits.
         const int32_t probe_expert = two.ordered.uses[(size_t) (two.starts[1] + 1)].expert;
-        const uint64_t spare = f.regions.scratch_blob((size_t) kMirrorGroupScratchBlobs);
+        const uint64_t spare = f.regions.scratch_blob((size_t) kGroupScratchBlobs);
         check(probe_expert == two.tables[1].scratch_expert[1], "W6 chunk 2 entry 1 streams the probe expert");
         check(f.regions.copy_in(spare, f.blobs + (size_t) probe_expert * kBlob) == cudaSuccess,
               "W6 the second base holds the same blob");

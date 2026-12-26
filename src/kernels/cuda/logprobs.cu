@@ -11,7 +11,7 @@ namespace {
 
 constexpr int kThreads = 256;
 constexpr int kWarps = kThreads / 32;
-constexpr int kPart = 4 + 2 * kLogprobMaxTop;   // a chunk's scratch: max, (pad), exp sum (double), top ids, top values
+constexpr int kPart = 4 + 2 * kLogprobMaxTop;   // a chunk's scratch: max, max id, exp sum (double), top ids, top values
 constexpr int kMaxVocab = 1 << 20;              // the widest head the merge's shared memory holds
 
 // the better of two (value, id) entries: the larger value, ties to the lower id
@@ -46,12 +46,16 @@ __device__ void chunk_stage(const float* __restrict__ logits, int n_vocab, int t
     const int i0 = chunk * kLogprobChunk;
     const int n = min(kLogprobChunk, n_vocab - i0);
     const float* src = logits + (size_t) row * (size_t) n_vocab + i0;
-    float mx = -FLT_MAX;
-    for (int i = tid; i < n; i += kThreads) { s_x[i] = src[i]; mx = fmaxf(mx, s_x[i]); }
-    float bv = mx;
-    int bi = 0;
-    block_best(bv, bi, s_v, s_i, tid);   // (the max; the ids are not read)
-    mx = bv;
+    float bv = -INFINITY;
+    int bi = 0x7fffffff;
+    for (int i = tid; i < n; i += kThreads) {
+        const float x = src[i];
+        s_x[i] = x;
+        if (x > bv) { bv = x; bi = i0 + i; }
+    }
+    block_best(bv, bi, s_v, s_i, tid);
+    const bool max_finite = bv > -INFINITY && bv < INFINITY;
+    const float mx = bv > -INFINITY ? bv : -FLT_MAX;   // the max scratch keeps fmaxf's -FLT_MAX floor
     double sum = 0.0;
     for (int i = tid; i < n; i += kThreads) sum += (double) expf(s_x[i] - mx);
     for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
@@ -62,11 +66,22 @@ __device__ void chunk_stage(const float* __restrict__ logits, int n_vocab, int t
         double total = 0.0;
         for (int w = 0; w < kWarps; ++w) total += s_d[w];
         part[0] = mx;
+        reinterpret_cast<int*>(part)[1] = bv > -INFINITY ? bi : 0x7fffffff;
         reinterpret_cast<double*>(part)[1] = total;
     }
     float pv = FLT_MAX;
     int pi = -1;
-    for (int j = 0; j < top; ++j) {
+    int j0 = 0;
+    if (top > 0 && max_finite) {
+        if (tid == 0) {
+            reinterpret_cast<int*>(part)[4] = bi;
+            part[4 + kLogprobMaxTop] = bv;
+        }
+        pv = bv;
+        pi = bi;
+        j0 = 1;
+    }
+    for (int j = j0; j < top; ++j) {
         bv = -INFINITY;
         bi = 0x7fffffff;
         for (int i = tid; i < n; i += kThreads)
@@ -92,9 +107,15 @@ __device__ void merge_stage(const float* __restrict__ logits, int n_vocab, const
     const float* parts = scratch + (size_t) row * nc * kPart;
     float* o = out + (size_t) row * kLogprobStride;
     float bv = -FLT_MAX;
-    int bi = 0;
-    for (int c = tid; c < nc; c += kThreads) bv = fmaxf(bv, parts[(size_t) c * kPart]);
-    block_best(bv, bi, s_v, s_i, tid);   // (the max; the ids are not read)
+    int bi = 0x7fffffff;
+    for (int c = tid; c < nc; c += kThreads) {
+        const float* part = parts + (size_t) c * kPart;
+        const float v = part[0];
+        const int id = reinterpret_cast<const int*>(part)[1];
+        if (better(v, id, bv, bi)) { bv = v; bi = id; }
+    }
+    block_best(bv, bi, s_v, s_i, tid);
+    const bool reuse = top > 0 && bv > -INFINITY && bv < INFINITY && bi < n_vocab;
     const float mx = bv;
     for (int c = tid; c < nc; c += kThreads)   // each chunk's sum rescaled to the row's max, one thread a chunk
         s_c[c] = reinterpret_cast<const double*>(parts + (size_t) c * kPart)[1] * exp((double) parts[(size_t) c * kPart] - mx);
@@ -107,13 +128,18 @@ __device__ void merge_stage(const float* __restrict__ logits, int n_vocab, const
         const int pick = picks[row];
         o[0] = pick >= 0 && pick < n_vocab ? (float) ((double) logits[(size_t) row * n_vocab + pick] - lse) : -INFINITY;
         o[1] = (float) lse;
+        if (reuse) {
+            reinterpret_cast<int*>(o)[2] = bi;
+            o[3] = (float) ((double) bv - lse);
+        }
     }
     __syncthreads();
     const double lse = s_lse;
     const int nk = nc * top;   // candidates: `top` per chunk (a short last chunk pads with -inf)
-    float pv = FLT_MAX;
-    int pi = -1;
-    for (int j = 0; j < top; ++j) {
+    float pv = reuse ? bv : FLT_MAX;
+    int pi = reuse ? bi : -1;
+    const int j0 = reuse ? 1 : 0;
+    for (int j = j0; j < top; ++j) {
         bv = -INFINITY;
         bi = 0x7fffffff;
         for (int k = tid; k < nk; k += kThreads) {

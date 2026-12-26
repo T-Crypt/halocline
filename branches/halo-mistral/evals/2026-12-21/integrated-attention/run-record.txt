@@ -1,0 +1,36 @@
+Mistral 5 attention. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: f1aa8a0e10423f80eea17cef7874372e271334d9.
+Candidate tree: 8eed4025264811f441cd413c07e13857692efc37. The build ran before the merge commit. Use the tree and executable hashes for identification.
+RTX 4090, 450 W limit, driver 620.85.02. CUDA sm_89, Release. Both builds include all three adapters.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+The service stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. Run mscore.py there to reproduce analysis.txt.
+See build.log and control.log for the commands. compile.txt records individual Ninja edges with ccache, not isolated clean builds.
+Use sass.py with the control checkout, candidate checkout and a new directory. The script reads each checkout's build directory.
+See job.json for the pins, commands and working directory. Each lease log identifies its selected executables and load averages.
+Use exclusive leases and fresh destinations. Use the supplied conv.ids as the sole conversation fixture for the benchmark.
+The control benchmark started a fresh engine per arm. Planned order: A1 B1 B2 A2. Seed: 43. Context: 8,192. BF16 KV.
+The benchmark reports counts, not token IDs. The separate greedy check uses the three repository fixtures.
+
+The candidate completed 824 Ninja steps with WERROR enabled and no warnings. All 116 CPU tests passed.
+See host.txt for the label check, server flag check and earlier Python results.
+The GPU selection included the CPU fixture iq_parity_fixtures. The groups covered 53, 62 and 24 cases without overlap.
+Of 139 results, 134 passed, four skipped and one failed. See analysis.txt and gpu1/log.
+The adapter count failed here and on the unchanged control. The control log and lease come from the integrated unpack comparison.
+Both generated lists include mistral5. The count in tests/model/adapter_builtin_test.cpp:24-46 covers only qwen4exp and qwen35.
+The SASS comparison covers eight objects. Only ops.cu changed. All 44 existing functions matched. Only sparse_attn_tile_kernel appeared.
+The frozen sparse_attn_kernel hash remains 59d880219aff21d2. The original probability race remains. See the probability-barrier evaluation.
+The uninstrumented tile test passed 218 checks. All 19 cases matched the frozen kernel bitwise, including partial tiles and duplicate indices.
+The maximum CPU differences were 1.311e-06 absolute and 2.696e-05 relative with a 0.01 floor. Only the value sum accumulates in double.
+The dynamic request was 84,480 bytes against a 101,376-byte limit. See gpu1/log for the event timings.
+At k=2048 the tile averaged 143.77 us/call and 116.93 GB/s. The reference averaged 417.99 us/call and 80.35 GB/s.
+The byte counts include queries and outputs. They are source volumes, not measured DRAM traffic.
+All 900 greedy IDs matched at each setting. Each reply reached its cap. Expert slots per layer: 130 with --spec 0 and 124 with --spec 4.
+With drafting active, the greedy control accepted 216/229, 206/264 and 61/116 drafts. The candidate accepted 216/229, 204/249 and 57/119.
+The cold benchmark used --spec 4 at 124 slots per layer. All four arms stopped at 568 tokens.
+Lease 2066 completed A1 and B1. Available memory fell to 51.437 GiB before B2, below the 52 GiB minimum.
+The guard stopped the sequence. The release check also failed at 51.537 GiB. The service remained inactive and the lease ended.
+After memory recovered, lease 2067 ran only B2 and A2. See finish/job.json and finish/B2.lease. The gap was 135.21 seconds.
+Order: A1 B1 B2 A2. Windows: 256, 252, 243, 243. Accepted/offered: 313/410, 317/407, 326/428, 326/428.
+Decode ms/window: 61.7762, 52.0048, 50.3667, 51.0634. Passes/s: 16.1875, 19.2290, 19.8544, 19.5835.
+The first pair differed in work. The last pair matched counts. This interrupted sequence does not establish a speed gain.
+The frozen Mistral BF16 comparison remains unavailable. The uninstrumented match does not resolve the race or waive KLD.

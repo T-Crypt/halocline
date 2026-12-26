@@ -1,9 +1,10 @@
 // src/models/mistral5/kernels/mxfp8.cu - MXFP8 block-32 trunk projection (E4M3 codes, UE8M0 scales).
 #include "halo/models/mistral5/kernels.hpp"
-#include "halo/kernels/bf16_bits.hpp"
+#include "mxfp_scale.cuh"
 #include "halo/log.hpp"
 
 #include <cuda_fp8.h>
+#include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
 #include <cmath>
@@ -22,6 +23,17 @@ __device__ __forceinline__ float e4m3_to_f32(uint8_t code) {
     return __half2float(h);
 }
 
+__device__ __forceinline__ float4 e4m3x4_to_f32(uint32_t w) {
+    unsigned lo, hi;
+    const unsigned short a = (unsigned short) w, b = (unsigned short) (w >> 16);
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(lo) : "h"(a));
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(hi) : "h"(b));
+    const __half2 h0 = *reinterpret_cast<const __half2*>(&lo);
+    const __half2 h1 = *reinterpret_cast<const __half2*>(&hi);
+    const float2 f0 = __half22float2(h0), f1 = __half22float2(h1);
+    return make_float4(f0.x, f0.y, f1.x, f1.y);
+}
+
 __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
                                   const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
@@ -33,13 +45,31 @@ __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8
     float acc[8];
 #pragma unroll
     for (int t = 0; t < 8; ++t) acc[t] = 0.f;
-    for (int b = 0; b < blocks; ++b) {
-        const int k = b * 32 + lane;
-        const float sc = ldexpf(1.0f, (int) s[b] - 127);
-        const float scale_code = sc * e4m3_to_f32(c[k]);
+    for (int k0 = lane * 4; k0 < n_in; k0 += 128) {
+        if (k0 + 3 < n_in) {
+            const uint32_t cw = *reinterpret_cast<const uint32_t*>(c + k0);
+            const float sc = group_scale(s[k0 >> 5]);
+            float4 w = e4m3x4_to_f32(cw);
+            w.x *= sc; w.y *= sc; w.z *= sc; w.w *= sc;
 #pragma unroll
-        for (int t = 0; t < 8; ++t)
-            if (t < n_tok) acc[t] += scale_code * x[(size_t) t * n_in + k];
+            for (int t = 0; t < 8; ++t) {
+                if (t < n_tok) {
+                    const float4 xv = *reinterpret_cast<const float4*>(x + (size_t) t * n_in + k0);
+                    float a = acc[t];
+                    a = __fmaf_rn(w.x, xv.x, a); a = __fmaf_rn(w.y, xv.y, a);
+                    a = __fmaf_rn(w.z, xv.z, a); a = __fmaf_rn(w.w, xv.w, a);
+                    acc[t] = a;
+                }
+            }
+        } else {
+            for (int q = 0; q < 4 && k0 + q < n_in; ++q) {
+                const float sc = group_scale(s[(k0 + q) >> 5]);
+                const float w = sc * e4m3_to_f32(c[k0 + q]);
+#pragma unroll
+                for (int t = 0; t < 8; ++t)
+                    if (t < n_tok) acc[t] = __fmaf_rn(w, x[(size_t) t * n_in + k0 + q], acc[t]);
+            }
+        }
     }
 #pragma unroll
     for (int t = 0; t < 8; ++t) {
@@ -49,7 +79,6 @@ __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8
         }
     }
 }
-
 
 __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
                                        const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
@@ -69,11 +98,22 @@ __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const 
         if (t >= n_tok) continue;
         const float* xt = x + (size_t) t * (size_t) n_in;
         float acc = 0.f;
-        for (int b = 0; b < blocks; ++b) {
-            const int k = b * 32 + lane;
-            const float sc = ldexpf(1.0f, (int) sscales[b] - 127);
-            const float scale_code = sc * e4m3_to_f32(scodes[k]);
-            acc += scale_code * xt[k];
+        for (int k0 = lane * 4; k0 < n_in; k0 += 128) {
+            if (k0 + 3 < n_in) {
+                const uint32_t cw = *reinterpret_cast<const uint32_t*>(scodes + k0);
+                const float sc = group_scale(sscales[k0 >> 5]);
+                float4 w = e4m3x4_to_f32(cw);
+                w.x *= sc; w.y *= sc; w.z *= sc; w.w *= sc;
+                const float4 xv = *reinterpret_cast<const float4*>(xt + k0);
+                acc = __fmaf_rn(w.x, xv.x, acc); acc = __fmaf_rn(w.y, xv.y, acc);
+                acc = __fmaf_rn(w.z, xv.z, acc); acc = __fmaf_rn(w.w, xv.w, acc);
+            } else {
+                for (int q = 0; q < 4 && k0 + q < n_in; ++q) {
+                    const float sc = group_scale(sscales[(k0 + q) >> 5]);
+                    const float w = sc * e4m3_to_f32(scodes[k0 + q]);
+                    acc = __fmaf_rn(w, xt[k0 + q], acc);
+                }
+            }
         }
         acc = warp_sum(acc);
         if (lane == 0) y[(size_t) t * (size_t) n_out + row] = acc;
@@ -90,11 +130,54 @@ __global__ void mxfp8_to_bf16_kernel(const uint8_t* __restrict__ codes, const ui
     const int row = warp_id / blocks_per_row;
     const int blk = warp_id - row * blocks_per_row;
     float scale = 0.0f;
-    if (lane == 0) scale = ldexpf(1.0f, (int) scales[warp_id] - 127);
+    if (lane == 0) scale = group_scale(scales[warp_id]);
     scale = __shfl_sync(0xFFFFFFFFu, scale, 0);
     const size_t k = (size_t) row * (size_t) n_in + (size_t) blk * 32 + (size_t) lane;
     const float v = scale * e4m3_to_f32(codes[k]);
-    out[k] = ::halo::kernels::bf16_from_f32(v);
+    out[k] = ::halo::kernels::native_bf16_from_f32(v);
+}
+
+__device__ __forceinline__ uint8_t e4m3_from_f32(float scaled) {
+    const unsigned bits = __float_as_uint(scaled);
+    const uint8_t sign = (uint8_t) (((bits >> 31) & 1u) << 7);
+    const float a = fabsf(scaled);
+    uint8_t pos;
+    if (a < 1.0f / 64.0f) {
+        const int r = __float2int_rn(a * 512.0f);
+        pos = (uint8_t) min(r, 8);
+    } else {
+        int e = 0;
+        const float m = frexpf(a, &e);
+        int r = __float2int_rn(m * 16.0f);
+        const bool carry = r == 16;
+        if (carry) r = 8;
+        int ef = e + 6 + (carry ? 1 : 0);
+        if (ef > 15) ef = 15;
+        const int frac = ef >= 15 ? min(r - 8, 6) : r - 8;
+        if (r - 8 > 7) ef = 15;
+        pos = (uint8_t) ((ef << 3) | frac);
+    }
+    return (uint8_t) (sign | pos);
+}
+
+__global__ void mxfp8_quantize_bf16_kernel(const uint16_t* __restrict__ weight_bf16,
+                                           const uint32_t* __restrict__ qscale_f32,
+                                           uint8_t* __restrict__ codes,
+                                           uint8_t* __restrict__ scales,
+                                           int n_in, int n_out) {
+    const int block = (int) (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5));
+    const int lane = (int) (threadIdx.x & 31);
+    const int blocks = n_in >> 5;
+    const int total_blocks = n_out * blocks;
+    if (block >= total_blocks) return;
+    const int row = block / blocks;
+    const int bi = block - row * blocks;
+    const size_t at = (size_t) row * (size_t) n_in + (size_t) bi * 32u + (size_t) lane;
+    const uint32_t q = qscale_f32[block];
+    if (lane == 0) scales[block] = (uint8_t) ((q >> 23) & 0xffu);
+    const float scale = __uint_as_float(q);
+    const float w = __uint_as_float((uint32_t) weight_bf16[at] << 16);
+    codes[at] = e4m3_from_f32(fmaxf(-448.0f, fminf(448.0f, w / scale)));
 }
 
 inline void check(const char* what) {
@@ -117,6 +200,20 @@ void mxfp8_to_bf16(const uint8_t* codes, const uint8_t* scales, uint16_t* out, i
     const unsigned grid = (unsigned) ((total + warps - 1) / warps);
     mxfp8_to_bf16_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(codes, scales, out, n_in, n_out);
     check("mxfp8_to_bf16");
+}
+
+void mxfp8_quantize_bf16(const uint16_t* weight_bf16, const uint32_t* qscale_f32, uint8_t* codes,
+                         uint8_t* scales, int n_in, int n_out, void* stream) {
+    if (n_in <= 0 || n_out <= 0 || (n_in & 31) != 0) {
+        halo::log::error("halo mistral5", "mxfp8_quantize_bf16: bad shape %d x %d", n_out, n_in);
+        std::abort();
+    }
+    const int warps = 8, threads = warps * 32;
+    const int64_t total = (int64_t) n_out * (n_in >> 5);
+    const unsigned grid = (unsigned) ((total + warps - 1) / warps);
+    mxfp8_quantize_bf16_kernel<<<grid, threads, 0, (cudaStream_t) stream>>>(weight_bf16, qscale_f32, codes, scales,
+                                                                            n_in, n_out);
+    check("mxfp8_quantize_bf16");
 }
 
 void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,

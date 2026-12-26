@@ -179,13 +179,13 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // it can carry and copies at that: a link that has been quiet parks below it, and the parked speed is not what a
     // serving decode copies at.
     {
-        const double base = 0.55;
+        const double base = halo::core::kPcieFracBase;
         std::string bursts;
-        const double bw = probe_pcie_h2d_gbps(&bursts);
+        const double bw = halo::core::probe_pcie_h2d_gbps(&bursts);
         o.pcie_gbps = bw > 0.0 ? bw : 0.0;
         if (o.pcie_frac < 0.0) {
             if (bw > 0.0) {
-                o.pcie_frac = pcie_frac_for_gbps(bw, base);
+                o.pcie_frac = halo::core::pcie_frac_for_gbps(bw, base);
                 halo::log::info("halo generate", "PCIe probe: %.1f GB/s host->device (best of %s) -> pcie_frac %.2f "
                                      "(default %.2f)", bw, bursts.c_str(), o.pcie_frac, base);
             } else {

@@ -136,6 +136,7 @@ BEST_MIN_OUT = 256          # output tokens, for the best decode rate
 BEST_MIN_READ = 4096        # newly read prompt tokens, for the best prefill rate
 BEST_MAX_READ_TOK_S = 200000  # a prompt read faster than this pairs the wrong token count with the wrong time
 RATE_MIN_SPAN_S = 0.25      # below this span there is no rate yet: use the mean with the span floored
+STATUS_META_S = 0.1         # seconds between status tail and window-counter refreshes (counts update every token)
 # diagnostics, off unless the server flag sets them
 DEBUG = False            # --debug: one line per request plus the raw model text
 
@@ -620,21 +621,18 @@ class Service:
     def _tok_s(self):
         """tok/s over the last RATE_WINDOW_S (summed over parallel requests); 0.0 when idle."""
         with self.status_lock:
-            many = [(dict(st), list(rt)) for st, rt in self.live_reqs.values()]
-        if many:
-            return sum(self._rate_of(st, rt) for st, rt in many)
-        with self.status_lock:
-            s = dict(self.status)
-            rate = list(self.rate)
-        return self._rate_of(s, rate)
+            if self.live_reqs:
+                return sum(self._rate_of(st, rt) for st, rt in self.live_reqs.values())
+            return self._rate_of(self.status, self.rate)
 
     @staticmethod
     def _rate_of(s, rate):
         if not s.get("busy") or not s.get("first_token"):
             return 0.0
         now = time.time()
-        newest = rate[-1] if rate else None
-        oldest = next(((t, g) for t, g in rate if now - t <= RATE_WINDOW_S), None)
+        entries = tuple(rate)                      # a request may append while a snapshot reads it
+        newest = entries[-1] if entries else None
+        oldest = next(((t, g) for t, g in entries if now - t <= RATE_WINDOW_S), None)
         if newest and oldest and newest[0] - oldest[0] >= RATE_MIN_SPAN_S:
             return max(0.0, (newest[1] - oldest[1]) / (newest[0] - oldest[0]))
         return s["generated"] / max(RATE_MIN_SPAN_S, now - s["first_token"])
@@ -642,9 +640,10 @@ class Service:
     def _tok_s_mean(self):
         """Mean tok/s since the first token."""
         with self.status_lock:
-            many = [dict(st) for st, _ in self.live_reqs.values()] or [dict(self.status)]
-        return sum(s["generated"] / max(1e-6, time.time() - s["first_token"]) for s in many
-                   if s.get("busy") and s.get("first_token"))
+            many = [st for st, _ in self.live_reqs.values()] or [self.status]
+            now = time.time()
+            return sum(s["generated"] / max(1e-6, now - s["first_token"]) for s in many
+                       if s.get("busy") and s.get("first_token"))
 
     def _prefill_tok_s_mean(self):
         """Engine-reported mean over newly read tokens, excluding the cached prefix."""
@@ -669,6 +668,43 @@ class Service:
         view = view() if callable(view) else None
         return view if isinstance(view, list) and len(view) == total else None
 
+    def _slot_live(self, total: int, active: int, owners: dict) -> tuple[list[dict], list[dict]]:
+        """Call with status_lock held: the live requests split into running (slot assigned) and waiting."""
+        if self.live_reqs:
+            live = [st for st, _ in self.live_reqs.values()]
+        else:
+            live = [self.status] if self.status.get("busy") else []
+        live.sort(key=lambda st: st.get("started") or 0)
+        if owners:                                  # a request in no slot waits for one
+            running = [st for st in live if st.get("thread") in owners]
+            waiting = [st for st in live if st.get("thread") not in owners]
+            for st in running:
+                st["slot"] = owners[st["thread"]]
+        else:
+            running, waiting = live[:active], live[active:]
+        taken = {st["slot"] for st in running if st.get("slot") is not None and st["slot"] < total}
+        for st in running:
+            if st.get("slot") is None or st["slot"] >= total:
+                st["slot"] = next((i for i in range(total) if i not in taken), None)
+                taken.add(st["slot"])
+        return running, waiting
+
+    def _queue_rows(self, waiting: list[dict], now: float) -> list[dict]:
+        return [{"api": st.get("api"), "model": st.get("model"), "prompt_tokens": st.get("prompt_tokens"),
+                 "waited_s": round(now - (st.get("started") or now), 1)}
+                for st in waiting + sorted(self.waiting.values(), key=lambda w: w["started"])]
+
+    def slot_queue(self, base: dict | None = None) -> list[dict]:
+        """The waiting requests as slot_table reports them, without building the per-slot rows."""
+        base = self.slot_stats() if base is None else base
+        total, active = base["total"], base["active"]
+        now = time.time()
+        view = self._engine_slots(total)
+        owners = {v["owner"]: b for b, v in enumerate(view or []) if v["owner"] is not None}
+        with self.status_lock:
+            _, waiting = self._slot_live(total, active, owners)
+            return self._queue_rows(waiting, now)
+
     def slot_table(self) -> tuple[list[dict], list[dict]]:
         """Per-slot rows and the waiting requests. Row N is the engine's slot N when the engine says which request
         runs where (an idle row then shows what its slot holds for the next turn); otherwise the oldest running
@@ -680,29 +716,13 @@ class Service:
         view = self._engine_slots(total)
         owners = {v["owner"]: b for b, v in enumerate(view or []) if v["owner"] is not None}
         with self.status_lock:
+            running, waiting = self._slot_live(total, active, owners)
             if self.live_reqs:
-                live = [st for st, _ in self.live_reqs.values()]
-                rates = {id(st): list(rt) for st, rt in self.live_reqs.values()}
+                rates = {id(st): rt for st, rt in self.live_reqs.values()}
             else:
-                live = [self.status] if self.status.get("busy") else []
-                rates = {id(self.status): list(self.rate)}
-            live.sort(key=lambda st: st.get("started") or 0)
-            if owners:                                  # a request in no slot waits for one
-                running = [st for st in live if st.get("thread") in owners]
-                waiting = [st for st in live if st.get("thread") not in owners]
-                for st in running:
-                    st["slot"] = owners[st["thread"]]
-            else:
-                running, waiting = live[:active], live[active:]
-            taken = {st["slot"] for st in running if st.get("slot") is not None and st["slot"] < total}
-            for st in running:
-                if st.get("slot") is None or st["slot"] >= total:
-                    st["slot"] = next((i for i in range(total) if i not in taken), None)
-                    taken.add(st["slot"])
-            by_slot = {st["slot"]: (dict(st), rates.get(id(st), [])) for st in running}
-            queue = [{"api": st.get("api"), "model": st.get("model"), "prompt_tokens": st.get("prompt_tokens"),
-                      "waited_s": round(now - (st.get("started") or now), 1)}
-                     for st in waiting + sorted(self.waiting.values(), key=lambda w: w["started"])]
+                rates = {id(self.status): self.rate}
+            by_slot = {st["slot"]: (dict(st), round(self._rate_of(st, rates[id(st)]), 1)) for st in running}
+            queue = self._queue_rows(waiting, now)
             last = {k: dict(v) for k, v in self.slot_last.items()}
         reading = [i for i, (st, _) in by_slot.items() if st.get("first_token") is None]
         progress = getattr(self.engine, "progress", None)
@@ -720,13 +740,13 @@ class Service:
             if view:
                 row["ctx_used"] = view[i]["held"]
             if i in by_slot:
-                st, rate = by_slot[i]
+                st, tok_s = by_slot[i]
                 prompt, gen = int(st.get("prompt_tokens") or 0), int(st.get("generated") or 0)
                 decoding = st.get("first_token") is not None
                 done = prompt if decoding else (min(progress[0], prompt) if progress and reading == [i] else None)
                 windows = st.get("windows") or 0
                 row.update(state="decoding" if decoding else "prefill", api=st.get("api"), model=st.get("model"),
-                           tok_s=round(self._rate_of(st, rate), 1), generated=gen, max_tokens=st.get("max_tokens"),
+                           tok_s=tok_s, generated=gen, max_tokens=st.get("max_tokens"),
                            prompt_tokens=prompt, prefill_done=done, ctx_used=prompt + gen, reused=st.get("reused"),
                            ttft_s=round(st["first_token"] - st["started"], 2) if decoding and st.get("started")
                            else None,
@@ -745,6 +765,8 @@ class Service:
             decoding = any(st.get("first_token") is not None for st, _ in self.live_reqs.values())
             hist = list(self.history)
             totals = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
+            self._drop_stale_best()
+            best = {k: dict(v) for k, v in self.best.items()}
         busy = bool(s.get("busy"))
         if self.loading:
             state = "loading"
@@ -759,7 +781,8 @@ class Service:
         else:
             state = "idle"
         slots = self.slot_stats()
-        live = {"state": state, "load": self.load_progress(), "queued": slots["queue_depth"], "slots": slots, "queue": self.slot_table()[1],
+        live = {"state": state, "load": self.load_progress(), "queued": slots["queue_depth"], "slots": slots,
+                "queue": self.slot_queue(slots),
                 "prompt_tokens": s.get("prompt_tokens") if busy else None,
                 "generated": s.get("generated") if busy else None,
                 "max_tokens": s.get("max_tokens") if busy else None,
@@ -783,9 +806,6 @@ class Service:
                 engine.pop("pcie_frac", None)
         tel = self.telemetry.snapshot() if getattr(self, "telemetry", None) else \
             {"now": {"gpus": []}, "history": {}, "static": {"gpus": []}}
-        with self.status_lock:
-            self._drop_stale_best()
-            best = {k: dict(v) for k, v in self.best.items()}
         rows = hist[::-1] if limit is None else hist[::-1][:limit]
         return {"engine": engine, "live": live, "requests": rows, "requests_kept": len(hist), "best": best,
                 "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
@@ -1006,7 +1026,8 @@ class Service:
         if not all(images):
             _refuse_images(IMAGE_USAGE)
 
-    def _prepare(self, messages, tools, kwargs, max_new, force, image_access):
+    def check_media(self, messages):
+        """The request's media items and sources, refused before a count prices or a completion encodes them."""
         media = media_of(messages)
         images = [item["source"] for item in media if item["type"] == "image"]
         videos = [item for item in media if item["type"] == "video"]
@@ -1014,6 +1035,10 @@ class Service:
             self._check_images(messages, images)
         if videos:
             self._check_videos(videos)
+        return media, images, videos
+
+    def _prepare(self, messages, tools, kwargs, max_new, force, image_access):
+        media, images, videos = self.check_media(messages)
         if not media and getattr(self.engine, "takes_text", False):
             return self._prepare_text(messages, tools, kwargs, max_new, force)
         results, spliced = [], None
@@ -1097,6 +1122,20 @@ class Service:
         picture, _ = self.vision.media_caps()
         return sum(self.video_reserve() if item["type"] == "video" else picture - 1 for item in items)
 
+    def count_context_max(self) -> int:
+        """The context window a count prices against. A count starts nothing and cannot wait: before READY the
+        engine has no window to publish, and --max-context in its arguments is configuration, not a loaded window."""
+        engine = self.engine
+        if engine is None or engine.ended:
+            if getattr(engine, "starting", False):
+                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+            raise EngineStarting("the context window comes with the model's start lines: load the model first, "
+                                 "then count again")
+        context = engine.max_context
+        if context <= 0:
+            raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+        return context
+
     def video_reserve(self) -> int:
         """The most one video can add to a counted prompt: its rows, which the max_tokens the server gives the
         encoder bounds at `video_max_tokens` over all its groups (VideoOptions::max_tokens), plus what each group
@@ -1172,26 +1211,49 @@ class Service:
             max_new = max(1, room)          # fit_max_tokens: shorten rather than 400
         return ids, kwargs.get("enable_thinking", True) is not False, max_new
 
-    def _note(self, n, evs, st=None, rate=None):
+    def _note(self, n, evs, st=None, rate=None, now=None, meta=True, tail=None, window_stats=None):
+        now = time.time() if now is None else now
+        s = self.status if st is None else st
+        phase = tool = None
+        tail_text = [] if tail is None else None
+        for ev in evs:
+            kind = ev.kind
+            if kind == "reasoning":
+                phase = "thinking"
+            elif kind == "content":
+                phase = "answering"
+            elif kind == "tool_start":
+                phase = f"writing a tool call: {ev.call.name}"
+                tool = ev.call.name
+            elif kind == "tool_call":
+                phase = "tool call complete"
+            if ev.text:
+                if tail is None:
+                    tail_text.append(ev.text)
+                else:
+                    tail.append(ev.text)
+        windows, ws = None, None
+        if meta:
+            ws = window_stats if window_stats is not None else getattr(self.engine, "window_stats", None)
+            if ws is not None:
+                windows = ws()
+        r = self.rate if rate is None else rate
         with self.status_lock:
-            s = self.status if st is None else st
             s["generated"] = n
-            windows = getattr(self.engine, "window_stats", None)
-            if windows is not None:
-                s["windows"], s["window_tokens"] = windows()
+            if ws is not None:
+                s["windows"], s["window_tokens"] = windows
             if s.get("first_token") is None:
-                s["first_token"] = time.time()
-            (self.rate if rate is None else rate).append((time.time(), n))   # live rate window
-            for ev in evs:
-                if ev.kind == "reasoning":
-                    s["phase"] = "thinking"
-                elif ev.kind == "content":
-                    s["phase"] = "answering"
-                elif ev.kind == "tool_start":
-                    s["phase"], s["tool"] = f"writing a tool call: {ev.call.name}", ev.call.name
-                elif ev.kind == "tool_call":
-                    s["phase"] = "tool call complete"
-                s["tail"] = ((s.get("tail") or "") + (ev.text or ""))[-600:]
+                s["first_token"] = now
+            r.append((now, n))                       # live rate window
+            if phase is not None:
+                s["phase"] = phase
+            if tool is not None:
+                s["tool"] = tool
+            if tail_text:
+                s["tail"] = ((s.get("tail") or "") + "".join(tail_text))[-600:]
+            if meta and tail:
+                s["tail"] = ((s.get("tail") or "") + "".join(tail))[-600:]
+                tail.clear()
 
     def _slot_of(self, st) -> int | None:
         """The slot a running request holds, as the slot table shows it (the lowest free one, kept to its end).
@@ -1212,52 +1274,55 @@ class Service:
                 if not st.get("busy") or st.get("first_token") is None:
                     continue
                 slot = self._slot_of(st)
-                rows.append((-1 if slot is None else slot, dict(st)))
+                rows.append((-1 if slot is None else slot, st["generated"], st.get("max_tokens"), st["first_token"]))
         if not rows:
             return None
         parts, total = [], 0.0
-        for slot, st in sorted(rows, key=lambda r: r[0]):
-            seen = now - st["first_token"]
-            rate = st["generated"] / seen if seen >= LIVE_MIN_S else None   # too soon after the first token for a rate
+        for slot, generated, max_tokens, first_token in sorted(rows, key=lambda r: r[0]):
+            seen = now - first_token
+            rate = generated / seen if seen >= LIVE_MIN_S else None   # too soon after the first token for a rate
             total += rate or 0.0
-            parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={st['generated']}/{st.get('max_tokens')}"
+            parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={generated}/{max_tokens}"
                          + (f" {rate:.1f}t/s" if rate is not None else ""))
         return "[server] live | " + " | ".join(parts) + f" | total {total:.0f}t/s"
 
-    def _progress(self, last_print, every=1.0, st=None):
+    def _progress(self, last_print, every=1.0, st=None, now=None):
         """Print progress while a request runs: its prompt read, then the shared live line."""
-        now = time.time()
-        with self.status_lock:
-            s = dict(self.status if st is None else st)
+        now = time.time() if now is None else now
+        s = self.status if st is None else st
         if now - last_print < (READ_PRINT_EVERY if s.get("first_token") is None else every):
             return last_print
         if s.get("first_token") is None:
-            pr = getattr(self.engine, "progress", None)   # (position, prompt tokens); a reused prefix counts as read
-            done = f"{pr[0]}/{pr[1]}" if pr and pr[1] else f"{s.get('prompt_tokens', 0)}"   # as read
-            # the engine's average over the tokens it read for this request (a reused prefix is not in it)
-            pp = getattr(self.engine, "prefill_tok_s_mean", None) if pr and pr[1] else None
-            speed = f" {pp:.0f}t/s" if pp and pp > 0 else ""
             with self.status_lock:
-                slot = self._slot_of(st if st is not None else self.status)
-            print(f"[server] {slot_tag(slot)} read  pp={done}{speed} {now - s.get('started', now):.0f}s", flush=True)
-        else:
-            with self.live_lock:
-                due = now - self.live_at >= LIVE_EVERY_S
-                if due:
-                    self.live_at = now
-            line = self.live_line(now) if due else None
-            if line:
-                print(line, flush=True)
+                s = dict(s)
+            if s.get("first_token") is None:
+                pr = getattr(self.engine, "progress", None)   # (position, prompt tokens); a reused prefix counts as read
+                done = f"{pr[0]}/{pr[1]}" if pr and pr[1] else f"{s.get('prompt_tokens', 0)}"   # as read
+                # the engine's average over the tokens it read for this request (a reused prefix is not in it)
+                pp = getattr(self.engine, "prefill_tok_s_mean", None) if pr and pr[1] else None
+                speed = f" {pp:.0f}t/s" if pp and pp > 0 else ""
+                with self.status_lock:
+                    slot = self._slot_of(st if st is not None else self.status)
+                print(f"[server] {slot_tag(slot)} read  pp={done}{speed} {now - s.get('started', now):.0f}s", flush=True)
+                return now
+        with self.live_lock:
+            due = now - self.live_at >= LIVE_EVERY_S
+            if due:
+                self.live_at = now
+        line = self.live_line(now) if due else None
+        if line:
+            print(line, flush=True)
         return now
 
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None, session=None,
-            live=None) -> Iterator[tuple[str, object]]:
+            live=None, stream_tools=True) -> Iterator[tuple[str, object]]:
         """Yield ("event", Event) as text arrives, ("ping", None) as heartbeat, then ("done", {...}).
         `force`: the opening of the call the reply must make (see prepare). `live` (serve.live.LiveRequest): the state
         this updates, and the answer-now signal that closes the thinking at its next clean point. A request with
         logprobs also gets ("logprobs", (channel, entry, index)) for each generated token ahead of the events of its
         text: channel "reasoning", "content" or "tool" (call `index`'s tokens), entry in OpenAI's shape
-        (serve/api/logprobs.py)."""
+        (serve/api/logprobs.py). `stream_tools=False` emits a call only as its whole `tool_call` event; a call cut
+        before completion becomes content."""
         if live is not None:
             live.thinking = bool(thinking)
         budget = self.reasoning_budget(sampling) if thinking else None
@@ -1266,7 +1331,7 @@ class Service:
         if self.sampling_defaults:     # the request's own fields win
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
-        parser = self.dialect.parser(thinking, tools, stream_tools=True)
+        parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
@@ -1297,7 +1362,7 @@ class Service:
         opening = []                                    # without thinking the prompt ends with the forced opening:
         if force and not thinking:                      # the parser reads it as if the model had written it
             opening, force = parser.feed(self.dialect.nothink_lead + force), None
-        tail = ""                                       # the last characters written (the newlines before a call)
+        tail_nl = 0                                     # trailing newlines written (capped at 2), for the forced call
         reused0 = None                                  # reused prefix of the request's first engine run
         pass_lasts, n_passes = [], 0                    # each engine pass's DONE figures, in order; passes run
         physical = None                                 # original prompt after the engine chooses its spelling
@@ -1313,6 +1378,7 @@ class Service:
         turn_at = None                                  # when the request's turn came
         # parallel requests keep their own status and rate window; otherwise self.status / self.rate
         par = bool(getattr(self.engine, "batch", 0))
+        window_stats = None
         st = {} if par else self.status
         rate = collections.deque(maxlen=RATE_SAMPLES) if par else self.rate
         wait_key = object()                             # this request's entry in self.waiting
@@ -1359,6 +1425,7 @@ class Service:
                     # restart a dead or unloaded engine; parallel requests serialize this start on the fifo
                     with (self.fifo if par else contextlib.nullcontext()):
                         self.ensure_loaded()
+                    window_stats = getattr(self.engine, "window_stats", None)
                     with self.status_lock:
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
@@ -1372,6 +1439,11 @@ class Service:
                         rate.clear()                    # drop the previous request's samples
                     before = getattr(self.engine, "last", None)
                     last_print = time.time()
+                    meta_at, tail_buf = 0.0, []
+                    stop_ids = self.stop_ids
+                    status_lock = self.status_lock
+                    rate_append = rate.append
+                    loop_tokens = self.thinking_loop_tokens
                     if live is not None:
                         live.state = "prompt"
                     prompt, thought = ids, 0            # reasoning tokens so far
@@ -1436,41 +1508,87 @@ class Service:
                                     yield "ping", None
                                     continue
                                 n += 1
-                                if t in self.stop_ids:
-                                    if (parser.state == "reasoning" and not closed_early and not parser.buf
+                                state0 = parser.state
+                                if t in stop_ids:
+                                    if (state0 == "reasoning" and not closed_early and not parser.buf
                                             and not detok.pending()):
                                         n -= 1              # the end token is not part of the reply
                                         ended_thinking = True
                                         break
                                     finish = "stop"
-                                    raw_ids.append(t)
+                                    if DEBUG:
+                                        raw_ids.append(t)
                                     break
-                                raw_ids.append(t)
+                                if DEBUG:
+                                    raw_ids.append(t)
                                 seg.append(t)
-                                if parser.state == "reasoning":
+                                if state0 == "reasoning":
                                     run_n = run_n + 1 if t == run_id else 1
                                     run_id = t
                                 else:
                                     run_n = 0
-                                thinking_n += parser.state == "reasoning"
+                                thinking_n += state0 == "reasoning"
                                 piece = detok.push(t)
-                                tail = (tail + piece)[-2:]
-                                state0 = parser.state
-                                evs = cut(parser.feed(piece))
-                                if lines is not None and state0 == "reasoning" and parser.state == "reasoning" and piece:
+                                if piece:
+                                    if piece[-1] != "\n":
+                                        tail_nl = 0
+                                    elif len(piece) > 1:
+                                        tail_nl = 2 if piece[-2] == "\n" else 1
+                                    else:
+                                        tail_nl = 2 if tail_nl else 1
+                                evs = parser.feed(piece)
+                                if stops is not None:
+                                    evs = cut(evs)
+                                state = parser.state
+                                if lines is not None and piece and state0 == "reasoning" and state == "reasoning":
                                     line_hit = lines.feed(piece) or line_hit
                                 if lp_channels is not None:
                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
-                                    for item in lp_channels.token(lp, state0, parser.state, evs):
+                                    for item in lp_channels.token(lp, state0, state, evs):
                                         yield "logprobs", item
-                                self._note(n, evs, st, rate)
-                                if st.get("reused") is None:    # the prefix reuse, once the engine reports it
-                                    run_last = getattr(self.engine, "last", None)
-                                    if isinstance(run_last, dict) and run_last is not engine_last0 \
-                                            and run_last.get("reused") is not None:
-                                        with self.status_lock:
+                                now = time.time()
+                                meta = now >= meta_at
+                                if meta:
+                                    meta_at = now + STATUS_META_S
+                                phase = tool = None
+                                if evs:
+                                    for ev in evs:
+                                        kind = ev.kind
+                                        if kind == "reasoning":
+                                            phase = "thinking"
+                                        elif kind == "content":
+                                            phase = "answering"
+                                        elif kind == "tool_start":
+                                            phase = f"writing a tool call: {ev.call.name}"
+                                            tool = ev.call.name
+                                        elif kind == "tool_call":
+                                            phase = "tool call complete"
+                                        if ev.text:
+                                            tail_buf.append(ev.text)
+                                windows = None
+                                if meta and window_stats is not None:
+                                    windows = window_stats()
+                                with status_lock:
+                                    st["generated"] = n
+                                    if meta and window_stats is not None:
+                                        st["windows"], st["window_tokens"] = windows
+                                    if st.get("first_token") is None:
+                                        st["first_token"] = now
+                                    rate_append((now, n))
+                                    if phase is not None:
+                                        st["phase"] = phase
+                                    if tool is not None:
+                                        st["tool"] = tool
+                                    if meta and tail_buf:
+                                        st["tail"] = ((st.get("tail") or "") + "".join(tail_buf))[-600:]
+                                        tail_buf.clear()
+                                    if st.get("reused") is None:    # the prefix reuse, once the engine reports it
+                                        run_last = getattr(self.engine, "last", None)
+                                        if isinstance(run_last, dict) and run_last is not engine_last0 \
+                                                and run_last.get("reused") is not None:
                                             st["reused"] = min(int(run_last["reused"]), len(ids))
-                                last_print = self._progress(last_print, st=st)
+                                if meta:
+                                    last_print = self._progress(last_print, st=st, now=now)
                                 for ev in evs:
                                     yield "event", ev
                                 if evs:
@@ -1481,18 +1599,18 @@ class Service:
                                 if stops is not None and stops.hit is not None:
                                     finish = "stop"         # gen.close() below STOPs the engine
                                     break
-                                if (self.thinking_loop_tokens and run_n >= self.thinking_loop_tokens
-                                        and parser.state == "reasoning" and not parser.buf and not detok.pending()):
+                                if (loop_tokens and run_n >= loop_tokens
+                                        and state == "reasoning" and not parser.buf and not detok.pending()):
                                     wrap = looped = True
                                     break
-                                if (line_hit and parser.state == "reasoning" and not parser.buf
+                                if (line_hit and state == "reasoning" and not parser.buf
                                         and not detok.pending()):
                                     wrap = looped = True
                                     break
                                 if one_call and any(ev.kind == "tool_call" for ev in evs):
                                     finish = "stop"         # no second call after a forced one
                                     break
-                                if budget and parser.state == "reasoning":
+                                if budget and state == "reasoning":
                                     thought += 1
                                     # only at a clean point (no held tag or split character), and at a line end
                                     # while an answer-room budget's grace lasts
@@ -1501,8 +1619,8 @@ class Service:
                                         wrap = True
                                         break
                                 if live is not None:
-                                    live.state = "thinking" if parser.state == "reasoning" else "answering"
-                                    if live.answer_now.is_set() and parser.state == "reasoning":
+                                    live.state = "thinking" if state == "reasoning" else "answering"
+                                    if live.answer_now.is_set() and state == "reasoning":
                                         if soft is not None:
                                             soft.set()      # the close follows the engine's last token
                                         elif not parser.buf and not detok.pending():
@@ -1511,7 +1629,7 @@ class Service:
                                 if force:
                                     if any(ev.kind in ("tool_start", "tool_call") for ev in evs):
                                         force = None    # the model is writing a call of its own
-                                    elif parser.state == "content" and not parser.buf and not detok.pending():
+                                    elif state == "content" and not parser.buf and not detok.pending():
                                         opens = True    # at a clean point right after the thinking
                                         break
                             else:
@@ -1588,21 +1706,23 @@ class Service:
                         else:
                             # the thinking closed itself: the call opens after the blank line the template puts
                             # before a call
-                            text = "\n" * (2 - (len(tail) - len(tail.rstrip("\n")))) + force
+                            text = "\n" * (2 - tail_nl) + force
                             force = None
                             extra = self.tok.encode(text, parse_special=True)
                             if max_new - n - len(extra) < 1:
                                 break                   # no room for the call: "length"
                         for t in extra:
                             n += 1
-                            raw_ids.append(t)
+                            if DEBUG:
+                                raw_ids.append(t)
                             thinking_n += parser.state == "reasoning"
                             state0 = parser.state
                             evs = cut(parser.feed(detok.push(t)))
                             if lp_channels is not None:       # written by the server: no entry of its own
                                 for item in lp_channels.token(None, state0, parser.state, evs):
                                     yield "logprobs", item
-                            self._note(n, evs, st, rate)
+                            now = time.time()
+                            self._note(n, evs, st, rate, now=now, meta=True, tail=tail_buf, window_stats=window_stats)
                             for ev in evs:
                                 yield "event", ev
                         if live is not None:
@@ -1610,7 +1730,9 @@ class Service:
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
                             break
-                        prompt = PromptIds(prompt + seg + extra)
+                        prompt = PromptIds(prompt.ids() if isinstance(prompt, PromptText) else prompt)
+                        prompt.extend(seg)
+                        prompt.extend(extra)
                         prompt.clip = getattr(ids, "clip", False)
                     if cancel.is_set():
                         finish = "cancel"
@@ -1657,6 +1779,8 @@ class Service:
                                     occupied = prompt_tokens_seen(prompt.physical, final_last or {}) + n - n_pass0
                                 self.slot_last[slot] = {"ctx": occupied, "offered": last.get("drafts_offered"),
                                                         "accepted": last.get("drafts_accepted"), "at": time.time()}
+                            if window_stats is not None:
+                                st["windows"], st["window_tokens"] = window_stats()
                             ft = st.get("first_token")
                             ttft = ft - st["started"] if ft and st.get("started") else None
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0

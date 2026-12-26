@@ -131,6 +131,19 @@ class TextPrompt(unittest.TestCase):
         self.assertEqual(raw, b"GEN 4086 " + b"104,105\n|")
         self.assertEqual(prompt.n, 2)
 
+    def test_byte_spans_match_prefix_encoding_for_ordered_and_unordered_spans(self):
+        tok = ByteTokenizer()
+        body = "aé中🙂b"
+        ordered = [(0, 1), (1, 3), (4, 5)]
+        prompt = PromptText(tok, body, ordered)
+        expected = [(len(body[:a].encode()), len(body[:b].encode())) for a, b in ordered]
+        self.assertEqual(prompt.byte_spans(), expected)
+        unordered = [(4, 5), (1, 3), (0, 1)]
+        prompt = PromptText(tok, body, unordered)
+        self.assertEqual(prompt.byte_spans(),
+                         [(len(body[:a].encode()), len(body[:b].encode())) for a, b in unordered])
+        self.assertEqual(PromptText(tok, body).byte_spans(), [])
+
     def test_ids_and_the_forced_opening_are_tokenized_like_the_id_path(self):
         tok = ByteTokenizer()
         body, tail = "x<|im_start|>y", "<|im_end|>z"

@@ -17,13 +17,14 @@ int main() {
     std::mt19937 rng(99);
     std::uniform_real_distribution<float> dist(-6.f, 6.f);
     int failures = 0;
-    for (int round = 0; round < 30; ++round) {
+    for (int round = 0; round < 34; ++round) {
         const int rows = 1 + round % 4;
-        const int n = 512, k = 10;
+        const int n = round == 30 ? 19 : round == 31 ? 257 : 512;
+        const int k = round == 30 ? n : round == 32 ? 64 : 10;
         std::vector<float> logits((size_t) rows * n), bias((size_t) n);
         for (float& v : bias) v = dist(rng) * 0.2f;
         for (float& v : logits) v = dist(rng);
-        if (round == 0) {   // forced ties
+        if (round == 0 || round == 31) {   // forced ties
             for (int e = 0; e < n; ++e) { logits[(size_t) e] = 0.f; bias[(size_t) e] = 0.f; }
         }
         std::vector<int32_t> ref_ids((size_t) rows * k);

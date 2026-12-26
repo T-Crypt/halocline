@@ -5,6 +5,7 @@
 #include "../serve/session_engine.hpp"
 
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/core/diag.hpp"
 #include "halo/core/model_file.hpp"
 #include "halo/core/shipped_profiles.hpp"
 #include "halo/log.hpp"
@@ -13,6 +14,8 @@
 #include "halo/platform/process.hpp"
 #include "halo/program/options.hpp"
 #include "halo/protocol.hpp"
+#include "halo/spec/draft_policy.hpp"
+#include "halo/spec/suffix_drafter.hpp"
 #include <cuda_runtime.h>
 #include <chrono>
 #include <cstdio>
@@ -25,6 +28,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <thread>
@@ -109,6 +113,7 @@ bool adapter_prompt(halo::model::ModelSession& sess, const std::vector<int32_t>&
             pr.tokens = toks.data() + done;
             pr.n_tokens = (int) (end - done);
             pr.pos = pos;
+            pr.total_tokens = (int) std::max<int64_t>(0, total - 1 - pos);
             pr.rows_after = total - 1 - (pos + pr.n_tokens);
             if (g_diag_serial_prompt) {   // one token per step, through the decode path
                 for (int t = 0; r.ok() && t < pr.n_tokens; ++t) {
@@ -151,6 +156,7 @@ bool adapter_prompt(halo::model::ModelSession& sess, const std::vector<int32_t>&
             if (r.ok()) report_at(pos);
         }
     }
+    if (r.ok()) sess.end_prompt();
     if (r.ok()) {
         halo::model::DecodeRequest dr;
         dr.tokens = toks.data() + n_pre;
@@ -180,11 +186,16 @@ bool adapter_prompt(halo::model::ModelSession& sess, const std::vector<int32_t>&
 // Each --image's embedding block goes before the prompt token at its --image-at index.
 int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t>& prompt, int64_t max_new,
                             const std::vector<int64_t>& stop_ids, const std::vector<std::string>& images,
-                            const std::vector<int64_t>& image_at, const std::vector<int64_t>& oracle, bool teacher) {
+                            const std::vector<int64_t>& image_at, const std::vector<int64_t>& oracle, bool teacher,
+                            int suffix_draft, int mtp_max_t, int64_t max_context) {
     std::unique_ptr<halo::model::ModelSession> sess;
     const halo::model::Result mr = loaded.make_session(sess);
     if (!mr.ok()) {
         halo::log::error("halo generate", "%s", mr.message.c_str());
+        return 1;
+    }
+    if (const halo::model::Result pr = sess->prepare(); !pr.ok()) {
+        halo::log::error("halo generate", "prepare: %s", pr.message.c_str());
         return 1;
     }
     if (images.size() != image_at.size()) {
@@ -222,10 +233,35 @@ int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t
         return 1;
     }
     const auto t1 = Clock::now();
+    struct DraftLog {
+        std::FILE* file = nullptr;
+        ~DraftLog() { if (file != nullptr) std::fclose(file); }
+    } draft_log;
+    if (!halo::core::diagnostics().draft_log.empty()) {
+        draft_log.file = std::fopen(halo::core::diagnostics().draft_log.c_str(), "a");
+        if (draft_log.file == nullptr) {
+            halo::log::error("halo generate", "--draft-log: cannot open %s",
+                             halo::core::diagnostics().draft_log.c_str());
+            return 1;
+        }
+    }
     // A window holds the last pick and the drafts after it, from the drafter or from the expected continuation.
     const int cap = sess->max_window();
+    const int forced = halo::core::diagnostics().draft_window;
+    if (draft_log.file != nullptr) {
+        std::fprintf(draft_log.file, "R temp=0 S=%d\n", cap);
+        std::fflush(draft_log.file);
+    }
     std::vector<int32_t> window((size_t) cap), rows((size_t) cap), drafts((size_t) cap);
+    std::vector<int32_t> sbuf((size_t) cap);
     std::vector<float> conf((size_t) cap);
+    std::optional<halo::spec::SuffixDrafter> sfx;
+    std::optional<halo::spec::DraftPolicy> policy;
+    if (suffix_draft > 0 && cap >= 2) {
+        sfx.emplace(std::max(1, suffix_draft), 64, (size_t) std::max<int64_t>(max_context, 1) + 4096);
+        for (const int64_t t : prompt) sfx->append((int32_t) t);
+        policy.emplace(cap);
+    }
     std::vector<float> diag_rows;
     int64_t made = 0, windows = 0, offered = 0, accepted = 0, differ = 0;
     double ms_draft = 0, ms_verify = 0;
@@ -233,6 +269,7 @@ int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t
     const auto emit = [&](int32_t tok) {
         std::printf("T %d\n", tok);
         ++made;
+        if (sfx) sfx->append(tok);
         for (int64_t s : stop_ids) stop = stop || s == tok;
     };
     emit(next);
@@ -241,22 +278,45 @@ int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t
     while (!stop && made < max_new) {
         const auto w0 = Clock::now();
         int n_draft = 0;
+        bool from_sfx = false;
+        int sfx_match = 0;
+        int requested_drafts = 0;
+        double draft_restore_ms = 0;
         if (!oracle.empty()) {
-            while (n_draft < cap - 1 && made + n_draft < (int64_t) oracle.size()) {
+            const int most = forced > 0 ? std::min(cap - 1, forced - 1) : cap - 1;
+            while (n_draft < most && made + n_draft < (int64_t) oracle.size()) {
                 drafts[(size_t) n_draft] = (int32_t) oracle[(size_t) (made + n_draft)];
                 ++n_draft;
             }
         } else if (cap > 1) {
-            halo::model::Result dres = sess->draft_begin(next, pos, cap - 1);
-            if (dres.ok()) dres = sess->draft_end(drafts.data(), conf.data(), cap - 1, n_draft);
-            if (!dres.ok() && dres.status != halo::model::Status::NotImplemented) {
-                halo::log::error("halo generate", "%s", dres.message.c_str());
-                return 1;
+            const int mtp_drafts = mtp_max_t > 0 ? std::max(0, std::min(cap, mtp_max_t) - 1) : cap - 1;
+            requested_drafts = forced > 0 ? std::min(mtp_drafts, forced - 1) : mtp_drafts;
+            if (requested_drafts > 0) {
+                halo::model::Result dres = sess->draft_begin(next, pos, requested_drafts);
+                if (dres.ok()) dres = sess->draft_end(drafts.data(), conf.data(), cap - 1, n_draft);
+                if (!dres.ok() && dres.status != halo::model::Status::NotImplemented) {
+                    halo::log::error("halo generate", "%s", dres.message.c_str());
+                    return 1;
+                }
+                draft_restore_ms = sess->last_restore_ms();
+            }
+            if (sfx && windows > 0 && forced == 0) {
+                const int k = sfx->propose(cap - 1, sbuf.data());
+                sfx_match = sfx->last_match();
+                if (k > 0 && (n_draft == 0 || sbuf[0] == drafts[0])) {
+                    const halo::spec::DraftPolicy::Pick pick = policy->choose_window(conf.data(), n_draft, k, sfx_match);
+                    if (pick.lookup) {
+                        from_sfx = true;
+                        n_draft = std::min(pick.t - 1, cap - 1);
+                    }
+                }
             }
         }
+        if (forced > 0) n_draft = std::min(n_draft, forced - 1);
         const int T = 1 + n_draft;
         window[0] = next;
-        std::copy(drafts.begin(), drafts.begin() + n_draft, window.begin() + 1);
+        if (from_sfx) std::copy(sbuf.begin(), sbuf.begin() + n_draft, window.begin() + 1);
+        else std::copy(drafts.begin(), drafts.begin() + n_draft, window.begin() + 1);
         const auto w1 = Clock::now();
         halo::model::DecodeRequest dr;
         dr.tokens = window.data();
@@ -273,10 +333,27 @@ int adapter_generate(halo::model::LoadedModel& loaded, const std::vector<int64_t
             return 1;
         }
         const auto w2 = Clock::now();
+        const double decode_restore_ms = sess->last_restore_ms();
         ms_draft += std::chrono::duration<double, std::milli>(w1 - w0).count();
         ms_verify += std::chrono::duration<double, std::milli>(w2 - w1).count();
         int a = 0;
         while (a < T - 1 && window[(size_t) a + 1] == rows[(size_t) a]) ++a;
+        if (policy && oracle.empty() && !teacher) {
+            const double round_ms = std::chrono::duration<double, std::milli>(w2 - w0).count();
+            if (from_sfx) policy->observe(true, T, a, sfx_match, round_ms);
+            else policy->observe_window(conf.data(), T, a, round_ms);
+        }
+        if (draft_log.file != nullptr) {
+            const auto ms = [](auto a0, auto b0) {
+                return std::chrono::duration<double, std::milli>(b0 - a0).count();
+            };
+            std::fprintf(draft_log.file, "W %d %d %d %.3f %.3f %.3f %.3f %d %d %.6f %.6f", T, a,
+                         from_sfx ? 1 : 0, ms(w0, w1), ms(w1, w2), 0.0, ms(w0, w1), requested_drafts,
+                         n_draft, decode_restore_ms, draft_restore_ms);
+            if (!from_sfx)
+                for (int i = 0; i < n_draft; ++i) std::fprintf(draft_log.file, " %.4f", (double) conf[(size_t) i]);
+            std::fputc('\n', draft_log.file);
+        }
         ++windows;
         offered += T - 1;
         accepted += a;
@@ -330,9 +407,6 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         std::unique_ptr<halo::model::LoadedModel> loaded;
         halo::model::LoadRequest lreq;
         lreq.paths = o.native_shards;
-        lreq.diag_dump = o.diag_dump;
-        lreq.diag_tier_ram = o.diag_tier_ram;
-        lreq.diag_tier_vram = o.diag_tier_vram;
         lreq.max_context = o.max_context;
         lreq.sessions = std::max(o.batch, 1);
         lreq.vision = o.vision;
@@ -347,6 +421,11 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
             const std::string miss = halo::core::missing_shipped_profile(halo::platform::install_root() + "/data/profiles", need);
             if (!miss.empty()) return fatal_start_error(miss);
         }
+        if (lreq.expert_profile.empty() && !o.expert_profile_save.empty()) {
+            uint64_t bytes = 0;
+            if (halo::platform::file_size(o.expert_profile_save, bytes) && bytes > 0)
+                lreq.expert_profile = o.expert_profile_save;
+        }
         if (lreq.expert_profile.empty()) {   // the engine's own for this model, when it ships one
             const std::string prof = halo::platform::install_root() + "/data/profiles/" + key + ".prof";
             uint64_t bytes = 0;
@@ -354,24 +433,34 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         }
         lreq.expert_cache = o.expert_cache;
         lreq.resident_budget = o.resident_budget;
+        lreq.mmap_experts = o.mmap_experts;
+        lreq.resident_cpu_experts = o.resident_cpu_experts;
+        lreq.resident_pin = o.resident_pin;
+        lreq.resident_soft = o.resident_soft;
+        lreq.resident_headroom = o.resident_headroom;
+        lreq.no_pool = o.no_pool;
+        lreq.prefill_given = o.prefill_given;
+        lreq.prefill_chunk = o.prefill_chunk;
+        lreq.prefill_auto = o.prefill_auto;
+        lreq.prefill_auto_max = o.prefill_auto_max;
+        lreq.prefill_auto_fit = o.prefill_auto_fit;
+        lreq.prefill_cpu_share = o.prefill_cpu_share;
+        lreq.prefill_cpu_share_given = o.prefill_cpu_share_given;
         lreq.pool_workers = o.pool_workers;
         lreq.pool_affinity = o.pool_affinity;
-        lreq.pool_affinity_given = o.pool_affinity_given;
-        lreq.prompt_skip = !o.no_prompt_skip;
-        lreq.vram_reserve_mib = o.vram_reserve_given ? o.vram_reserve_mib : 0;
+        lreq.vision_weights = o.vision_weights;
+        lreq.vram_reserve_mib = o.vram_reserve_mib;
+        lreq.vram_elastic = o.vram_elastic;
+        lreq.vram_segment_mib = o.vram_segment_mib;
         lreq.spec = o.spec;
         lreq.draft = o.spec >= 2 && o.spec_oracle.empty();
-        lreq.drafter_device = o.drafter_device;
-        lreq.profile_dir = halo::platform::install_root() + "/data/profiles";
-        lreq.draft_experts = o.draft_experts;
-        lreq.diag_tier_frozen = o.diag_tier_frozen;
-        lreq.diag_no_gdp_graphs = o.diag_no_gdp_graphs;
         lreq.kv = o.kv;
         lreq.rope = o.rope;
         lreq.kv_resident = o.kv_resident;
         lreq.mtp_kv = o.mtp_kv;
         lreq.mtp_window = o.mtp_window;
         lreq.draft_vocab = o.draft_vocab;
+        adapter->fill_load_request(o, lreq);
         const halo::model::Result r = adapter->load(lreq, loaded);
         if (!r.ok() || !loaded) return fatal_start_error(r.message);
         std::vector<int64_t> stop;
@@ -381,7 +470,8 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         std::vector<int64_t> oracle;
         if (const auto code = cli::load_spec_oracle(o.spec_oracle, oracle)) return *code;
         if (o.diag_teacher && oracle.empty()) return fatal_start_error("--diag-teacher needs --spec-oracle");
-        return adapter_generate(*loaded, o.tokens, o.max_new, stop, o.images, o.image_at, oracle, o.diag_teacher);
+        return adapter_generate(*loaded, o.tokens, o.max_new, stop, o.images, o.image_at, oracle, o.diag_teacher,
+                                o.suffix_draft, o.mtp_max_t, o.max_context);
     } catch (const std::exception& e) {
         return fatal_start_error(e.what());
     }

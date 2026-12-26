@@ -1,8 +1,10 @@
 # Share BF16 index keys across prefill and verification rows
 
-At `20d1888`, `Session::forward_rows` in `src/models/mistral5/model.cpp` launched one score kernel per query row.
-The BF16 path now scores each chunk of two to eight rows in one launch.
-Single-row decode and FP8 retain their original scorers.
+The BF16 path scores up to 128 query rows per launch. Each block shares keys across up to eight rows.
+`score_rows` budgets 8 MiB. It always reserves at least eight rows.
+With split-BF16 prefill, BF16 blocks of at least 512 rows reuse the second mixer buffer for head products.
+Each query reads only its causal prefix when the kernel combines the four heads.
+Single-row decode and FP8 use separate scorers.
 
 ## Layout
 
@@ -10,7 +12,9 @@ Single-row decode and FP8 retain their original scorers.
 Each warp loads one key position and converts its BF16 components directly to float once.
 It reuses that key across eligible rows. Each row keeps its weights, accumulators and original reduction order.
 The causal length for row `r` is `n_base + r * n_inc`. The output pitch remains `max_ctx_`.
-The launcher rejects more than eight rows. The top-k kernel does not change.
+The top-k kernel orders by descending score and ascending position. Both zero signs tie.
+A warp scans the radix histogram. Selection finishes when the last required position ends a bucket.
+Bitonic merges use shared memory between warps and register exchanges inside each warp.
 
 ## Parity checks
 

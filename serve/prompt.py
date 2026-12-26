@@ -99,11 +99,33 @@ class PromptText(PromptBudget):
         return max(1, len(self.text) // 4)     # not yet counted: a display estimate
 
     def __add__(self, other):
-        return self.ids() + list(other)
+        ids = self.ids()
+        return ids + other if isinstance(other, list) else ids + list(other)
 
     def byte_spans(self) -> list[tuple[int, int]]:
         """The plain spans as byte offsets into the UTF-8 text."""
-        return [(len(self.body[:a].encode("utf-8")), len(self.body[:b].encode("utf-8"))) for a, b in self.plain]
+        if not self.plain:
+            return []
+        body = self.body
+        ordered = True
+        pos = 0
+        for a, b in self.plain:
+            if a < pos or b < a or b > len(body):
+                ordered = False
+                break
+            pos = b
+        if not ordered:
+            return [(len(body[:a].encode("utf-8")), len(body[:b].encode("utf-8"))) for a, b in self.plain]
+        out = []
+        pos = 0
+        at = 0
+        for a, b in self.plain:
+            at += len(body[pos:a].encode("utf-8"))
+            start = at
+            at += len(body[a:b].encode("utf-8"))
+            out.append((start, at))
+            pos = b
+        return out
 
     def set_counted(self, n: int, max_new: int, physical: int | None = None, answer: int | None = None) -> None:
         self.n, self.max_new = n, max_new

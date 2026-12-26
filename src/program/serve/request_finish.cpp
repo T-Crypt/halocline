@@ -71,6 +71,7 @@ Flow Request::complete() {
         return Flow::error;
     }
     if (runtime_.admit_slot >= 0) {   // --batch: BADM <slot> <1 = continues in the batch windows | 0 = done>
+        const bool pending_stop = runtime_.bs[(size_t) runtime_.admit_slot].stop;
         bool cont = ram_out ? false : in_slot ? !cancelled && (int64_t) runtime_.live.size() == p
                             : !cancelled && produced_n == 1 && runtime_.admit_max_new > 1 && std::strcmp(finish, "length") == 0 &&
                               (int64_t) runtime_.live.size() == p;
@@ -97,31 +98,52 @@ Flow Request::complete() {
             BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
             sl = BSlot{};
             sl.active = true;
+            sl.stop = pending_stop;
             sl.pen_n = req_sp.penalty_last_n;
+            sl.max_new = runtime_.admit_max_new;
             slot_init(sl);
             sl.x = x;
             sl.p = p;
             sl.produced = in_slot ? 0 : 1;
-            sl.max_new = runtime_.admit_max_new;
             sl.t0 = Clock::now();
-            sl.ids = runtime_.live;
             sl.cvec = runtime_.cvec_cached;
-            sl.imgs = runtime_.live_imgs;
             sl.lp_top = req_logprobs;
                             sl.guard = std::move(gguard);   // the request's grammar, already past the tokens the request decoded here
+            const size_t taken_tokens = runtime_.live.size();
             // the slot keeps its conversation's longest checkpoint (its next turn) and its shortest (the
             // system prompt, which other requests may share)
-            const ConvCheckpoint *best = nullptr, *root = nullptr;
-            for (const ConvCheckpoint& c : runtime_.checks)
+            const size_t none = runtime_.checks.size();
+            size_t best_i = none, root_i = none;
+            for (size_t i = 0; i < runtime_.checks.size(); ++i) {
+                const ConvCheckpoint& c = runtime_.checks[i];
                 if (c.ids.size() < runtime_.live.size() &&
                     halo::core::conversation_ids_equal(c.ids.data(), c.ids.size(), runtime_.live.data())) {
-                    if (best == nullptr || c.ids.size() > best->ids.size()) best = &c;
-                    if (root == nullptr || c.ids.size() < root->ids.size()) root = &c;
+                    if (best_i == none || c.ids.size() > runtime_.checks[best_i].ids.size()) best_i = i;
+                    if (root_i == none || c.ids.size() < runtime_.checks[root_i].ids.size()) root_i = i;
                 }
-            if (root != nullptr && root != best) sl.checks.push_back(*root);
-            if (best != nullptr) sl.checks.push_back(*best);
+            }
+            const bool move_root = root_i != none && root_i != best_i;
+            const bool move_best = best_i != none;
+            if (move_root) sl.checks.push_back(std::move(runtime_.checks[root_i]));
+            if (move_best) sl.checks.push_back(std::move(runtime_.checks[best_i]));
+            if (move_root || move_best) {
+                const size_t removed = (move_root ? 1 : 0) + (move_best ? 1 : 0);
+                std::vector<ConvCheckpoint> rest;
+                rest.reserve(runtime_.checks.size() - removed);
+                for (size_t i = 0; i < runtime_.checks.size(); ++i)
+                    if (!((move_root && i == root_i) || (move_best && i == best_i)))
+                        rest.push_back(std::move(runtime_.checks[i]));
+                runtime_.checks = std::move(rest);
+            }
+            if (in_slot) {
+                sl.ids = std::move(runtime_.live);
+                sl.imgs = std::move(runtime_.live_imgs);
+            } else {
+                sl.ids = runtime_.live;
+                sl.imgs = runtime_.live_imgs;
+            }
             halo::log::info("halo batch", "slot %d takes %lld tokens (copied in %.1f ms)", runtime_.admit_slot,
-                         (long long) runtime_.live.size(), std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+                         (long long) taken_tokens, std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
         }
         if (!ram_out)   // (after ERR the server reads no BADM)
             std::printf("BADM %d %d\n", runtime_.admit_slot, cont ? (in_slot ? 2 : 1) : 0);   // 2: no token yet

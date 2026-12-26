@@ -9,6 +9,12 @@ namespace halo::kernels::cpu {
 
 /// ggml's quantize_row_q8_K for `k` floats (a multiple of 256), bit for bit.
 void quantize_q8_K_avx512(const float* x, void* dst, int64_t k);
+/// Clamped-ReLU^2 (BF16-rounded) activation of `k` floats (a multiple of 16).
+void activate_clamped_relu2_avx512(const float* x, float* dst, int64_t k);
+/// Clamped-ReLU^2 (BF16-rounded, the Mistral5 native expert activation) of every element of `x`, then
+/// quantize_row_q8_K over each 256-element block, in one register pass. Every byte of `dst` equals
+/// activate_clamped_relu2_avx512 followed by quantize_q8_K_avx512. `k` is a multiple of 256.
+void quantize_q8_K_activate_avx512(const float* x, void* dst, int64_t k);
 bool iq512_supported(int ggml_type) noexcept;
 /// ff[t][r] = silu(gate_r . a[t]) * (up_r . a[t]), rows [r0, r1); gate rows at blob, up rows at blob + up_off.
 void iq512_gu_rows(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act,

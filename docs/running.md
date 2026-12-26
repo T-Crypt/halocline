@@ -10,14 +10,21 @@ start-up load ends the server. Requests wait during a load and get a 503 if it f
 
 ## Concurrent requests: `--parallel N`
 
-`--parallel N` (1 to 8) serves N requests at once in batch slots. Further requests wait in arrival order. `--max-context` is shared:
+`--parallel N` (1 to 8, default 1) serves N requests at once in batch slots. Further requests wait in arrival order.
+`--max-context` is shared:
 each slot holds `max-context / N` tokens (`--parallel 4 --max-context 262144` gives four slots of 65,536; a slot never gets
 under 256). A request longer than its slot is refused with a 400 that names the length. `--slot-full-context` gives every
 slot the whole `--max-context`, at N times the KV cache.
 
-A prompt is read on its own thread beside the decoding slots. A waiting request whose prompt is under half the running
-read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
-reserved slot.
+Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or more active slots it skips MTP
+drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
+at the non-drafting rate and output is unchanged.
+
+A prompt read shares the engine with the decoding slots. In batch mode a text prompt is read in 2,048-token chunks
+while active slots decode and in 4,096-token chunks when no slot is active. After each chunk, active slots decode
+for a whole-window budget of half the chunk wall time. A waiting request whose prompt is at most half the running
+read's length takes precedence: the text-only read gives way at its next chunk boundary, at most twice, when prompt
+caching is on and its target slot is free and has room, and continues from the prefix parked in that slot.
 
 ### Session affinity
 
@@ -114,6 +121,8 @@ free RAM with 8 GiB to spare. `--idle-unload` ends the process instead.
 Halocline refuses settings that would leave the machine without memory, and never shrinks what you asked for:
 
 - `--vram-reserve-mib` below the floor is refused: 128 MiB on Linux, 256 MiB on WSL2, where the driver pages GPU memory.
+  The serve `VRAM [mib]` command applies the same floor and keeps at least 128 expert slots; `WAKE` refills the
+  placements the shrink removed.
 - `--ram-reserve-mib` (default 2048) is the RAM left free for the rest of the system. The engine allocates its host buffers
   first, or holds their RAM when it page-locks them later; the expert tiers then take the free RAM less the reserve and less
   the driver's tracking of the pages they pin (`RAM floor ...` in the start log). The plan leaves 2 GiB beside the reserve

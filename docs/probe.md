@@ -35,7 +35,7 @@ share, and the measured noise band for the adaptive settings and the saved profi
 - **Pool workers.** The fewest workers within 2% of the fastest measured CPU expert time.
 - **Prefill CPU share.** Only when the model takes `--prefill-cpu-share`: 8192-token chunks at share 0, 1, the
   balancing share and the default, printed when the balance is at least 8% faster.
-- **Adaptive tier.** Only when the model takes `--adapt-swaps`: `every 64 / swaps 256 / decay 0.7`, `1 / 160` and
+- **Adaptive tier.** Flash-Next and NemoChonk 5 Nano when the model takes `--adapt-swaps`: `every 64 / swaps 256 / decay 0.7`, `1 / 160` and
   `0 / 12` are run from the start placement on a prose-then-struct sequence, against the engine's own setting, which
   runs twice to set the noise band.
 - **Saved expert profile.** The profile given after `--` is run against the engine's own start; a line names the winner

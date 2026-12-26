@@ -71,9 +71,7 @@ enum class Flow { proceed, next, quit, error };
 // a driver that pages GPU memory do so, and a graph spinning on a host flag then never finishes.  A driver that
 // fails such an allocation instead needs room only for what is allocated after loading (lazily loaded kernels, graphs,
 // a streaming state's residency map).
-inline constexpr int kVramStallMib = 256;
-inline constexpr int kVramFloorMib = 128;
-inline int vram_floor_mib() { return halo::platform::gpu_memory_pages() ? kVramStallMib : kVramFloorMib; }
+inline int vram_floor_mib() { return halo::program::common_vram_floor_mib(); }
 
 // The server's state every model shares: its input, its requests' conversation chain, its slots.
 class Runtime {
@@ -324,6 +322,8 @@ public:
     bool halted();
     bool batch_on();
     bool try_next_line(std::string& out);
+    /// Takes a pending BYIELD slot and any BSTOP still in the input queue; other lines stay queued.
+    void take_batch_controls(int& yield_slot);
 };
 
 }  // namespace halo::program::serve

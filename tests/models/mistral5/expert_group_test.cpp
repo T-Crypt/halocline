@@ -1,12 +1,15 @@
 // tests/models/mistral5/expert_group_test.cpp - grouped MoE plan, fallback rule and combine order, host only.
 #include "models/mistral5/expert_group.hpp"
+#include "models/mistral5/expert_slot_cache.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -21,6 +24,22 @@ void check(bool ok, const char* what) {
 
 int main() {
     using namespace halo::models::mistral5;
+    for (const bool draft : {false, true}) {
+        const int layers = draft ? 29 : 28;
+        const auto offsets = expert_slot_offsets(layers * 129, 512, 10, draft);
+        const int last = offsets[28] - offsets[27];
+        check(offsets[1] > last && offsets[6] - offsets[5] > last, "front routers receive more slots");
+        if (draft) check(offsets[29] - offsets[28] == 64, "the draft layer keeps a larger hot quota");
+        for (int budget = 0; budget <= layers * 512 + 1; ++budget) {
+            const auto offsets = expert_slot_offsets(budget, 512, 10, draft);
+            const int total = budget < layers * 10 ? 0 : std::min(budget, layers * 512);
+            check(offsets.front() == 0 && offsets.back() == total, "all usable cache slots are assigned");
+            for (int l = 0; l < layers; ++l) {
+                const int count = offsets[l + 1] - offsets[l];
+                check(total ? count >= 10 && count <= 512 : count == 0, "every layer can hold its top-k");
+            }
+        }
+    }
     // fixed ties/duplicates across rows
     {
         const int rows = 4, topk = 10, E = 512;
@@ -75,6 +94,93 @@ int main() {
     check(!use_grouped_moe(148, 1), "one row keeps the old path");
     check(use_grouped_moe(148, 2), "verify window uses grouping");
     check(use_grouped_moe(120, 256), "prefill block uses grouping");
+    {
+        const int32_t ids[] = {2, 2};
+        const auto plan = build_expert_group_plan(ids, 2, 1, 3);
+        uint64_t heat[] = {60, 10, 0};
+        update_expert_history(plan, heat, 3);
+        check(heat[0] == 53 && heat[1] == 9 && heat[2] == 2, "age before adding the window's selections");
+        heat[2] = 5;
+        heat[1] = 5;
+        const uint8_t cached[] = {1, 1, 0};
+        const auto hot = select_resident_experts(plan, cached, heat, 3, 2);
+        check(hot[0] && hot[1] && !hot[2], "cached residents keep equal-heat ties");
+    }
+    {
+        const int32_t ids[] = {2, 1};
+        uint64_t heat[] = {8, 0, 0};
+        update_expert_row_history(ids, 2, heat, 3);
+        check(heat[0] == 7 && heat[1] == 1 && heat[2] == 1,
+              "row history ages before adding the row's selections");
+    }
+    {
+        float usage[] = {100.0f, 10.0f, 1.0f};
+        age_expert_usage(usage, 3, 0.85f);
+        check(std::fabs(usage[0] - 85.0f) < 1e-4f && std::fabs(usage[1] - 8.5f) < 1e-4f &&
+                  std::fabs(usage[2] - 0.85f) < 1e-4f,
+              "adaptive usage decays each round");
+        check(cross_layer_promote_eligible(1.5f, 0.0f), "cross-layer candidate reaches the minimum usage");
+        check(!cross_layer_promote_eligible(1.49f, 0.0f), "cross-layer candidate stays below the minimum usage");
+        check(cross_layer_promote_eligible(3.0f, 1.5f), "cross-layer promotion keeps the hotness margin");
+        check(!cross_layer_promote_eligible(2.99f, 1.5f), "cross-layer promotion refuses an equal hotness tie");
+    }
+    {
+        const int32_t ids[] = {3, 2, 0, 1, 3, 2};
+        auto plan = build_expert_group_plan(ids, 2, 3, 4);
+        const uint8_t cached[] = {0, 0, 0, 1}, resident[] = {0, 0, 1, 1};
+        const uint64_t heat[] = {1, 1, 2, 2};
+        const auto s = schedule_experts(plan, cached, resident, heat, 4, false);
+        check(s.ready == 2 && s.chunks.size() == 2 && s.chunks[0].count == 2 && s.chunks[1].start == 2 &&
+                  s.chunks[1].count == 4 && plan.uses[0].expert == 3 && plan.uses[1].expert == 3,
+              "only retained hits run before uploads, not new admissions");
+    }
+    {
+        constexpr int experts = 100;
+        std::vector<int32_t> ids;
+        for (int e = 0; e < experts; ++e) ids.insert(ids.end(), e == 21 ? 2051 : 1, e);
+        auto plan = build_expert_group_plan(ids.data(), (int) ids.size(), 1, experts);
+        std::vector<uint8_t> cached(experts), resident(experts);
+        resident[0] = 1;
+        const auto s = schedule_experts(plan, cached.data(), resident.data(), nullptr, experts, true);
+        check(s.chunks.front().count == kGroupScratchBlobs / 2, "new admissions consume prompt upload capacity");
+        ExpertSlotCache ring(experts, kGroupScratchBlobs);
+        std::set<int> previous;
+        int copied = 0;
+        for (const auto& c : s.chunks) {
+            std::set<int> current;
+            for (int i = c.start; i < c.start + c.count; ++i) {
+                const int e = plan.uses[i].expert;
+                if (resident[e]) continue;
+                if (ring.find(e) < 0) {
+                    const auto bound = ring.bind(e);
+                    check(!previous.count(bound.evicted), "the previous chunk still owns its slots");
+                    ++copied;
+                }
+                current.insert(e);
+            }
+            previous = std::move(current);
+        }
+        check(copied == experts - 1, "a group split across chunks uploads once");
+    }
+    {
+        const int32_t ids[] = {0, 1, 2, 3, 4, 5};
+        auto plan = build_expert_group_plan(ids, 6, 1, 6);
+        const uint8_t cached[] = {0, 0, 0, 0, 0, 0};
+        const uint8_t staged[] = {0, 0, 0, 0, 1, 1};
+        const uint64_t heat[] = {1, 1, 1, 1, 1, 1};
+        const auto s = schedule_experts(plan, cached, staged, heat, 6, false, nullptr, 2);
+        int covered = 0;
+        bool ok = !s.chunks.empty();
+        for (const auto& c : s.chunks) {
+            int bypass = 0;
+            for (int i = c.start; i < c.start + c.count; ++i) {
+                ++covered;
+                if (!staged[plan.uses[i].expert]) ++bypass;
+            }
+            ok = ok && bypass <= 2;
+        }
+        check(ok && covered == 6, "staged PCIe experts do not consume the remaining scratch capacity");
+    }
     // combine order: top-k order, fused multiply-add
     {
         const int rows = 3, topk = 10, latent = 5;

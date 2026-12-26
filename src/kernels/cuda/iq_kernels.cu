@@ -5,6 +5,7 @@
 // 3cf03257f219afbe7334045ff7c6a06ac68c627d; MIT, Copyright (c) 2023-2026 The ggml authors, see
 // THIRD_PARTY_LICENSES).  The block structs and codebook grids are halo/ggml/ggml_common.h.
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/dp4a.hpp"
 #include "halo/kernels/packed_byte.hpp"
 #include "halo/kernels/q8_1_finite.hpp"
@@ -788,6 +789,15 @@ template<> struct Split<16> {   // IQ2_XXS
         const float d = r.dw * __low2float(bq8_1[iqs / 2].ds);
         return d * sumi;
     }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) sumi = ggml_cuda_dp4a(r.g[j], get_int_b4(bq8_1[iqs / 2].qs, j), sumi);
+        sumi = sumi * r.ls / 8;
+        d_out = r.dw * __low2float(bq8_1[iqs / 2].ds);
+        v_out = (float) sumi;
+    }
 };
 // IQ2_XS and IQ2_S share the apply: two half sums, two 4-bit scales
 struct SplitLs2 {
@@ -801,6 +811,17 @@ struct SplitLs2 {
         const int sumi = (sumi0 * r.ls0 + sumi1 * r.ls1 + (sumi0 + sumi1) / 2) / 4;
         const float d = r.dw * __low2float(bq8_1[iqs / 2].ds);
         return d * sumi;
+    }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        int sumi0 = 0, sumi1 = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) sumi0 = ggml_cuda_dp4a(r.g[j], get_int_b4(bq8_1[iqs / 2].qs, j), sumi0);
+#pragma unroll
+        for (int j = 4; j < 8; ++j) sumi1 = ggml_cuda_dp4a(r.g[j], get_int_b4(bq8_1[iqs / 2].qs, j), sumi1);
+        const int sumi = (sumi0 * r.ls0 + sumi1 * r.ls1 + (sumi0 + sumi1) / 2) / 4;
+        d_out = r.dw * __low2float(bq8_1[iqs / 2].ds);
+        v_out = (float) sumi;
     }
 };
 template<> inline constexpr bool kSplit<17> = true;
@@ -889,6 +910,15 @@ template<> struct Split<18> {   // IQ3_XXS
         const float d = r.dw * __low2float(bq8_1[iqs / 2].ds);
         return d * sumi;
     }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) sumi = ggml_cuda_dp4a(r.g[j], get_int_b4(bq8_1[iqs / 2].qs, j), sumi);
+        sumi = (r.ls * sumi + sumi / 2) / 2;
+        d_out = r.dw * __low2float(bq8_1[iqs / 2].ds);
+        v_out = (float) sumi;
+    }
 };
 template<> inline constexpr bool kSplit<21> = true;
 template<> struct Split<21> {   // IQ3_S
@@ -921,6 +951,15 @@ template<> struct Split<21> {   // IQ3_S
         sumi *= r.ls;
         const float d = r.dw * __low2float(bq8_1[iqs / 2].ds);
         return d * sumi;
+    }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) sumi = ggml_cuda_dp4a(r.g[j], get_int_b4(bq8_1[iqs / 2].qs, j), sumi);
+        sumi *= r.ls;
+        d_out = r.dw * __low2float(bq8_1[iqs / 2].ds);
+        v_out = (float) sumi;
     }
 };
 template<> inline constexpr bool kSplit<29> = true;
@@ -1031,6 +1070,18 @@ template<> struct Split<20> {   // IQ4_NL
         const float d = r.dw * __low2float(bq8_1->ds);
         return d * sumi;
     }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        const int* q8 = (const int*) bq8_1->qs + iqs;
+        int sumi = 0;
+#pragma unroll
+        for (int l = 0; l < 2; ++l) {
+            sumi = ggml_cuda_dp4a(r.v[l].x, q8[l + 0], sumi);
+            sumi = ggml_cuda_dp4a(r.v[l].y, q8[l + 4], sumi);
+        }
+        d_out = r.dw * __low2float(bq8_1->ds);
+        v_out = (float) sumi;
+    }
 };
 template<> inline constexpr bool kSplit<23> = true;
 template<> struct Split<23> {   // IQ4_XS
@@ -1057,6 +1108,20 @@ template<> struct Split<23> {   // IQ4_XS
         sumi *= r.ls - 32;
         const float d = r.dw * __low2float(bq8_1[iqs / 4].ds);
         return d * sumi;
+    }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int u0 = get_int_b4(bq8_1[iqs / 4].qs, j + 0);
+            const int u1 = get_int_b4(bq8_1[iqs / 4].qs, j + 4);
+            sumi = ggml_cuda_dp4a(r.v[j].x, u0, sumi);
+            sumi = ggml_cuda_dp4a(r.v[j].y, u1, sumi);
+        }
+        sumi *= r.ls - 32;
+        d_out = r.dw * __low2float(bq8_1[iqs / 4].ds);
+        v_out = (float) sumi;
     }
 };
 template<> inline constexpr bool kSplit<42> = true;
@@ -1124,6 +1189,11 @@ template<> struct Split<12> {   // Q4_K
             u[2 * i + 1] = q8[4];
         }
         return vec_dot_q4_K_q8_1_impl_vmmq(r.v, u, pack_scale_min(r.aux), r.dm, d8);
+    }
+    __device__ static void apply_parts(const W& r, const block_q8_1* __restrict__ bq8_1, int iqs, float& d_out,
+                                       float& v_out) {
+        d_out = apply(r, bq8_1, iqs);
+        v_out = 1.0f;
     }
 };
 template<> inline constexpr bool kSplit<13> = true;
@@ -1523,8 +1593,8 @@ struct IqGridWords {
 };
 
 // mmvq_kernel with the columns taken NC at a time.  After warp_sum every lane holds the same sum, so lane c stores
-// column c.
-template<int TY, int NC, bool STAGE_GRID = kStageIqGrid<TY>>
+// column c.  EXACT_N is the ncols == NC launch: one pass, no guard columns.
+template<int TY, int NC, bool EXACT_N = false, bool STAGE_GRID = kStageIqGrid<TY>>
 __global__ void __launch_bounds__(128) mmvq_multi_kernel(const uint8_t* __restrict__ w, size_t row_bytes,
                                                          const block_q8_1* __restrict__ x, float* __restrict__ y,
                                                          int n_in, int n_out, int ncols) {
@@ -1536,17 +1606,250 @@ __global__ void __launch_bounds__(128) mmvq_multi_kernel(const uint8_t* __restri
     const int lane = threadIdx.x;
     const int nb = n_in / Fmt<TY>::qk, xb = n_in / 32;
     const uint8_t* wr = w + (size_t) row * row_bytes;
-    for (int c0 = 0; c0 < ncols; c0 += NC) {
-        const int n = min(NC, ncols - c0);
+    if constexpr (EXACT_N) {
         int off[NC];
 #pragma unroll
-        for (int c = 0; c < NC; ++c) off[c] = (c0 + min(c, n - 1)) * xb;
+        for (int c = 0; c < NC; ++c) off[c] = c * xb;
         float s[NC];
-        row_dot_multi<TY, NC, false, STAGE_GRID>(wr, x, off, n, nb, lane, s, s_grid);
+        row_dot_multi<TY, NC, true, STAGE_GRID>(wr, x, off, NC, nb, lane, s, s_grid);
 #pragma unroll
         for (int c = 0; c < NC; ++c)
-            if (c < n && lane == c) y[(size_t) (c0 + c) * n_out + row] = s[c];
+            if (lane == c) y[(size_t) c * n_out + row] = s[c];
+    } else {
+        for (int c0 = 0; c0 < ncols; c0 += NC) {
+            const int n = min(NC, ncols - c0);
+            int off[NC];
+#pragma unroll
+            for (int c = 0; c < NC; ++c) off[c] = (c0 + min(c, n - 1)) * xb;
+            float s[NC];
+            row_dot_multi<TY, NC, false, STAGE_GRID>(wr, x, off, n, nb, lane, s, s_grid);
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                if (c < n && lane == c) y[(size_t) (c0 + c) * n_out + row] = s[c];
+        }
     }
+}
+
+// Wide single-matrix path: one row per block, one thread per dot call k in ascending order, the per-call
+// (d, float(sumi)) pair staged in shared memory, then warp 0 replays lane L's old call sequence k = L, L + 32, ...
+// with __fmaf_rn and the same warp_sum, so every output is BITWISE the old row_dot_multi / per-column dot.
+template<int TY> inline constexpr bool kWideMmvq =
+    TY == 12 || TY == 16 || TY == 17 || TY == 18 || TY == 20 || TY == 21 || TY == 22 || TY == 23;
+
+template<int TY, int NC>
+__global__ void __launch_bounds__(256) mmvq_wide_kernel(const uint8_t* __restrict__ w, size_t row_bytes,
+                                                        const block_q8_1* __restrict__ x, float* __restrict__ y,
+                                                        int n_in, int n_out) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    pdl_wait();
+    const int nb = n_in / F::qk, calls = nb * F::ipb, xb = n_in / 32;
+    const int row = blockIdx.x, lane = threadIdx.x, tid = threadIdx.y * 32 + lane;
+    constexpr int G = NC <= 4 ? NC : 4;
+    constexpr int ROUNDS = (NC + G - 1) / G;
+    extern __shared__ __align__(16) float s_acc[];
+    typename S::W ww;
+    if (tid < calls) {
+        const int kbx = tid / F::ipb, iqs = F::step * (tid % F::ipb);
+        ww = S::template load<false>(w + (size_t) row * row_bytes, kbx, iqs, nullptr);
+    }
+#pragma unroll
+    for (int r = 0; r < ROUNDS; ++r) {
+        const int c0 = r * G;
+        if (tid < calls) {
+            const int kbx = tid / F::ipb, iqs = F::step * (tid % F::ipb);
+            const int xoff = kbx * (F::qk / 32);
+#pragma unroll
+            for (int j = 0; j < G; ++j) {
+                if (c0 + j < NC) {
+                    float d, v;
+                    S::apply_parts(ww, x + (size_t) (c0 + j) * xb + xoff, iqs, d, v);
+                    s_acc[(size_t) j * calls + tid] = d;
+                    s_acc[(size_t) (G + j) * calls + tid] = v;
+                }
+            }
+        }
+        __syncthreads();
+        if (threadIdx.y == 0) {
+#pragma unroll
+            for (int j = 0; j < G; ++j) {
+                if (c0 + j < NC) {
+                    const float* sd = s_acc + (size_t) j * calls;
+                    const float* sv = s_acc + (size_t) (G + j) * calls;
+                    float s = 0.0f;
+#pragma unroll 4
+                    for (int k = lane; k < calls; k += 32) s = __fmaf_rn(sd[k], sv[k], s);
+                    s = warp_sum(s);
+                    if (lane == c0 + j) y[(size_t) (c0 + j) * n_out + row] = s;
+                }
+            }
+        }
+        if (r + 1 < ROUNDS) __syncthreads();
+    }
+}
+
+// One launch over several native matrices that share the activation: each row block picks its matrix from the
+// host-built descriptor table by row prefix.  Every column uses Split<TY>::load once per block and applies it to
+// the same ncols activations in the same order as mmvq_multi_kernel, so the results are bitwise identical.
+constexpr int kBatchWidth = 8;
+struct MmvqBatchArgs {
+    const uint8_t* w[kBatchWidth];
+    float* y[kBatchWidth];
+    int type[kBatchWidth];
+    int n_out[kBatchWidth];
+    int row0[kBatchWidth + 1];
+    size_t rb[kBatchWidth];
+    int n;
+    int total_rows;
+};
+
+// NC is the call's active column count; EXACT skips the guard columns of the generic width-8 fallback.
+// The per-type weight loop leaves the row's per-lane partial sums in s; the warp reduction and store run after
+// the type switch, where ptxas keeps the shuffles inline instead of outlining them around a divergent branch.
+template<int TY, int NC, bool EXACT = false>
+__device__ __forceinline__ void batch_row_dot(const uint8_t* __restrict__ row_ptr,
+                                              const block_q8_1* __restrict__ x, int n_in, int ncols, int lane,
+                                              float (&s)[NC]) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    const int nb = n_in / F::qk, xb = n_in / 32;
+    for (int k = lane; k < nb * F::ipb; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W ww = S::template load<false>(row_ptr, kbx, iqs, nullptr);
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT || c < ncols) s[c] += S::apply(ww, x + (size_t) c * xb + kbx * (F::qk / 32), iqs);
+    }
+}
+
+// Staged batch block: all warps of the block share one matrix type and stage the block's activation columns
+// into shared memory once.  Lane L still visits k = L, L + 32, ... in that order, so every output keeps the
+// bits of batch_row_dot / mmvq_kernel.
+constexpr int kBatchRows = 8;
+constexpr int kBatchQ8Words = 9;
+
+template<int TY, int ROWS, int NC, bool EXACT>
+__device__ __forceinline__ void batch_block_dot(const uint8_t* __restrict__ base_row, size_t rb,
+                                                const block_q8_1* __restrict__ x, int n_in, int ncols,
+                                                int row_in_block, int lane, uint32_t* __restrict__ s_buf,
+                                                float (&s)[NC]) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    constexpr int cb_blocks = F::qk / 32;
+    const int nb = n_in / F::qk, xb = n_in / 32;
+    const int calls = nb * F::ipb;
+    const int stage_cols = EXACT ? NC : ncols;
+    const int words_per_col = xb * kBatchQ8Words;
+    const int tid = row_in_block * 32 + lane;
+    constexpr int nthreads = ROWS * 32;
+    const uint8_t* row = base_row + (size_t) row_in_block * rb;
+    for (int c = 0; c < stage_cols; ++c) {
+        const uint32_t* src = reinterpret_cast<const uint32_t*>(x + (size_t) c * xb);
+        uint32_t* dst = s_buf + (size_t) c * words_per_col;
+        for (int i = tid; i < words_per_col; i += nthreads) dst[i] = src[i];
+    }
+    __syncthreads();
+    for (int k = lane; k < calls; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W ww = S::template load<false>(row, kbx, iqs, nullptr);
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            if (EXACT || c < ncols) {
+                const block_q8_1* xs =
+                    reinterpret_cast<const block_q8_1*>(s_buf + (size_t) c * words_per_col) + kbx * cb_blocks;
+                s[c] += S::apply(ww, xs, iqs);
+            }
+        }
+    }
+}
+
+template<int NC, bool EXACT>
+__global__ void __launch_bounds__(kBatchRows * 32) mmvq_batch_kernel(MmvqBatchArgs a, int n_in, int ncols,
+                                                                     const block_q8_1* __restrict__ x) {
+    extern __shared__ __align__(16) uint32_t s_buf[];
+    const int row0 = blockIdx.x * kBatchRows;
+    if (row0 >= a.total_rows) return;
+    int mbase = 0;
+    while (mbase + 1 < a.n && row0 >= a.row0[mbase + 1]) ++mbase;
+    const int warp = threadIdx.y, lane = threadIdx.x;
+    float s[NC];
+    const bool uniform = row0 + kBatchRows <= a.total_rows && row0 + kBatchRows <= a.row0[mbase + 1];
+    if (uniform) {
+#pragma unroll
+        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+        const uint8_t* wbase = a.w[mbase] + (size_t) (row0 - a.row0[mbase]) * a.rb[mbase];
+        switch (a.type[mbase]) {
+#define BATCH_BLOCK_CASE(T)                                                                                           \
+    case T:                                                                                                           \
+        batch_block_dot<T, kBatchRows, NC, EXACT>(wbase, a.rb[mbase], x, n_in, ncols, warp, lane, s_buf, s);          \
+        break;
+            MMVQ_FMTS(BATCH_BLOCK_CASE)
+#undef BATCH_BLOCK_CASE
+            default: break;
+        }
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
+        const int row = row0 - a.row0[mbase] + warp;
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if ((EXACT || c < ncols) && lane == c) a.y[mbase][(size_t) c * a.n_out[mbase] + row] = s[c];
+        return;
+    }
+    const int global_row = row0 + warp;
+    if (global_row >= a.total_rows) return;
+    int m = mbase;
+    while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
+    const int row = global_row - a.row0[m];
+    const uint8_t* wr = a.w[m] + (size_t) row * a.rb[m];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+    switch (a.type[m]) {
+#define BATCH_CASE(T)                                                                                                 \
+    case T:                                                                                                           \
+        batch_row_dot<T, NC, EXACT>(wr, x, n_in, ncols, lane, s);                                                     \
+        break;
+        MMVQ_FMTS(BATCH_CASE)
+#undef BATCH_CASE
+        default: break;
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c)
+        if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
+#pragma unroll
+    for (int c = 0; c < NC; ++c)
+        if ((EXACT || c < ncols) && lane == c) a.y[m][(size_t) c * a.n_out[m] + row] = s[c];
+}
+
+// Large n_in / ncols batches whose activation does not fit the staged shared budget: per-warp global loads.
+template<int NC, bool EXACT>
+__global__ void __launch_bounds__(128) mmvq_batch_global_kernel(MmvqBatchArgs a, int n_in, int ncols,
+                                                                const block_q8_1* __restrict__ x) {
+    const int global_row = blockIdx.x * 4 + threadIdx.y;
+    if (global_row >= a.total_rows) return;
+    int m = 0;
+    while (m + 1 < a.n && global_row >= a.row0[m + 1]) ++m;
+    const int row = global_row - a.row0[m];
+    const int lane = threadIdx.x;
+    const uint8_t* wr = a.w[m] + (size_t) row * a.rb[m];
+    float s[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+    switch (a.type[m]) {
+#define BATCH_GLOBAL_CASE(T)                                                                                          \
+    case T:                                                                                                           \
+        batch_row_dot<T, NC, EXACT>(wr, x, n_in, ncols, lane, s);                                                     \
+        break;
+        MMVQ_FMTS(BATCH_GLOBAL_CASE)
+#undef BATCH_GLOBAL_CASE
+        default: break;
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c)
+        if (EXACT || c < ncols) s[c] = warp_sum(s[c]);
+#pragma unroll
+    for (int c = 0; c < NC; ++c)
+        if ((EXACT || c < ncols) && lane == c) a.y[m][(size_t) c * a.n_out[m] + row] = s[c];
 }
 
 // ---------------------------------------------------------------- grouped native experts
@@ -2466,6 +2769,14 @@ __global__ void quantize_q8_1_kernel(const float* __restrict__ x, block_q8_1* __
     q8_1_store(x[i], y, i);
 }
 
+__global__ void quantize_q8_1_indexed_kernel(const float* __restrict__ x, const int32_t* __restrict__ row_ids,
+                                             block_q8_1* __restrict__ y, long long n, long long n_cols) {
+    const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const long long row = i / n_cols, col = i - row * n_cols;
+    q8_1_store(x[(size_t) row_ids[row] * (size_t) n_cols + (size_t) col], y, i);
+}
+
 // quantize_q8_1_kernel whose blocks past `qblocks` copy `n_words` words from src to dst instead
 __global__ void quantize_q8_1_copy_kernel(const float* __restrict__ x, block_q8_1* __restrict__ y, long long n,
                                           unsigned qblocks, const uint32_t* __restrict__ src, uint32_t* __restrict__ dst,
@@ -2478,6 +2789,18 @@ __global__ void quantize_q8_1_copy_kernel(const float* __restrict__ x, block_q8_
     const long long i = (long long) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     q8_1_store(x[i], y, i);
+}
+
+__global__ void clamped_relu2_quant_q8_1_kernel(const float* __restrict__ in, int n, float* __restrict__ out,
+                                                block_q8_1* __restrict__ y) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    const float v = in[i];
+    const float c = f32_from_bf16(native_bf16_from_f32(16.0f * __tanhf(v / 16.0f)));
+    const float r = c > 0.0f ? c : 0.0f;
+    const float o = f32_from_bf16(native_bf16_from_f32(r * r));
+    out[i] = o;
+    q8_1_store(o, y, i);
 }
 
 // swiglu_entries_kernel and quantize_q8_1_kernel in one pass, over the call's own entries only:
@@ -2885,8 +3208,6 @@ bool g_old_kernels = false;
 bool g_grouped_v1 = false;
 // 64-bit i-quant codebook tables staged into shared memory
 constexpr bool g_stage_grid = true;
-// five or six columns in one pass of six rather than of eight (the same bits)
-constexpr bool g_nc6 = true;
 // the grouped gate/up kernel reads the group's activations from global memory (the same bits as staging them)
 constexpr bool g_gu_stage = false;
 // the grid formats' gate/up rows two a warp (native_gu2_kernel), and the SwiGLU pass inside the down kernel
@@ -2945,6 +3266,26 @@ int mmvq_mma_sms() {
 // more than it saved there, while the grouped expert kernels gain (bitwise the same either way).
 constexpr bool g_stage_grid_mmvq = false;
 
+template<int TY, bool STAGE_GRID>
+void launch_mmvq_multi(const uint8_t* W, size_t rb, const block_q8_1* X, float* y, int n_in, int n_out, int ncols,
+                       cudaStream_t s) {
+    const dim3 grid((unsigned) ((n_out + 3) / 4)), block(32, 4);
+    auto go = [&](auto kernel) { launch_pdl(kernel, grid, block, 0, s, W, rb, X, y, n_in, n_out, ncols); };
+    switch (ncols) {
+#define MMVQ_WIDTH_CASE(N) case N: go(mmvq_multi_kernel<TY, N, true, STAGE_GRID>); break;
+        MMVQ_WIDTH_CASE(1)
+        MMVQ_WIDTH_CASE(2)
+        MMVQ_WIDTH_CASE(3)
+        MMVQ_WIDTH_CASE(4)
+        MMVQ_WIDTH_CASE(5)
+        MMVQ_WIDTH_CASE(6)
+        MMVQ_WIDTH_CASE(7)
+        MMVQ_WIDTH_CASE(8)
+#undef MMVQ_WIDTH_CASE
+        default: go(mmvq_multi_kernel<TY, 8, false, STAGE_GRID>); break;   // 8 at a time past 8
+    }
+}
+
 template<int TY>
 void launch_mmvq(const uint8_t* W, size_t rb, const block_q8_1* X, float* y, int n_in, int n_out, int ncols,
                  cudaStream_t s) {
@@ -2967,26 +3308,36 @@ void launch_mmvq(const uint8_t* W, size_t rb, const block_q8_1* X, float* y, int
     auto go = [&](auto kernel) { launch_pdl(kernel, grid, block, 0, s, W, rb, X, y, n_in, n_out, ncols); };
     if constexpr (!kSplit<TY>) go(mmvq_kernel<TY>);
     else if (g_old_kernels) go(mmvq_kernel<TY>);
-    else if constexpr (kStageIqGrid<TY>) {
-        if (!g_stage_grid_mmvq) {
-            if (ncols <= 1) go(mmvq_multi_kernel<TY, 1, false>);
-            else if (ncols == 2) go(mmvq_multi_kernel<TY, 2, false>);
-            else if (ncols <= 4) go(mmvq_multi_kernel<TY, 4, false>);
-            else if (ncols <= 6 && g_nc6) go(mmvq_multi_kernel<TY, 6, false>);
-            else go(mmvq_multi_kernel<TY, 8, false>);
-            return;
+    else {
+        if constexpr (kWideMmvq<TY>) {
+            if (ncols >= 1 && ncols <= 8) {
+                const int calls = (n_in / Fmt<TY>::qk) * Fmt<TY>::ipb;
+                const int warps = (calls + 31) / 32;
+                const int gmax = ncols <= 4 ? ncols : 4;
+                const size_t smem = (size_t) 2 * gmax * calls * sizeof(float);
+                if (calls > 32 && warps <= 8 && smem <= 48 * 1024) {
+                    const dim3 wgrid((unsigned) n_out), wblock(32, (unsigned) warps);
+                    auto wgo = [&](auto kernel) { launch_pdl(kernel, wgrid, wblock, smem, s, W, rb, X, y, n_in, n_out); };
+                    switch (ncols) {
+#define WIDE_WIDTH_CASE(N) case N: wgo(mmvq_wide_kernel<TY, N>); return;
+                        WIDE_WIDTH_CASE(1)
+                        WIDE_WIDTH_CASE(2)
+                        WIDE_WIDTH_CASE(3)
+                        WIDE_WIDTH_CASE(4)
+                        WIDE_WIDTH_CASE(5)
+                        WIDE_WIDTH_CASE(6)
+                        WIDE_WIDTH_CASE(7)
+                        WIDE_WIDTH_CASE(8)
+#undef WIDE_WIDTH_CASE
+                        default: break;
+                    }
+                }
+            }
         }
-        if (ncols <= 1) go(mmvq_multi_kernel<TY, 1>);
-        else if (ncols == 2) go(mmvq_multi_kernel<TY, 2>);
-        else if (ncols <= 4) go(mmvq_multi_kernel<TY, 4>);
-        else if (ncols <= 6 && g_nc6) go(mmvq_multi_kernel<TY, 6>);
-        else go(mmvq_multi_kernel<TY, 8>);
-    } else {
-        if (ncols <= 1) go(mmvq_multi_kernel<TY, 1>);
-        else if (ncols == 2) go(mmvq_multi_kernel<TY, 2>);
-        else if (ncols <= 4) go(mmvq_multi_kernel<TY, 4>);
-        else if (ncols <= 6 && g_nc6) go(mmvq_multi_kernel<TY, 6>);
-        else go(mmvq_multi_kernel<TY, 8>);   // 8 at a time past 8
+        if constexpr (kStageIqGrid<TY>) {
+            if (!g_stage_grid_mmvq) launch_mmvq_multi<TY, false>(W, rb, X, y, n_in, n_out, ncols, s);
+            else launch_mmvq_multi<TY, true>(W, rb, X, y, n_in, n_out, ncols, s);
+        } else launch_mmvq_multi<TY, kStageIqGrid<TY>>(W, rb, X, y, n_in, n_out, ncols, s);
     }
 }
 
@@ -3056,6 +3407,219 @@ void launch_down(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, c
     else native_down_multi_kernel<TD><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
 }
 
+// ---------------------------------------------------------------- grouped single-W1 clamped-ReLU^2 native IQ experts
+// W1 is 4096 rows of 768 inputs, W2 768 rows of 4096 inputs; both total 24 (W1) / 128 (W2) q8_1 blocks per row, so
+// every call in Split::apply reads exactly one 36-byte activation block.  Blocks stage their token rows' q8_1 blocks
+// in shared memory (conflict-free for the 9-word block stride), stage the IQ codebook table once per block, and
+// decode each weight part once for up to eight token rows (duplicate expert entries of the device plan, or
+// contiguous equal-blob runs of the prompt path).  Every column keeps the row_dot / row_dot_multi addition order.
+constexpr int kNativeSingleLatent = 768, kNativeSingleHidden = 4096;
+constexpr int kNativeSingleRowsPerBlock = 8;
+constexpr int kNativeW1RowBlocks = kNativeSingleHidden / kNativeSingleRowsPerBlock;
+constexpr int kNativeW2RowBlocks = kNativeSingleLatent / kNativeSingleRowsPerBlock;
+constexpr int kNativeGroupedMaxCols = 8;
+constexpr int kNativeDevTargetBlocks = 1024;
+
+template<int TY>
+__host__ __device__ constexpr int native_grid_words() {
+    return kStageIqGrid<TY> ? IqGridWords<TY, kStageIqGrid<TY>>::value : 0;
+}
+
+__device__ __forceinline__ float iq_bf_round(float x) {
+    return f32_from_bf16(native_bf16_from_f32(x));
+}
+
+__device__ __forceinline__ float iq_clamped_relu2_value(float v) {
+    const float c = iq_bf_round(16.0f * __tanhf(v / 16.0f));
+    const float r = c > 0.0f ? c : 0.0f;
+    return iq_bf_round(r * r);
+}
+
+// Single token row (no duplicate entry): decode the weight part once per call through row_dot.
+template<int TY>
+__device__ __forceinline__ void native_w1_single_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
+                                                      int rb1, int warp, int lane, const block_q8_1* __restrict__ x,
+                                                      float* __restrict__ h, int pos0) {
+    using F = Fmt<TY>;
+    constexpr int nb = kNativeSingleLatent / F::qk;
+    for (int rb = rb0; rb < rb1; ++rb) {
+        const int row = rb * kNativeSingleRowsPerBlock + warp;
+        const float s = row_dot<TY>(base + (size_t) row * row_bytes, x, nb, lane);
+        if (lane == 0) h[(size_t) pos0 * kNativeSingleHidden + row] = s;
+    }
+}
+
+// W1 row blocks against global token activation rows: the weight part is shared across columns.
+template<int TY, int NC, bool STAGE_GRID>
+__device__ __forceinline__ void native_w1_global_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
+                                                      int rb1, int warp, int lane,
+                                                      const block_q8_1* __restrict__ xq,
+                                                      const int32_t* __restrict__ token_rows, int pos0,
+                                                      float* __restrict__ h,
+                                                      const uint32_t* __restrict__ s_grid) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    constexpr int xb = kNativeSingleLatent / 32;
+    constexpr int nb = kNativeSingleLatent / F::qk;
+    constexpr int calls = nb * F::ipb;
+    for (int rb = rb0; rb < rb1; ++rb) {
+        const int row = rb * kNativeSingleRowsPerBlock + warp;
+        const uint8_t* wr = base + (size_t) row * row_bytes;
+        float s[NC];
+#pragma unroll
+        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+        if (lane < calls) {
+            const int kbx = lane / F::ipb;
+            const int iqs = F::step * (lane % F::ipb);
+            const typename S::W w = S::template load<STAGE_GRID>(wr, kbx, iqs, s_grid);
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                s[c] += S::apply(w, xq + (size_t) token_rows[pos0 + c] * xb + kbx * (F::qk / 32), iqs);
+        }
+#pragma unroll
+        for (int c = 0; c < NC; ++c) s[c] = warp_sum(s[c]);
+        if (lane == 0) {
+#pragma unroll
+            for (int c = 0; c < NC; ++c) h[(size_t) (pos0 + c) * kNativeSingleHidden + row] = s[c];
+        }
+    }
+}
+
+template<int TY>
+__device__ __forceinline__ void native_w2_single_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
+                                                      int rb1, int warp, int lane, const block_q8_1* __restrict__ hq,
+                                                      float* __restrict__ partials, int pos0) {
+    using F = Fmt<TY>;
+    constexpr int xb = kNativeSingleHidden / 32;
+    constexpr int nb = kNativeSingleHidden / F::qk;
+    const block_q8_1* x = hq + (size_t) pos0 * xb;
+    for (int rb = rb0; rb < rb1; ++rb) {
+        const int row = rb * kNativeSingleRowsPerBlock + warp;
+        const float s = row_dot<TY>(base + (size_t) row * row_bytes, x, nb, lane);
+        if (lane == 0) partials[(size_t) pos0 * kNativeSingleLatent + row] = s;
+    }
+}
+
+// W2 row blocks against global activation rows: the weight part is shared across columns.
+template<int TY, int NC, bool STAGE_GRID>
+__device__ __forceinline__ void native_w2_global_rows(const uint8_t* __restrict__ base, size_t row_bytes, int rb0,
+                                                      int rb1, int warp, int lane,
+                                                      const block_q8_1* __restrict__ hq, int pos0,
+                                                      float* __restrict__ partials,
+                                                      const uint32_t* __restrict__ s_grid) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+    constexpr int xb = kNativeSingleHidden / 32;
+    constexpr int nb = kNativeSingleHidden / F::qk;
+    constexpr int calls = nb * F::ipb;
+    for (int rb = rb0; rb < rb1; ++rb) {
+        const int row = rb * kNativeSingleRowsPerBlock + warp;
+        const uint8_t* wr = base + (size_t) row * row_bytes;
+        float s[NC];
+#pragma unroll
+        for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+        for (int k = lane; k < calls; k += 32) {
+            const int kbx = k / F::ipb;
+            const int iqs = F::step * (k % F::ipb);
+            const typename S::W w = S::template load<STAGE_GRID>(wr, kbx, iqs, s_grid);
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                s[c] += S::apply(w, hq + (size_t) (pos0 + c) * xb + kbx * (F::qk / 32), iqs);
+        }
+#pragma unroll
+        for (int c = 0; c < NC; ++c) s[c] = warp_sum(s[c]);
+        if (lane == 0) {
+#pragma unroll
+            for (int c = 0; c < NC; ++c)
+                partials[(size_t) (pos0 + c) * kNativeSingleLatent + row] = s[c];
+        }
+    }
+}
+
+#define NATIVE_GROUPED_COL_CASES(CALL)                                                                                 \
+    switch (m) {                                                                                                       \
+        case 1: CALL(1); break;                                                                                        \
+        case 2: CALL(2); break;                                                                                        \
+        case 3: CALL(3); break;                                                                                        \
+        case 4: CALL(4); break;                                                                                        \
+        case 5: CALL(5); break;                                                                                        \
+        case 6: CALL(6); break;                                                                                        \
+        case 7: CALL(7); break;                                                                                        \
+        default: CALL(8); break;                                                                                       \
+    }
+
+// Prompt/small grouped single-W1: one block row per output row block; a run of contiguous equal-blob entries is
+// decoded together (up to eight token rows per weight pass).  Single entries take row_dot.
+template<int TY>
+__global__ void __launch_bounds__(256) iq_native_single_w1_grouped_kernel(
+    const uint64_t* __restrict__ blob_ptrs, const int32_t* __restrict__ rows, int entries,
+    const block_q8_1* __restrict__ xq, float* __restrict__ h, size_t row_bytes) {
+    const int e = (int) blockIdx.y;
+    if (e >= entries) return;
+    if (e > 0 && blob_ptrs[e] == blob_ptrs[e - 1]) return;
+    const uint64_t bp = blob_ptrs[e];
+    int j = e + 1;
+    while (j < entries && blob_ptrs[j] == bp) ++j;
+    const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(bp));
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    const int rb = (int) blockIdx.x, rb1 = rb + 1;
+    for (int c0 = e; c0 < j; c0 += kNativeGroupedMaxCols) {
+        const int m = min(kNativeGroupedMaxCols, j - c0);
+        if (m == 1) {
+            native_w1_single_rows<TY>(base, row_bytes, rb, rb1, warp, lane,
+                                      xq + (size_t) rows[c0] * (kNativeSingleLatent / 32), h, c0);
+            continue;
+        }
+#define W1_ND_CASE(N)                                                                                                  \
+    native_w1_global_rows<TY, N, false>(base, row_bytes, rb, rb1, warp, lane, xq, rows, c0, h, nullptr)
+        NATIVE_GROUPED_COL_CASES(W1_ND_CASE);
+#undef W1_ND_CASE
+    }
+}
+
+// Prompt/small grouped single-W2: same per-row-block, contiguous-run decoding without shared staging.
+template<int TY>
+__global__ void __launch_bounds__(256) iq_native_single_w2_grouped_kernel(
+    const uint64_t* __restrict__ blob_ptrs, const block_q8_1* __restrict__ hq, float* __restrict__ partials,
+    size_t row_bytes, size_t w1_bytes, int entries) {
+    const int e = (int) blockIdx.y;
+    if (e >= entries) return;
+    if (e > 0 && blob_ptrs[e] == blob_ptrs[e - 1]) return;
+    const uint64_t bp = blob_ptrs[e];
+    int j = e + 1;
+    while (j < entries && blob_ptrs[j] == bp) ++j;
+    const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(bp)) + w1_bytes;
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    const int rb = (int) blockIdx.x, rb1 = rb + 1;
+    for (int c0 = e; c0 < j; c0 += kNativeGroupedMaxCols) {
+        const int m = min(kNativeGroupedMaxCols, j - c0);
+        if (m == 1) {
+            native_w2_single_rows<TY>(base, row_bytes, rb, rb1, warp, lane, hq, partials, c0);
+            continue;
+        }
+#define W2_ND_CASE(N)                                                                                                  \
+    native_w2_global_rows<TY, N, false>(base, row_bytes, rb, rb1, warp, lane, hq, c0, partials, nullptr)
+        NATIVE_GROUPED_COL_CASES(W2_ND_CASE);
+#undef W2_ND_CASE
+    }
+}
+
+__global__ void __launch_bounds__(256) iq_native_act_quant_grouped_kernel(const float* __restrict__ h,
+                                                                          block_q8_1* __restrict__ hq) {
+    const int e = blockIdx.y;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int qb = blockIdx.x * 8 + warp;
+    if (qb >= kNativeSingleHidden / 32) return;
+    const long long i = (long long) e * kNativeSingleHidden + (long long) qb * 32 + lane;
+    q8_1_store(iq_clamped_relu2_value(h[i]), hq, i);
+}
+
+__global__ void iq_native_clamped_relu2_kernel(const float* __restrict__ in, int n, float* __restrict__ out) {
+    const int i = (int) blockIdx.x * (int) blockDim.x + (int) threadIdx.x;
+    if (i >= n) return;
+    out[i] = iq_clamped_relu2_value(in[i]);
+}
+
 }  // namespace
 
 #ifndef IQ_DEV_ONLY   // host side: another translation unit takes only the device code above
@@ -3105,6 +3669,19 @@ void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y,
     check("quantize_q8_1_rows");
 }
 
+void quantize_q8_1_rows_indexed(const float* x, const int32_t* row_ids, int64_t n_rows, int64_t n_cols, void* y,
+                                void* stream) {
+    if (n_rows <= 0) return;
+    if (n_cols <= 0 || (n_cols & 31) != 0) {
+        halo::log::error("halo", "quantize_q8_1_rows_indexed: bad width %lld", (long long) n_cols);
+        std::exit(1);
+    }
+    const long long n = (long long) n_rows * n_cols;
+    quantize_q8_1_indexed_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(
+        x, row_ids, (block_q8_1*) y, n, n_cols);
+    check("quantize_q8_1_rows_indexed");
+}
+
 void quantize_q8_1_rows_copy(const float* x, int64_t n_rows, int64_t n_cols, void* y, const void* src, void* dst,
                              int n_words, void* stream) {
     const long long n = (long long) n_rows * n_cols;
@@ -3127,6 +3704,385 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
         default: halo::log::error("halo", "iq_mmvq: type %d is not supported", t); std::exit(1);
     }
     check("iq_mmvq");
+}
+
+namespace {
+int batch_qk(int t) noexcept {
+    switch (t) {
+        case 20:
+        case 7:
+        case 6:
+        case 8: return 32;
+        case 42: return 64;
+        case 16:
+        case 17:
+        case 18:
+        case 19:
+        case 21:
+        case 22:
+        case 23:
+        case 29:
+        case 10:
+        case 11:
+        case 12:
+        case 13:
+        case 40: return 256;
+        default: return 0;
+    }
+}
+}  // namespace
+
+bool iq_mmvq_batch(const void* x_q8_1, int n_in, int ncols, const MmvqBatchDesc* matrices, int n_matrices,
+                   void* stream) {
+    if (x_q8_1 == nullptr || matrices == nullptr || n_in <= 0 || (n_in & 31) != 0 || ncols < 1 ||
+        ncols > kBatchWidth || n_matrices < 1 || n_matrices > kMmvqBatchMax ||
+        (((uintptr_t) x_q8_1) & 3u) != 0)
+        return false;
+    MmvqBatchArgs a{};
+    int total = 0;
+    for (int i = 0; i < n_matrices; ++i) {
+        const MmvqBatchDesc& d = matrices[i];
+        const int qk = batch_qk(d.type);
+        if (qk == 0 || n_in % qk != 0 || d.w == nullptr || d.y == nullptr || d.n_out <= 0 ||
+            (((uintptr_t) d.w | (uintptr_t) d.y) & 3u) != 0 || d.n_out > INT32_MAX - total)
+            return false;
+        const size_t rb = iq_row_bytes(d.type, n_in);
+        if (rb == 0) return false;
+        a.w[i] = static_cast<const uint8_t*>(d.w);
+        a.y[i] = d.y;
+        a.type[i] = d.type;
+        a.n_out[i] = d.n_out;
+        a.rb[i] = rb;
+        a.row0[i] = total;
+        total += d.n_out;
+    }
+    a.n = n_matrices;
+    a.total_rows = total;
+    a.row0[n_matrices] = total;
+    const cudaStream_t s = (cudaStream_t) stream;
+    const auto* X = static_cast<const block_q8_1*>(x_q8_1);
+    const size_t smem = (size_t) ncols * (size_t) (n_in / 32) * kBatchQ8Words * sizeof(uint32_t);
+    if (smem <= 25 * 1024) {
+        const dim3 grid((unsigned) ((total + kBatchRows - 1) / kBatchRows)), block(32, kBatchRows);
+        switch (ncols) {
+#define BATCH_WIDTH_CASE(N)                                                                                           \
+    case N: mmvq_batch_kernel<N, true><<<grid, block, smem, s>>>(a, n_in, ncols, X); break;
+            BATCH_WIDTH_CASE(1)
+            BATCH_WIDTH_CASE(2)
+            BATCH_WIDTH_CASE(3)
+            BATCH_WIDTH_CASE(4)
+            BATCH_WIDTH_CASE(5)
+            BATCH_WIDTH_CASE(6)
+            BATCH_WIDTH_CASE(7)
+            BATCH_WIDTH_CASE(8)
+#undef BATCH_WIDTH_CASE
+            default: mmvq_batch_kernel<kBatchWidth, false><<<grid, block, smem, s>>>(a, n_in, ncols, X); break;
+        }
+    } else {
+        const dim3 grid((unsigned) ((total + 3) / 4)), block(32, 4);
+        switch (ncols) {
+#define BATCH_GLOBAL_WIDTH_CASE(N)                                                                                    \
+    case N: mmvq_batch_global_kernel<N, true><<<grid, block, 0, s>>>(a, n_in, ncols, X); break;
+            BATCH_GLOBAL_WIDTH_CASE(1)
+            BATCH_GLOBAL_WIDTH_CASE(2)
+            BATCH_GLOBAL_WIDTH_CASE(3)
+            BATCH_GLOBAL_WIDTH_CASE(4)
+            BATCH_GLOBAL_WIDTH_CASE(5)
+            BATCH_GLOBAL_WIDTH_CASE(6)
+            BATCH_GLOBAL_WIDTH_CASE(7)
+            BATCH_GLOBAL_WIDTH_CASE(8)
+#undef BATCH_GLOBAL_WIDTH_CASE
+            default:
+                mmvq_batch_global_kernel<kBatchWidth, false><<<grid, block, 0, s>>>(a, n_in, ncols, X);
+                break;
+        }
+    }
+    check("iq_mmvq_batch");
+    return true;
+}
+
+namespace {
+template<int TY>
+void launch_native_single_w1(const uint64_t* blob_ptrs, const int32_t* rows, int entries, const void* xq,
+                             float* h, size_t row_bytes, cudaStream_t s) {
+    const dim3 grid((unsigned) kNativeW1RowBlocks, (unsigned) entries);
+    iq_native_single_w1_grouped_kernel<TY><<<grid, 256, 0, s>>>(
+        blob_ptrs, rows, entries, (const block_q8_1*) xq, h, row_bytes);
+}
+template<int TY>
+void launch_native_single_w2(const uint64_t* blob_ptrs, int entries, const void* hq, float* partials,
+                             size_t row_bytes, size_t w1_bytes, cudaStream_t s) {
+    const dim3 grid((unsigned) kNativeW2RowBlocks, (unsigned) entries);
+    iq_native_single_w2_grouped_kernel<TY><<<grid, 256, 0, s>>>(
+        blob_ptrs, (const block_q8_1*) hq, partials, row_bytes, w1_bytes, entries);
+}
+}  // namespace
+
+void iq_native_single_w1_grouped(int w1_type, size_t w1_row_bytes, const uint64_t* blob_ptrs, const int32_t* rows,
+                                 int entries, int n_tokens, const void* xq_scratch, float* h_scratch, void* stream) {
+    if (entries <= 0) return;
+    if (n_tokens <= 0 || w1_row_bytes == 0 || entries > 65535) {
+        halo::log::error("halo", "iq_native_single_w1_grouped: bad arguments (entries %d, n_tokens %d)", entries,
+                         n_tokens);
+        std::exit(1);
+    }
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w1_type) {
+#define SINGLE_W1_CASE(T) case T: launch_native_single_w1<T>(blob_ptrs, rows, entries, xq_scratch, h_scratch, w1_row_bytes, s); break;
+        SINGLE_W1_CASE(16)
+        SINGLE_W1_CASE(17)
+        SINGLE_W1_CASE(18)
+        SINGLE_W1_CASE(21)
+        SINGLE_W1_CASE(22)
+#undef SINGLE_W1_CASE
+        default: halo::log::error("halo", "iq_native_single_w1_grouped: type %d is not supported", w1_type); std::exit(1);
+    }
+    check("iq_native_single_w1_grouped");
+}
+
+void iq_native_act_quant_grouped(const float* h_scratch, int entries, void* hq_scratch, void* stream) {
+    if (entries <= 0) return;
+    if (entries > 65535) {
+        halo::log::error("halo", "iq_native_act_quant_grouped: bad entries %d", entries);
+        std::exit(1);
+    }
+    const dim3 grid((unsigned) ((kNativeSingleHidden / 32 + 7) / 8), (unsigned) entries);
+    iq_native_act_quant_grouped_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(h_scratch, (block_q8_1*) hq_scratch);
+    check("iq_native_act_quant_grouped");
+}
+
+void iq_native_clamped_relu2(const float* in, int n, float* out, void* stream) {
+    if (n <= 0) return;
+    iq_native_clamped_relu2_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(in, n, out);
+    check("iq_native_clamped_relu2");
+}
+
+void iq_clamped_relu2_quant(const float* in, int n, float* out, void* q8, void* stream) {
+    if (n <= 0) return;
+    if ((n & 31) != 0 || in == nullptr || out == nullptr || q8 == nullptr) {
+        halo::log::error("halo", "iq_clamped_relu2_quant: bad geometry n=%d", n);
+        std::exit(1);
+    }
+    clamped_relu2_quant_q8_1_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(
+        in, n, out, static_cast<block_q8_1*>(q8));
+    check("iq_clamped_relu2_quant");
+}
+
+void iq_native_single_w2_grouped(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* blob_ptrs,
+                                 int entries, const void* hq_scratch, float* partials, void* stream) {
+    if (entries <= 0) return;
+    if (w2_row_bytes == 0 || entries > 65535) {
+        halo::log::error("halo", "iq_native_single_w2_grouped: bad arguments (entries %d)", entries);
+        std::exit(1);
+    }
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w2_type) {
+#define SINGLE_W2_CASE(T) case T: launch_native_single_w2<T>(blob_ptrs, entries, hq_scratch, partials, w2_row_bytes, w1_bytes, s); break;
+        SINGLE_W2_CASE(16)
+        SINGLE_W2_CASE(17)
+        SINGLE_W2_CASE(18)
+        SINGLE_W2_CASE(21)
+        SINGLE_W2_CASE(22)
+#undef SINGLE_W2_CASE
+        default: halo::log::error("halo", "iq_native_single_w2_grouped: type %d is not supported", w2_type); std::exit(1);
+    }
+    check("iq_native_single_w2_grouped");
+}
+
+namespace {
+
+bool native_single_supported(int t) noexcept {
+    return t == 16 || t == 17 || t == 18 || t == 21 || t == 22;
+}
+
+template<int TY>
+__global__ void __launch_bounds__(256) iq_native_single_w1_grouped_dev_kernel(
+    const uint64_t* __restrict__ task_blob, const int32_t* __restrict__ task_start,
+    const int32_t* __restrict__ task_rows, const int32_t* __restrict__ token_rows,
+    const int32_t* __restrict__ count_dev, int max_tasks, int max_entries,
+    const block_q8_1* __restrict__ xq, float* __restrict__ h, size_t row_bytes) {
+    const int active = min(*count_dev, max_tasks);
+    if (active <= 0) return;
+    const long long total = (long long) active * kNativeW1RowBlocks;
+    const long long w0 = (long long) blockIdx.x * total / gridDim.x;
+    const long long w1 = (long long) (blockIdx.x + 1) * total / gridDim.x;
+    if (w0 >= w1) return;
+    extern __shared__ __align__(16) uint32_t s_buf[];
+    const uint32_t* s_grid = stage_iq_grid<TY, kStageIqGrid<TY>>(s_buf, (int) threadIdx.x, 256);
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    for (long long w = w0; w < w1;) {
+        const int task = (int) (w / kNativeW1RowBlocks);
+        const int rb0 = (int) (w - (long long) task * kNativeW1RowBlocks);
+        long long end = (long long) rb0 + (w1 - w);
+        if (end > kNativeW1RowBlocks) end = kNativeW1RowBlocks;
+        const int rb1 = (int) end;
+        const int start = task_start[task];
+        int n = task_rows[task];
+        if (start >= 0 && start < max_entries && n > 0) {
+            if (n > max_entries - start) n = max_entries - start;
+            const uint8_t* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(task_blob[task]));
+            for (int off = 0; off < n; off += kNativeGroupedMaxCols) {
+                const int m = min(kNativeGroupedMaxCols, n - off);
+                const int pos0 = start + off;
+#define W1_DEV_CASE(N)                                                                                                 \
+    native_w1_global_rows<TY, N, kStageIqGrid<TY>>(base, row_bytes, rb0, rb1, warp, lane, xq, token_rows, pos0, h,    \
+                                                   s_grid)
+                NATIVE_GROUPED_COL_CASES(W1_DEV_CASE);
+#undef W1_DEV_CASE
+            }
+        }
+        w += (rb1 - rb0);
+    }
+}
+
+template<int TY>
+__global__ void __launch_bounds__(256) iq_native_single_w2_grouped_dev_kernel(
+    const uint64_t* __restrict__ task_blob, const int32_t* __restrict__ task_start,
+    const int32_t* __restrict__ task_rows, const int32_t* __restrict__ count_dev, int max_tasks,
+    int max_entries, const block_q8_1* __restrict__ hq, float* __restrict__ partials,
+    size_t row_bytes, size_t w1_bytes) {
+    const int active = min(*count_dev, max_tasks);
+    if (active <= 0) return;
+    const long long total = (long long) active * kNativeW2RowBlocks;
+    const long long w0 = (long long) blockIdx.x * total / gridDim.x;
+    const long long w1 = (long long) (blockIdx.x + 1) * total / gridDim.x;
+    if (w0 >= w1) return;
+    extern __shared__ __align__(16) uint32_t s_buf[];
+    const uint32_t* s_grid = stage_iq_grid<TY, kStageIqGrid<TY>>(s_buf, (int) threadIdx.x, 256);
+    const int lane = (int) threadIdx.x & 31, warp = (int) threadIdx.x >> 5;
+    for (long long w = w0; w < w1;) {
+        const int task = (int) (w / kNativeW2RowBlocks);
+        const int rb0 = (int) (w - (long long) task * kNativeW2RowBlocks);
+        long long end = (long long) rb0 + (w1 - w);
+        if (end > kNativeW2RowBlocks) end = kNativeW2RowBlocks;
+        const int rb1 = (int) end;
+        const int start = task_start[task];
+        int n = task_rows[task];
+        if (start >= 0 && start < max_entries && n > 0) {
+            if (n > max_entries - start) n = max_entries - start;
+            const uint8_t* base =
+                reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(task_blob[task])) + w1_bytes;
+            for (int off = 0; off < n; off += kNativeGroupedMaxCols) {
+                const int m = min(kNativeGroupedMaxCols, n - off);
+                const int pos0 = start + off;
+#define W2_DEV_CASE(N)                                                                                                 \
+    native_w2_global_rows<TY, N, kStageIqGrid<TY>>(base, row_bytes, rb0, rb1, warp, lane, hq, pos0, partials, s_grid)
+                NATIVE_GROUPED_COL_CASES(W2_DEV_CASE);
+#undef W2_DEV_CASE
+            }
+        }
+        w += (rb1 - rb0);
+    }
+}
+
+__global__ void __launch_bounds__(256) iq_native_act_quant_grouped_dev_kernel(
+    const float* __restrict__ h, block_q8_1* __restrict__ hq, const int32_t* __restrict__ count_dev,
+    int max_entries) {
+    const int active = min(*count_dev, max_entries);
+    if (active <= 0) return;
+    const int warp = (int) threadIdx.x >> 5, lane = (int) threadIdx.x & 31;
+    const int qb = (int) blockIdx.x * 8 + warp;
+    if (qb >= kNativeSingleHidden / 32) return;
+    for (int e = (int) blockIdx.y; e < active; e += (int) gridDim.y) {
+        const long long i = (long long) e * kNativeSingleHidden + (long long) qb * 32 + lane;
+        q8_1_store(iq_clamped_relu2_value(h[i]), hq, i);
+    }
+}
+
+template<int TY>
+void launch_native_single_w1_grouped_dev(const uint64_t* task_blob, const int32_t* task_start,
+                                         const int32_t* task_rows, const int32_t* token_rows,
+                                         const int32_t* count_dev, int max_tasks, int max_entries,
+                                         const void* xq, float* h, size_t row_bytes, cudaStream_t s) {
+    const long long work = (long long) max_tasks * kNativeW1RowBlocks;
+    const unsigned grid = (unsigned) std::min<long long>(work, kNativeDevTargetBlocks);
+    const size_t smem = (size_t) native_grid_words<TY>() * sizeof(uint32_t);
+    iq_native_single_w1_grouped_dev_kernel<TY><<<grid, 256, smem, s>>>(
+        task_blob, task_start, task_rows, token_rows, count_dev, max_tasks, max_entries,
+        (const block_q8_1*) xq, h, row_bytes);
+}
+
+template<int TY>
+void launch_native_single_w2_grouped_dev(const uint64_t* task_blob, const int32_t* task_start,
+                                         const int32_t* task_rows, const int32_t* count_dev, int max_tasks,
+                                         int max_entries, const void* hq, float* partials, size_t row_bytes,
+                                         size_t w1_bytes, cudaStream_t s) {
+    const long long work = (long long) max_tasks * kNativeW2RowBlocks;
+    const unsigned grid = (unsigned) std::min<long long>(work, kNativeDevTargetBlocks);
+    const size_t smem = (size_t) native_grid_words<TY>() * sizeof(uint32_t);
+    iq_native_single_w2_grouped_dev_kernel<TY><<<grid, 256, smem, s>>>(
+        task_blob, task_start, task_rows, count_dev, max_tasks, max_entries, (const block_q8_1*) hq, partials,
+        row_bytes, w1_bytes);
+}
+
+}  // namespace
+
+bool iq_native_device_plan_supported(int w1_type, int w2_type) noexcept {
+    return native_single_supported(w1_type) && native_single_supported(w2_type);
+}
+
+bool iq_native_single_w1_grouped_dev(int w1_type, size_t w1_row_bytes, const uint64_t* task_blob,
+                                     const int32_t* task_start, const int32_t* task_rows, const int32_t* token_rows,
+                                     const int32_t* count_dev, int max_tasks, const void* xq_scratch, float* h_scratch,
+                                     int max_entries, void* stream) {
+    if (!native_single_supported(w1_type)) return false;
+    if (max_tasks <= 0 || max_entries <= 0) return true;
+    if (w1_row_bytes == 0 || count_dev == nullptr) return false;
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w1_type) {
+#define DEV_W1_CASE(T)                                                                                                 \
+    case T:                                                                                                           \
+        launch_native_single_w1_grouped_dev<T>(task_blob, task_start, task_rows, token_rows, count_dev, max_tasks,     \
+                                               max_entries, xq_scratch, h_scratch, w1_row_bytes, s);                   \
+        break;
+        DEV_W1_CASE(16)
+        DEV_W1_CASE(17)
+        DEV_W1_CASE(18)
+        DEV_W1_CASE(21)
+        DEV_W1_CASE(22)
+#undef DEV_W1_CASE
+        default: return false;
+    }
+    check("iq_native_single_w1_grouped_dev");
+    return true;
+}
+
+bool iq_native_act_quant_grouped_dev(const float* h_scratch, const int32_t* count_dev, int max_entries,
+                                     void* hq_scratch, void* stream) {
+    if (max_entries <= 0) return true;
+    if (count_dev == nullptr) return false;
+    const unsigned gy = (unsigned) std::min(max_entries, 1024);
+    const dim3 grid((unsigned) ((kNativeSingleHidden / 32 + 7) / 8), gy);
+    iq_native_act_quant_grouped_dev_kernel<<<grid, 256, 0, (cudaStream_t) stream>>>(
+        h_scratch, (block_q8_1*) hq_scratch, count_dev, max_entries);
+    check("iq_native_act_quant_grouped_dev");
+    return true;
+}
+
+bool iq_native_single_w2_grouped_dev(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* task_blob,
+                                     const int32_t* task_start, const int32_t* task_rows, const int32_t* count_dev,
+                                     int max_tasks, const void* hq_scratch, float* partials, int max_entries,
+                                     void* stream) {
+    if (!native_single_supported(w2_type)) return false;
+    if (max_tasks <= 0 || max_entries <= 0) return true;
+    if (w2_row_bytes == 0 || count_dev == nullptr) return false;
+    cudaStream_t s = (cudaStream_t) stream;
+    switch (w2_type) {
+#define DEV_W2_CASE(T)                                                                                                 \
+    case T:                                                                                                           \
+        launch_native_single_w2_grouped_dev<T>(task_blob, task_start, task_rows, count_dev, max_tasks, max_entries,   \
+                                               hq_scratch, partials, w2_row_bytes, w1_bytes, s);                       \
+        break;
+        DEV_W2_CASE(16)
+        DEV_W2_CASE(17)
+        DEV_W2_CASE(18)
+        DEV_W2_CASE(21)
+        DEV_W2_CASE(22)
+#undef DEV_W2_CASE
+        default: return false;
+    }
+    check("iq_native_single_w2_grouped_dev");
+    return true;
 }
 
 void iq_dequant_f16(int t, const void* src, int64_t n, uint16_t* dst, void* stream, const float* scale) {

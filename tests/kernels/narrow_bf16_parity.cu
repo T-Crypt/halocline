@@ -36,6 +36,17 @@ __host__ __device__ unsigned e2m1_word(unsigned i) {
     return w;
 }
 
+__global__ void unscaled_pairs(unsigned* got, unsigned* alt) {
+    const unsigned c = threadIdx.x;
+    float lo, hi;
+    bk::e2m1x2_f32(c, lo, hi);
+    unsigned t[4];
+    bk::e2m1x8_bf16x2_via_f16(c, t);
+    got[2 * c] = __float_as_uint(lo);
+    got[2 * c + 1] = __float_as_uint(hi);
+    alt[c] = t[0];
+}
+
 __global__ void e2m1(unsigned* got, unsigned* alt) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned s = i >> 8;
@@ -98,6 +109,22 @@ int main() {
     for (unsigned i = 0; i < kN; ++i)
         for (int half = 0; half < 2; ++half) check("e4m3x2", i, half, g[i], a[i], e4m3f(i >> (8 * half)));
     std::printf("e4m3x2: NaN 0x7f -> 0x%04x, 0xff -> 0x%04x\n", g[0x7f] & 0xffffu, g[0xff] & 0xffffu);
+
+    unscaled_pairs<<<1, 256>>>(got, alt);
+    if (cudaGetLastError() != cudaSuccess ||
+        cudaMemcpy(g.data(), got, 512 * sizeof(unsigned), cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(a.data(), alt, 256 * sizeof(unsigned), cudaMemcpyDeviceToHost) != cudaSuccess) {
+        std::printf("FAIL: unscaled E2M1 pair launch or copy\n");
+        return 1;
+    }
+    for (unsigned c = 0; c < 256; ++c) {
+        for (unsigned half = 0; half < 2; ++half) {
+            const unsigned via = (a[c] >> (16 * half)) << 16;
+            const unsigned host = bf16_of(e2m1f(c >> (4 * half))) << 16;
+            if ((g[2 * c + half] != via || via != host) && fails++ < 8)
+                std::printf("FAIL unscaled pair byte 0x%02x half %u\n", c, half);
+        }
+    }
 
     e2m1<<<kN / 256, 256>>>(got, alt);
     if (cudaMemcpy(g.data(), got, 4 * kN * sizeof(unsigned), cudaMemcpyDeviceToHost) != cudaSuccess ||

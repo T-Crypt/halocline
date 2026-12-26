@@ -1,14 +1,23 @@
 // halo/program/options.hpp - the `halo generate` flag set, resolved into one struct.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "halo/core/diag.hpp"
 #include "halo/kernels/cpu/pool.hpp"
+#include "halo/log.hpp"
+#include "halo/model/flags.hpp"
 #include "halo/model/rope_flags.hpp"
 #include "halo/platform/memory.hpp"
+#include "halo/platform/system.hpp"
 
 namespace halo::program {
 
@@ -37,10 +46,38 @@ struct CommonOptions {
     /// not hold that the expert profile ranks hottest are copied into RAM, the rest are read from the files in place
     /// (the GGUF shards when the model file has no experts section).  0 = the whole complement (--resident-experts).
     uint64_t resident_budget = 0;
+    /// --mmap-experts: keep the experts in the model file mapping instead of a resident RAM copy.
+    bool mmap_experts = false;
+    /// --resident-cpu-experts: keep the experts the GPU cache does not hold in RAM.
+    bool resident_cpu_experts = false;
+    /// Page-lock the resident expert copy when the driver allows it.
+    bool resident_pin = false;
+    /// --resident-experts: keep the hottest experts that fit when the whole complement does not fit.
+    bool resident_soft = false;
+    uint64_t resident_headroom = 8ull << 30;   ///< RAM left free by a resident expert copy
+    /// --no-pool: do not start the CPU expert pool.
+    bool no_pool = false;
+    /// --no-capture: run the layers directly instead of replaying captured graphs.
+    bool no_capture = false;
+    /// --prefill: prompt block geometry for models that take it.
+    int64_t prefill_chunk = 0;
+    bool prefill_auto = false;
+    bool prefill_given = false;
+    int64_t prefill_auto_max = 8192;
+    bool prefill_auto_fit = false;
+    /// --prefill-cpu-share: share of streamed prompt experts the CPU computes.
+    double prefill_cpu_share = 0.6;
+    bool prefill_cpu_share_given = false;
+    /// --short-read N: read a fresh prompt part of at most N tokens through decode windows.
+    int64_t short_read = 64;
+    /// --prompt-cache-every N: also checkpoint every N fresh prompt tokens (0 = only at part boundaries).
+    int64_t prompt_cache_every = 16384;
+    /// --expert-profile-save FILE: write the learned expert placement at exit and periodically.
+    std::string expert_profile_save;
+    double expert_profile_save_min = 10.0;
     /// Slots of VRAM-resident experts.  **0 = off, and off is the default.**  Switching the cache on moves work off the
     /// CPU pool (the model's hit kernel).
     int expert_cache = 0;
-    bool no_prompt_skip = false;  ///< --no-prompt-skip: every prompt row through every layer
     std::string kv;               ///< --kv: the KV storage, as each model names it (empty: the model's default)
     /// --rope-scaling, --rope-scale, --yarn-* ...: taken by the models that extend their context (halo/model/rope_flags.hpp)
     halo::model::RopeFlags rope;
@@ -51,6 +88,13 @@ struct CommonOptions {
     std::string mtp_kv;
     /// --mtp-window N: cells of context the dense drafter reads, its cache a ring of N + 15 (0: every cell, the default)
     int64_t mtp_window = 0;
+    bool mtp_window_given = false;
+    /// Control vectors on the residual stream, with llama.cpp's flags. None by default; --serve switches a loaded
+    /// one per request.
+    std::vector<std::pair<std::string, float>> cvec_files;
+    int cvec_first = -1, cvec_last = -1;   ///< llama.cpp's defaults: 1 .. the last layer
+    int cvec_mode = 1;                     ///< 0 = project, 1 = add (llama.cpp's default)
+    int cvec_single = -1;                  ///< --cvec-dir single:L (project mode): layer L's direction everywhere
     /// --long-context (dense): the 262,144-cell profile, rotated 4-bit K and V with the drafter's int8 ring, for a task
     /// that needs the context and accepts the measured KLD cost (docs/precision/qwen38-27b.md); flags given win
     bool long_context = false;
@@ -65,6 +109,9 @@ struct CommonOptions {
     /// this reserve for the graphs, the hit scratch and the head.
     int vram_reserve_mib = 700;
     bool vram_reserve_given = false;   // --vram-reserve-mib on the command line (no smaller automatic reserve)
+    /// --vram-elastic: the VRAM expert cache in physical segments so `VRAM [mib]` can give VRAM back and take it again.
+    bool vram_elastic = false;
+    int64_t vram_segment_mib = 512;
     /// --grammar on|off: a request's "grammar" key is enforced on the sampled tokens (the vocabulary is read from the
     /// pack at start).  Off: the key is ignored and the decode loop pays one pointer test per window.
     bool grammar = false;
@@ -98,16 +145,12 @@ struct CommonOptions {
     /// of the drafter's drafts, where the draft policy expects it to pay (halo/spec/draft_policy.hpp).  Read by the models
     /// that take --suffix-draft; 0 = the drafter only.
     int suffix_draft = 3;
+    /// --mtp-max-t M: cap the drafter's own windows at M tokens (0 = --spec; prompt lookup may use --spec).
+    int mtp_max_t = 0;
     std::string spec_oracle;
-    int draft_experts = 32;            ///< --draft-experts N: the drafter's routed experts each stage keeps (0: all)
-    int drafter_device = -1;           ///< --diag-drafter-gpu N: the CUDA device it runs on (-1: the main card)
     bool diag_teacher = false;         ///< --diag-teacher: --spec-oracle's tokens go on whatever the picks
-    bool diag_tier_frozen = false;     ///< --diag-tier-frozen: the VRAM tier keeps what it holds
-    std::string diag_dump;                 ///< --diag-dump DIR: a model's per-layer tensors, off by default
-    int diag_tier_ram = -1, diag_tier_vram = -1;   ///< --diag-tier-ram / --diag-tier-vram: fixed expert-tier sizes
     bool diag_serial_prompt = false;       ///< --diag-serial-prompt: an adapter model reads its prompt one decode step at a time
     std::string diag_logits;               ///< --diag-logits FILE: an adapter model writes the logits of each decoded row
-    bool diag_no_gdp_graphs = false;       ///< --diag-no-gdp-graphs: the mistral5 session runs the GDP mixer direct, never captures
     std::vector<std::string> images;       ///< --image FILE ... with --image-at N: the picture's block goes before token N
     std::vector<int64_t> image_at;
     bool image_pad_given = false;
@@ -123,6 +166,8 @@ struct CommonOptions {
     /// model file's `vision/mmproj` section in place; its weights stay in pinned host memory; each ENC command borrows
     /// expert-cache slots, encodes in them and refills them.
     bool vision_in_engine = false;
+    /// `--vision-weights resident|on-demand`: where the image encoder's weights wait between images.
+    std::string vision_weights = "resident";
     /// --serve: how many conversation checkpoints to keep between requests (0 = every request reads its whole prompt
     /// again).  One is the GDN recurrence of the 36 layers, the QSA indexer tails and the PLE history (~118 MB of host
     /// RAM); the KV cache itself is positional and stays where it is.
@@ -158,5 +203,141 @@ struct CommonOptions {
     /// Filled by the model's finish_flags; the start warns about each and --serve reports them (INFO lossy=).
     std::vector<LossyFlag> lossy;
 };
+
+inline constexpr int kVramStallMib = 256;
+inline constexpr int kVramFloorMib = 128;
+inline int common_vram_floor_mib() { return halo::platform::gpu_memory_pages() ? kVramStallMib : kVramFloorMib; }
+
+/// Values every model rejects before its adapter-specific range checks.
+inline std::optional<int> validate_common_options(CommonOptions& o, int min_vram_reserve_mib) {
+    if (o.max_context > 2147483647LL - 8) {
+        halo::log::error("halo generate", "--max-context must be below 2^31");
+        return 2;
+    }
+    if (o.max_new <= 0 || o.max_context <= 0 || o.max_new > o.max_context ||
+        (int64_t) o.tokens.size() > o.max_context - o.max_new) {
+        halo::log::error("halo generate", "positive --max-new and --max-context must fit the prompt and generation");
+        return 2;
+    }
+    if (const auto code = halo::model::check_rope_flags(o.rope, "halo generate")) return code;
+    if (!std::isfinite(o.temperature) || o.temperature < 0 || !std::isfinite(o.top_p) || o.top_p <= 0 ||
+        o.top_p > 1 || o.top_k < 0 || o.expert_cache < -1 || o.pool_workers < 0) {
+        halo::log::error("halo generate", "invalid sampling or resource parameter");
+        return 2;
+    }
+    if (!(o.prefill_cpu_share >= 0.0 && o.prefill_cpu_share <= 1.0)) {
+        halo::log::error("halo generate", "--prefill-cpu-share must be a number from 0 to 1");
+        return 2;
+    }
+    if (o.vram_reserve_given && o.vram_reserve_mib < min_vram_reserve_mib) {
+        halo::log::error("halo", "--vram-reserve-mib %d leaves less VRAM free than the engine needs once everything "
+                         "is loaded; the smallest safe value is %d", o.vram_reserve_mib, min_vram_reserve_mib);
+        return 2;
+    }
+    if (o.vision_weights != "resident" && o.vision_weights != "on-demand") {
+        halo::log::error("halo", "--vision-weights must be resident or on-demand");
+        return 2;
+    }
+    if (o.vram_elastic) {
+        const char* why = !o.serve ? "it works between requests of --serve"
+                                   : o.vram_segment_mib < 64 ? "--vram-segment-mib is below 64" : nullptr;
+        if (why != nullptr) {
+            halo::log::warn("halo", "--vram-elastic is off: %s", why);
+            o.vram_elastic = false;
+        }
+    }
+    return std::nullopt;
+}
+
+/// Parse the flags whose meaning and representation are shared by every model.
+inline bool parse_common_flag(const std::string& a, model::FlagArgs& args, CommonOptions& o, int& code) {
+    (void) code;
+    if (a == "--kv") o.kv = args.next("--kv");
+    else if (a == "--spec") { o.spec = std::atoi(args.next("--spec")); o.spec_given = true; }
+    else if (a == "--draft-vocab") o.draft_vocab = args.next("--draft-vocab");
+    else if (a == "--draft-log") halo::core::diagnostics().draft_log = args.next("--draft-log");
+    else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(args.next("--suffix-draft")));
+    else if (a == "--mtp-window") {
+        o.mtp_window = std::atoll(args.next("--mtp-window"));
+        o.mtp_window_given = true;
+    }
+    else return false;
+    return true;
+}
+
+/// Parse the expert-cache, prompt-chunking and control-vector flags shared by the expert models.
+/// The dense model stack rejects these flags.
+inline bool parse_expert_flag(const std::string& a, model::FlagArgs& args, CommonOptions& o, int& code) {
+    if (a == "--mmap-experts") o.mmap_experts = true;
+    else if (a == "--resident-cpu-experts") { o.resident_cpu_experts = true; o.resident_headroom = 0; }
+    else if (a == "--resident-experts") {
+        o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
+        o.resident_headroom = 0;
+    }
+    else if (a == "--no-pool") o.no_pool = true;
+    else if (a == "--no-capture") o.no_capture = true;
+    else if (a == "--vision-weights") {
+        o.vision_weights = args.next("--vision-weights");
+    }
+    else if (a == "--prefill") {
+        const std::string v = args.next("--prefill");
+        o.prefill_given = true;
+        o.prefill_auto = v == "auto" || v.rfind("auto:", 0) == 0;
+        // auto:N (N = 16384 or 32768) lets auto take chunks above 8192
+        const long long want_max = v.rfind("auto:", 0) == 0 ? std::atoll(v.c_str() + 5) : 8192;
+        o.prefill_auto_fit = v == "auto";
+        o.prefill_auto_max = o.prefill_auto_fit || want_max >= 32768 ? 32768
+                             : want_max >= 16384                     ? 16384
+                                                                     : 8192;
+        o.prefill_chunk = o.prefill_auto ? o.prefill_auto_max : std::atoll(v.c_str());
+    }
+    else if (a == "--prefill-cpu-share") {
+        o.prefill_cpu_share = std::atof(args.next("--prefill-cpu-share"));
+        o.prefill_cpu_share_given = true;
+    }
+    else if (a == "--short-read") o.short_read = std::max(0LL, std::atoll(args.next("--short-read")));
+    else if (a == "--prompt-cache-every")
+        o.prompt_cache_every = std::max(0LL, std::atoll(args.next("--prompt-cache-every")));
+    else if (a == "--expert-profile-save") o.expert_profile_save = args.next("--expert-profile-save");
+    else if (a == "--expert-profile-save-every")
+        o.expert_profile_save_min = std::atof(args.next("--expert-profile-save-every"));
+    else if (a == "--mtp-max-t") o.mtp_max_t = std::max(0, std::atoi(args.next("--mtp-max-t")));
+    else if (a == "--control-vector") o.cvec_files.push_back({args.next("--control-vector"), 1.0f});
+    else if (a == "--control-vector-scaled") {
+        std::stringstream list(args.next("--control-vector-scaled"));
+        std::string item;
+        while (std::getline(list, item, ',')) {
+            const size_t colon = item.rfind(':');
+            char* end = nullptr;
+            const float sc = colon == std::string::npos ? 0.0f : std::strtof(item.c_str() + colon + 1, &end);
+            if (colon == std::string::npos || colon == 0 || end == item.c_str() + colon + 1 || *end != '\0') {
+                halo::log::error("halo", "--control-vector-scaled: expected FILE:SCALE, got '%s'", item.c_str());
+                code = 2;
+                return true;
+            }
+            o.cvec_files.push_back({item.substr(0, colon), sc});
+        }
+    }
+    else if (a == "--control-vector-layer-range") {
+        o.cvec_first = std::atoi(args.next("--control-vector-layer-range"));
+        o.cvec_last = std::atoi(args.next("--control-vector-layer-range"));
+    }
+    else if (a == "--cvec-mode") {
+        const std::string m = args.next("--cvec-mode");
+        if (m == "project") o.cvec_mode = 0;
+        else if (m == "add") o.cvec_mode = 1;
+        else { halo::log::error("halo", "--cvec-mode: add or project, got '%s'", m.c_str()); code = 2; return true; }
+    }
+    else if (a == "--cvec-dir") {
+        const std::string d = args.next("--cvec-dir");
+        if (d == "per-layer") o.cvec_single = -1;
+        else if (d.rfind("single:", 0) == 0) o.cvec_single = std::atoi(d.c_str() + 7);
+        else { halo::log::error("halo", "--cvec-dir: per-layer or single:L, got '%s'", d.c_str()); code = 2; return true; }
+    }
+    else if (a == "--vram-elastic") o.vram_elastic = true;
+    else if (a == "--vram-segment-mib") o.vram_segment_mib = std::atoll(args.next("--vram-segment-mib"));
+    else return false;
+    return true;
+}
 
 }  // namespace halo::program

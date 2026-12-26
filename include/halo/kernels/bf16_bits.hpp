@@ -19,6 +19,10 @@
 #include <cstring>
 
 #if defined(__CUDACC__)
+#include <cuda_bf16.h>
+#endif
+
+#if defined(__CUDACC__)
 #define BF16_HD __host__ __device__
 #else
 #define BF16_HD
@@ -48,5 +52,12 @@ BF16_HD inline float f32_from_bf16(uint16_t h) {
     std::memcpy(&f, &i, 4);
     return f;
 }
+
+#if defined(__CUDACC__)
+/// Hardware round-to-nearest-even conversion for device kernels.
+__device__ __forceinline__ uint16_t native_bf16_from_f32(float f) {
+    return __bfloat16_as_ushort(__float2bfloat16_rn(f));
+}
+#endif
 
 }  // namespace halo::kernels

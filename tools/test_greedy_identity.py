@@ -39,11 +39,12 @@ class GreedyIdentity(unittest.TestCase):
         self.assertEqual(args, ["--model", str(pack), "--spec", "8", "--max-context", "8192"])
         self.assertNotIn("--adapt-swaps", args)
 
-    def test_mistral5_pins_no_adaptive_swaps(self):
+    def test_mistral5_pins_adaptive_swaps(self):
         pack = self.pack("mistral5")
-        self.assertEqual(gi.pinned_flags(str(pack)), [])
+        self.assertEqual(gi.pinned_flags(str(pack)), ["--adapt-swaps", "0"])
         self.assertEqual(gi.engine_args(str(pack), ["--spec", "0"]),
-                         ["--model", str(pack), "--spec", "0", "--max-context", "8192"])
+                         ["--model", str(pack), "--spec", "0", "--max-context", "8192",
+                          "--adapt-swaps", "0"])
 
     def test_sparse_pack_pins_adaptive_swaps_and_keeps_the_tier(self):
         pack = self.pack("qwen4exp")
@@ -56,7 +57,7 @@ class GreedyIdentity(unittest.TestCase):
         import ppl_gate  # noqa: E402  (tools/ is on sys.path)
         # the dense engine refuses --adapt-swaps as unknown, so the 27B's gates need none
         self.assertEqual(ppl_gate.placement_flags(str(self.pack("qwen35"))), [])
-        self.assertEqual(ppl_gate.placement_flags(str(self.pack("mistral5"))), [])
+        self.assertEqual(ppl_gate.placement_flags(str(self.pack("mistral5"))), ["--adapt-swaps", "0"])
         self.assertEqual(ppl_gate.placement_flags(str(self.pack("qwen4exp"))), ["--adapt-swaps", "0"])
         self.assertEqual(ppl_gate.placement_flags(str(self.dir / "missing.halo")), ["--adapt-swaps", "0"])
 

@@ -29,13 +29,12 @@
 // group blocks differently: IQ4_XS takes 16 blocks per iteration with 4 warps and 8 with 2, so at n_in = 2048 (8
 // blocks of 256) each thread holds at most one block in both layouts and they coincide; its case uses n_in = 4096.
 //
-// THE TENSOR-CORE PATH (MMVQ_MMA).  Where the device runs it, IQ4_XS calls with T > 1 in exact mode take
+// THE TENSOR-CORE PATH.  Where the device runs it, IQ4_XS calls with T > 1 in exact mode take
 // native_iq4_xs_mma_kernel.  The last section turns it on with native_mmvq_set_mma and compares, on the same Q8_1
 // bytes, its T-column call against the exact dp4a multi-column kernel (the setter off) and against T single-column
 // calls (the ncols == 1 kernel, which the tensor-core path never replaces), bitwise, over row tails, rows of 1, 10,
 // 16, 24 and 48 blocks, both block sizes the launcher picks, and weights / activations off their 8- and 16-byte
-// alignment; the launch counter must move on every tensor-core call, or the check checked nothing.  With
-// MMVQ_MMA=1 in the environment the sweeps above take it for their IQ4_XS case as well.
+// alignment; the launch counter must move on every tensor-core call, or the check checked nothing.
 //
 //     build/mmvq_multi_parity [--bench]      --bench: the dp4a and tensor-core kernels timed at the model's shapes
 //     build/mmvq_multi_parity --bench-types  every dense quant at the FFN shapes, T 1-6 (no parity run)
@@ -45,6 +44,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -343,7 +343,7 @@ bool compare_mma(const MmaCase& c, int T, int w_off, int x_off, cudaStream_t s) 
 
 int mma_section(cudaStream_t s) {
     namespace k = halo::kernels;
-    std::printf("\n=== tensor-core IQ4_XS (MMVQ_MMA) ===\n");
+    std::printf("\n=== tensor-core IQ4_XS ===\n");
     if (!k::native_mmvq_mma_available()) {
         std::printf("not available on this device or build (needs int8 tensor cores): skipped\n");
         return 0;
@@ -579,18 +579,458 @@ void bench_types(cudaStream_t s) {
     cudaEventDestroy(e1);
 }
 
+// ---- decode-width fixtures: golden output bits and native vs iq_mmvq timing
+struct DecodeType {
+    const char* name;
+    int type;
+    int block_elems;
+    int block_bytes;
+    int scale_at[2];
+};
+const DecodeType DECODE_TYPES[] = {
+    {"Q8_0", 8, 32, 34, {0, -1}},
+    {"Q4_K", 12, 256, 144, {0, 2}},
+    {"IQ4_XS", 23, 256, 136, {0, -1}},
+};
+struct DecodeShape {
+    int n_in;
+    int n_out;
+    bool head;
+};
+const DecodeShape DECODE_SHAPES[] = {
+    {3072, 4096, false}, {3072, 256, false}, {3072, 128, false}, {3072, 768, false},
+    {3072, 512, false},  {3072, 151936, true},
+};
+const DecodeShape GOLDEN_SHAPES[] = {
+    {3072, 4096, false}, {3072, 256, false}, {3072, 128, false}, {3072, 768, false},
+    {3072, 512, false},  {3072, 130, false}, {768, 130, false},  {1024, 130, false},
+    {2048, 130, false},  {17408, 130, false},
+};
+
+std::vector<uint8_t> decode_weights(const DecodeType& t, int n_in, int n_out, std::mt19937& rng) {
+    const std::size_t wbytes = halo::kernels::native_mmvq_weight_bytes(t.type, n_in, n_out);
+    std::vector<uint8_t> w(wbytes);
+    for (auto& b : w) b = (uint8_t) (rng() & 0xff);
+    const std::size_t n_blocks = (std::size_t) n_out * (std::size_t) (n_in / t.block_elems);
+    for (std::size_t k = 0; k < n_blocks; ++k)
+        for (int at : t.scale_at)
+            if (at >= 0) {
+                const uint16_t h = sane_half(rng);
+                std::memcpy(&w[k * (std::size_t) t.block_bytes + (std::size_t) at], &h, 2);
+            }
+    return w;
+}
+
+uint64_t hash_update(uint64_t h, const void* data, std::size_t bytes) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (std::size_t i = 0; i < bytes; ++i) {
+        h ^= p[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+// Combined hash of the outputs at T = 1..8 for one (type, n_in, n_out).  Returns false on allocation failure and
+// prints the reason; does not throw.
+bool decode_golden_hash(const DecodeType& t, int n_in, int n_out, cudaStream_t s, bool print, uint64_t& hash,
+                        bool& alloc_failed) {
+    namespace k = halo::kernels;
+    alloc_failed = false;
+    const std::size_t wbytes = k::native_mmvq_weight_bytes(t.type, n_in, n_out);
+    const std::size_t qbytes = (std::size_t) 8 * (std::size_t) (n_in / 32) * 36;
+    const std::size_t ybytes = (std::size_t) 8 * (std::size_t) n_out * 4;
+    std::size_t free_b = 0, total_b = 0;
+    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
+        cudaGetLastError();
+        free_b = 0;
+    }
+    if (free_b != 0 && free_b < wbytes + qbytes + ybytes + (32ull << 20)) {
+        std::printf("  golden %-7s %5d x %6d: skipped, needs %zu MiB, free %zu MiB\n", t.name, n_in, n_out,
+                    (wbytes + qbytes + ybytes) >> 20, free_b >> 20);
+        return false;
+    }
+    std::mt19937 wrng(0x9e3779b9u + (unsigned) t.type * 7919u + (unsigned) n_in * 131u + (unsigned) n_out * 17u);
+    std::mt19937 xrng(0x1234abcdu + (unsigned) t.type * 65537u + (unsigned) n_in);
+    const auto w = decode_weights(t, n_in, n_out, wrng);
+    std::vector<float> x((std::size_t) 8 * n_in);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    for (auto& v : x) v = nd(xrng);
+    uint8_t *dw = nullptr, *dxq = nullptr;
+    float *dx = nullptr, *dy = nullptr;
+    const cudaError_t e1 = cudaMalloc(&dw, wbytes);
+    const cudaError_t e2 = e1 == cudaSuccess ? cudaMalloc(&dxq, qbytes) : e1;
+    const cudaError_t e3 = e2 == cudaSuccess ? cudaMalloc(&dx, x.size() * 4) : e2;
+    const cudaError_t e4 = e3 == cudaSuccess ? cudaMalloc(&dy, ybytes) : e3;
+    if (e4 != cudaSuccess) {
+        alloc_failed = true;
+        std::printf("  golden %-7s %5d x %6d: ALLOCATION FAILED: %s\n", t.name, n_in, n_out,
+                    cudaGetErrorString(e4));
+        cudaFree(dw);
+        cudaFree(dxq);
+        cudaFree(dx);
+        cudaFree(dy);
+        cudaGetLastError();
+        return false;
+    }
+    bool ok = true;
+    const cudaError_t upload = cudaMemcpy(dw, w.data(), wbytes, cudaMemcpyHostToDevice);
+    const cudaError_t upload_x = upload == cudaSuccess ? cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice)
+                                                       : upload;
+    if (upload_x != cudaSuccess) {
+        std::printf("  golden %-7s %5d x %6d: upload failed: %s\n", t.name, n_in, n_out,
+                    cudaGetErrorString(upload_x));
+        ok = false;
+    }
+    if (ok) {
+        k::quantize_q8_1_rows(dx, 8, n_in, dxq, s);
+        uint64_t h = 1469598103934665603ull;
+        std::vector<float> out;
+        bool stream_checked = false;
+        for (int T = 1; T <= 8 && ok; ++T) {
+            k::native_mmvq(t.type, dw, dxq, dy, n_in, n_out, T, s);
+            if (cudaStreamSynchronize(s) != cudaSuccess) {
+                cudaGetLastError();
+                ok = false;
+                break;
+            }
+            out.resize((std::size_t) T * n_out);
+            if (cudaMemcpy(out.data(), dy, out.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess) {
+                cudaGetLastError();
+                ok = false;
+                break;
+            }
+            if (t.type == 8 && T == 1) {
+                float* dy2 = nullptr;
+                if (cudaMalloc(&dy2, (std::size_t) n_out * 4) == cudaSuccess) {
+                    k::native_q8_0_mmvq_stream(dw, dxq, dy2, n_in, n_out, s);
+                    std::vector<float> out2((std::size_t) n_out);
+                    const bool r = cudaStreamSynchronize(s) == cudaSuccess &&
+                                   cudaMemcpy(out2.data(), dy2, out2.size() * 4, cudaMemcpyDeviceToHost) == cudaSuccess;
+                    stream_checked = r && std::memcmp(out.data(), out2.data(), out.size() * 4) == 0;
+                    if (!r || !stream_checked) {
+                        std::printf("  golden Q8_0 %5d x %6d T=1: stream variant differs from plain\n", n_in, n_out);
+                        ok = false;
+                    }
+                } else {
+                    cudaGetLastError();
+                }
+                cudaFree(dy2);
+            }
+            const uint32_t th = (uint32_t) T;
+            h = hash_update(h, &th, sizeof th);
+            h = hash_update(h, out.data(), out.size() * 4);
+        }
+        if (ok) {
+            hash = h;
+            if (print)
+                std::printf("    {%d, %d, %d, 0x%016llxULL},   // %s T=1..8%s\n", t.type, n_in, n_out,
+                            (unsigned long long) hash, t.name, stream_checked ? " (stream checked)" : "");
+        }
+    }
+    cudaFree(dw);
+    cudaFree(dxq);
+    cudaFree(dx);
+    cudaFree(dy);
+    return ok;
+}
+
+struct GoldenEntry {
+    int type;
+    int n_in;
+    int n_out;
+    uint64_t hash;
+};
+// Filled from the unmodified kernels (--golden-print); the default test checks these bitwise.
+const GoldenEntry GOLDEN[] = {
+    {8, 3072, 4096, 0x3eacc01f5fc63a4dULL}, {8, 3072, 256, 0x5209f4bef90e0e45ULL},
+    {8, 3072, 128, 0xa6815b52615ed901ULL},  {8, 3072, 768, 0xb299a67f0419c58bULL},
+    {8, 3072, 512, 0x92f7c4ac20b8011fULL},  {8, 3072, 130, 0xe12480d5ab45d8d1ULL},
+    {8, 768, 130, 0x2e92b4a9b1c702b1ULL},   {8, 1024, 130, 0xf02772bb90c49fe6ULL},
+    {8, 2048, 130, 0xaeb201397f65b3bbULL},  {8, 17408, 130, 0xd1c670905160aa8bULL},
+    {12, 3072, 4096, 0x5c6083d7c8c51f18ULL}, {12, 3072, 256, 0xb30f1423f11b6b4fULL},
+    {12, 3072, 128, 0x457226acf5fa1589ULL},  {12, 3072, 768, 0x9c09f1457930708eULL},
+    {12, 3072, 512, 0x66cdd9a5a3527e41ULL},  {12, 3072, 130, 0xd07eaad084e50138ULL},
+    {12, 768, 130, 0x6a40163107d49d1fULL},   {12, 1024, 130, 0xdba09bef80796ab3ULL},
+    {12, 2048, 130, 0x9e71e1b36ab9e87dULL},  {12, 17408, 130, 0xfce6148c285a6786ULL},
+    {23, 3072, 4096, 0xdfeb5c6cc7dff07cULL}, {23, 3072, 256, 0xb4a7e0503b854afeULL},
+    {23, 3072, 128, 0xa2c8b5c95ad44048ULL},  {23, 3072, 768, 0x022a0bfd003ba422ULL},
+    {23, 3072, 512, 0xb39d042d8799cee8ULL},  {23, 3072, 130, 0x8e750ced7df47626ULL},
+    {23, 768, 130, 0xd7ad95e7ceda2f10ULL},   {23, 1024, 130, 0x99ff403674f263b5ULL},
+    {23, 2048, 130, 0xc1dc77f0e1f662f9ULL},  {23, 17408, 130, 0xa611751739ed89b8ULL},
+};
+const GoldenEntry GOLDEN_HEAD[] = {
+    {23, 3072, 151936, 0xfa0af8f0e87230fbULL},
+};
+
+int golden_section(cudaStream_t s, bool include_head, bool print_only) {
+    int bad = 0, checked = 0, alloc_failed = 0;
+    if (!print_only) {
+        std::printf("\n=== decode golden bits ===\n");
+    }
+    for (const DecodeType& t : DECODE_TYPES) {
+        for (const DecodeShape& sh : GOLDEN_SHAPES) {
+            uint64_t h = 0;
+            bool af = false;
+            if (!decode_golden_hash(t, sh.n_in, sh.n_out, s, print_only, h, af)) {
+                if (af) ++alloc_failed;
+                if (!print_only) bad += 1;
+                continue;
+            }
+            if (print_only) continue;
+            bool found = false;
+            for (const GoldenEntry& g : GOLDEN)
+                if (g.type == t.type && g.n_in == sh.n_in && g.n_out == sh.n_out) {
+                    found = true;
+                    ++checked;
+                    if (g.hash != h) {
+                        std::printf("  %-7s %5d x %6d: hash %016llx != golden %016llx  FAIL\n", t.name, sh.n_in,
+                                    sh.n_out, (unsigned long long) h, (unsigned long long) g.hash);
+                        ++bad;
+                    }
+                    break;
+                }
+            if (!found) {
+                std::printf("  %-7s %5d x %6d: no golden entry  FAIL\n", t.name, sh.n_in, sh.n_out);
+                ++bad;
+            }
+        }
+    }
+    if (include_head || print_only) {
+        const DecodeType& t = DECODE_TYPES[2];   // IQ4_XS output head
+        uint64_t h = 0;
+        bool af = false;
+        if (decode_golden_hash(t, 3072, 151936, s, print_only, h, af)) {
+            if (!print_only) {
+                bool found = false;
+                for (const GoldenEntry& g : GOLDEN_HEAD)
+                    if (g.type == t.type && g.n_in == 3072 && g.n_out == 151936) {
+                        found = true;
+                        ++checked;
+                        if (g.hash != h) {
+                            std::printf("  %-7s  3072 x 151936: hash %016llx != golden %016llx  FAIL\n", t.name,
+                                        (unsigned long long) h, (unsigned long long) g.hash);
+                            ++bad;
+                        }
+                        break;
+                    }
+                if (!found) {
+                    std::printf("  %-7s  3072 x 151936: no golden entry  FAIL\n", t.name);
+                    ++bad;
+                }
+            }
+        } else if (af) {
+            ++alloc_failed;
+        }
+    }
+    if (!print_only) {
+        std::printf("decode golden: %d checked, %d bad, %d allocation failure(s)\n", checked, bad, alloc_failed);
+    }
+    return bad + alloc_failed;
+}
+
+// Microbenchmark: native_mmvq against iq_mmvq at decode widths T=1..4.  One weight ring at a time (at most 96 MiB
+// unless the matrix itself is larger, so the head is one copy), random-free zero weights and activations.
+void bench_decode(cudaStream_t s, bool include_head) {
+    namespace k = halo::kernels;
+    k::native_mmvq_set_multi_exact(true);
+    k::native_mmvq_set_mma(false);
+    std::printf("\n=== --bench-decode: us/call (GB/s of weights), weights cycled past L2 when they fit ===\n");
+    std::printf("%-7s %5s x %6s %2s %10s %8s %10s %8s %6s\n", "type", "n_in", "n_out", "T", "native us", "GB/s",
+                "iq us", "GB/s", "n/i");
+    cudaEvent_t e0, e1;
+    cudaEventCreate(&e0);
+    cudaEventCreate(&e1);
+    int alloc_failed = 0;
+    bool clock_warmed = false;
+    for (const DecodeType& t : DECODE_TYPES) {
+        for (const DecodeShape& sh : DECODE_SHAPES) {
+            if (sh.head && !include_head) continue;
+            const int n_in = sh.n_in, n_out = sh.n_out;
+            const std::size_t wbytes = k::native_mmvq_weight_bytes(t.type, n_in, n_out);
+            const std::size_t stride = (wbytes + 255) / 256 * 256;
+            const std::size_t budget = 96ull << 20;
+            int copies = (int) std::min<std::size_t>(4096, std::max<std::size_t>(2, budget / std::max<std::size_t>(stride, 1)));
+            if (stride >= budget / 2) copies = 1;
+            const std::size_t ring_bytes = (std::size_t) copies * stride;
+            const std::size_t qbytes = (std::size_t) 4 * (std::size_t) (n_in / 32) * 36;
+            const std::size_t ybytes = (std::size_t) 4 * std::size_t(n_out) * 4;
+            std::size_t free_b = 0, total_b = 0;
+            if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
+                cudaGetLastError();
+                free_b = 0;
+            }
+            if (free_b != 0 && free_b < ring_bytes + qbytes + ybytes + (64ull << 20)) {
+                std::printf("%-7s %5d x %6d: skipped, needs %zu MiB, free %zu MiB of %zu MiB\n", t.name, n_in,
+                            n_out, (ring_bytes + qbytes + ybytes) >> 20, free_b >> 20, total_b >> 20);
+                continue;
+            }
+            uint8_t *ring = nullptr, *dxq = nullptr;
+            float *dx = nullptr, *dy = nullptr;
+            const cudaError_t ea = cudaMalloc(&ring, ring_bytes);
+            const cudaError_t eb = ea == cudaSuccess ? cudaMalloc(&dxq, qbytes) : ea;
+            const cudaError_t ec = eb == cudaSuccess ? cudaMalloc(&dx, (std::size_t) n_in * 4) : eb;
+            const cudaError_t ed = ec == cudaSuccess ? cudaMalloc(&dy, ybytes) : ec;
+            if (ed != cudaSuccess) {
+                ++alloc_failed;
+                std::printf("%-7s %5d x %6d: ALLOCATION FAILED: %s\n", t.name, n_in, n_out, cudaGetErrorString(ed));
+                cudaFree(ring);
+                cudaFree(dxq);
+                cudaFree(dx);
+                cudaFree(dy);
+                cudaGetLastError();
+                continue;
+            }
+            cudaMemsetAsync(ring, 0x11, ring_bytes, s);
+            cudaMemsetAsync(dx, 0, (std::size_t) n_in * 4, s);
+            k::quantize_q8_1_rows(dx, 4, n_in, dxq, s);
+            cudaStreamSynchronize(s);
+            if (!clock_warmed) {   // hold the GPU busy until the clock governor is at a steady boosted state
+                const auto t0 = std::chrono::steady_clock::now();
+                for (;;) {
+                    for (int i = 0; i < 64; ++i) k::native_mmvq(t.type, ring, dxq, dy, n_in, n_out, 4, s);
+                    cudaStreamSynchronize(s);
+                    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() >= 2.0) break;
+                }
+                clock_warmed = true;
+            }
+            const int batch = wbytes >= (64ull << 20) ? 4 : wbytes >= (4ull << 20) ? 20 : 60;
+            const int trials = 7;
+            for (int T = 1; T <= 4; ++T) {
+                k::native_mmvq(t.type, ring, dxq, dy, n_in, n_out, T, s);
+                k::iq_mmvq(t.type, ring, dxq, dy, n_in, n_out, T, s);
+                cudaStreamSynchronize(s);
+                auto measure = [&](bool native, int trial) {
+                    cudaEventRecord(e0, s);
+                    for (int r = 0; r < batch; ++r) {
+                        const uint8_t* wp =
+                            ring + (std::size_t) (((std::size_t) trial * batch + r) % copies) * stride;
+                        if (native)
+                            k::native_mmvq(t.type, wp, dxq, dy, n_in, n_out, T, s);
+                        else
+                            k::iq_mmvq(t.type, wp, dxq, dy, n_in, n_out, T, s);
+                    }
+                    cudaEventRecord(e1, s);
+                    cudaEventSynchronize(e1);
+                    float ms = 0;
+                    cudaEventElapsedTime(&ms, e0, e1);
+                    return 1000.0 * ms / batch;
+                };
+                double best_n = 1e30, best_i = 1e30;
+                for (int trial = 0; trial < trials; ++trial) {
+                    if (trial & 1) {
+                        best_i = std::min(best_i, measure(false, trial));
+                        best_n = std::min(best_n, measure(true, trial));
+                    } else {
+                        best_n = std::min(best_n, measure(true, trial));
+                        best_i = std::min(best_i, measure(false, trial));
+                    }
+                }
+                std::printf("%-7s %5d x %6d %2d %10.2f %8.0f %10.2f %8.0f %6.2f\n", t.name, n_in, n_out, T, best_n,
+                            wbytes / best_n / 1e3, best_i, wbytes / best_i / 1e3, best_n / best_i);
+            }
+            cudaFree(ring);
+            cudaFree(dxq);
+            cudaFree(dx);
+            cudaFree(dy);
+        }
+    }
+    if (alloc_failed) std::printf("\n--bench-decode: %d allocation failure(s)\n", alloc_failed);
+    cudaEventDestroy(e0);
+    cudaEventDestroy(e1);
+}
+
+// The IQ4_XS row-grouping dispatch: short rows (blocks_per_row < 16) group 4 rows a block at T = 1 and 2 rows a
+// block at T > 1 when n_out fills the device's SMs, else 1 row a block. Each row's arithmetic is independent of the
+// grouping, so a submatrix call on the small-n_out layout must match the full matrix call's rows bitwise.
+int iq4_xs_rows_section(cudaStream_t s) {
+    namespace k = halo::kernels;
+    constexpr int n_in = 3072, IQ4XS = 23;
+    int sms = 0;
+    if (cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0) != cudaSuccess || sms <= 0) {
+        std::printf("\n=== IQ4_XS row grouping: no SM count, skipped ===\n");
+        return 0;
+    }
+    const int big_n_out = 48 * sms + 37;
+    const int widths[] = {1, 3, 5, 17, 37, 24 * sms - 1, 48 * sms - 1};
+    const bool env_mma = k::native_mmvq_mma();
+    k::native_mmvq_set_multi_exact(true);
+    k::native_mmvq_set_mma(false);
+    const std::size_t row_bytes = k::native_mmvq_weight_bytes(IQ4XS, n_in, 1);
+    const std::size_t wbytes = row_bytes * (std::size_t) big_n_out;
+    std::mt19937 rng(9001u + (unsigned) sms);
+    std::vector<uint8_t> w(wbytes);
+    for (auto& b : w) b = (uint8_t) (rng() & 0xff);
+    for (std::size_t blk = 0; blk < wbytes / 136; ++blk) {
+        const uint16_t h = sane_half(rng);
+        std::memcpy(&w[blk * 136], &h, 2);
+    }
+    const std::size_t qcol = k::native_q8_1_bytes(n_in, 1);
+    const std::size_t ybytes = (std::size_t) 4 * big_n_out * 4;
+    uint8_t *dw = nullptr, *xq = nullptr;
+    float *dx = nullptr, *ybig = nullptr, *ysmall = nullptr;
+    if (!ck(cudaMalloc(&dw, wbytes), "malloc w") || !ck(cudaMalloc(&xq, 4 * qcol), "malloc xq") ||
+        !ck(cudaMalloc(&dx, (std::size_t) 4 * n_in * 4), "malloc x") ||
+        !ck(cudaMalloc(&ybig, ybytes), "malloc y") || !ck(cudaMalloc(&ysmall, ybytes), "malloc y2"))
+        return 1;
+    std::vector<float> x((std::size_t) 4 * n_in);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    for (auto& v : x) v = nd(rng);
+    cudaMemcpy(dw, w.data(), wbytes, cudaMemcpyHostToDevice);
+    cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
+    k::quantize_q8_1_rows(dx, 4, n_in, xq, s);
+    int bad = 0;
+    std::printf("\n=== IQ4_XS row grouping (sms %d, thresholds n_out 24*%d and 48*%d) ===\n", sms, sms, sms);
+    for (int T = 1; T <= 4; ++T) {
+        cudaMemset(ybig, 0xee, ybytes);
+        k::native_mmvq(IQ4XS, dw, xq, ybig, n_in, big_n_out, T, s);
+        std::vector<uint32_t> big((std::size_t) T * big_n_out);
+        cudaMemcpy(big.data(), ybig, (std::size_t) T * big_n_out * 4, cudaMemcpyDeviceToHost);
+        for (int w_n : widths) {
+            const int off = 37;
+            cudaMemset(ysmall, 0xdd, ybytes);
+            k::native_mmvq(IQ4XS, (const uint8_t*) dw + (std::size_t) off * row_bytes, xq, ysmall, n_in, w_n, T,
+                           s);
+            std::vector<uint32_t> small((std::size_t) T * w_n);
+            cudaMemcpy(small.data(), ysmall, (std::size_t) T * w_n * 4, cudaMemcpyDeviceToHost);
+            long long diff = 0;
+            for (int j = 0; j < T; ++j)
+                for (int r = 0; r < w_n; ++r)
+                    diff += small[(std::size_t) j * w_n + r] != big[(std::size_t) j * big_n_out + off + r];
+            if (diff) ++bad;
+            std::printf("  T=%d n_out=%d (rows %d..%d of %d): %lld bitwise differences  %s\n", T, w_n, off,
+                        off + w_n - 1, big_n_out, diff, diff == 0 ? "ok" : "FAIL");
+        }
+    }
+    cudaFree(dw); cudaFree(xq); cudaFree(dx); cudaFree(ybig); cudaFree(ysmall);
+    k::native_mmvq_set_mma(env_mma);
+    return bad;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool do_bench = false, do_types = false;
+    bool do_bench = false, do_types = false, do_decode_bench = false, do_golden_print = false,
+         do_golden_head = false, do_head = true;
     for (int i = 1; i < argc; ++i) {
         do_bench |= std::string(argv[i]) == "--bench";
         do_types |= std::string(argv[i]) == "--bench-types";
+        do_decode_bench |= std::string(argv[i]) == "--bench-decode";
+        do_golden_print |= std::string(argv[i]) == "--golden-print";
+        do_golden_head |= std::string(argv[i]) == "--golden-head";
+        do_head &= std::string(argv[i]) != "--no-head";
     }
     cudaStream_t s;
     if (!ck(cudaStreamCreate(&s), "stream create")) return 1;
     if (do_types) {
         bench_types(s);
+        return 0;
+    }
+    if (do_decode_bench) {
+        bench_decode(s, do_head);
+        return 0;
+    }
+    if (do_golden_print) {
+        golden_section(s, do_golden_head, true);
         return 0;
     }
 
@@ -600,7 +1040,9 @@ int main(int argc, char** argv) {
     halo::kernels::native_mmvq_set_multi_exact(true);   // back to the default
     const int bad_mma = mma_section(s);
     const int bad_q80 = q80_section(s);
+    const int bad_rows = iq4_xs_rows_section(s);
     if (do_bench) { bench(s); bench_q80(s); }
+    const int bad_golden = golden_section(s, do_golden_head, false);
 
     std::printf("\nmulti_exact on:   %lld outputs compared, %lld differ bitwise, %lld non-finite\n",
                 on.checked, on.diff, on.nonfinite);
@@ -617,9 +1059,19 @@ int main(int argc, char** argv) {
                     "float64 reference.\n", bad_q80);
         return 1;
     }
+    if (bad_rows != 0) {
+        std::printf("\nmmvq_multi_parity: FAILED. %d IQ4_XS row-grouping case(s) differ bitwise from the full-matrix "
+                    "call.\n", bad_rows);
+        return 1;
+    }
     if (bad_mma != 0) {
         std::printf("\nmmvq_multi_parity: FAILED. %d tensor-core IQ4_XS case(s) differ from the dp4a kernels, have "
                     "non-finite outputs, did not take the tensor-core kernel or did not run.\n", bad_mma);
+        return 1;
+    }
+    if (bad_golden != 0) {
+        std::printf("\nmmvq_multi_parity: FAILED. %d decode golden fixture(s) changed bitwise or failed to run.\n",
+                    bad_golden);
         return 1;
     }
     if (bad != 0 || bad_off != 0) {

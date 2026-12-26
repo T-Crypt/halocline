@@ -176,6 +176,192 @@ void test_native_variable_layout() {
     source.close();
 }
 
+void test_open_layers_compact() {
+    using namespace halo::core;
+    constexpr int64_t layers = 2;
+    constexpr int64_t experts = 3;
+    const uint64_t sizes[layers] = {5, 9};
+    const uint64_t layer0 = sizes[0] * experts;
+    const uint64_t total = layer0 + sizes[1] * experts;
+    TempDirectory dir;
+    create_experts(dir.path, total, {
+        {0, 'a'}, {sizes[0], 'b'}, {2 * sizes[0], 'c'},
+        {layer0, 'd'}, {layer0 + sizes[1], 'e'}, {layer0 + 2 * sizes[1], 'f'},
+    });
+    FileExpertSource source;
+    std::string err;
+    require(source.open_layers(FileRange((dir.path / "experts.bin").string()), layers, experts,
+                               {sizes[0], sizes[1]}, err),
+            "compact per-layer experts failed to open: " + err);
+    require(source.blobs() == layers * experts, "compact per-layer blob count is wrong");
+    require(source.blob(0, 1) - source.blob(0, 0) == (ptrdiff_t) sizes[0] &&
+                source.blob(1, 0) - source.blob(0, 0) == (ptrdiff_t) layer0 &&
+                source.blob(1, 1) - source.blob(1, 0) == (ptrdiff_t) sizes[1],
+            "compact per-layer expert stride is wrong");
+    require(source.blob(0, 2)[0] == 'c' && source.blob(1, 0)[0] == 'd' && source.blob(1, 2)[0] == 'f',
+            "compact per-layer blob lookup returned the wrong bytes");
+    source.close();
+    require(!source.open_layers(FileRange((dir.path / "experts.bin").string()), layers, experts,
+                                {sizes[0], sizes[1] + 1}, err) &&
+                !source.mapped() && !err.empty(),
+            "compact per-layer size mismatch was accepted");
+    err.clear();
+    require(source.open_layers(FileRange((dir.path / "experts.bin").string()), layers, experts,
+                               {sizes[0], sizes[1]}, err),
+            "compact per-layer source failed to reopen after a size mismatch: " + err);
+    require(source.mapped() && source.blob(1, 2)[0] == 'f', "reopened compact source kept stale state");
+    source.close();
+}
+
+void test_open_layers_invalid_geometry() {
+    using namespace halo::core;
+    constexpr int64_t layers = 2;
+    constexpr int64_t experts = 3;
+    const uint64_t sizes[layers] = {5, 9};
+    const uint64_t layer0 = sizes[0] * experts;
+    const uint64_t total = layer0 + sizes[1] * experts;
+    TempDirectory dir;
+    create_experts(dir.path, total, {
+        {0, 'a'}, {sizes[0], 'b'}, {2 * sizes[0], 'c'},
+        {layer0, 'd'}, {layer0 + sizes[1], 'e'}, {layer0 + 2 * sizes[1], 'f'},
+    });
+    const FileRange range((dir.path / "experts.bin").string());
+    FileExpertSource source;
+    std::string err;
+    require(source.open_layers(range, layers, experts, {sizes[0], sizes[1]}, err),
+            "valid compact per-layer geometry failed to open: " + err);
+    require(source.mapped() && source.blobs() == layers * experts && source.blob(1, 2)[0] == 'f',
+            "valid compact per-layer geometry is not mapped correctly");
+    auto expect_rejected = [&](const std::vector<uint64_t>& layer_sizes, const char* what) {
+        err.clear();
+        const bool opened = source.open_layers(range, layers, experts, layer_sizes, err);
+        require(!opened, std::string("invalid per-layer geometry was accepted: ") + what);
+        require(!source.mapped() && source.blobs() == 0 && !err.empty(),
+                std::string("invalid per-layer geometry left the source mapped or unreported: ") + what);
+        require(source.blob(0, 0) == nullptr, std::string("rejected geometry still serves blobs: ") + what);
+    };
+    expect_rejected({sizes[0]}, "too few layer sizes");
+    expect_rejected({sizes[0], sizes[1], 1}, "too many layer sizes");
+    expect_rejected({sizes[0], 0}, "zero-sized last layer");
+    expect_rejected({0, sizes[1]}, "zero-sized first layer");
+    const uint64_t max = std::numeric_limits<uint64_t>::max();
+    expect_rejected({sizes[0], max / (uint64_t) experts + 1}, "a layer size whose expert count overflows");
+    expect_rejected({max / 6 + 1, max / 6 + 1}, "the sum of the layer sizes overflows");
+    err.clear();
+    require(!source.open_layers(range, 0, experts, {}, err) && !source.mapped() && !err.empty(),
+            "a zero layer count was accepted");
+    err.clear();
+    require(!source.open_layers(range, layers, 0, {}, err) && !source.mapped() && !err.empty(),
+            "a zero expert count was accepted");
+    err.clear();
+    require(source.open_layers(range, layers, experts, {sizes[0], sizes[1]}, err),
+            "compact per-layer source failed to reopen after rejected geometry: " + err);
+    require(source.mapped() && source.blobs() == layers * experts && source.expert_bytes() == total &&
+                source.blob(0, 0)[0] == 'a' && source.blob(1, 2)[0] == 'f' && source.reads() == 2,
+            "state after a rejected open contaminated the valid reopen");
+    require(source.blob(-1, 0) == nullptr && source.blob(0, -1) == nullptr &&
+                source.blob(layers, 0) == nullptr && source.blob(layers - 1, experts) == nullptr,
+            "reopened compact per-layer bounds check accepted an invalid index");
+    source.close();
+}
+
+void test_open_layers_variable_last_blob() {
+    using namespace halo::core;
+    constexpr int64_t layers = 3;
+    constexpr int64_t experts = 4;
+    const uint64_t sizes[layers] = {3, 11, 7};
+    uint64_t starts[layers] = {};
+    uint64_t total = 0;
+    for (int64_t l = 0; l < layers; ++l) {
+        starts[l] = total;
+        total += sizes[l] * (uint64_t) experts;
+    }
+    TempDirectory dir;
+    std::vector<std::pair<uint64_t, char>> markers;
+    for (int64_t l = 0; l < layers; ++l)
+        for (int64_t e = 0; e < experts; ++e)
+            markers.emplace_back(starts[l] + (uint64_t) e * sizes[l],
+                                 (char) ('a' + (int) (l * experts + e)));
+    markers.emplace_back(total - 1, 'z');
+    create_experts(dir.path, total, markers);
+    const FileRange range((dir.path / "experts.bin").string());
+    FileExpertSource source;
+    std::string err;
+    require(source.open_layers(range, layers, experts, {sizes[0], sizes[1], sizes[2]}, err),
+            "variable-size last-layer experts failed to open: " + err);
+    require(source.mapped() && source.blobs() == layers * experts && source.expert_bytes() == total,
+            "variable-size last-layer geometry is wrong");
+    const uint8_t* first = source.blob(0, 0);
+    require(first != nullptr, "first variable-size blob lookup failed");
+    const uint8_t* last = nullptr;
+    for (int64_t l = 0; l < layers; ++l) {
+        for (int64_t e = 0; e < experts; ++e) {
+            const uint8_t* blob = source.blob(l, e);
+            const int index = (int) (l * experts + e);
+            require(blob != nullptr && blob == first + (ptrdiff_t) (starts[l] + (uint64_t) e * sizes[l]) &&
+                        blob[0] == (char) ('a' + index),
+                    "variable-size blob offset or byte is wrong");
+            require(blob[sizes[l] - 1] == (l == layers - 1 && e == experts - 1 ? 'z' : '\0'),
+                    "variable-size blob extent is wrong");
+            if (l == layers - 1 && e == experts - 1) last = blob;
+        }
+    }
+    require(last != nullptr && last - first == (ptrdiff_t) (total - sizes[layers - 1]),
+            "last variable-size expert does not end at the file end");
+    require(source.blob(-1, 0) == nullptr && source.blob(0, -1) == nullptr &&
+                source.blob(layers, 0) == nullptr && source.blob(0, experts) == nullptr &&
+                source.blob(layers - 1, experts) == nullptr && source.blob(layers, experts - 1) == nullptr,
+            "variable-size bounds check accepted an invalid layer or expert");
+    std::vector<uint8_t> copied((size_t) sizes[layers - 1] + 1, 0xCC);
+    require(source.copy_blob(layers - 1, experts - 1, copied.data()),
+            "copy_blob rejected the last variable-size expert");
+    require(copied[0] == (char) ('a' + (int) (layers * experts - 1)) &&
+                copied[sizes[layers - 1] - 1] == 'z' && copied[sizes[layers - 1]] == 0xCC,
+            "copy_blob did not copy exactly the last variable-size blob");
+    for (size_t i = 1; i + 1 < (size_t) sizes[layers - 1]; ++i)
+        require(copied[i] == 0, "copy_blob copied unexpected bytes inside the last blob");
+    require(!source.copy_blob(layers - 1, experts, copied.data()) &&
+                !source.copy_blob(layers, 0, copied.data()) && !source.copy_blob(0, 0, nullptr),
+            "copy_blob accepted an invalid variable-size expert");
+    int fd = -1;
+    uint64_t offset = 0;
+    require(source.file_extent(layers - 1, experts - 1, fd, offset) && fd >= 0 &&
+                offset == total - sizes[layers - 1],
+            "file_extent returned the wrong offset for the last variable-size blob");
+    require(!source.file_extent(layers, 0, fd, offset) && !source.file_extent(layers - 1, experts, fd, offset),
+            "file_extent accepted an out-of-range variable-size expert");
+    const std::pair<int32_t, int32_t> pairs[] = {{2, 3}, {1, 2}, {0, 3}, {2, 0}, {1, 0}};
+    constexpr int count = 5;
+    std::atomic<int> seen[count]{};
+    err.clear();
+    const bool bulk_ok = source.read_blobs(pairs, count, [&](int64_t i, int worker, const uint8_t* data,
+                                                           std::string& error) {
+        if (i < 0 || i >= count || worker < 0 || worker >= ExpertSource::kBlobReaders) {
+            error = "bulk read returned an invalid request or worker";
+            return false;
+        }
+        const auto [layer, expert] = pairs[i];
+        const uint8_t* expected = first + (ptrdiff_t) (starts[layer] + (uint64_t) expert * sizes[layer]);
+        if (seen[i].fetch_add(1) != 0 || std::memcmp(data, expected, (size_t) sizes[layer]) != 0) {
+            error = "bulk read returned another variable-size expert";
+            return false;
+        }
+        return true;
+    }, err);
+    require(bulk_ok, "bulk read of variable-size blobs failed: " + err);
+    for (const auto& visits : seen) require(visits.load() == 1, "bulk read omitted a variable-size request");
+    const std::pair<int32_t, int32_t> bad[] = {{layers - 1, experts}};
+    std::atomic<int> bad_seen{0};
+    err.clear();
+    require(!source.read_blobs(bad, 1, [&](int64_t, int, const uint8_t*, std::string& error) {
+                bad_seen.fetch_add(1);
+                error = "unexpected call";
+                return true;
+            }, err) && bad_seen.load() == 0 && !err.empty(),
+            "bulk read accepted an out-of-range variable-size expert");
+    source.close();
+}
+
 // Unbuffered bulk reads of blobs whose sizes and offsets are not multiples of the read alignment, with staging
 // buffers small enough to be carved from a shared pinned block that an odd-sized pinned allocation already uses.
 void test_direct_read_unaligned_geometry() {
@@ -671,6 +857,9 @@ int main() {
         test_host_memory();
         test_host_memory_namespaced();
         test_native_variable_layout();
+        test_open_layers_compact();
+        test_open_layers_invalid_geometry();
+        test_open_layers_variable_last_blob();
         test_direct_read_unaligned_geometry();
         std::cout << "file_expert_source_test: PASS\n";
         return 0;

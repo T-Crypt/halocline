@@ -2,6 +2,7 @@
 // src/prefill/mmq/; mmq_host.cu supplies the host symbols it references.
 #include "halo/prefill/moe_mmq.hpp"
 
+#include "halo/kernels/bf16_bits.hpp"
 #include "mmq/mmq.cuh"
 #include "mmq/quantize.cuh"
 
@@ -61,6 +62,23 @@ __global__ void copy1_kernel(const uint8_t* __restrict__ a, int64_t na, const ui
     else if (i < na + nb + nc + 16 && t != nullptr) t_dst[i - na - nb - nc] = t[i - na - nb - nc];
 }
 
+struct BlobGroupArgs {
+    const uint8_t* src[BlobGroup::kMax];
+    int32_t bounds[BlobGroup::kMax + 1];
+    int64_t blob_words;
+    int64_t dst_stride_words;
+    int n;
+};
+__global__ void copy_blob_group_kernel(BlobGroupArgs ga, uint4* __restrict__ dst, int32_t* __restrict__ bounds_dst) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x <= (unsigned) ga.n)
+        bounds_dst[threadIdx.x] = ga.bounds[threadIdx.x];
+    const int q = (int) blockIdx.y;
+    const uint4* __restrict__ src = (const uint4*) ga.src[q];
+    uint4* __restrict__ out = dst + (int64_t) q * ga.dst_stride_words;
+    const int64_t step = (int64_t) gridDim.x * blockDim.x;
+    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < ga.blob_words; i += step) out[i] = src[i];
+}
+
 // Pack blob: gate/up codes [1280][640 B], down codes [2560][160 B], gate/up scales [1280][40] f16, down scales
 // [2560][10] f16 (the layout of prefill/kernels.cu's blob_dequant_kernel).  A GGUF Q2_0 block is {f16 d; 16 code
 // bytes} with the same 2-bit codes in the same order, so a block is a scale and a 16-byte run of codes.
@@ -117,6 +135,96 @@ __global__ void iota_kernel(int32_t* dst, int64_t n) {
     if (i < n) dst[i] = (int32_t) i;
 }
 
+// Exact-width activations to the D4 MMQ Q8_1 layout (the layout Q8_0 weights multiply against).
+template <bool BF16>
+__global__ void quantize_mmq_q8_1_exact_kernel(const void* __restrict__ x, void* __restrict__ vy,
+                                               int64_t cols, int64_t rows) {
+    const int64_t row = blockIdx.x;
+    const int64_t k_block = blockIdx.y;
+    const int64_t iqs = (int64_t) threadIdx.x * 4;
+    const int64_t i0 = k_block * QK8_1_MMQ + iqs;
+    float4 xi = make_float4(0.f, 0.f, 0.f, 0.f);
+    if constexpr (BF16) {
+        const uint16_t* src = (const uint16_t*) x + row * cols + i0;
+        xi.x = halo::kernels::f32_from_bf16(src[0]);
+        xi.y = halo::kernels::f32_from_bf16(src[1]);
+        xi.z = halo::kernels::f32_from_bf16(src[2]);
+        xi.w = halo::kernels::f32_from_bf16(src[3]);
+    } else {
+        xi = reinterpret_cast<const float4*>(x)[(row * cols + i0) / 4];
+    }
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+    for (int offset = 4; offset > 0; offset >>= 1)
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+
+    char4 q = make_char4(0, 0, 0, 0);
+    float d = 0.f;
+    if (amax > 0.f) {
+        const float d_inv = 127.0f / amax;
+        q.x = (char) roundf(xi.x * d_inv);
+        q.y = (char) roundf(xi.y * d_inv);
+        q.z = (char) roundf(xi.z * d_inv);
+        q.w = (char) roundf(xi.w * d_inv);
+        d = 1.0f / d_inv;
+    }
+
+    block_q8_1_mmq* y = (block_q8_1_mmq*) vy;
+    const int64_t ib = k_block * rows + row;
+    char4* yqs4 = (char4*) y[ib].qs;
+    yqs4[iqs / 4] = q;
+    if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
+}
+
+// kernels::clamped_relu2's value (src/models/mistral5/kernels/ops.cu): BF16 rounding points at 16*tanh and the
+// square.  The multiply by 1/16 matches the multiply ops.cu's `/ 16.f` compiles to; the fast-math build would use
+// an approximate divide for `/`.
+__device__ __forceinline__ float clamped_relu2_value(float v) {
+    const float c = halo::kernels::f32_from_bf16(halo::kernels::native_bf16_from_f32(16.0f * __tanhf(v * 0.0625f)));
+    const float r = c > 0.0f ? c : 0.0f;
+    return halo::kernels::f32_from_bf16(halo::kernels::native_bf16_from_f32(r * r));
+}
+
+// D4 q8_1 blocks of the clamped_relu2 epilogue: the grid, thread mapping, rounding and block store of
+// quantize_mmq_q8_1's D4 instance (src/prefill/mmq/quantize.cu) with the epilogue applied to the loaded values.
+__global__ void clamped_relu2_quantize_d4_kernel(const float* __restrict__ x, void* __restrict__ vy, int64_t cols,
+                                                int64_t ld, int64_t rows) {
+    const int64_t row = blockIdx.x;
+    const int64_t i0 = ((int64_t) blockIdx.y * blockDim.x + threadIdx.x) * 4;
+    float4 xi = make_float4(0.f, 0.f, 0.f, 0.f);
+    if (i0 < cols) {
+        const float4 v = reinterpret_cast<const float4*>(x + row * ld)[i0 / 4];
+        xi.x = clamped_relu2_value(v.x);
+        xi.y = clamped_relu2_value(v.y);
+        xi.z = clamped_relu2_value(v.z);
+        xi.w = clamped_relu2_value(v.w);
+    }
+    float amax = fabsf(xi.x);
+    amax = fmaxf(amax, fabsf(xi.y));
+    amax = fmaxf(amax, fabsf(xi.z));
+    amax = fmaxf(amax, fabsf(xi.w));
+#pragma unroll
+    for (int offset = 4; offset > 0; offset >>= 1)
+        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, WARP_SIZE));
+
+    const float d_inv = 127.0f / amax;
+    char4 q;
+    q.x = (char) roundf(xi.x * d_inv);
+    q.y = (char) roundf(xi.y * d_inv);
+    q.z = (char) roundf(xi.z * d_inv);
+    q.w = (char) roundf(xi.w * d_inv);
+    const float d = 1.0f / d_inv;
+
+    block_q8_1_mmq* y = (block_q8_1_mmq*) vy;
+    const int64_t iqs = i0 % QK8_1_MMQ;
+    const int64_t ib = (i0 / QK8_1_MMQ) * rows + row;
+    ((char4*) y[ib].qs)[iqs / 4] = q;
+    if (iqs % 32 == 0) y[ib].d4[iqs / 32] = d;
+}
+
 // Word `w` (16 bytes) of row `r` of a gathered q8_1 buffer: the activation blocks lie block-column by block-column, each
 // column holding one block of every row, so row r of `dst` takes the blocks of row ids[r] of `src`.
 __device__ __forceinline__ void gather_q8_stage(const uint4* __restrict__ src, int64_t src_rows, const int32_t* __restrict__ ids,
@@ -165,6 +273,10 @@ void with_type(ggml_type t, F&& f) {
 
 }  // namespace
 
+int q8_1_layout(int type) {
+    return (int) mmq_get_q8_1_ds_layout(static_cast<ggml_type>(type));
+}
+
 bool built() { return true; }
 
 bool supported(int t) {
@@ -208,7 +320,7 @@ bool fits(int t, int64_t w_rows) {
             return false;
         }
     }
-    return true;
+    return info.device_count > 0;
 }
 
 size_t matrix_bytes(int t, int64_t rows, int64_t cols) {
@@ -234,9 +346,70 @@ int64_t q8_blocks(int64_t cols) { return pad512(cols) / (4 * QK8_1); }
 
 void quantize(const float* x, const int32_t* ids, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream) {
     if (rows <= 0) return;
+    if (!supported(t)) {
+        halo::log::error("halo", "prefill mmq: quantize type %d is not supported", t);
+        std::abort();
+    }
+    if (cols <= 0 || (cols & 3) != 0 || ld < cols || (ld & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo",
+                         "prefill mmq: quantize shape %lld x %lld (ld %lld) needs cols/ld multiples of 4, ld >= cols, "
+                         "16-byte aligned x and 4-byte aligned xq",
+                         (long long) cols, (long long) rows, (long long) ld);
+        std::abort();
+    }
     quantize_mmq_q8_1_cuda(x, ids, xq, (ggml_type) t, cols, ld, rows * ld, rows * ld, pad512(cols), rows, 1, 1,
                            (cudaStream_t) stream);
     ck(cudaGetLastError(), "quantize");
+}
+
+bool clamped_relu2_quantize(const float* x, void* xq, int t, int64_t cols, int64_t ld, int64_t rows, void* stream) {
+    if (!supported(t) || q8_1_layout(t) != 0) return false;
+    if (rows <= 0) return true;
+    if (cols <= 0 || (cols & 3) != 0 || ld < cols || (ld & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo",
+                         "prefill mmq: clamped_relu2_quantize shape %lld x %lld (ld %lld) needs cols/ld multiples of "
+                         "4, ld >= cols, 16-byte aligned x and 4-byte aligned xq",
+                         (long long) cols, (long long) rows, (long long) ld);
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (pad512(cols) / 512), 1);
+    clamped_relu2_quantize_d4_kernel<<<grid, 128, 0, (cudaStream_t) stream>>>(x, xq, cols, ld, rows);
+    ck(cudaGetLastError(), "clamped_relu2_quantize");
+    return true;
+}
+
+void quantize_bf16(const uint16_t* x, void* xq, int64_t cols, int64_t rows, void* stream) {
+    if (rows <= 0) return;
+    if (cols <= 0 || (cols & 127) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_bf16 width %lld is not a positive multiple of 128",
+                         (long long) cols);
+        std::abort();
+    }
+    if ((reinterpret_cast<uintptr_t>(x) & 1) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_bf16 needs 2-byte aligned x and 4-byte aligned xq");
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (cols / 128), 1);
+    quantize_mmq_q8_1_exact_kernel<true><<<grid, 32, 0, (cudaStream_t) stream>>>(x, xq, cols, rows);
+    ck(cudaGetLastError(), "quantize_bf16");
+}
+
+void quantize_exact(const float* x, void* xq, int64_t cols, int64_t rows, void* stream) {
+    if (rows <= 0) return;
+    if (cols <= 0 || (cols & 127) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_exact width %lld is not a positive multiple of 128",
+                         (long long) cols);
+        std::abort();
+    }
+    if ((reinterpret_cast<uintptr_t>(x) & 15) != 0 || (reinterpret_cast<uintptr_t>(xq) & 3) != 0) {
+        halo::log::error("halo", "prefill mmq: quantize_exact needs 16-byte aligned x and 4-byte aligned xq");
+        std::abort();
+    }
+    const dim3 grid((unsigned) rows, (unsigned) (cols / 128), 1);
+    quantize_mmq_q8_1_exact_kernel<false><<<grid, 32, 0, (cudaStream_t) stream>>>(x, xq, cols, rows);
+    ck(cudaGetLastError(), "quantize_exact");
 }
 
 Context::Context() {
@@ -309,6 +482,38 @@ bool gather_native_group(const GatherGroup& g, size_t up_off, size_t gate_bytes,
     copy16_group_kernel<<<dim3(blocks(na + nb + nc + 1), (unsigned) (g.n - g.first)), 256, 0, (cudaStream_t) stream>>>(
         ga, g.first, na, nb, nc, (uint4*) gu_dst, (uint4*) d_dst);
     ck(cudaGetLastError(), "gather_native_group");
+    return true;
+}
+
+bool copy_blob_group(const BlobGroup& group, size_t blob_bytes, void* dst, size_t dst_stride, void* bounds_dst,
+                     void* stream) {
+    if (group.n < 1 || group.n > BlobGroup::kMax || dst == nullptr || bounds_dst == nullptr) return false;
+    if (blob_bytes == 0 || (blob_bytes & 15) != 0 || (dst_stride & 15) != 0 || dst_stride < blob_bytes) return false;
+    if (((uintptr_t) dst | (uintptr_t) blob_bytes | (uintptr_t) dst_stride) & 15) return false;
+    if ((uintptr_t) bounds_dst & 3) return false;
+    if (group.n > 1 && dst_stride > (SIZE_MAX - blob_bytes) / (size_t) (group.n - 1)) return false;
+    BlobGroupArgs a{};
+    int32_t prefix[BlobGroup::kMax + 1] = {};
+    int64_t acc = 0;
+    bool any_bounds = false;
+    for (int i = 0; i < group.n; ++i) {
+        if (group.src[i] == nullptr || ((uintptr_t) group.src[i] & 15) != 0 || group.rows[i] < 0) return false;
+        acc += group.rows[i];
+        if (acc > INT32_MAX) return false;
+        a.src[i] = group.src[i];
+        prefix[i + 1] = (int32_t) acc;
+    }
+    for (int i = 0; i <= group.n; ++i) any_bounds |= group.bounds[i] != 0;
+    for (int i = 0; i <= group.n; ++i) a.bounds[i] = any_bounds ? group.bounds[i] : prefix[i];
+    a.blob_words = (int64_t) (blob_bytes / 16);
+    a.dst_stride_words = (int64_t) (dst_stride / 16);
+    a.n = group.n;
+    int64_t gx = (a.blob_words + 255) / 256;
+    if (gx < 1) gx = 1;
+    if (gx > 65535) gx = 65535;   // grid-stride kernel copies the rest
+    copy_blob_group_kernel<<<dim3((unsigned) gx, (unsigned) group.n), 256, 0, (cudaStream_t) stream>>>(
+        a, (uint4*) dst, (int32_t*) bounds_dst);
+    ck(cudaGetLastError(), "copy_blob_group");
     return true;
 }
 

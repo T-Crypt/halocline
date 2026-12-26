@@ -186,15 +186,52 @@ bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, s
 void Tokenizer::build_literals(LiteralSet& set, const std::vector<Literal>& all) {
     set = LiteralSet();
     set.lits = all;
-    std::stable_sort(set.lits.begin(), set.lits.end(),
-                     [](const Literal& a, const Literal& b) { return a.text.size() > b.text.size(); });
+    struct BuildNode {
+        int32_t lit = -1;
+        std::vector<std::pair<uint8_t, uint32_t>> edges;   // sorted by byte
+    };
+    size_t total_chars = 0;
+    for (const Literal& lit : set.lits) total_chars += lit.text.size();
+    std::vector<BuildNode> build(1);
+    build.reserve(total_chars + 1);
     for (uint32_t i = 0; i < set.lits.size(); ++i) {
-        if (set.lits[i].text.empty()) continue;
-        const uint8_t f = (uint8_t) set.lits[i].text[0];
+        const std::string& text = set.lits[i].text;
+        if (text.empty()) continue;
+        const uint8_t f = (uint8_t) text[0];
         if (!set.first[f]) { set.first[f] = true; ++set.distinct_first; set.single_first = f; }
-        set.by_first[f].push_back(i);
+        uint32_t node = 0;
+        for (const unsigned char ch : text) {
+            auto& edges = build[node].edges;
+            const auto it = std::lower_bound(edges.begin(), edges.end(), ch,
+                                             [](const std::pair<uint8_t, uint32_t>& e, uint8_t c) {
+                                                 return e.first < c;
+                                             });
+            if (it != edges.end() && it->first == ch) {
+                node = it->second;
+                continue;
+            }
+            const uint32_t child = (uint32_t) build.size();
+            edges.insert(it, {ch, child});
+            build.emplace_back();
+            node = child;
+        }
+        if (build[node].lit < 0) build[node].lit = (int32_t) i;   // duplicate text: first literal wins
     }
     if (set.distinct_first != 1) set.single_first = -1;
+    set.nodes.resize(build.size());
+    size_t total_edges = 0;
+    for (const BuildNode& n : build) total_edges += n.edges.size();
+    set.edge_byte.reserve(total_edges);
+    set.edge_child.reserve(total_edges);
+    for (size_t i = 0; i < build.size(); ++i) {
+        set.nodes[i].lit = build[i].lit;
+        set.nodes[i].edge_begin = (uint32_t) set.edge_byte.size();
+        set.nodes[i].edge_count = (uint32_t) build[i].edges.size();
+        for (const auto& [b, child] : build[i].edges) {
+            set.edge_byte.push_back(b);
+            set.edge_child.push_back(child);
+        }
+    }
 }
 
 int32_t Tokenizer::find_direct(const char* p, size_t n) const {
@@ -358,10 +395,18 @@ bool Tokenizer::encode(std::string_view text, bool parse_special, const std::vec
     err.clear();
     if (!loaded()) { err = "the tokenizer is not loaded"; return false; }
     out.reserve(text.size() / 3 + 16);
+    bool plain_ordered = true;
+    for (size_t i = 1; i < plain.size(); ++i) {
+        if (plain[i].begin < plain[i - 1].end || plain[i].begin < plain[i - 1].begin) {
+            plain_ordered = false;
+            break;
+        }
+    }
+    size_t plain_cursor = 0;
     const LiteralSet& set = parse_special ? all_ : always_;
     size_t pos = 0, scan = 0;
     const size_t n = text.size();
-    while (scan < n && !set.lits.empty()) {
+    while (scan < n && !set.edge_byte.empty()) {
         // the next position at which a literal starts
         size_t at = scan;
         const Literal* hit = nullptr;
@@ -374,20 +419,36 @@ bool Tokenizer::encode(std::string_view text, bool parse_special, const std::vec
                 while (at < n && !set.first[(uint8_t) text[at]]) ++at;
                 if (at >= n) break;
             }
-            for (uint32_t idx : set.by_first[(uint8_t) text[at]]) {
-                const Literal& lit = set.lits[idx];
-                if (lit.text.size() <= n - at && std::memcmp(text.data() + at, lit.text.data(), lit.text.size()) == 0) {
-                    hit = &lit;
-                    break;
+            uint32_t node = 0;
+            int32_t lit_index = -1;
+            for (size_t j = at; j < n; ++j) {
+                const uint8_t b = (uint8_t) text[j];
+                const LiteralSet::Node& nd = set.nodes[node];
+                uint32_t lo = 0, hi = nd.edge_count;
+                while (lo < hi) {
+                    const uint32_t mid = (lo + hi) >> 1;
+                    if (set.edge_byte[nd.edge_begin + mid] < b) lo = mid + 1;
+                    else hi = mid;
                 }
+                if (lo == nd.edge_count || set.edge_byte[nd.edge_begin + lo] != b) break;
+                node = set.edge_child[nd.edge_begin + lo];
+                if (set.nodes[node].lit >= 0) lit_index = set.nodes[node].lit;
             }
-            if (hit != nullptr) break;
+            if (lit_index >= 0) {
+                hit = &set.lits[(size_t) lit_index];
+                break;
+            }
             ++at;
         }
         if (hit == nullptr) break;
         const size_t end = at + hit->text.size();
         bool inside = false;
-        for (const Span& s : plain) inside = inside || (s.begin <= at && at < s.end);
+        if (plain_ordered) {
+            while (plain_cursor < plain.size() && plain[plain_cursor].end <= at) ++plain_cursor;
+            inside = plain_cursor < plain.size() && plain[plain_cursor].begin <= at;
+        } else {
+            for (const Span& s : plain) inside = inside || (s.begin <= at && at < s.end);
+        }
         scan = end;
         if (inside) continue;
         if (at > pos && !encode_plain(text.substr(pos, at - pos), out, err)) return false;

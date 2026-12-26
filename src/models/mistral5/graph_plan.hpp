@@ -5,7 +5,7 @@
 // with logits capture or replay. Prefill's last chunk and prefill_embeddings also run one row, so single-row
 // alone is NOT the gate - the caller threads an explicit is_decode flag (review point 1). The graph key must
 // cover everything baked into a capture: the layer's weight/state addresses, the BF16-vs-tensor-core projection
-// path (HALO_MISTRAL_TC) and the KV format. A key that drops a dimension merges two captures into one graph -
+// path (bf16_tc_on()) and the KV format. A key that drops a dimension merges two captures into one graph -
 // wrong results.
 #pragma once
 
@@ -35,8 +35,9 @@ inline uint64_t graph_plan_key(int gdp_layer, bool kv_fp8, bool tc) {
 // A poisoned session never captures or replays again (capture/launch failures disable graphs entirely).
 inline GraphPlan graph_plan_decision(bool is_decode, int T, bool need_logits, bool profiling, bool need_hidden,
                                      bool save_state_rows, bool seen, bool poisoned) {
+    (void) need_hidden;
     if (poisoned) return GraphPlan::kSkip;
-    if (!is_decode || T != 1 || !need_logits || profiling || need_hidden || save_state_rows) return GraphPlan::kSkip;
+    if (!is_decode || T != 1 || !need_logits || profiling || save_state_rows) return GraphPlan::kSkip;
     return seen ? GraphPlan::kReplay : GraphPlan::kCapture;
 }
 

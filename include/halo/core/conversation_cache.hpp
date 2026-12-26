@@ -14,6 +14,7 @@
 #include <set>
 #include <mutex>
 #include <new>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -186,6 +187,81 @@ struct ConversationCheckpoint {
     }
 };
 
+/// The disk tier keeps a chat's root and the states of its last turn ends.  A live end this close past the deepest
+/// stored checkpoint is stored as of that checkpoint instead.
+inline constexpr int kConversationDiskTurnStates = 3;
+inline constexpr int64_t kConversationDiskLiveSlack = 4096;
+
+/// The checkpoints of `checkpoints` the disk tier stores, as indices into the source in original order.
+inline std::vector<size_t> conversation_disk_checkpoint_indices(const std::vector<ConversationCheckpoint>& checkpoints) {
+    std::vector<size_t> turns;
+    for (size_t j = 0; j < checkpoints.size(); ++j)
+        if (checkpoints[j].source == ConversationCheckpoint::kTurnEnd) turns.push_back(j);
+    std::sort(turns.begin(), turns.end(), [&](size_t a, size_t b) {
+        return checkpoints[a].ids.size() > checkpoints[b].ids.size();
+    });
+    if (turns.size() > (size_t) kConversationDiskTurnStates) turns.resize((size_t) kConversationDiskTurnStates);
+    std::vector<size_t> keep;
+    for (size_t j = 0; j < checkpoints.size(); ++j)
+        if (checkpoints[j].source == ConversationCheckpoint::kRoot ||
+            std::find(turns.begin(), turns.end(), j) != turns.end())
+            keep.push_back(j);
+    return keep;
+}
+
+/// The disk tier's capture and retention plan for `checkpoints` at `live_tokens`: the kept indices, the bytes of
+/// the filtered checkpoint vector (`bytes`, whose capacity is the kept count), and the stored live cut (0: keep live).
+struct ConversationDiskPlan {
+    std::vector<size_t> keep;
+    size_t bytes = 0;
+    int64_t live_cut = 0;
+};
+
+inline int64_t conversation_disk_live_cut(size_t deepest, size_t live_tokens) {
+    if (deepest >= 2 && deepest < live_tokens && live_tokens - deepest <= (size_t) kConversationDiskLiveSlack)
+        return (int64_t) deepest;
+    return 0;
+}
+
+inline ConversationDiskPlan conversation_disk_plan(const std::vector<ConversationCheckpoint>& checkpoints,
+                                                  size_t live_tokens) {
+    ConversationDiskPlan plan;
+    plan.keep = conversation_disk_checkpoint_indices(checkpoints);
+    plan.bytes = plan.keep.size() * sizeof(ConversationCheckpoint);
+    size_t deepest = 0;
+    for (size_t j : plan.keep) {
+        plan.bytes += checkpoints[j].bytes();
+        deepest = std::max(deepest, checkpoints[j].ids.size());
+    }
+    plan.live_cut = conversation_disk_live_cut(deepest, live_tokens);
+    return plan;
+}
+
+/// Moves the kept checkpoints of `checkpoints` into a newly sized vector, preserving their order and metadata.
+inline void conversation_keep_disk_checkpoints(std::vector<ConversationCheckpoint>& checkpoints) {
+    const std::vector<size_t> keep = conversation_disk_checkpoint_indices(checkpoints);
+    std::vector<ConversationCheckpoint> out;
+    out.reserve(keep.size());
+    for (size_t j : keep) out.push_back(std::move(checkpoints[j]));
+    checkpoints = std::move(out);
+}
+
+/// Copies only the indexed checkpoints, preserving their order, metadata and state bytes.
+inline std::vector<ConversationCheckpoint> conversation_copy_checkpoints(
+    const std::vector<ConversationCheckpoint>& checkpoints, const std::vector<size_t>& keep) {
+    std::vector<ConversationCheckpoint> out;
+    out.reserve(keep.size());
+    for (size_t j : keep) out.push_back(checkpoints[j]);
+    return out;
+}
+
+/// Bytes of a checkpoint chain in a `SavedConversation`: its directory capacity and every checkpoint's bytes.
+inline size_t conversation_checkpoint_bytes(const std::vector<ConversationCheckpoint>& checkpoints) {
+    size_t n = checkpoints.capacity() * sizeof(ConversationCheckpoint);
+    for (const auto& c : checkpoints) n += c.bytes();
+    return n;
+}
+
 // Identity-layout K/V pages and completed indexer rows. For streamed layers the
 // source is the authoritative host pool, NOT the replaceable VRAM slots.
 struct ConversationKv {
@@ -206,6 +282,194 @@ struct ConversationKvReuse {
         for (const auto& layer : kv) n += layer.bytes();
         return n;
     }
+};
+
+// One layer's image geometry: the five ConversationKv buffers hold `row_bytes[b]` bytes per cell.
+// A zero row_bytes keeps that buffer empty. Mistral5's per-cell parked images use page_size 1.
+struct ConversationKvShape {
+    int format = 0;
+    int64_t heads = 0, head_dim = 0, idx_dim = 0, page_size = 1;
+    std::array<size_t, 5> row_bytes{};
+};
+
+inline bool conversation_kv_shape_cells(const ConversationKvShape& shape, int64_t positions, int64_t& cells) {
+    if (positions < 0 || shape.page_size <= 0) return false;
+    if (positions == 0) { cells = 0; return true; }
+    if (positions > INT64_MAX - (shape.page_size - 1)) return false;
+    cells = (positions + shape.page_size - 1) / shape.page_size * shape.page_size;
+    return true;
+}
+
+inline bool conversation_kv_buffer_bytes(size_t row_bytes, int64_t cells, size_t& bytes) {
+    if (row_bytes == 0) { bytes = 0; return true; }
+    if (cells < 0 || (uint64_t) cells > SIZE_MAX / row_bytes) return false;
+    bytes = (size_t) cells * row_bytes;
+    return true;
+}
+
+// Whether a retained layer is exactly an image of `captured_tokens` cells in `shape`'s layout.
+inline bool conversation_kv_reuse_matches(const ConversationKv& layer, const ConversationKvShape& shape,
+                                          int64_t captured_tokens) {
+    int64_t cells = 0;
+    if (!conversation_kv_shape_cells(shape, captured_tokens, cells)) return false;
+    if (layer.format != shape.format || layer.cells < cells || layer.heads != shape.heads ||
+        layer.head_dim != shape.head_dim || layer.page_size != shape.page_size || layer.idx_dim != shape.idx_dim ||
+        layer.pooled_rows != 0)
+        return false;
+    const ConversationBuffer* b[5] = {&layer.k, &layer.v, &layer.k_scale, &layer.v_scale, &layer.pooled};
+    for (size_t i = 0; i < 5; ++i) {
+        size_t n = 0;
+        if (!conversation_kv_buffer_bytes(shape.row_bytes[i], layer.cells, n) || b[i]->size() != n) return false;
+    }
+    return true;
+}
+
+// Peak host bytes of an image saved at `positions` with `reuse`'s retained buffers, including the vector
+// directory capacity and each buffer's growth reserve. False when `reuse` does not match `shapes` or overflows.
+inline bool conversation_kv_reuse_peak(const ConversationKvReuse& reuse, const std::vector<ConversationKvShape>& shapes,
+                                       int64_t positions, size_t& bytes) {
+    if (reuse.kv.size() != shapes.size() || reuse.captured_tokens <= 0 || reuse.unchanged_tokens <= 0 ||
+        reuse.unchanged_tokens > positions || reuse.unchanged_tokens > reuse.captured_tokens)
+        return false;
+    auto add = [](size_t& n, size_t extra) {
+        if (extra > SIZE_MAX - n) return false;
+        n += extra;
+        return true;
+    };
+    bytes = 0;
+    if (reuse.kv.capacity() > SIZE_MAX / sizeof(ConversationKv) ||
+        !add(bytes, reuse.kv.capacity() * sizeof(ConversationKv)))
+        return false;
+    int64_t cells = 0;
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        if (!conversation_kv_reuse_matches(reuse.kv[i], shapes[i], reuse.captured_tokens) ||
+            !conversation_kv_shape_cells(shapes[i], positions, cells))
+            return false;
+        const ConversationBuffer* b[5] = {&reuse.kv[i].k, &reuse.kv[i].v, &reuse.kv[i].k_scale,
+                                         &reuse.kv[i].v_scale, &reuse.kv[i].pooled};
+        for (size_t j = 0; j < 5; ++j) {
+            size_t total = 0;
+            if (!conversation_kv_buffer_bytes(shapes[i].row_bytes[j], cells, total)) return false;
+            const size_t peak = b[j]->allocation_peak(total);
+            if (peak == SIZE_MAX || !add(bytes, peak)) return false;
+        }
+    }
+    return true;
+}
+
+// The session's baseline for retained cell buffers: the last restored extent and the earliest rewritten
+// row since then, per target and drafter cache. Reset and a shorter or failed restore clear the baseline.
+class ConversationKvReuseState {
+public:
+    void restored(int64_t cells) {
+        base_ = cells > 0 ? cells : 0;
+        target_dirty_ = base_;
+        drafter_dirty_ = base_;
+    }
+    void reset() { base_ = target_dirty_ = drafter_dirty_ = 0; }
+    void mark_target_rows(int64_t first) {
+        if (base_ > 0) target_dirty_ = std::min(target_dirty_, first < 0 ? int64_t(0) : first);
+    }
+    void mark_drafter_rows(int64_t first) {
+        if (base_ > 0) drafter_dirty_ = std::min(drafter_dirty_, first < 0 ? int64_t(0) : first);
+    }
+    bool matches_restore(int64_t captured_cells) const { return base_ > 0 && captured_cells == base_; }
+    int64_t target_prefix(int64_t unchanged_tokens) const {
+        return std::max<int64_t>(0, std::min(unchanged_tokens, target_dirty_));
+    }
+    int64_t drafter_prefix(int64_t unchanged_tokens) const {
+        return std::max<int64_t>(0, std::min(unchanged_tokens, drafter_dirty_));
+    }
+    int64_t base() const { return base_; }
+    int64_t target_dirty() const { return target_dirty_; }
+    int64_t drafter_dirty() const { return drafter_dirty_; }
+
+private:
+    int64_t base_ = 0, target_dirty_ = 0, drafter_dirty_ = 0;
+};
+
+enum class ConversationKvSave { failed, fresh, reused };
+
+// Writes one layer into `layer`: with `reuse`, its existing buffers are kept and only rows after
+// `unchanged_tokens` are copied through `fill`; otherwise a fresh empty layer receives every byte.
+// `fill(buffer, destination, offset, bytes)` copies [offset, offset + bytes) of that buffer's image.
+template<class Fill>
+ConversationKvSave conversation_kv_save_layer(ConversationKv& layer, bool reuse, const ConversationKvShape& shape,
+                                              int64_t positions, int64_t unchanged_tokens, Fill&& fill,
+                                              size_t* reused_bytes = nullptr) {
+    int64_t cells = 0, keep_cells = 0;
+    if (!conversation_kv_shape_cells(shape, positions, cells)) return ConversationKvSave::failed;
+    if (reuse) {
+        if (unchanged_tokens < 0 || unchanged_tokens > positions || shape.page_size <= 0)
+            reuse = false;
+        else {
+            keep_cells = unchanged_tokens / shape.page_size * shape.page_size;
+            if (keep_cells > cells || keep_cells > layer.cells || layer.format != shape.format ||
+                layer.heads != shape.heads || layer.head_dim != shape.head_dim ||
+                layer.page_size != shape.page_size || layer.idx_dim != shape.idx_dim || layer.pooled_rows != 0)
+                reuse = false;
+        }
+        if (reuse) {
+            const ConversationBuffer* b[5] = {&layer.k, &layer.v, &layer.k_scale, &layer.v_scale, &layer.pooled};
+            for (size_t i = 0; i < 5; ++i) {
+                size_t n = 0;
+                if (!conversation_kv_buffer_bytes(shape.row_bytes[i], layer.cells, n) || b[i]->size() != n) {
+                    reuse = false;
+                    break;
+                }
+            }
+        }
+    }
+    if (reuse) {
+        const auto set_meta = [&] {
+            layer.format = shape.format;
+            layer.cells = cells;
+            layer.heads = shape.heads;
+            layer.head_dim = shape.head_dim;
+            layer.page_size = shape.page_size;
+            layer.idx_dim = shape.idx_dim;
+            layer.pooled_rows = 0;
+        };
+        set_meta();
+        ConversationBuffer* b[5] = {&layer.k, &layer.v, &layer.k_scale, &layer.v_scale, &layer.pooled};
+        for (size_t i = 0; i < 5; ++i) {
+            size_t total = 0, keep = 0;
+            if (!conversation_kv_buffer_bytes(shape.row_bytes[i], cells, total) ||
+                !conversation_kv_buffer_bytes(shape.row_bytes[i], keep_cells, keep) || keep > b[i]->size()) {
+                return ConversationKvSave::failed;
+            }
+            b[i]->resize_for_overwrite(total);
+            if (total > keep && !fill((int) i, *b[i], keep, total - keep)) return ConversationKvSave::failed;
+            if (reused_bytes != nullptr) *reused_bytes += keep;
+        }
+        return ConversationKvSave::reused;
+    }
+    layer = ConversationKv{};
+    layer.format = shape.format;
+    layer.cells = cells;
+    layer.heads = shape.heads;
+    layer.head_dim = shape.head_dim;
+    layer.page_size = shape.page_size;
+    layer.idx_dim = shape.idx_dim;
+    layer.pooled_rows = 0;
+    ConversationBuffer* b[5] = {&layer.k, &layer.v, &layer.k_scale, &layer.v_scale, &layer.pooled};
+    for (size_t i = 0; i < 5; ++i) {
+        size_t total = 0;
+        if (!conversation_kv_buffer_bytes(shape.row_bytes[i], cells, total)) return ConversationKvSave::failed;
+        b[i]->resize_for_overwrite(total);
+        if (total > 0 && !fill((int) i, *b[i], 0, total)) return ConversationKvSave::failed;
+    }
+    return ConversationKvSave::fresh;
+}
+
+// Optional session capability: capture parked cells reusing retained buffers and estimate that capture.
+class ConversationCellReuse {
+public:
+    virtual ~ConversationCellReuse() = default;
+    virtual bool capture_cells_reuse(std::vector<ConversationKv>& kv, int64_t positions, ConversationKvReuse reuse,
+                                     size_t& reused_bytes, std::string& error) = 0;
+    virtual bool capture_cells_reuse_bytes(const ConversationKvReuse& reuse, int64_t positions, size_t& bytes,
+                                           std::string& error) const = 0;
 };
 
 struct SavedConversation {
@@ -282,23 +546,33 @@ public:
     // This optimization never evicts a parked conversation to make itself fit.
     // `owner`: the session the buffers were restored into; only that session's own state may be captured with them.
     void retain(std::vector<ConversationKv>&& kv, int64_t tokens, const void* owner = nullptr) {
-        reuse_ = {};
-        reuse_owner_ = owner;
         ConversationKvReuse candidate{std::move(kv), tokens, tokens};
-        if (enabled() && candidate.bytes() <= budget_ - (bytes_ - slot_bytes_)) reuse_ = std::move(candidate);
+        if (!enabled() || bytes_ < slot_bytes_) return;
+        const size_t used = bytes_ - slot_bytes_;
+        if (used > budget_ || candidate.bytes() > budget_ - used) return;   // keep any valid retained buffers
+        reuse_ = std::move(candidate);
+        reuse_owner_ = owner;
     }
     void limit_reuse(int64_t first_dirty) {
         reuse_.unchanged_tokens = std::min(reuse_.unchanged_tokens, first_dirty);
-        if (reuse_.unchanged_tokens <= 0) reuse_ = {};
+        if (reuse_.unchanged_tokens <= 0) clear_reuse();
     }
     // Buffers retained for another session (a batch slot's, or the one a slot's copy has since overwritten) hold
     // another conversation's K/V: they are dropped, never handed to this session's capture.
     void drop_reuse_unless(const void* owner) {
-        if (owner != reuse_owner_) reuse_ = {};
+        if (owner != reuse_owner_) clear_reuse();
     }
     ConversationKvReuse take_reuse(const void* owner = nullptr) {
         drop_reuse_unless(owner);
-        return std::exchange(reuse_, {});
+        ConversationKvReuse out = std::move(reuse_);
+        clear_reuse();
+        return out;
+    }
+    /// Returns buffers taken before a parking or admission check that then failed; their accounting returns with them.
+    void restore_reuse(ConversationKvReuse&& reuse, const void* owner = nullptr) {
+        if (reuse.kv.empty()) return;
+        reuse_ = std::move(reuse);
+        reuse_owner_ = owner;
     }
     size_t retained_bytes() const { return reuse_.bytes(); }
     bool can_fit(size_t incoming, size_t held = 0) const {
@@ -336,10 +610,16 @@ public:
     // The idle slots' conversations are outside the budget: they stay.
     bool make_room(size_t incoming, size_t held = 0) {
         if (!enabled() || held > budget_ || incoming > budget_ - held) return false;
-        if (budgeted_bytes() > budget_ - held - incoming) reuse_ = {};
-        while (entries_.size() - slot_count_ >= slots_ || bytes_ - slot_bytes_ > budget_ - held - incoming)
-            if (!evict_oldest(false)) break;
-        return true;
+        const size_t limit = budget_ - held - incoming;
+        while (entries_.size() - slot_count_ >= slots_ || budgeted_bytes() > limit) {
+            if (evict_oldest(false)) continue;
+            if (reuse_.bytes() > 0 && budgeted_bytes() > limit) {
+                clear_reuse();
+                continue;
+            }
+            break;
+        }
+        return entries_.size() - slot_count_ < slots_ && budgeted_bytes() <= limit;
     }
 
     /// An idle batch slot's conversation, out of VRAM: kept whatever the byte budget (the caller has admitted its
@@ -404,8 +684,7 @@ public:
         bytes_ = 0;
         slot_bytes_ = 0;
         slot_count_ = 0;
-        reuse_ = {};
-        reuse_owner_ = nullptr;
+        clear_reuse();
         return freed;
     }
 
@@ -421,6 +700,10 @@ public:
     }
 
 private:
+    void clear_reuse() {
+        reuse_ = ConversationKvReuse{};
+        reuse_owner_ = nullptr;
+    }
     size_t budgeted_bytes() const { return bytes_ - slot_bytes_ + reuse_.bytes(); }
     // the bookkeeping of an entry that has left `entries_`
     void forget(const SavedConversation& e) {

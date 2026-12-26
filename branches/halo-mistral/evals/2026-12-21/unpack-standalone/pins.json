@@ -1,0 +1,10 @@
+{
+  "pbase/build/bin/halocline": "0380b89580aec6f8f591310949099532421184f8e7ffe86172fc992056243ab7",
+  "p139/build/bin/halocline": "bf7c40fa21749a2d2ebaf420b7bcaef763807f2355a9cfcf586e122ecf32dfef",
+  "evidence/burst139/control": "6963ff4bbf5e7a9171176118b13f50cf693c1014303274d64bd0168f45b79867",
+  "evidence/burst139/candidate": "0a2494708368ac23765b48e075dec564adbfb18ae6a8a1470cf5096028cc0b81",
+  "evidence/profile139/score": "a126ab7bbbb6dc01ef2dc996f370abf98e4074e1201e2635cb3f66b545c2a072",
+  "p139/tests/models/mistral5/mxfp4_host_model.hpp": "43869ee9cc4260bbbe851afa5df1fa5e91ceadfc5822b35bdf4e921fe2ce5e67",
+  "control0.bin": "d7b569bd1e6097c9d8d9bf3037a27722b3e2950764417fe3a5d1a30c23c475a8",
+  "Mistral-5-Nano-MXFP4-mtp.halo": "bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f"
+}

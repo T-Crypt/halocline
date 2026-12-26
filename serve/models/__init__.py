@@ -10,6 +10,7 @@ class Dialect:
     stop_texts: tuple[str, ...] = ()        # texts that end the model's turn
     reasoning_close = ""                    # closes thinking the model left open, or that reached its budget or repeats one token
     forced_call_ends_reply = False          # a named tool_choice ends the reply after its one call
+    stream_openai_tool_args = True          # OpenAI streams show tool calls while they are written
     nothink_lead = ""                       # text between a no-thinking prompt and a forced call's opening
     image_pad = "<|image_pad|>"             # the prompt token that stands for one row of an image's embeddings
     image_start = "<|vision_start|>"        # the token an image's pad run follows ("" : every pad is an image row)

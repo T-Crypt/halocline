@@ -1,6 +1,7 @@
 // tests/program/grammar_guard_test.cpp - the pack vocabulary reader and the per-request window check (CPU only).
 #include "tool_form_fixture.hpp"
 #include "halo/program/grammar/guard.hpp"
+#include "halo/program/mistral_forms.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -38,7 +39,7 @@ int main() {
     CHECK(pv.vocab->bytes(2) == "\"a\"");
     CHECK(pv.vocab->bytes(9) == " x");
     CHECK(pv.vocab->bytes(10) == "\n");
-    CHECK(pv.vocab->bytes(8).empty());
+    CHECK(pv.vocab->bytes(8) == "<|im_end|>");
     CHECK(pv.vocab->bytes(11) == "<tool_call>");
     CHECK(pv.vocab->bytes(13).empty());
     CHECK(pv.think_open == 6 && pv.think_close == 7);
@@ -133,6 +134,44 @@ int main() {
     {
         Guard g(pv);
         CHECK(!g.begin("{", nullptr, 0, err));
+    }
+    {   // Mistral's control tokens carry their literal text: [TOOL_CALLS] starts the grammar and [ARGS] matches it
+        static const char* mistral_vocab =
+            "{\"[TOOL_CALLS]\": 0, \"[ARGS]\": 1, \"ping\": 2, \"{\": 3, \"}\": 4, \"\\\"on\\\"\": 5, \":\": 6, "
+            "\"true\": 7, \",\": 8, \"\\\"xs\\\"\": 9, \"[\": 10, \"1\": 11, \"]\": 12, \"[THINK]\": 13, "
+            "\"[/THINK]\": 14, \"hello\": 15}";
+        static const char* mistral_types = "[3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 4, 1]";
+        static const char* tools =
+            R"({"kind":"tools","tools":[{"type":"function","function":{"name":"ping","parameters":{"type":"object","properties":{"on":{"type":"boolean"},"xs":{"type":"array","items":{"type":"integer"}}},"required":["on"]}}}]})";
+        ToolForm saved = tool_form();
+        set_tool_form(halo::program::mistral5_tool_form());
+        PackVocab mpv;
+        std::string merr;
+        CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, mpv, merr, "[THINK]", "[/THINK]"));
+        PackVocab legacy;
+        CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, legacy, merr));
+        CHECK(legacy.think_open == 13 && legacy.think_close == 14);
+        CHECK(mpv.vocab->bytes(0) == "[TOOL_CALLS]" && mpv.vocab->bytes(1) == "[ARGS]");
+        CHECK(mpv.think_open == 13 && mpv.think_close == 14);
+        Guard g(mpv);
+        CHECK(g.begin(tools, nullptr, 0, merr) && g.on());
+        // Reasoning may mention the trigger, but it must not start the grammar until the thinking closes.
+        const int32_t thought[] = {13, 0, 15, 14, 15};
+        CHECK(g.scan(thought, 5) == -1);
+        // The real call opens on the control token; arguments missing the closing ']' are refused at the '}' row.
+        const int32_t malformed[] = {0, 2, 1, 3, 5, 6, 7, 8, 9, 6, 10, 11, 4};
+        CHECK(g.scan(malformed, 13) == 12);
+        std::vector<float> bias;
+        g.mask_bias({}, bias);
+        CHECK(bias[12] == 0.0f && std::isinf(bias[4]));
+        CHECK(g.take(12));
+        const int32_t close[] = {4};
+        CHECK(g.scan(close, 1) == -1);
+        Guard h(mpv);
+        CHECK(h.begin(tools, nullptr, 0, merr) && h.on());
+        const int32_t valid[] = {0, 2, 1, 3, 5, 6, 7, 8, 9, 6, 10, 11, 12, 4};
+        CHECK(h.scan(valid, 14) == -1);
+        set_tool_form(saved);
     }
     if (g_fail == 0) std::printf("grammar_guard_test: ok\n");
     return g_fail == 0 ? 0 : 1;

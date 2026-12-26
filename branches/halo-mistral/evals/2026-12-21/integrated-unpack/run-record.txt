@@ -1,0 +1,31 @@
+Mistral 5 unpack. Control: 9fba0bbf73f2f3af5b0f026a02dcf7ffa3e5b930. Candidate: 69d723270a79401835def82a57e4d9c45614ae1a.
+Candidate tree: 289baf3742f68ffab381946b224e3a47992d6bf9. The build ran before the merge commit. Use the tree and executable hashes for identification.
+RTX 4090, 450 W limit, driver 620.85.02. CUDA sm_89, Release. Both builds include all three adapters.
+Pack: Mistral-5-Nano-MXFP4-mtp.halo. SHA256: bccdb1d4d21f6e3c15bef0a8afb2b308b988cd3e196a58282449478ea83a419f.
+The service stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+Extract raw.tar.gz in a fresh directory. Run mscore.py there to reproduce analysis.txt.
+See build.log and control.log for the commands. compile.txt records individual Ninja edges with ccache, not isolated clean builds.
+Use sass.py with the control checkout, candidate checkout and a new directory. The script reads each checkout's build directory.
+See job.json for the pins, commands and working directory. Each lease log identifies its selected executables and load averages.
+Use exclusive leases and fresh destinations. Use the supplied conv.ids as the sole conversation fixture for the benchmark.
+The control benchmark started a fresh engine per arm. Order: A1 B1 B2 A2. Seed: 43. Context: 8,192. BF16 KV.
+The benchmark reports counts, not token IDs. The separate greedy check uses the three repository fixtures.
+
+Both full builds completed without warnings. The initial Mistral-only control lacked the dense planner headers. See mistral-only.log.
+All 116 CPU tests passed. See host.txt for the label check, server flag check and earlier Python results.
+The first GPU lease expired during ple_reader_selftest. See initial/gpu/log and initial/gpu.lease.
+The first 100 results and the remaining 14 and 24 results cover each selected case once.
+CTest included the CPU fixture iq_parity_fixtures. Of 138 results, 133 passed, four skipped and one failed.
+See analysis.txt for names. The prefill, grouped MoE and narrow BF16 tests passed.
+The random W2 comparison covered 1,536 finite results. Maximum absolute error was 0.009068.
+Maximum error relative to the sum of absolute terms was 4.07e-08. The other 768 results matched expected overflow classes.
+Both builds failed adapter_builtin_test. See registry/log for the unchanged control and initial/gpu/log for the candidate.
+The test counts qwen4exp and qwen35 at tests/model/adapter_builtin_test.cpp:24-46. Both generated lists also contain mistral5. See registry.inc.
+The assertion does not establish duplicate registration.
+The integrated SASS comparison covers seven objects. Four decoder functions changed. One test function appeared. The other 37 functions matched.
+With --spec 0 and 130 expert slots per layer, all 900 greedy IDs matched. These capped replies test identity only.
+All four benchmark arms stopped at 568 tokens in 568 windows. Each reported 135,304 hits in 159,040 lookups and no drafts.
+Decode ms/window in order: 29.4347, 26.1803, 25.6011, 26.2435. Passes/s: 33.9735, 38.1967, 39.0609, 38.1047.
+Mean ms/window fell from 27.8391 to 25.8907. The difference was smaller than the 3.1912 control span.
+Both candidate times were below both controls. Every arm saw host swapping. Only the opening control saw direct page scans.
+The comparison does not isolate a speed gain. No KLD measurement was made.

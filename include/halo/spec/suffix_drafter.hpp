@@ -38,6 +38,7 @@ private:
     struct Slot {
         uint64_t key = 0;             // trigram hash + 1 (0 = empty)
         uint32_t pos[WAYS] = {};      // end positions, most recent first
+        uint32_t gen = 0;             // table generation this slot belongs to
         uint8_t n = 0;
     };
     Slot* find_slot(uint64_t key, bool insert);
@@ -47,6 +48,7 @@ private:
     std::vector<int32_t> hist_;
     std::vector<Slot> table_;
     size_t mask_ = 0;
+    uint32_t generation_ = 1;
     int last_match_ = 0;
 };
 

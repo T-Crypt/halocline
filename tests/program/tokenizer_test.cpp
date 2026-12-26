@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -148,6 +150,291 @@ std::string json_string(const std::string& s) {
     return out;
 }
 
+struct RefLiteral {
+    std::string text;
+    int32_t id = -1;
+};
+
+std::vector<int32_t> ref_encode_bytes(const std::string& text, const std::vector<Tokenizer::Span>& plain,
+                                      const std::vector<RefLiteral>& literals, int32_t byte_base) {
+    std::vector<RefLiteral> sorted = literals;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const RefLiteral& a, const RefLiteral& b) { return a.text.size() > b.text.size(); });
+    std::vector<uint32_t> by_first[256];
+    for (uint32_t i = 0; i < sorted.size(); ++i)
+        if (!sorted[i].text.empty()) by_first[(uint8_t) sorted[i].text[0]].push_back(i);
+    std::vector<int32_t> out;
+    size_t pos = 0, scan = 0;
+    const size_t n = text.size();
+    auto emit_bytes = [&](size_t end) {
+        for (size_t i = pos; i < end; ++i) out.push_back(byte_base + (int32_t) (uint8_t) text[i]);
+    };
+    while (scan < n && !sorted.empty()) {
+        size_t at = scan;
+        const RefLiteral* hit = nullptr;
+        while (at < n) {
+            for (uint32_t idx : by_first[(uint8_t) text[at]]) {
+                const RefLiteral& lit = sorted[idx];
+                if (lit.text.size() <= n - at &&
+                    std::memcmp(text.data() + at, lit.text.data(), lit.text.size()) == 0) {
+                    hit = &lit;
+                    break;
+                }
+            }
+            if (hit != nullptr) break;
+            ++at;
+        }
+        if (hit == nullptr) break;
+        const size_t end = at + hit->text.size();
+        bool inside = false;
+        for (const Tokenizer::Span& s : plain) inside = inside || (s.begin <= at && at < s.end);
+        scan = end;
+        if (inside) continue;
+        emit_bytes(at);
+        out.push_back(hit->id);
+        pos = end;
+    }
+    emit_bytes(n);
+    return out;
+}
+
+void check_ref_encode(Tokenizer& t, const std::string& text, bool parse_special,
+                      const std::vector<Tokenizer::Span>& plain, const std::vector<RefLiteral>& literals,
+                      int32_t byte_base) {
+    std::vector<int32_t> got;
+    std::string err;
+    if (!t.encode(text, parse_special, plain, got, err)) {
+        std::fprintf(stderr, "FAIL encode error: %s\n", err.c_str());
+        ++failures;
+        return;
+    }
+    const std::vector<int32_t> want = ref_encode_bytes(text, plain, literals, byte_base);
+    std::string back;
+    for (int32_t id : got) back += t.token_bytes(id);
+    if (got == want && back == text) return;
+    ++failures;
+    size_t d = 0;
+    while (d < got.size() && d < want.size() && got[d] == want[d]) ++d;
+    std::fprintf(stderr, "FAIL literal parity: %zu text bytes, got %zu ids, want %zu, first diff %zu, special=%d",
+                 text.size(), got.size(), want.size(), d, parse_special ? 1 : 0);
+    if (got != want) {
+        std::fprintf(stderr, " got[%zu]=%d want[%zu]=%d", d, d < got.size() ? got[d] : -1, d,
+                     d < want.size() ? want[d] : -1);
+    }
+    if (back != text) std::fprintf(stderr, " round-trip differs");
+    std::fprintf(stderr, "\n");
+}
+
+std::string make_byte_tekken(int n_special, const std::vector<std::pair<int, std::string>>& specials) {
+    std::string json = "{\"config\":{\"pattern\":\"x\",\"num_vocab_tokens\":256,\"default_vocab_size\":" +
+                       std::to_string(n_special + 256) + ",\"default_num_special_tokens\":" +
+                       std::to_string(n_special) + ",\"version\":\"v15\"},\"vocab\":[";
+    for (int r = 0; r < 256; ++r) {
+        json += std::string(r ? "," : "") + "{\"rank\":" + std::to_string(r) + ",\"token_bytes\":" +
+                json_string(b64(std::string(1, (char) r))) + ",\"token_str\":null}";
+    }
+    json += "],\"special_tokens\":[";
+    for (size_t i = 0; i < specials.size(); ++i) {
+        json += std::string(i ? "," : "") + "{\"rank\":" + std::to_string(specials[i].first) +
+                ",\"token_str\":" + json_string(specials[i].second) + ",\"is_control\":true}";
+    }
+    json += "]}";
+    return json;
+}
+
+void literal_trie_tekken() {
+    constexpr int n_special = 40;
+    const std::vector<std::pair<int, const char*>> defined = {
+        {0, "<s>"}, {2, "</s>"}, {4, "<unk>"}, {5, "[INST]"}, {6, "[/INST]"}, {7, "[DUP]"}, {8, "[DUP]"},
+        {9, "[THINK]"}, {10, "[/THINK]"}, {11, "[TOOL_CALLS]"}, {12, "[ARGS]"},
+        {13, "[MODEL_SETTINGS]"}, {14, "[/MODEL_SETTINGS]"}, {15, "<div>"}, {16, "</div>"},
+        {17, "<div class=\"x\">"}, {18, "<a href=\""}, {19, "<span>"}, {20, "</span>"}, {21, "<!--"},
+        {22, "-->"}, {23, "<script>"}, {24, "</script>"}, {25, "<br/>"}, {26, "<s>x"}, {27, "<"}, {28, "</"},
+        {29, "["}, {31, "[I"}, {32, "]"}, {33, "\xE4\xBD\xA0"}, {34, "<s>\xE4\xBD\xA0"}, {35, "<|im_start|>"},
+        {36, "<|im_end|>"}, {37, "a<b"}, {38, "a<"}, {39, "<!-- c -->"}};
+    std::vector<std::string> by_rank(n_special);
+    std::vector<std::pair<int, std::string>> specials;
+    for (const auto& [rank, text] : defined) {
+        by_rank[(size_t) rank] = text;
+        specials.push_back({rank, text});
+    }
+    for (int r = 0; r < n_special; ++r)
+        if (by_rank[(size_t) r].empty()) by_rank[(size_t) r] = "<SPECIAL_" + std::to_string(r) + ">";
+
+    Tokenizer t;
+    std::string err;
+    t.set_pretokenize(kMistral);
+    CHECK(t.load_tekken(make_byte_tekken(n_special, specials), err));
+    CHECK(t.n_special() == (size_t) n_special);
+    CHECK(t.token_bytes(1) == "<SPECIAL_1>");
+    CHECK(t.token_bytes(3) == "<SPECIAL_3>");
+    CHECK(t.token_bytes(30) == "<SPECIAL_30>");
+    std::vector<int32_t> ids;
+    CHECK(t.encode("[DUP]", true, {}, ids, err) && (ids == std::vector<int32_t>{7}));
+    CHECK(t.encode("<SPECIAL_30>", true, {}, ids, err) && (ids == std::vector<int32_t>{30}));
+    CHECK(t.encode("<SPECIAL_3>", true, {}, ids, err) && (ids == std::vector<int32_t>{3}));
+    CHECK(t.encode("<s>x", true, {}, ids, err) && (ids == std::vector<int32_t>{26}));
+    CHECK(t.encode("<div class=\"x\">hi</div>", true, {}, ids, err) &&
+          (ids == std::vector<int32_t>{17, (int32_t) (n_special + 'h'), (int32_t) (n_special + 'i'), 16}));
+    CHECK(t.encode("<s>[INST]</s>", true, {{3, 9}}, ids, err) &&
+          (ids == std::vector<int32_t>{0, (int32_t) (n_special + '['), (int32_t) (n_special + 'I'),
+                                       (int32_t) (n_special + 'N'), (int32_t) (n_special + 'S'),
+                                       (int32_t) (n_special + 'T'), (int32_t) (n_special + ']'), 2}));
+
+    std::vector<RefLiteral> ref;
+    for (int r = 0; r < n_special; ++r) ref.push_back({by_rank[(size_t) r], r});
+    const std::vector<RefLiteral> no_lits;
+
+    const std::vector<std::string> fixed = {
+        "", "<", "</", "<s>", "</s>", "<s>x", "<s>x</s>", "<s><s>", "[", "[I", "[INST]", "[/INST]", "[DUP]",
+        "[DUP][DUP]", "[DUP]x[DUP]",
+        "[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS]",
+        "[THINK]x[/THINK][TOOL_CALLS]fn[ARGS]{}[/TOOL_CALLS]", "<SPECIAL_1>", "<SPECIAL_3>", "<SPECIAL_30>",
+        "<SPECIAL_30>x", "<SPECIAL_3><SPECIAL_30>", "<SPECIAL_1><SPECIAL_30>x", "<div>", "<div class=\"x\">",
+        "<div class=\"x\">hi</div>", "<div class=\"y\">hi</div>", "<span>a</span>", "</span>",
+        "<a href=\"x\">link</a>", "<!-- c -->", "<!-- hi -->", "<script>if (a<b) x</script>", "<br/>", "<br/>x",
+        "<p>Hello <b>world</b></p>", "<div><span>x</span></div>", "a<b", "a<", "a<b<", "<s>\xE4\xBD\xA0<s>\xE4\xBD\xA0",
+        "\xE4\xBD\xA0", "x<s>y", "x</s>y", "x[INST]y", "x[DUP]y", "<|im_start|>user\nHi<|im_end|>\n",
+        "x<SPECIAL_3>y<SPECIAL_30>z"};
+    for (const std::string& text : fixed) {
+        const std::vector<Tokenizer::Span> none;
+        check_ref_encode(t, text, true, none, ref, n_special);
+        check_ref_encode(t, text, false, none, no_lits, n_special);
+        if (!text.empty()) {
+            check_ref_encode(t, text, true, {{0, text.size()}}, ref, n_special);
+            check_ref_encode(t, text, true, {{0, 1}}, ref, n_special);
+            if (text.size() > 2) check_ref_encode(t, text, true, {{1, text.size() - 1}}, ref, n_special);
+        }
+    }
+
+    const std::vector<std::string> atoms = {
+        "<s>", "</s>", "<SPECIAL_1>", "<SPECIAL_3>", "<SPECIAL_30>", "<", "</", "[", "[I", "[INST]", "[/INST]",
+        "[DUP]", "[THINK]", "[ARGS]", "<!--", "-->", "<div>", "<div class=\"x\">", "</div>", "<span>", "</span>",
+        "<script>", "</script>", "<br/>", "a", "b", "x", "y", " ", "\n", "0", ">", "/", "\xE4\xBD\xA0",
+        "<s>\xE4\xBD\xA0", "a<b", "a<", "&amp;", "\""};
+    std::mt19937 rng(0x5eed);
+    for (int n = 0; n < 1500; ++n) {
+        std::string text;
+        const int parts = (int) (rng() % 7);
+        for (int k = 0; k < parts; ++k) text += atoms[rng() % atoms.size()];
+        const bool special = rng() % 2 == 0;
+        std::vector<Tokenizer::Span> plain;
+        if (rng() % 3 == 0 && !text.empty()) {
+            const size_t a = rng() % (text.size() + 1);
+            const size_t b = a + rng() % (text.size() - a + 1);
+            plain.push_back({a, b});
+            if (rng() & 1) {
+                const size_t c = rng() % (text.size() + 1);
+                const size_t d = c + rng() % (text.size() - c + 1);
+                plain.push_back({c, d});
+            }
+        }
+        check_ref_encode(t, text, special, plain, special ? ref : no_lits, n_special);
+    }
+}
+
+void literal_trie_single_first() {
+    constexpr int n_special = 12;
+    const std::vector<std::pair<int, const char*>> defined = {
+        {0, "<s>"}, {2, "</s>"}, {3, "<div>"}, {4, "<div class=\"x\">"}, {6, "<br/>"},
+        {7, "<span>"}, {8, "<script>"}, {9, "<a>"}, {10, "<s>x"}};
+    std::vector<std::string> by_rank(n_special);
+    std::vector<std::pair<int, std::string>> specials;
+    for (const auto& [rank, text] : defined) {
+        by_rank[(size_t) rank] = text;
+        specials.push_back({rank, text});
+    }
+    for (int r = 0; r < n_special; ++r)
+        if (by_rank[(size_t) r].empty()) by_rank[(size_t) r] = "<SPECIAL_" + std::to_string(r) + ">";
+    for (const std::string& s : by_rank) CHECK(!s.empty() && s[0] == '<');
+
+    Tokenizer t;
+    std::string err;
+    t.set_pretokenize(kMistral);
+    CHECK(t.load_tekken(make_byte_tekken(n_special, specials), err));
+    std::vector<RefLiteral> ref;
+    for (int r = 0; r < n_special; ++r) ref.push_back({by_rank[(size_t) r], r});
+    const std::vector<RefLiteral> no_lits;
+
+    const std::vector<std::string> fixed = {
+        "", "x", "no specials here", "<", "<s>", "<s>x", "<div>", "<div class=\"x\">y</div>", "</s>",
+        "<SPECIAL_1>", "<SPECIAL_11>", "<SPECIAL_1><SPECIAL_11>", "a<s>b", "a<div class=\"x\">b", "<span>",
+        "<script>x</script>", "<br/>", "<a>x</a>"};
+    for (const std::string& text : fixed) {
+        check_ref_encode(t, text, true, {}, ref, n_special);
+        check_ref_encode(t, text, false, {}, no_lits, n_special);
+        if (!text.empty()) check_ref_encode(t, text, true, {{0, text.size()}}, ref, n_special);
+    }
+    const std::vector<std::string> atoms = {"<", "<s", "<s>", "<div", "<div class=\"x\">", "</s>", "<SPECIAL_1",
+                                            "<SPECIAL_11>", "<span>", "a", " ", "x", "\n", ">"};
+    std::mt19937 rng(0x51f1);
+    for (int n = 0; n < 600; ++n) {
+        std::string text;
+        const int parts = (int) (rng() % 6);
+        for (int k = 0; k < parts; ++k) text += atoms[rng() % atoms.size()];
+        const bool special = rng() % 2 == 0;
+        check_ref_encode(t, text, special, {}, special ? ref : no_lits, n_special);
+    }
+}
+
+void literal_trie_load() {
+    const std::vector<std::pair<const char*, int>> extra = {
+        {"<b>", 4}, {"</b>", 4}, {"<b class=\"x\">", 4}, {"<s>", 4}, {"[INST]", 4}, {"<SPECIAL_1>", 4},
+        {"a<b", 4}, {"a<", 4}, {"[ctl]", 3}, {"[ctl long]", 3}, {"<i>", 3}};
+    std::string vocab = "{", types = "[";
+    for (int b = 0; b < 256; ++b) {
+        vocab += std::string(b ? "," : "") + json_string(spell(std::string(1, (char) b))) + ":" + std::to_string(b);
+        types += std::string(b ? "," : "") + "1";
+    }
+    for (size_t i = 0; i < extra.size(); ++i) {
+        vocab += "," + json_string(extra[i].first) + ":" + std::to_string(256 + i);
+        types += "," + std::to_string(extra[i].second);
+    }
+    vocab += "}";
+    types += "]";
+
+    Tokenizer t;
+    std::string err;
+    t.set_pretokenize(kMistral);
+    CHECK(t.load(vocab, "", types, err));
+    CHECK(t.vocab_size() == 256 + extra.size());
+    std::vector<RefLiteral> always, all_lits;
+    for (size_t i = 0; i < extra.size(); ++i) {
+        const RefLiteral lit{extra[i].first, (int32_t) (256 + i)};
+        all_lits.push_back(lit);
+        if (extra[i].second == 4) always.push_back(lit);
+    }
+    const std::vector<std::string> fixed = {
+        "", "<b>x</b>", "<b class=\"x\">y", "a<b", "a<x", "<s>[INST]<SPECIAL_1>", "[ctl]", "[ctl][ctl long]",
+        "[ctl long]x", "<i>x</i>", "<b class=\"y\">", "no tags", "<b><b>", "a<b c", "<s><s>", "[INST]", "<i>"};
+    for (const std::string& text : fixed) {
+        check_ref_encode(t, text, false, {}, always, 0);
+        check_ref_encode(t, text, true, {}, all_lits, 0);
+        if (!text.empty()) {
+            check_ref_encode(t, text, false, {{0, text.size()}}, always, 0);
+            check_ref_encode(t, text, true, {{0, text.size()}}, all_lits, 0);
+            check_ref_encode(t, text, true, {{0, text.size() > 3 ? 3 : text.size()}}, all_lits, 0);
+        }
+    }
+    const std::vector<std::string> atoms = {"<b>", "</b>", "<b class=\"x\">", "<s>", "[INST]", "<SPECIAL_1>",
+                                            "a<b", "a<", "[ctl]", "[ctl long]", "<i>", "<", "<b", "[", "a", "x", " ",
+                                            "\n", ">"};
+    std::mt19937 rng(0x10ad);
+    for (int n = 0; n < 800; ++n) {
+        std::string text;
+        const int parts = (int) (rng() % 7);
+        for (int k = 0; k < parts; ++k) text += atoms[rng() % atoms.size()];
+        std::vector<Tokenizer::Span> plain;
+        if (rng() % 3 == 0 && !text.empty()) {
+            const size_t a = rng() % (text.size() + 1);
+            const size_t b = a + rng() % (text.size() - a + 1);
+            plain.push_back({a, b});
+        }
+        const bool parse_special = rng() % 2 == 0;
+        check_ref_encode(t, text, parse_special, plain, parse_special ? all_lits : always, 0);
+    }
+}
+
 std::vector<std::string> mistral_pieces(const std::string& text) {
     std::vector<size_t> ends;
     kMistral(text.data(), text.size(), ends);
@@ -172,6 +459,38 @@ void check_pieces(const std::string& text, const std::vector<std::string>& want)
     for (const auto& p : want) std::fprintf(stderr, " [%s]", p.c_str());
     std::fprintf(stderr, "\n");
     ++failures;
+}
+
+void pretok_offsets_and_reuse() {
+    std::vector<size_t> ends(3, 999);
+    kMistral("", 0, ends);
+    CHECK(ends.empty());
+    kMistral("1234567", 7, ends);
+    CHECK((ends == std::vector<size_t>{1, 4, 7}));
+    const std::string cn = "\xE4\xBD\xA0\xE5\xA5\xBD\xEF\xBC\x8C\xE4\xB8\x96\xE7\x95\x8C";
+    kMistral(cn.data(), cn.size(), ends);
+    CHECK((ends == std::vector<size_t>{6, 15}));
+    std::string big;
+    for (int i = 0; i < 500; ++i) big += "The quick brown fox 1234567!\n  <s>[INST]\xE4\xBD\xA0";
+    kMistral(big.data(), big.size(), ends);
+    const std::vector<size_t> big_ends = ends;
+    CHECK(!big_ends.empty() && big_ends.back() == big.size());
+    bool increasing = true;
+    size_t prev = 0;
+    for (size_t e : big_ends) {
+        if (e <= prev || e > big.size()) increasing = false;
+        prev = e;
+    }
+    CHECK(increasing);
+    ends.assign(4, 777);
+    kMistral("Hi", 2, ends);
+    CHECK((ends == std::vector<size_t>{2}));
+    ends.assign(4, 777);
+    kMistral("", 0, ends);
+    CHECK(ends.empty());
+    check_pieces("Hello, world!", {"Hello", ",", " world", "!"});
+    kMistral(big.data(), big.size(), ends);
+    CHECK(ends == big_ends);
 }
 
 void synthetic_tekken() {
@@ -356,6 +675,10 @@ int parity(const std::string& dir, const std::string& golden) {
 int main(int argc, char** argv) {
     synthetic();
     synthetic_tekken();
+    literal_trie_tekken();
+    literal_trie_single_first();
+    literal_trie_load();
+    pretok_offsets_and_reuse();
     if (failures) return 1;
     if (argc >= 3) return parity(argv[1], argv[2]);
     std::printf("tokenizer_test: synthetic and tekken checks passed\n");

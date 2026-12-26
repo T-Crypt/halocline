@@ -244,7 +244,6 @@ VISION_TAGS = {"<|vision_start|>": "\U000F0E03", "<|image_pad|>": "\U000F0E04", 
 TOOL_LITERAL_TAGS = {"</tool_call>": "\U000F0E07", "<tool_call>": "\U000F0E08", "<tool_response>": "\U000F0E09",
                      "</tool_response>": "\U000F0E0A"}
 LITERAL_TAGS = {**THINK_TAGS, **VISION_TAGS, **TOOL_LITERAL_TAGS}
-THINK_MARKS = {v: k for k, v in LITERAL_TAGS.items()}
 CONTROL_MARK0 = 0xF0E10      # control-token marks start here
 
 
@@ -255,20 +254,79 @@ def literal_tags(controls) -> dict[str, str]:
     return dict(sorted(tags.items(), key=lambda t: -len(t[0])))
 
 
+class _TagPlan:
+    """A literal set's compiled single-pass mark and unmark patterns."""
+
+    __slots__ = ("marks", "mark_re", "unmarks", "unmark_re", "_own")
+
+    def __init__(self, items: tuple[tuple[str, str], ...]):
+        self.marks = dict(items)
+        order = sorted(self.marks, key=len, reverse=True)
+        self.mark_re = re.compile("|".join(map(re.escape, order))) if order else None
+        self.unmarks = {mark: tag for tag, mark in items}
+        self.unmark_re = re.compile("|".join(map(re.escape, self.unmarks))) if self.unmarks else None
+        self._own: _TagPlan | None = None
+
+    def mark(self, text: str) -> str:
+        return self.mark_re.sub(self._replace, text) if self.mark_re is not None else text
+
+    def _replace(self, match: re.Match) -> str:
+        return self.marks[match.group(0)]
+
+    def has(self, text: str) -> bool:
+        return self.mark_re is not None and self.mark_re.search(text) is not None
+
+    def own(self) -> "_TagPlan":
+        if self._own is None:
+            items = tuple((tag, mark) for tag, mark in self.marks.items() if tag not in TOOL_LITERAL_TAGS)
+            self._own = self if len(items) == len(self.marks) else _TagPlan(items)
+        return self._own
+
+
+_TAG_PLANS: "OrderedDict[tuple[tuple[str, str], ...], _TagPlan]" = OrderedDict()
+_TAG_PLAN_IDS: "OrderedDict[int, tuple[dict[str, str], _TagPlan]]" = OrderedDict()
+_TAG_PLANS_LOCK = threading.Lock()
+_TAG_PLANS_MAX = 16
+
+
+def _tag_plan(tags: dict[str, str]) -> _TagPlan:
+    key = id(tags)
+    with _TAG_PLANS_LOCK:
+        cached = _TAG_PLAN_IDS.get(key)
+        if cached is not None and cached[0] is tags:
+            _TAG_PLAN_IDS.move_to_end(key)
+            return cached[1]
+        items = tuple(tags.items())
+        plan = _TAG_PLANS.get(items)
+        if plan is None:
+            plan = _TagPlan(items)
+            _TAG_PLANS[items] = plan
+            if len(_TAG_PLANS) > _TAG_PLANS_MAX:
+                _TAG_PLANS.popitem(last=False)
+        else:
+            _TAG_PLANS.move_to_end(items)
+        _TAG_PLAN_IDS[key] = (tags, plan)
+        if len(_TAG_PLAN_IDS) > _TAG_PLANS_MAX:
+            _TAG_PLAN_IDS.popitem(last=False)
+        return plan
+
+
 def _mark(text: str, tags: dict[str, str] = LITERAL_TAGS) -> str:
-    for tag, mark in tags.items():
-        text = text.replace(tag, mark)
-    return text
+    return _tag_plan(tags).mark(text)
+
+
+def _mark_deep_plan(v, plan: _TagPlan):
+    if isinstance(v, str):
+        return plan.mark(v)
+    if isinstance(v, dict):
+        return {k: x if _is_source(v, k) else _mark_deep_plan(x, plan) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_mark_deep_plan(x, plan) for x in v]
+    return v
 
 
 def _mark_deep(v, tags: dict[str, str] = LITERAL_TAGS):
-    if isinstance(v, str):
-        return _mark(v, tags)
-    if isinstance(v, dict):
-        return {k: x if _is_source(v, k) else _mark_deep(x, tags) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_mark_deep(x, tags) for x in v]
-    return v
+    return _mark_deep_plan(v, _tag_plan(tags))
 
 
 def _is_source(item: dict, key: str) -> bool:
@@ -277,20 +335,24 @@ def _is_source(item: dict, key: str) -> bool:
     return key == "source" and item.get("type") in ("image", "video")
 
 
-def _has_tag(v, tags: dict[str, str] = LITERAL_TAGS) -> bool:
+def _has_tag_plan(v, plan: _TagPlan) -> bool:
     if isinstance(v, str):
-        return any(tag in v for tag in tags)
+        return plan.has(v)
     if isinstance(v, dict):
-        return any(_has_tag(x, tags) for k, x in v.items() if not _is_source(v, k))
+        return any(_has_tag_plan(x, plan) for k, x in v.items() if not _is_source(v, k))
     if isinstance(v, list):
-        return any(_has_tag(x, tags) for x in v)
+        return any(_has_tag_plan(x, plan) for x in v)
     return False
+
+
+def _has_tag(v, tags: dict[str, str] = LITERAL_TAGS) -> bool:
+    return _has_tag_plan(v, _tag_plan(tags))
 
 
 _TOOL_RESULT_OPEN, _TOOL_RESULT_CLOSE = "<tool_response>", "</tool_response>"
 
 
-def _keep_tool_result_wrap(content, tags: dict[str, str]):
+def _keep_tool_result_wrap(content, plan: _TagPlan):
     """A user message whose whole text is <tool_response>...</tool_response> (a client that formats a tool result the way
     the template does) keeps that outer pair as the markers, since the template tells such a turn from a question by
     exactly that pair; only the text inside is marked. None: not such a message."""
@@ -303,9 +365,9 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
     def wrap(text: str, first: bool, last: bool) -> str:
         i = text.index(o) + len(o) if first else 0
         j = text.rindex(c) if last else len(text)
-        head = _mark(text[:i - len(o)], tags) + o if first else ""
-        tail = c + _mark(text[j + len(c):], tags) if last else ""
-        return head + _mark(text[i:j], tags) + tail
+        head = plan.mark(text[:i - len(o)]) + o if first else ""
+        tail = c + plan.mark(text[j + len(c):]) if last else ""
+        return head + plan.mark(text[i:j]) + tail
 
     if isinstance(content, str):
         return wrap(content, True, True) if wrapped(content) else None
@@ -317,49 +379,53 @@ def _keep_tool_result_wrap(content, tags: dict[str, str]):
         return None          # the pair is split inside a part: mark it all
     if len(content) == 1:
         return [{**content[0], "text": wrap(texts[0], True, True)}]
-    return ([{**content[0], "text": wrap(texts[0], True, False)}] + [_mark_deep(x, tags) for x in content[1:-1]] +
+    return ([{**content[0], "text": wrap(texts[0], True, False)}] + [_mark_deep_plan(x, plan) for x in content[1:-1]] +
             [{**content[-1], "text": wrap(texts[-1], False, True)}])
 
 
 def mark_think_literals(messages: list[dict], tools: list[dict] | None, tags: dict[str, str] = LITERAL_TAGS):
     """(messages, tools, changed) with literal tags in their text swapped for `tags`' marks; unchanged objects come
     back when there are none. An assistant message opening with a whole <think>...</think> block keeps it."""
-    if not _has_tag(messages, tags) and not _has_tag(tools, tags):
+    plan = _tag_plan(tags)
+    if not _has_tag_plan(messages, plan) and not _has_tag_plan(tools, plan):
         return messages, tools, False
     out = []
-    own = {t: v for t, v in tags.items() if t not in TOOL_LITERAL_TAGS}     # what an assistant message keeps as written
+    own = None
     for m in messages:
         m = dict(m)
         content = m.get("content")
-        mine = own if m.get("role") == "assistant" else tags
+        if m.get("role") == "assistant":
+            if own is None:
+                own = plan.own()
+            mine = own
+        else:
+            mine = plan
         for k, v in m.items():
             if k != "role":
-                m[k] = _mark_deep(v, mine)
+                m[k] = _mark_deep_plan(v, mine)
         if m.get("role") == "user":
-            kept = _keep_tool_result_wrap(content, tags)
+            kept = _keep_tool_result_wrap(content, plan)
             if kept is not None:
                 m["content"] = kept
         if m.get("role") == "assistant" and isinstance(content, str) and content.lstrip().startswith("<think>") \
                 and "</think>" in content:
             i, j = content.index("<think>") + len("<think>"), content.index("</think>")
-            m["content"] = (content[:i] + _mark(content[i:j], own) + "</think>" +
-                            _mark(content[j + len("</think>"):], own))
+            m["content"] = (content[:i] + own.mark(content[i:j]) + "</think>" +
+                            own.mark(content[j + len("</think>"):]))
         out.append(m)
-    return out, _mark_deep(tools, tags), True
-
-
-_THINK_MARK_RE = re.compile("|".join(THINK_MARKS))
+    return out, _mark_deep_plan(tools, plan), True
 
 
 def unmark_think_literals(prompt: str, tags: dict[str, str] = LITERAL_TAGS) -> tuple[str, list[tuple[int, int]]]:
     """The prompt with marks restored to tag text, and those tags' (start, end) spans to encode as plain text."""
-    marks = THINK_MARKS if tags is LITERAL_TAGS else {v: k for k, v in tags.items()}
-    mark_re = _THINK_MARK_RE if tags is LITERAL_TAGS else re.compile("|".join(map(re.escape, marks)))
+    plan = _tag_plan(tags)
+    if plan.unmark_re is None:
+        return prompt, []
     out, spans, pos, n = [], [], 0, 0
-    for m in mark_re.finditer(prompt):
+    for m in plan.unmark_re.finditer(prompt):
         out.append(prompt[pos:m.start()])
         n += m.start() - pos
-        tag = marks[m.group(0)]
+        tag = plan.unmarks[m.group(0)]
         out.append(tag)
         spans.append((n, n + len(tag)))
         n += len(tag)
@@ -620,68 +686,92 @@ FUNC_END = "</function>"
 PARAM_START = "<parameter="
 FUNC_START = "<function="
 _QUOTED_OPEN = re.compile(r"<function=[^<>\s]+>\s*(?:<parameter=|</function>)")
+_JSON_ASCII = json.JSONEncoder().encode
+_JSON_UNICODE = json.JSONEncoder(ensure_ascii=False).encode
+
+
+def _param_end_at(text: str, start: int, final: bool = False, name: str | None = None) -> int:
+    """`param_end` on `text[start:]`, with the offset it returns relative to `start`."""
+    at = text.find(PARAM_END, start)
+    n = len(text)
+    fallback = -1
+    while at >= 0:
+        p = at + len(PARAM_END)
+        while p < n and text[p].isspace():
+            p += 1
+        candidate = -1
+        if text.startswith(PARAM_START, p):
+            gt = text.find(">", p)
+            if gt < 0:
+                candidate = at if final else -2
+            elif name is None or text[p + len(PARAM_START):gt].strip() != name:
+                candidate = at
+        elif text.startswith(FUNC_END, p):
+            candidate = at
+        else:
+            rest = n - p
+            if rest == 0 or (rest < len(PARAM_START) and PARAM_START.startswith(text[p:])) or \
+                    (rest < len(FUNC_END) and FUNC_END.startswith(text[p:])):
+                candidate = at if final else -2
+        if candidate != -1:
+            if text.find("<function=", start, at) < 0 or \
+                    len(_QUOTED_OPEN.findall(text, start, at)) <= text.count(FUNC_END, start, at):
+                return candidate - start if candidate >= 0 else candidate
+            if fallback < 0:
+                fallback = at
+        at = text.find(PARAM_END, at + 1)
+    # An unclosed quoted function must not hide the enclosing call at end of output.
+    if fallback >= 0:
+        return fallback - start if final else -2
+    return -1
 
 
 def param_end(text: str, final: bool = False, name: str | None = None) -> int:
     """Find a structural parameter close, keeping quoted calls and a reopened parameter inside its value.
     -1: none yet; -2: candidate awaiting more output. `final` falls back to the plain structural close."""
-    at = text.find(PARAM_END)
-    fallback = -1
-    while at >= 0:
-        after = text[at + len(PARAM_END):].lstrip()
-        candidate = -1
-        if after.startswith(PARAM_START):
-            gt = after.find(">")
-            if gt < 0:
-                candidate = at if final else -2
-            elif name is None or after[len(PARAM_START):gt].strip() != name:
-                candidate = at
-        elif after.startswith(FUNC_END):
-            candidate = at
-        elif not after or PARAM_START.startswith(after) or FUNC_END.startswith(after):
-            candidate = at if final else -2
-        if candidate != -1:
-            if len(_QUOTED_OPEN.findall(text, 0, at)) <= text.count(FUNC_END, 0, at):
-                return candidate
-            if fallback < 0:
-                fallback = at
-        at = text.find(PARAM_END, at + 1)
-    # An unclosed quoted function must not hide the enclosing call at end of output.
-    return fallback if final else (-2 if fallback >= 0 else -1)
+    return _param_end_at(text, 0, final=final, name=name)
 
 
 def call_end(text: str, final: bool = False) -> int:
     """Where a call body ends: the `</tool_call>` after its own `</function>` (found via param_end); -1: incomplete.
     A body not in the call format ends at the first `</tool_call>`."""
-    s = text.lstrip()
-    pos = len(text) - len(s)
-    if not s.startswith("<function="):
-        return text.find(CALL_END) if not "<function=".startswith(s) else -1
+    n = len(text)
+    pos = 0
+    while pos < n and text[pos].isspace():
+        pos += 1
+    if not text.startswith(FUNC_START, pos):
+        if pos == n or (n - pos < len(FUNC_START) and FUNC_START.startswith(text[pos:])):
+            return -1
+        return text.find(CALL_END)
     gt = text.find(">", pos)
     if gt < 0:
         return -1
     pos = gt + 1
     while True:
-        rest = text[pos:]
-        s = rest.lstrip()
-        pos += len(rest) - len(s)
-        if s.startswith("<parameter="):
+        while pos < n and text[pos].isspace():
+            pos += 1
+        if text.startswith(PARAM_START, pos):
             gt = text.find(">", pos)
             if gt < 0:
                 return -1
-            end = param_end(text[gt + 1:], final=final, name=text[pos:gt].split("=", 1)[1].strip())
+            end = _param_end_at(text, gt + 1, final=final, name=text[pos + len(PARAM_START):gt].strip())
             if end < 0:
                 return -1
             pos = gt + 1 + end + len(PARAM_END)
-        elif s.startswith(FUNC_END):
-            rest = text[pos + len(FUNC_END):]
-            s = rest.lstrip()
-            if s.startswith(CALL_END):
-                return pos + len(FUNC_END) + len(rest) - len(s)
-            return -1 if CALL_END.startswith(s) else text.find(CALL_END, pos)
-        elif not s or "<parameter=".startswith(s) or FUNC_END.startswith(s):
-            return -1
+        elif text.startswith(FUNC_END, pos):
+            q = pos + len(FUNC_END)
+            while q < n and text[q].isspace():
+                q += 1
+            if text.startswith(CALL_END, q):
+                return q
+            if q == n or (n - q < len(CALL_END) and CALL_END.startswith(text[q:])):
+                return -1
+            return text.find(CALL_END, pos)
         else:
+            rest = n - pos
+            if rest == 0 or (rest < len(PARAM_START) and PARAM_START.startswith(text[pos:])) or \
+                    (rest < len(FUNC_END) and FUNC_END.startswith(text[pos:])):
+                return -1
             return text.find(CALL_END, pos)
 
 
@@ -881,6 +971,9 @@ class OutputParser:
     def _track(self, text: str) -> str:
         """Follow the answer text that has gone out: the open code fence (``` or ~~~), the current line, and the
         backticks of the current paragraph. Returns the text."""
+        if "\n" not in text:
+            self.line += text
+            return text
         parts = text.split("\n")
         for k, part in enumerate(parts):
             if k < len(parts) - 1:
@@ -942,7 +1035,7 @@ class OutputParser:
                     if b < 0:
                         return out
                     pname = stripped[11:b]
-                    args(("" if self.sfirst else ",") + json.dumps(pname) + ":")
+                    args(("" if self.sfirst else ",") + _JSON_ASCII(pname) + ":")
                     self.sfirst = False
                     self.sp += b + 1
                     self.spname = pname
@@ -967,13 +1060,14 @@ class OutputParser:
                         rest = rest[1:]
                     self.sval_started = True
                     self.svstart = self.sp
-                end = param_end(self.buf[self.svstart:], final=final, name=self.spname) if PARAM_END in rest else -1
+                end = _param_end_at(self.buf, self.svstart, final=final, name=self.spname) \
+                    if self.buf.find(PARAM_END, self.sp) >= 0 else -1
                 end = end - (self.sp - self.svstart) if end >= 0 else end
                 if end >= 0:
                     value = rest[:end]
                     if value.endswith("\n"):
                         value = value[:-1]
-                    args(json.dumps(value)[1:-1] + '"')
+                    args(_JSON_ASCII(value)[1:-1] + '"')
                     self.sp += end + len(PARAM_END)
                     self.ss = "between"
                     continue
@@ -982,11 +1076,11 @@ class OutputParser:
                 if safe > 0 and rest[safe - 1] == "\n":   # maybe the newline before </parameter>
                     safe -= 1
                 if safe > 0:
-                    args(json.dumps(rest[:safe])[1:-1])
+                    args(_JSON_ASCII(rest[:safe])[1:-1])
                     self.sp += safe
                 return out
             elif self.ss == "raw":
-                end = param_end(rest, final=final, name=self.spname)
+                end = _param_end_at(self.buf, self.sp, final=final, name=self.spname)
                 if end < 0:
                     return out
                 value = rest[:end]
@@ -994,7 +1088,7 @@ class OutputParser:
                     value = value[1:]
                 if value.endswith("\n"):
                     value = value[:-1]
-                args(json.dumps(_decode_param(value, self.sdeclared.get(self.spname)), ensure_ascii=False))
+                args(_JSON_UNICODE(_decode_param(value, self.sdeclared.get(self.spname))))
                 self.sp += end + len(PARAM_END)
                 self.ss = "between"
             else:
@@ -1009,7 +1103,7 @@ class OutputParser:
         if self.ss == "str":
             tail += '"'
         elif self.ss == "raw":
-            tail += json.dumps(self.buf[self.sp:].strip("\n"))
+            tail += _JSON_ASCII(self.buf[self.sp:].strip("\n"))
         tail += "}"
         out.append(Event("tool_args", tail, call=self.scall))
         self.ss = "done"
@@ -1034,15 +1128,21 @@ class OutputParser:
 
     def _hold(self, text: str, tags: tuple[str, ...]) -> int:
         """Length of the longest suffix of `text` that is a proper prefix of one of `tags`."""
-        best = 0
+        if not text:
+            return 0
+        best, last, n = 0, text[-1], len(text)
         for tag in tags:
-            for n in range(1, len(tag)):
-                if text.endswith(tag[:n]):
-                    best = max(best, n)
+            for k in range(min(len(tag) - 1, n), best, -1):
+                if tag[k - 1] == last and text.endswith(tag[:k]):
+                    best = k
+                    break
         return best
 
     def feed(self, delta: str, *, final: bool = False) -> list[Event]:
-        self.buf += delta
+        if self.buf:
+            self.buf += delta
+        else:
+            self.buf = delta
         out: list[Event] = []
         while True:
             if self.state == "reasoning":

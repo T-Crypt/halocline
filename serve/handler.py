@@ -39,6 +39,186 @@ CONTROL_BODY_MAX = 64 << 10                 # the unused body of /load and /unlo
 # What this server offers beyond the OpenAI, Anthropic and llama.cpp APIs, listed under /props "halo"
 CAPABILITIES = ["answer_now", "logprobs", "documents"]
 TURN_POLL_S = 0.5                           # how soon a request waiting for its turn notices its client left
+_JSON_ENCODE = json.JSONEncoder(ensure_ascii=False).encode
+_SSE_DATA = b"data: "
+_SSE_END = b"\n\n"
+_SSE_KEEPALIVE = b": keep-alive\n\n"
+_EVENT_PREFIXES: dict[str, bytes] = {}
+
+
+def _event_prefix(name: str) -> bytes:
+    """The `event: NAME\\ndata: ` frame prefix, cached for the event names of a stream."""
+    prefix = _EVENT_PREFIXES.get(name)
+    if prefix is None:
+        prefix = _EVENT_PREFIXES.setdefault(name, f"event: {name}\ndata: ".encode())
+    return prefix
+
+
+class _ClientWatcher:
+    """One thread watching every active request's connection for a client hang-up.
+
+    Each request registers its connection with its cancel Event; the thread polls all of them together and is woken
+    through a pipe when a watch changes. A readable socket with data (a pipelined request) is retried at the old
+    half-second cadence so it cannot spin."""
+
+    RETRY_S = 0.5
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._epoll = select.epoll()
+        self._wake_r, self._wake_w = os.pipe()
+        os.set_blocking(self._wake_r, False)
+        os.set_blocking(self._wake_w, False)
+        self._epoll.register(self._wake_r, select.EPOLLIN)
+        self._entries: dict[int, list] = {}     # token -> [fd, sock, cancel, registered]
+        self._by_fd: dict[int, int] = {}        # fd -> token while registered
+        self._retry: dict[int, float] = {}      # token -> monotonic retry time while unregistered
+        self._next = 1
+        threading.Thread(target=self._run, name="client-watch", daemon=True).start()
+
+    def _wake(self):
+        try:
+            os.write(self._wake_w, b"\0")
+        except OSError:
+            pass
+
+    def _drain(self):
+        while True:
+            try:
+                if not os.read(self._wake_r, 4096):
+                    return
+            except OSError:
+                return
+
+    def watch(self, sock: socket.socket, cancel: threading.Event) -> int:
+        fd = sock.fileno()
+        with self._lock:
+            token = self._next
+            self._next += 1
+            self._entries[token] = [fd, sock, cancel, True]
+            self._by_fd[fd] = token
+            try:
+                self._epoll.register(fd, select.EPOLLIN)
+            except OSError:
+                self._entries.pop(token, None)
+                self._by_fd.pop(fd, None)
+                raise
+            self._wake()
+            return token
+
+    def forget(self, token: int) -> None:
+        with self._lock:
+            entry = self._entries.pop(token, None)
+            if entry is None:
+                return
+            fd = entry[0]
+            if self._by_fd.get(fd) == token:
+                del self._by_fd[fd]
+            self._retry.pop(token, None)
+            if entry[3]:
+                entry[3] = False
+                try:
+                    self._epoll.unregister(fd)
+                except (OSError, ValueError):
+                    pass
+            self._wake()
+
+    def _retry_later(self, token: int, entry: list, now: float) -> None:
+        if entry[3]:
+            entry[3] = False
+            fd = entry[0]
+            if self._by_fd.get(fd) == token:
+                del self._by_fd[fd]
+            try:
+                self._epoll.unregister(fd)
+            except (OSError, ValueError):
+                pass
+        self._retry[token] = now + self.RETRY_S
+
+    def _drop(self, token: int, entry: list) -> None:
+        self._entries.pop(token, None)
+        self._retry.pop(token, None)
+        fd = entry[0]
+        if self._by_fd.get(fd) == token:
+            del self._by_fd[fd]
+        if entry[3]:
+            entry[3] = False
+            try:
+                self._epoll.unregister(fd)
+            except (OSError, ValueError):
+                pass
+
+    def _check(self, token: int, entry: list) -> None:
+        fd, sock, cancel = entry[0], entry[1], entry[2]
+        try:
+            got = sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            self._retry_later(token, entry, time.monotonic())
+            return
+        except (ConnectionError, TimeoutError):
+            cancel.set()
+            self._drop(token, entry)
+            return
+        except (OSError, ValueError):
+            self._drop(token, entry)
+            return
+        if got == b"":
+            cancel.set()
+            self._drop(token, entry)
+        else:
+            self._retry_later(token, entry, time.monotonic())
+
+    def _run(self):
+        while True:
+            now = time.monotonic()
+            with self._lock:
+                due = [t for t, at in self._retry.items() if at <= now]
+                for token in due:
+                    self._retry.pop(token, None)
+                    entry = self._entries.get(token)
+                    if entry is None or entry[3]:
+                        continue
+                    fd, sock = entry[0], entry[1]
+                    if sock.fileno() != fd:
+                        continue
+                    try:
+                        self._epoll.register(fd, select.EPOLLIN)
+                    except OSError:
+                        continue
+                    entry[3] = True
+                    self._by_fd[fd] = token
+                timeout = max(0.0, min(self._retry.values()) - now) if self._retry else -1
+            try:
+                events = self._epoll.poll(timeout)
+            except InterruptedError:
+                continue
+            except OSError:
+                continue
+            for fd, _ in events:
+                if fd == self._wake_r:
+                    self._drain()
+                    continue
+                with self._lock:
+                    token = self._by_fd.get(fd)
+                    if token is None:
+                        continue
+                    entry = self._entries.get(token)
+                    if entry is None or not entry[3] or entry[0] != fd:
+                        continue
+                    self._check(token, entry)
+
+
+_WATCH_LOCK = threading.Lock()
+_CLIENT_WATCHER: _ClientWatcher | None = None
+
+
+def _client_watcher() -> _ClientWatcher:
+    global _CLIENT_WATCHER
+    if _CLIENT_WATCHER is None:
+        with _WATCH_LOCK:
+            if _CLIENT_WATCHER is None:
+                _CLIENT_WATCHER = _ClientWatcher()
+    return _CLIENT_WATCHER
 
 
 class BadBody(Exception):
@@ -58,9 +238,12 @@ def make_handler(target: Service | Router):
     svc = router.front                                      # the settings every model shares
 
     class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
+        protocol_version = "HTTP/1.1"                       # keep-alive; SSE responses close the connection
+        timeout = 60                                        # bounded idle keep-alive timeout
+        disable_nagle_algorithm = True                      # small SSE frames go out at once
 
-        watch_done = None                                   # stops this request's disconnect watcher
+        watch_done = None                                   # this request's disconnect watch marker
+        watch_token = None                                  # this request's entry in the shared client watcher
         cancel = None                                       # set when the client left
         turn = None                                         # this request's router turn
         sse_open = False                                    # the stream's headers went out
@@ -98,12 +281,16 @@ def make_handler(target: Service | Router):
             """Without an API key, check the Host header (DNS-rebinding protection); a key makes the check moot."""
             if not super().parse_request():
                 return False
+            if self.request_version == "HTTP/1.0":          # answer 1.0 clients in their version, and close as before
+                self.protocol_version = "HTTP/1.0"
+                self.close_connection = True
             host = self.headers.get("Host")
             if (svc.api_key and not svc.key_grace) or host_allowed(host, svc.host_names, "*" in svc.allowed_hosts):
                 return True
             print(f"[server] error: refused Host {host!r} from {self.client_address[0]} "
                   f"(--api-key KEY, or --allowed-host)",
                   flush=True)
+            self.close_connection = True
             self._json(403, {"error": {"type": "forbidden", "message":
                              f"Host {host!r} is not allowed (DNS rebinding protection). Reaching the server under this "
                              f"name on purpose? Start the server with --allowed-host NAME, "
@@ -114,6 +301,15 @@ def make_handler(target: Service | Router):
             """The body is sent as Transfer-Encoding: chunked (it wins over a Content-Length, RFC 9112)."""
             te = self.headers.get("Transfer-Encoding", "") or ""
             return te.split(",")[-1].strip().lower() == "chunked"
+
+        def _has_body(self) -> bool:
+            """Whether the request declares a body (a GET or OPTIONS response does not read it)."""
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                return True
+            try:
+                return int(self.headers.get("Content-Length", "0")) != 0
+            except ValueError:
+                return True
 
         def _read_chunked(self, limit: int, keep: bool = True) -> bytes:
             """Decode a chunked body: at most `limit` bytes (413 beyond it; the size is checked before a chunk is
@@ -133,6 +329,8 @@ def make_handler(target: Service | Router):
                     for _ in range(64):                       # the trailers, up to the blank line
                         if self.rfile.readline(8193).strip() == b"":
                             break
+                    else:
+                        self.close_connection = True
                     return b"".join(parts)
                 total += size
                 if total > limit:
@@ -163,7 +361,10 @@ def make_handler(target: Service | Router):
             if length > limit:
                 self.close_connection = True
                 raise BadBody(413, f"the request body is larger than {_size_text(limit)}")
-            return self.rfile.read(length)
+            body = self.rfile.read(length)
+            if len(body) != length:
+                self.close_connection = True
+            return body
 
         def _foreign_page(self) -> bool:
             """Without an API key, refuse a /v1 POST from another site's page: its Origin must be allowed (no Origin
@@ -175,11 +376,13 @@ def make_handler(target: Service | Router):
                                   [*svc.trusted_origins, *svc.cors_origins]):
                 print(f"[server] error: refused a request from web page {origin!r} "
                       f"(--api-key KEY, --allowed-host, --cors-origin)", flush=True)
+                self.close_connection = True
                 self._json(403, {"error": {"type": "forbidden", "message":
                                  f"web pages of {origin} may not use this server without an API key; start the server with --api-key KEY, "
                                  f"or add the page's host with --allowed-host (or its origin with --cors-origin)"}})
                 return True
             if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self.close_connection = True
                 self._json(415, {"error": {"message": "send application/json"}})
                 return True
             return False
@@ -216,25 +419,10 @@ def make_handler(target: Service | Router):
                         raise ClientGone from None
 
         def _watch_client(self, cancel: threading.Event) -> None:
-            """Cancel the request when its client hangs up, polling every 0.5 s: a readable socket with nothing to
-            read is EOF (the request is fully read, so data is not a hang-up)."""
-            done = self.watch_done = threading.Event()
-            sock = self.connection
-
-            def watch():
-                while not done.wait(0.5) and not cancel.is_set():
-                    try:
-                        readable, _, _ = select.select([sock], [], [], 0)
-                        gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
-                    except (ConnectionError, TimeoutError):
-                        gone = True
-                    except (OSError, ValueError):            # socket closed: the request has ended
-                        return
-                    if gone:
-                        cancel.set()
-                        return
-
-            threading.Thread(target=watch, daemon=True, name="client-watch").start()
+            """Cancel the request when its client hangs up: a readable socket with nothing to read is EOF (the
+            request is fully read, so data is not a hang-up). The shared watcher polls every watched connection."""
+            self.watch_done = threading.Event()
+            self.watch_token = _client_watcher().watch(self.connection, cancel)
 
         def _cors(self):
             """CORS headers, only for /v1/* and a listed origin."""
@@ -259,6 +447,8 @@ def make_handler(target: Service | Router):
 
         def do_OPTIONS(self):
             # preflights carry no credentials, so no API key check
+            if self._has_body():
+                self.close_connection = True
             self.send_response(204)
             self._cors()
             self.send_header("Content-Length", "0")
@@ -284,6 +474,8 @@ def make_handler(target: Service | Router):
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self._cors()
+            if self.close_connection and self.request_version >= "HTTP/1.1":
+                self.send_header("Connection", "close")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -302,10 +494,13 @@ def make_handler(target: Service | Router):
                     print(f"[server] warning: {peer} sent no API key; this release lets it through, the next "
                           f"refuses it. Send the key in {svc.key_source}, or start with --no-api-key", flush=True)
                 return True
+            self.close_connection = True
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
             return False
 
         def do_GET(self):
+            if self._has_body():
+                self.close_connection = True
             path = self.path.split("?")[0].rstrip("/")
             if path.startswith("/fonts/"):
                 name = path[len("/fonts/"):]
@@ -416,6 +611,8 @@ def make_handler(target: Service | Router):
                 self._json(404, {"error": {"message": "not found"}})
 
         def do_POST(self):
+            if (self.headers.get("Transfer-Encoding") or "").strip() and not self._chunked():
+                self.close_connection = True                      # an encoding this server cannot read leaves the body unread
             if not self._authorized():
                 return
             path = self.path.split("?")[0].rstrip("/")   # clients post /v1/messages?beta=true
@@ -539,6 +736,7 @@ def make_handler(target: Service | Router):
                 else:
                     self._json(500, {"error": {"type": "server_error", "message": str(e)}})
             except BadBody as e:
+                self.close_connection = True
                 if path == "/v1/responses":
                     self._json(e.status, responses_error_body(str(e)))
                 else:
@@ -563,13 +761,20 @@ def make_handler(target: Service | Router):
                 self._end_request()
 
         def _end_request(self) -> None:
+            """Release this request's state before a keep-alive connection serves another request."""
             if self.turn is not None:
                 router.leave(self.turn)
                 self.turn = None
+            if self.watch_token is not None:
+                _client_watcher().forget(self.watch_token)
+                self.watch_token = None
             if self.watch_done is not None:
                 self.watch_done.set()
+                self.watch_done = None
+            self.cancel = None
             if self.live is not None:
                 router.live.close(self.live)
+                self.live = None
 
         def _props(self):
             name = parse_qs(urlsplit(self.path).query).get("model", [None])[0]
@@ -613,9 +818,11 @@ def make_handler(target: Service | Router):
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
+                    self.close_connection = True
                     self._json(400, {"error": {"message": "invalid Content-Length"}})
                     return False
                 if not 0 <= length <= CONTROL_BODY_MAX:
+                    self.close_connection = True
                     self._json(413, {"error": {"message": "control request body is limited to 64 KiB"}})
                     return False
             timeout = self.connection.gettimeout()
@@ -627,6 +834,7 @@ def make_handler(target: Service | Router):
                 else:
                     complete = len(self.rfile.read(length)) == length
             except BadBody as e:
+                self.close_connection = True
                 self._json(e.status, {"error": {"message": f"control request: {e}"}})
                 return False
             except OSError:
@@ -634,6 +842,7 @@ def make_handler(target: Service | Router):
             finally:
                 self.connection.settimeout(timeout)
             if not complete:
+                self.close_connection = True
                 self._json(400, {"error": {"message": "incomplete control request body"}})
             return complete
 
@@ -673,8 +882,10 @@ def make_handler(target: Service | Router):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")   # proxies pass each event at once
+            self.send_header("Connection", "close")        # no Content-Length: closing ends the stream
             self._cors()
             self.end_headers()
+            self.close_connection = True
 
         def _unknown_model(self, path, name):
             """404 for a missing or unserved model, in the shape of the API called."""
@@ -707,19 +918,26 @@ def make_handler(target: Service | Router):
                                                  image_access=self._image_access())
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
+            stream = bool(req.get("stream"))
             chunks = primed(openai_chunks(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
-                                          session=self._session_id(req), live=self.live), ids)
-            if not req.get("stream"):
+                                          session=self._session_id(req), live=self.live, batched=stream), ids)
+            if not stream:
                 return self._json(200, openai_collect(chunks))
             self._sse()
+            encode = _JSON_ENCODE
+            write, flush = self.wfile.write, self.wfile.flush
             try:
-                for c in chunks:
-                    if c is None:
-                        self.wfile.write(b": keep-alive\n\n")      # SSE comment
+                for group in chunks:
+                    if len(group) == 1:
+                        c = group[0]
+                        write(_SSE_KEEPALIVE if c is None else _SSE_DATA + encode(c).encode() + _SSE_END)
                     else:
-                        self.wfile.write(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n")
-                    self.wfile.flush()
-                self.wfile.write(b"data: [DONE]\n\n")
+                        buf = bytearray()
+                        for c in group:
+                            buf += _SSE_KEEPALIVE if c is None else _SSE_DATA + encode(c).encode() + _SSE_END
+                        write(buf)
+                    flush()
+                write(b"data: [DONE]\n\n")
             except OSError:
                 cancel.set()                                 # client left: stop the engine
                 chunks.close()
@@ -742,23 +960,27 @@ def make_handler(target: Service | Router):
                 return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
             cancel = self._client_cancel()
 
-            def events():
-                yield from asm.start()
+            def batches():
+                yield asm.start()
                 done = None
                 for kind, x in self.svc.run(ids, thinking, tools, max_new, req, cancel, force=force,
                                             session=self._session_id(req), live=self.live):
                     if kind == "ping":
-                        yield None
+                        yield [None]
                     elif kind == "event":
-                        yield from asm.feed(x)
+                        out = asm.feed(x)
+                        if out:
+                            yield out
                     elif kind == "logprobs":
                         asm.logprob(*x)
                     elif kind == "done":
                         done = x
                 if done is not None and done["finish"] != "cancel" and not cancel.is_set():
-                    yield from asm.finish(done)
+                    out = asm.finish(done)
+                    if out:
+                        yield out
             try:
-                items = primed(events(), ids)
+                groups = primed(batches(), ids)
             except EngineError:
                 raise
             except ValueError as e:                          # too long for the context: found when the engine counted
@@ -767,8 +989,11 @@ def make_handler(target: Service | Router):
                                      extra=e.fields() if ours else None)
                 return self._json(err.status, err.body())
             if not req.get("stream"):
+                def flat():
+                    for group in groups:
+                        yield from group
                 try:
-                    result = responses_api.collect(items)
+                    result = responses_api.collect(flat())
                 except EngineDied as e:
                     return self._json(503, responses_error_body(f"{e}; the next request restarts it", "server_error",
                                                                 code="server_error"))
@@ -782,27 +1007,50 @@ def make_handler(target: Service | Router):
                 return self._json(200, result)
             self._sse()
             last = time.monotonic()
+            encode = _JSON_ENCODE
+            write, flush = self.wfile.write, self.wfile.flush
+
+            def frame(e):
+                return _event_prefix(e["type"]) + encode(e).encode() + _SSE_END
 
             def send(e):
-                self.wfile.write(f"event: {e['type']}\n".encode() + b"data: " +
-                                 json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
+                write(frame(e))
+
+            def add(out: bytearray, e):
+                nonlocal last
+                if e is None:
+                    # clients' idle timers count events, not SSE comments: send in_progress every 15 s
+                    if time.monotonic() - last >= 15:
+                        out += frame(asm.in_progress())
+                        last = time.monotonic()
+                    else:
+                        out += _SSE_KEEPALIVE
+                else:
+                    out += frame(e)
+                    last = time.monotonic()
 
             try:
-                for e in items:
-                    if e is None:
-                        # clients' idle timers count events, not SSE comments: send in_progress every 15 s
-                        if time.monotonic() - last >= 15:
-                            send(asm.in_progress())
-                            last = time.monotonic()
+                for group in groups:
+                    if len(group) == 1:
+                        e = group[0]
+                        if e is None:
+                            if time.monotonic() - last >= 15:
+                                send(asm.in_progress())
+                                last = time.monotonic()
+                            else:
+                                write(_SSE_KEEPALIVE)
                         else:
-                            self.wfile.write(b": keep-alive\n\n")
+                            send(e)
+                            last = time.monotonic()
                     else:
-                        send(e)
-                        last = time.monotonic()
-                    self.wfile.flush()
+                        buf = bytearray()
+                        for e in group:
+                            add(buf, e)
+                        write(buf)
+                    flush()
             except OSError:
                 cancel.set()                                 # client left: stop the engine
-                items.close()
+                groups.close()
             except EngineDied as e:                          # mid-stream: response.failed
                 self._responses_failed(asm, f"{e}; the next request restarts it", "server_error", send)
             except ValueError as e:                          # engine ERR after the stream started
@@ -887,8 +1135,9 @@ def make_handler(target: Service | Router):
             check_format(req.get("response_format"))
             self.svc.reasoning_budget(req)
             stop_strings(req)
+            self.svc.check_media(messages)
             count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
-            context = self.svc.engine.max_context
+            context = self.svc.count_context_max()
             self._json(200, {"input_tokens": count, "context_max": context,
                              "output_max": max(0, context - CTX_SLACK - count)})
 
@@ -923,6 +1172,7 @@ def make_handler(target: Service | Router):
             messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked)
             tools, _ = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # same 400 as the request itself ("none": no tools)
             stop_strings(req)                                 # same 400 as the request itself
+            self.svc.check_media(messages)
             count = len(self.svc.encode_prompt(messages, tools, kw)) + self.svc.media_reserve(messages)
             self._json(200, {"input_tokens": count})
 
@@ -947,20 +1197,33 @@ def make_handler(target: Service | Router):
                                                  image_access=self._image_access())
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             cancel = self._client_cancel()
+            stream = bool(req.get("stream"))
             events = primed(anthropic_events(self.svc, req, ids, thinking, tools, max_new, cancel, force=force,
-                                              session=self._session_id(req), live=self.live), ids)
-            if not req.get("stream"):
+                                              session=self._session_id(req), live=self.live, batched=stream), ids)
+            if not stream:
                 return self._json(200, anthropic_collect(events))
             self._sse()
+            encode = _JSON_ENCODE
+            write, flush = self.wfile.write, self.wfile.flush
             try:
-                for item in events:
-                    if item is None:
-                        self.wfile.write(b": keep-alive\n\n")
+                for group in events:
+                    if len(group) == 1:
+                        item = group[0]
+                        if item is None:
+                            write(_SSE_KEEPALIVE)
+                        else:
+                            name, e = item
+                            write(_event_prefix(name) + encode(e).encode() + _SSE_END)
                     else:
-                        name, e = item
-                        self.wfile.write(f"event: {name}\n".encode() + b"data: " +
-                                         json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
-                    self.wfile.flush()
+                        buf = bytearray()
+                        for item in group:
+                            if item is None:
+                                buf += _SSE_KEEPALIVE
+                            else:
+                                name, e = item
+                                buf += _event_prefix(name) + encode(e).encode() + _SSE_END
+                        write(buf)
+                    flush()
             except OSError:
                 cancel.set()
                 events.close()

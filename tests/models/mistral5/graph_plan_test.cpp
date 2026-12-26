@@ -33,8 +33,8 @@ int main() {
           "a multi-row window skips");
     check(graph_plan_decision(true, 1, true, true, false, false, true, false) == GraphPlan::kSkip,
           "a profiling run skips (the experiment excludes profiling)");
-    check(graph_plan_decision(true, 1, true, false, true, false, true, false) == GraphPlan::kSkip,
-          "a hidden-state request skips");
+    check(graph_plan_decision(true, 1, true, false, true, false, true, false) == GraphPlan::kReplay,
+          "a hidden-state request replays: no caller reads hidden outside the graph");
     check(graph_plan_decision(true, 1, true, false, false, true, true, false) == GraphPlan::kSkip,
           "a row-checkpoint call skips");
 
@@ -45,7 +45,7 @@ int main() {
     // The key covers every baked dimension: layer, KV format and the tensor-core flag.
     check(graph_plan_key(0, false, false) != graph_plan_key(1, false, false), "distinct layers get distinct keys");
     check(graph_plan_key(3, false, false) != graph_plan_key(3, true, false), "the KV format changes the key");
-    check(graph_plan_key(3, false, false) != graph_plan_key(3, false, true), "HALO_MISTRAL_TC changes the key");
+    check(graph_plan_key(3, false, false) != graph_plan_key(3, false, true), "bf16_tc_on() changes the key");
     check(graph_plan_key(41, true, true) == graph_plan_key(41, true, true), "equal dimensions give equal keys");
 
     // Exhaustive key distinctness: a key that dropped the layer index or either flag, or whose bit fields
@@ -102,8 +102,8 @@ int main() {
               "control: no-logits row never replays");
         check(decide(true, 1, true, true, false, false, true, false) == 0,
               "control: profiling runs never replay");
-        check(decide(true, 1, true, false, true, false, true, false) == 0,
-              "control: need_hidden runs never replay");
+        check(decide(true, 1, true, false, true, false, true, false) == 2,
+              "need_hidden runs replay");
         check(decide(true, 1, true, false, false, true, true, false) == 0,
               "control: save_state rows never replay");
         check(decide(true, 1, true, false, false, false, true, true) == 0,

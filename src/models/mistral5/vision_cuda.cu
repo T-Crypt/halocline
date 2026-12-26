@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -197,6 +198,12 @@ inline void check_cuda(const char* what) {
 struct Encoder::Impl {
     halo::vision::Mmproj mp;
     bool opened = false;
+    bool on_demand = false;
+    bool mapped = false;
+    halo::core::FileRange range;
+    void* pinned = nullptr;
+    size_t pinned_bytes = 0;
+    std::vector<uint8_t> on_demand_bytes;
     cudaStream_t stream = nullptr;
     cublasHandle_t blas = nullptr;
     std::string err;
@@ -213,6 +220,12 @@ struct Encoder::Impl {
     size_t cap_f32 = 0;
 
     ~Impl() {
+        close_map();
+        if (pinned != nullptr) {
+            (void) cudaFreeHost(pinned);
+            pinned = nullptr;
+            pinned_bytes = 0;
+        }
         release();
         if (blas) cublasDestroy(blas);
         if (stream) cudaStreamDestroy(stream);
@@ -235,19 +248,60 @@ struct Encoder::Impl {
         cap_n = cap_np = cap_chunk = cap_g = 0; cap_f32 = 0; wbuf_bytes = 0;
     }
 
-    bool open(const halo::core::FileRange& range, std::string& e) {
-        if (!mp.open(range, e, "pixtral")) return false;
+    bool open_map(std::string& e) {
+        if (mapped) return true;
+        if (!on_demand) {
+            if (pinned == nullptr) {
+                const uint64_t bytes = range.size();
+                if (bytes == 0 || bytes > (uint64_t) std::numeric_limits<size_t>::max()) {
+                    e = "vision/mmproj has an invalid size";
+                    return false;
+                }
+                if (cudaHostAlloc(&pinned, (size_t) bytes, cudaHostAllocDefault) != cudaSuccess) {
+                    (void) cudaGetLastError();
+                    e = "cannot allocate the page-locked vision weight image";
+                    return false;
+                }
+                pinned_bytes = (size_t) bytes;
+                if (!halo::core::read_range_at(range, 0, pinned, bytes, e)) {
+                    (void) cudaFreeHost(pinned);
+                    pinned = nullptr;
+                    pinned_bytes = 0;
+                    return false;
+                }
+            }
+            if (!mp.open_bytes((const uint8_t*) pinned, pinned_bytes, e, "pixtral")) return false;
+        } else {
+            if (!halo::core::read_range(range, on_demand_bytes, e)) return false;
+            if (!mp.open_bytes(on_demand_bytes.data(), on_demand_bytes.size(), e, "pixtral")) return false;
+        }
         const auto& hp = mp.hp();
         if (hp.patch != 14 || hp.embd != E || hp.ffn != FFN || hp.layers != LAYERS || hp.heads != HEADS ||
             hp.merge != 2 || hp.proj != PROJ) {
             e = "unexpected Pixtral projector hyper-parameters";
             return false;
         }
+        mapped = true;
+        return true;
+    }
+
+    void close_map() {
+        if (!mapped) return;
+        mp.release();
+        std::vector<uint8_t>().swap(on_demand_bytes);
+        mapped = false;
+    }
+
+    bool open(const halo::core::FileRange& r, bool on_demand_weights, std::string& e) {
+        range = r;
+        on_demand = on_demand_weights;
+        if (!open_map(e)) return false;
         if (cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) != cudaSuccess ||
             cublasCreate(&blas) != CUBLAS_STATUS_SUCCESS || cublasSetStream(blas, stream) != CUBLAS_STATUS_SUCCESS) {
             e = "cannot create the vision encoder's stream and product handle";
             return false;
         }
+        if (on_demand) close_map();
         opened = true;
         return true;
     }
@@ -538,11 +592,16 @@ struct Encoder::Impl {
 Encoder::Encoder() : impl_(std::make_unique<Impl>()) {}
 Encoder::~Encoder() = default;
 
-bool Encoder::open(const core::FileRange& range, std::string& err) { return impl_->open(range, err); }
+bool Encoder::open(const core::FileRange& range, bool on_demand, std::string& err) {
+    return impl_->open(range, on_demand, err);
+}
 
 bool Encoder::encode_patches(const std::vector<float>& patches, int patch_rows, int patch_cols, std::vector<float>& rows,
                              std::string& err) {
-    if (!impl_->run(patches, patch_rows, patch_cols, rows)) {
+    if (!impl_->open_map(err)) return false;
+    const bool ok = impl_->run(patches, patch_rows, patch_cols, rows);
+    if (impl_->on_demand) impl_->close_map();
+    if (!ok) {
         err = impl_->err;
         return false;
     }

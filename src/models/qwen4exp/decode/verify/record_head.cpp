@@ -7,7 +7,7 @@
 #include "halo/models/qwen4exp/kernels/fused_gr.hpp"
 #include "halo/models/qwen4exp/kernels/hc_fused.hpp"
 #include "halo/models/qwen4exp/kernels/hc_read_ada.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/kernels/native_mmvq.hpp"
 #include "halo/models/qwen4exp/kernels/q5k_head.hpp"
 #include "halo/models/qwen4exp/kernels/q6k_head.hpp"

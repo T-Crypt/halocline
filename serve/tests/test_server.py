@@ -801,8 +801,9 @@ class UnfinishedToolCall(unittest.TestCase):
                         self.assertEqual(len(calls), 1)
                         self.assertEqual(json.loads(streamed), {"path": "notes.txt", "content": content})
 
-    def answers(self, script, max_tokens=500):
-        """(finish reason, the call's arguments) from OpenAI and Anthropic, whole and streamed, for the model's `script`."""
+    def answers(self, script, max_tokens=500, contents=False):
+        """(finish reason, the call's arguments) from OpenAI and Anthropic, whole and streamed, for the model's `script`.
+        With `contents`, OpenAI answers add the message or concatenated delta content as a third item."""
         tok = ByteTokenizer()
         svc = Service(MockEngine(tok, script, max_context=CTX), tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
         httpd = serve(svc, port=0)
@@ -823,17 +824,23 @@ class UnfinishedToolCall(unittest.TestCase):
                     if stream:
                         evs = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: {")]
                         if api == "openai":
-                            out[api, stream] = (evs[-1]["choices"][0]["finish_reason"], "".join(
+                            result = (evs[-1]["choices"][0]["finish_reason"], "".join(
                                 (tc.get("function") or {}).get("arguments") or "" for e in evs
                                 for tc in e["choices"][0]["delta"].get("tool_calls") or []))
+                            if contents:
+                                result += ("".join(e["choices"][0]["delta"].get("content") or "" for e in evs),)
+                            out[api, stream] = result
                         else:
                             out[api, stream] = (evs[-2]["delta"]["stop_reason"], "".join(
                                 e["delta"]["partial_json"] for e in evs if e["type"] == "content_block_delta"
                                 and e["delta"]["type"] == "input_json_delta"))
                     elif api == "openai":
                         c = json.loads(raw)["choices"][0]
-                        out[api, stream] = (c["finish_reason"], [tc["function"]["arguments"]
-                                                                 for tc in c["message"].get("tool_calls") or []])
+                        result = (c["finish_reason"], [tc["function"]["arguments"]
+                                                       for tc in c["message"].get("tool_calls") or []])
+                        if contents:
+                            result += (c["message"].get("content") or "",)
+                        out[api, stream] = result
                     else:
                         m = json.loads(raw)
                         out[api, stream] = (m["stop_reason"], [b["input"] for b in m["content"] if b["type"] == "tool_use"])
@@ -845,7 +852,7 @@ class UnfinishedToolCall(unittest.TestCase):
     def test_a_cut_call(self):
         cut = '{"path":"notes.txt","content":"first half of the fi'
         self.assertEqual(self.answers(self.CUT), {
-            ("openai", False): ("stop", []), ("openai", True): ("stop", cut),    # whole answers leave the cut
+            ("openai", False): ("stop", []), ("openai", True): ("stop", cut),
             ("anthropic", False): ("end_turn", []),                      # call out: it has no arguments to give
             ("anthropic", True): ("end_turn", cut)})
 
@@ -3668,6 +3675,8 @@ class RestartWindow(unittest.TestCase):
         try:
             for path, body in (("/v1/chat/completions", {"model": "halo", "messages": [{"role": "user", "content": "hi"}],
                                                          "max_tokens": 16}),
+                               ("/v1/chat/completions/count_tokens", {"model": "halo", "messages": [
+                                   {"role": "user", "content": "hi"}]}),
                                ("/v1/messages", {"model": "halo", "max_tokens": 16,
                                                  "messages": [{"role": "user", "content": "hi"}]})):
                 req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
@@ -3679,6 +3688,32 @@ class RestartWindow(unittest.TestCase):
                     text = e.read().decode()
                 self.assertIn("starting", text)
                 self.assertNotIn("leaves no room", text)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_count_chat_tokens_before_the_model_loads_is_503(self):
+        """A lazy engine carries --max-context in its arguments but has not said READY: a count asks for the
+        window a loaded model publishes, not the configured flag."""
+        tok = ByteTokenizer()
+        eng = ProcessEngine("halocline-under-test", ["--model", "t.gguf", "--max-context", "4096"], lazy=True)
+        self.assertTrue(eng.ended)
+        self.assertEqual(eng.max_context, 4096)
+        svc = Service(eng, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            body = {"model": "halo", "messages": [{"role": "user", "content": "hi"}]}
+            req = urllib.request.Request(base + "/v1/chat/completions/count_tokens",
+                                         data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req, timeout=30)
+            with cm.exception as e:
+                self.assertEqual(e.code, 503)
+                text = e.read().decode()
+            self.assertIn("load the model", text)
+            self.assertIn("count again", text)
         finally:
             httpd.shutdown()
             httpd.server_close()

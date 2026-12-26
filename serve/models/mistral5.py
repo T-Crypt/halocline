@@ -328,7 +328,8 @@ TOOL_CALLS = "[TOOL_CALLS]"
 ARGS = "[ARGS]"
 
 # The template takes low/high/max and None (which renders its default, high). The frontend's medium is the
-# template's default effort, and frontend none (thinking off) has no template switch: it takes the lowest effort.
+# template's default effort; frontend none (thinking off) has no template switch, so it takes the lowest effort
+# and the prompt ends with an empty [THINK][/THINK] block.
 EFFORT = {"low": "low", "medium": "high", "high": "high", "max": "max", "none": "low"}
 
 MISTRAL_LITERAL_TAGS = (
@@ -369,12 +370,16 @@ class Mistral5Template:
         kwargs.setdefault("bos_token", "<s>")
         kwargs.setdefault("eos_token", "</s>")
         messages = _with_tool_ids(messages)
+        if off:
+            messages = _with_empty_thinking(messages)
         tools = _template_tools(tools)
         prefix_final = bool(messages) and messages[-1].get("role") == "assistant" and messages[-1].get("prefix")
         prompt = self._template.render(messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs)
         # the tokenizer omits the end token after a prefixed (continued) assistant turn
         if prefix_final and prompt.endswith("</s>"):
             prompt = prompt[:-len("</s>")]
+        if off and add_generation_prompt and not prefix_final:
+            prompt += THINK_START + THINK_END
         return prompt
 
 
@@ -427,6 +432,34 @@ def _with_tool_ids(messages):
     return out
 
 
+def _has_assistant_thinking(message):
+    if message.get("reasoning_content") or message.get("reasoning"):
+        return True
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "thinking" for block in content)
+
+
+def _with_empty_thinking(messages):
+    """Assistant turns without thinking get the empty [THINK][/THINK] block when thinking is off, so history
+    matches the earlier prompt's empty block and the generation prompt ends closed."""
+    out = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "assistant" or _has_assistant_thinking(message):
+            out.append(message)
+            continue
+        content = message.get("content")
+        blocks = content if isinstance(content, list) else (
+            [{"type": "text", "text": content}] if isinstance(content, str) and content else [])
+        if not blocks and not message.get("tool_calls"):
+            out.append(message)
+            continue
+        message = dict(message)
+        message["content"] = [{"type": "thinking", "thinking": ""}] + blocks
+        out.append(message)
+    return out
+
+
 def _without_earlier_thinking(messages):
     """Assistant thinking from before the last user message, dropped when preserve_thinking is false."""
     out = list(messages)
@@ -445,6 +478,196 @@ def _without_earlier_thinking(messages):
     return out
 
 
+_LITERALS = {"t": "true", "f": "false", "n": "null"}
+_NUMBER_END = ("zero", "int", "frac", "exp")
+
+
+class _JsonEndScanner:
+    """Incremental scanner for the first JSON value in tool-call arguments; keeps its state between chunks."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.pos = 0
+        self.state = "start"
+        self.stack = []
+        self.in_str = False
+        self.esc = False
+        self.literal = ""
+        self.matched = 0
+        self.invalid = False
+
+    def feed(self, chunk: str, final: bool = False):
+        if self.invalid:
+            return ("invalid", None)
+        state, pos = self.state, self.pos
+        stack, in_str, esc = self.stack, self.in_str, self.esc
+        literal, matched = self.literal, self.matched
+        i, n = 0, len(chunk)
+        while i < n:
+            ch = chunk[i]
+            if state == "start":
+                if ch in " \t\r\n":
+                    pos += 1
+                    i += 1
+                    continue
+                pos += 1
+                i += 1
+                if ch in "{[":
+                    stack = [ch]
+                    state, in_str, esc = "container", False, False
+                elif ch == '"':
+                    state, esc = "string", False
+                elif ch in _LITERALS:
+                    state, literal, matched = "literal", _LITERALS[ch], 1
+                elif ch == "-":
+                    state = "minus"
+                elif ch == "0":
+                    state = "zero"
+                elif ch in "123456789":
+                    state = "int"
+                else:
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                continue
+            if state == "container":
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                    pos += 1
+                    i += 1
+                    continue
+                if ch == '"':
+                    in_str = True
+                elif ch in "{[":
+                    stack.append(ch)
+                elif ch in "}]":
+                    opener = stack.pop()
+                    if (opener == "{" and ch != "}") or (opener == "[" and ch != "]"):
+                        self.invalid, self.pos, self.state = True, pos, state
+                        return ("invalid", None)
+                    pos += 1
+                    i += 1
+                    if not stack:
+                        self.pos = pos
+                        return ("complete", pos)
+                    continue
+                pos += 1
+                i += 1
+                continue
+            if state == "string":
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    pos += 1
+                    i += 1
+                    self.pos = pos
+                    return ("complete", pos)
+                pos += 1
+                i += 1
+                continue
+            if state == "literal":
+                if ch != literal[matched]:
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                matched += 1
+                pos += 1
+                i += 1
+                if matched == len(literal):
+                    self.pos = pos
+                    return ("complete", pos)
+                continue
+            if state == "minus":
+                if ch == "0":
+                    state = "zero"
+                elif ch in "123456789":
+                    state = "int"
+                else:
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                pos += 1
+                i += 1
+                continue
+            if state == "zero":
+                if ch == ".":
+                    state, pos, i = "frac_start", pos + 1, i + 1
+                elif ch in "eE":
+                    state, pos, i = "exp_start", pos + 1, i + 1
+                else:
+                    self.pos = pos
+                    return ("complete", pos)
+                continue
+            if state == "int":
+                if ch.isdigit():
+                    pos += 1
+                    i += 1
+                    continue
+                if ch == ".":
+                    state = "frac_start"
+                elif ch in "eE":
+                    state = "exp_start"
+                else:
+                    self.pos = pos
+                    return ("complete", pos)
+                pos += 1
+                i += 1
+                continue
+            if state == "frac_start":
+                if not ch.isdigit():
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                state, pos, i = "frac", pos + 1, i + 1
+                continue
+            if state == "frac":
+                if ch.isdigit():
+                    pos += 1
+                    i += 1
+                elif ch in "eE":
+                    state, pos, i = "exp_start", pos + 1, i + 1
+                else:
+                    self.pos = pos
+                    return ("complete", pos)
+                continue
+            if state == "exp_start":
+                if ch in "+-":
+                    state = "exp_sign"
+                elif ch.isdigit():
+                    state = "exp"
+                else:
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                pos += 1
+                i += 1
+                continue
+            if state == "exp_sign":
+                if not ch.isdigit():
+                    self.invalid, self.pos, self.state = True, pos, state
+                    return ("invalid", None)
+                state, pos, i = "exp", pos + 1, i + 1
+                continue
+            if ch.isdigit():
+                pos += 1
+                i += 1
+                continue
+            self.pos = pos
+            return ("complete", pos)
+        self.pos, self.state = pos, state
+        self.stack, self.in_str, self.esc = stack, in_str, esc
+        self.literal, self.matched = literal, matched
+        if state == "start":
+            return ("invalid", None) if final else ("incomplete", None)
+        if final and state in _NUMBER_END:
+            return ("complete", pos)
+        return ("incomplete", None)
+
+
 class Mistral5Parser:
     """Incremental parser of Mistral 5 replies: `[THINK]` thinking, `[TOOL_CALLS]name[ARGS]json` calls with content
     before or after them, and no-thinking outputs.  `feed` and `finish` return `frontend.Event` objects."""
@@ -460,9 +683,11 @@ class Mistral5Parser:
         self._started_call = None
         self._phase = None
         self._name = ""
-        self._argbuf = ""
+        self._argpieces: list[str] = []
+        self._arg_len = 0
         self._arg_sent = 0
         self._raw = ""
+        self._json = _JsonEndScanner()
 
     # ---- helpers
     @staticmethod
@@ -477,9 +702,11 @@ class Mistral5Parser:
     def _reset_call(self):
         self._call = self._started_call = self._phase = None
         self._name = ""
-        self._argbuf = ""
+        self._argpieces = []
+        self._arg_len = 0
         self._arg_sent = 0
         self._raw = ""
+        self._json.reset()
 
     def _enter_call(self):
         self.state = "call"
@@ -588,30 +815,30 @@ class Mistral5Parser:
                     return False
                 return False
             # args phase
-            if self.buf:
-                self._argbuf += self.buf
+            new = self.buf
+            if new:
+                self._argpieces.append(new)
+                self._arg_len += len(new)
                 self.buf = ""
-            status, end = _json_end(self._argbuf, final=final)
+            status, end = self._json.feed(new, final=final)
             if status == "incomplete":
-                if self.stream_tools and len(self._argbuf) > self._arg_sent:
-                    piece = self._argbuf[self._arg_sent:]
-                    self._arg_sent = len(self._argbuf)
-                    out.append(Event("tool_args", piece, call=self._call))
+                if self.stream_tools and new:
+                    self._arg_sent = self._arg_len
+                    out.append(Event("tool_args", new, call=self._call))
                 return False
             if status == "invalid":
-                if final or not self._argbuf:
-                    raw = self._raw + self._argbuf
-                    self._argbuf = ""
+                if final or not self._arg_len:
+                    raw = self._raw + "".join(self._argpieces)
                     self._abort_call(raw, out)
                     return False
                 return False
             # complete JSON value
+            full = "".join(self._argpieces)
+            text, leftover = full[:end], full[end:]
             if self.stream_tools and end > self._arg_sent:
-                piece = self._argbuf[self._arg_sent:end]
+                piece = full[self._arg_sent:end]
                 self._arg_sent = end
                 out.append(Event("tool_args", piece, call=self._call))
-            text, leftover = self._argbuf[:end], self._argbuf[end:]
-            self._argbuf = ""
             try:
                 arguments = json.loads(text)
             except ValueError:
@@ -658,98 +885,11 @@ class Mistral5Parser:
                 self.buf = ""
         else:
             if self._phase == "args":
-                raw = self._raw + self._argbuf
+                raw = self._raw + "".join(self._argpieces)
             else:
                 raw = self._raw + self.buf
             self._abort_call(raw, out)
         return out
-
-
-def _json_end(text: str, final: bool = False):
-    """(status, end) of the first JSON value in `text`: ("complete", end) or ("incomplete", None) or
-    ("invalid", None). `end` includes leading whitespace before the value."""
-    n, i = len(text), 0
-    while i < n and text[i] in " \t\r\n":
-        i += 1
-    if i >= n:
-        return ("invalid", None) if final else ("incomplete", None)
-    c = text[i]
-    if c in "{[":
-        stack, j, in_str, esc = [c], i + 1, False, False
-        while j < n:
-            ch = text[j]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-            elif ch == '"':
-                in_str = True
-            elif ch in "{[":
-                stack.append(ch)
-            elif ch in "}]":
-                opener = stack.pop()
-                if (opener == "{" and ch != "}") or (opener == "[" and ch != "]"):
-                    return ("invalid", None)
-                if not stack:
-                    return ("complete", j + 1)
-            j += 1
-        return ("incomplete", None)
-    if c == '"':
-        j, esc = i + 1, False
-        while j < n:
-            ch = text[j]
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                return ("complete", j + 1)
-            j += 1
-        return ("incomplete", None)
-    if c in "tfn":
-        lit = {"t": "true", "f": "false", "n": "null"}[c]
-        rest = text[i:i + len(lit)]
-        if rest == lit:
-            return ("complete", i + len(lit))
-        return ("incomplete", None) if lit.startswith(rest) else ("invalid", None)
-    if c == "-" or c.isdigit():
-        j = i
-        if text[j] == "-":
-            j += 1
-            if j >= n:
-                return ("incomplete", None)
-        if text[j] == "0":
-            j += 1
-        elif text[j] in "123456789":
-            while j < n and text[j].isdigit():
-                j += 1
-        else:
-            return ("invalid", None)
-        if j < n and text[j] == ".":
-            j += 1
-            if j >= n:
-                return ("incomplete", None)
-            if not text[j].isdigit():
-                return ("invalid", None)
-            while j < n and text[j].isdigit():
-                j += 1
-        if j < n and text[j] in "eE":
-            j += 1
-            if j < n and text[j] in "+-":
-                j += 1
-            if j >= n:
-                return ("incomplete", None)
-            if not text[j].isdigit():
-                return ("invalid", None)
-            while j < n and text[j].isdigit():
-                j += 1
-        if j == n and not final:
-            return ("incomplete", None)
-        return ("complete", j)
-    return ("invalid", None)
 
 
 class Mistral5(Dialect):
@@ -766,6 +906,7 @@ class Mistral5(Dialect):
     effort_turn = ""
     nothink_lead = ""
     forced_call_ends_reply = False
+    stream_openai_tool_args = False
     caps = {"supports_tool_calls": True, "supports_parallel_tool_calls": True,
             "supports_reasoning_effort": True, "supports_system_role": True,
             "supports_preserve_reasoning": True}

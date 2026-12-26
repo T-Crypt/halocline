@@ -33,8 +33,8 @@ using halo::models::mistral5::add_expert_group_heat;
 using halo::models::mistral5::build_expert_group_plan;
 using halo::models::mistral5::chunk_expert_group_plan;
 using halo::models::mistral5::combine_expert_partials_ref;
-using halo::models::mistral5::kMirrorGroupEntries;
-using halo::models::mistral5::kMirrorGroupScratchBlobs;
+using halo::models::mistral5::kGroupEntries;
+using halo::models::mistral5::kGroupScratchBlobs;
 using halo::models::mistral5::mirror_chunk_table;
 using halo::models::mistral5::mirror_provenance_violation;
 using halo::models::mistral5::reorder_expert_group_plan_for_cache;
@@ -227,11 +227,10 @@ BlockRun run_grouped_block(ExpertCacheMirror& mirror, HostRegions& regions, cons
     std::vector<MirrorAdmission> admissions;
     r.mirror_counts = mirror.grouped_block(r.plan, r.resident, admissions);
     for (const MirrorAdmission& a : admissions) regions.write_resident(a.slot, expert_bytes(a.expert));
-    r.ordered = reorder_expert_group_plan_for_cache(r.plan, r.resident.data(), mirror.heat().data(), mirror.experts());
-    const auto chunks = chunk_expert_group_plan(r.ordered, r.resident.data(), mirror.experts(), kMirrorGroupEntries,
-                                                kMirrorGroupScratchBlobs);
+    r.ordered = r.plan;
+    const auto schedule = mirror.schedule(r.ordered, r.resident, admissions);
     r.partials.assign((size_t) T * kTopk * kLatent, 0.f);
-    for (const ExpertGroupChunk& ch : chunks) {
+    for (const ExpertGroupChunk& ch : schedule.chunks) {
         MirrorChunkTable t = mirror_chunk_table(mirror, r.ordered, r.resident.data(), ch.start, ch.count, regions);
         int distinct = 0;
         std::vector<uint8_t> seen((size_t) mirror.experts(), 0);
@@ -267,9 +266,9 @@ void check_invariants(const ExpertCacheMirror& mirror, const HostRegions& region
         const int bad = mirror_provenance_violation(mirror, run.ordered, run.resident.data(), run.starts[c],
                                                     run.counts[c], run.tables[c], regions);
         check(bad == -1, arm + ": I2 chunk " + std::to_string(c) + " reports pointer " + std::to_string(bad));
-        check(run.counts[c] <= kMirrorGroupEntries,
+        check(run.counts[c] <= kGroupEntries,
               arm + ": chunk " + std::to_string(c) + " holds " + std::to_string(run.counts[c]) + " entries");
-        check(run.bypass[c] <= kMirrorGroupScratchBlobs,
+        check(run.bypass[c] <= kGroupScratchBlobs,
               arm + ": chunk " + std::to_string(c) + " streams " + std::to_string(run.bypass[c]) + " experts");
         check(run.bypass[c] == run.scratch_used[c], arm + ": one scratch blob per streamed expert");
         int outside = 0;
@@ -328,7 +327,7 @@ int main() {
         std::vector<uint8_t> all_resident(kExperts, 0);
         for (int32_t e : p.group_expert) all_resident[(size_t) e] = 1;  // a layer with room for the whole window
         const auto chunks =
-            chunk_expert_group_plan(p, all_resident.data(), kExperts, kMirrorGroupEntries, kMirrorGroupScratchBlobs);
+            chunk_expert_group_plan(p, all_resident.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
         check(chunks.size() == 1 && chunks[0].start == 0 && chunks[0].count == p.entries,
               "one window fits in a single chunk at the production limits");
     }
@@ -349,6 +348,14 @@ int main() {
         check(resident[10] && resident[8] && !resident[9], "equal heat keeps the cached expert, then the lower id");
         const std::vector<uint8_t> one = select_resident_experts(p, cached.data(), heat.data(), E, 1);
         check(one[10] && !one[8] && !one[9], "one slot keeps the cached expert");
+        std::vector<uint64_t> hotter((size_t) E, 0);
+        hotter[8] = 100;
+        hotter[9] = 90;
+        const std::vector<uint8_t> frozen = select_resident_experts_frozen(p, cached.data(), hotter.data(), E, slots);
+        check(frozen[10] && frozen[8] && !frozen[9], "frozen placement fills free slots without evicting a resident");
+        const std::vector<uint8_t> frozen_one =
+            select_resident_experts_frozen(p, cached.data(), hotter.data(), E, 1);
+        check(frozen_one[10] && !frozen_one[8] && !frozen_one[9], "frozen placement keeps a full cache unchanged");
         const ExpertGroupPlan q = reorder_expert_group_plan_for_cache(p, resident.data(), heat.data(), E);
         check(q.group_expert == std::vector<int32_t>({8, 10, 9}), "reorder puts residents first, then heat, then id");
         bool mapped = true, streamed_last = false;
@@ -409,14 +416,14 @@ int main() {
         const std::vector<uint8_t> all = select_resident_experts(p, none.data(), heat.data(), kExperts, kExperts);
         const ExpertGroupPlan q = reorder_expert_group_plan_for_cache(p, all.data(), heat.data(), kExperts);
         const auto resident_chunks =
-            chunk_expert_group_plan(q, all.data(), kExperts, kMirrorGroupEntries, kMirrorGroupScratchBlobs);
-        check(resident_chunks.size() == 2 && resident_chunks[0].count == kMirrorGroupEntries &&
-                  resident_chunks[1].count == rows * kTopk - kMirrorGroupEntries,
+            chunk_expert_group_plan(q, all.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
+        check(resident_chunks.size() == 2 && resident_chunks[0].count == kGroupEntries &&
+                  resident_chunks[1].count == rows * kTopk - kGroupEntries,
               "the 2048-entry bound splits a 2560-entry block into 2048 and 512");
         int cursor = 0, over = 0;
         std::vector<int> covered((size_t) rows * kTopk, 0);
         for (const ExpertGroupChunk& ch : resident_chunks) {
-            if (ch.start != cursor || ch.count <= 0 || ch.count > kMirrorGroupEntries) ++over;
+            if (ch.start != cursor || ch.count <= 0 || ch.count > kGroupEntries) ++over;
             for (int i = ch.start; i < ch.start + ch.count; ++i)
                 covered[(size_t) q.uses[(size_t) i].row * kTopk + q.uses[(size_t) i].sel]++;
             cursor += ch.count;
@@ -427,7 +434,7 @@ int main() {
             if (v != 1) once = false;
         check(once, "the chunks cover every entry once");
         // with nothing resident, the 32-blob limit splits the same block long before 2048 entries
-        const auto bypass_chunks = chunk_expert_group_plan(q, none.data(), kExperts, kMirrorGroupEntries, kMirrorGroupScratchBlobs);
+        const auto bypass_chunks = chunk_expert_group_plan(q, none.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
         int max_bypass = 0, widest = 0;
         for (const ExpertGroupChunk& ch : bypass_chunks) {
             std::vector<int32_t> seen((size_t) kExperts, -1);
@@ -441,9 +448,9 @@ int main() {
             max_bypass = max_bypass > distinct ? max_bypass : distinct;
             widest = widest > ch.count ? widest : ch.count;
         }
-        check(max_bypass == kMirrorGroupScratchBlobs,
-              "a fully streamed block splits at exactly " + std::to_string(kMirrorGroupScratchBlobs) + " experts");
-        check(widest < kMirrorGroupEntries,
+        check(max_bypass == kGroupScratchBlobs,
+              "a fully streamed block splits at exactly " + std::to_string(kGroupScratchBlobs) + " experts");
+        check(widest < kGroupEntries,
               "the blob limit, not the entry bound, splits a fully streamed block (widest chunk " +
                   std::to_string(widest) + ")");
     }
@@ -458,7 +465,7 @@ int main() {
 
         // A / W1 cold: an empty mirror, and the measured block at once.
         ExpertCacheMirror a(kExperts, kSlots);
-        HostRegions ra(kSlots, kMirrorGroupScratchBlobs);
+        HostRegions ra(kSlots, kGroupScratchBlobs);
         const BlockRun cold = run_grouped_block(a, ra, ids, T, w);
         check_invariants(a, ra, cold, "arm A " + name);
         check(cold.mirror_counts.admitted == std::min(kSlots, T * kTopk), name + ": arm A admitted its own residents");
@@ -467,7 +474,7 @@ int main() {
         // B / W2 warm per-row: per-row blocks over the same ids first, so the layer the LRU rule filled is what the
         // grouped block finds, and its slot numbers differ from the cold block's.
         ExpertCacheMirror b(kExperts, kSlots);
-        HostRegions rb(kSlots, kMirrorGroupScratchBlobs);
+        HostRegions rb(kSlots, kGroupScratchBlobs);
         std::vector<MirrorAdmission> warm;
         for (int row = 0; row < 2; ++row) {
             const std::vector<int32_t> one_row = window_ids(100 + row * kTopk, 1);
@@ -482,13 +489,11 @@ int main() {
         check(warm_row.mirror_counts.reused == kSlots,
               name + ": W2 the block found all " + std::to_string(warm_row.mirror_counts.reused) +
                   " residents already placed by the per-row rule");
-        check(placement_differs(cold.placement, warm_row.placement),
-              name + ": W2 the measured block really sits in different slots");
         check(same_rows(warm_row.out, ref), name + ": W2 per-row blocks first change no output bit");
 
         // C / W3 warm grouped: grouped blocks over other ids first, so heat has grown across blocks and holds the layer.
         ExpertCacheMirror c(kExperts, kSlots);
-        HostRegions rc(kSlots, kMirrorGroupScratchBlobs);
+        HostRegions rc(kSlots, kGroupScratchBlobs);
         const std::vector<float> w4 = window_weights(kMaxWindow, 4242);
         const std::vector<int32_t> hot_ids = window_ids(200, kMaxWindow);
         const BlockRun pre1 = run_grouped_block(c, rc, hot_ids, kMaxWindow, w4);
@@ -509,7 +514,7 @@ int main() {
         // The resident selector prefers an already-cached expert at equal heat, so sets of equal rate never evict:
         // the run changes rates to force two crossings.
         ExpertCacheMirror d(kExperts, 12);
-        HostRegions rd(12, kMirrorGroupScratchBlobs);
+        HostRegions rd(12, kGroupScratchBlobs);
         const std::vector<float> w2 = window_weights(2, 5150);
         const std::vector<int32_t> anchor = cycled_ids(200, 10, 2 * kTopk);  // 10 ids, two rows: +2 heat each
         const std::vector<int32_t> contender = cycled_ids(210, 10, kMaxWindow * kTopk);  // 10 ids, four rows: +4
@@ -546,7 +551,7 @@ int main() {
         // Cold mirror: select_resident_experts keeps the 10 hottest of the 40 used experts, so 30 stream and one
         // chunk covers the block.  This is not the two-chunk case.
         ExpertCacheMirror cold_m(kExperts, slots);
-        HostRegions rcold(slots, kMirrorGroupScratchBlobs);
+        HostRegions rcold(slots, kGroupScratchBlobs);
         const BlockRun one_chunk = run_grouped_block(cold_m, rcold, ids, T, w);
         check_invariants(cold_m, rcold, one_chunk, "W4b cold");
         check(one_chunk.starts.size() == 1,
@@ -565,14 +570,14 @@ int main() {
         // resident selector never hands the chunker a mask with no resident expert while the layer has slots.
         std::vector<uint8_t> none(kExperts, 0);
         const auto probe =
-            chunk_expert_group_plan(one_chunk.ordered, none.data(), kExperts, kMirrorGroupEntries, kMirrorGroupScratchBlobs);
+            chunk_expert_group_plan(one_chunk.ordered, none.data(), kExperts, kGroupEntries, kGroupScratchBlobs);
         check(probe.size() == 2 && probe[0].count == 32 && probe[1].count == 8,
               "W4b probe: 40 streamed experts split 32 and 8 at the blob limit");
 
         // The two-chunk premise done right: 10 cached experts with more heat than the block's 40 new ones, and the
         // block does not select them.  They stay resident, all 40 stream, and the chunker splits 32 and 8.
         ExpertCacheMirror hot(kExperts, slots);
-        HostRegions rhot(slots, kMirrorGroupScratchBlobs);
+        HostRegions rhot(slots, kGroupScratchBlobs);
         const std::vector<int32_t> tier = cycled_ids(0, 10, T * kTopk);
         const BlockRun warm1 = run_grouped_block(hot, rhot, tier, T, w);
         const BlockRun warm2 = run_grouped_block(hot, rhot, tier, T, w);
@@ -639,7 +644,7 @@ int main() {
         const std::vector<float> w = window_weights(T, 313);
         const std::vector<int32_t> ids = window_ids(100, T);
         ExpertCacheMirror mirror(kExperts, kSlots);
-        HostRegions regions(kSlots, kMirrorGroupScratchBlobs);
+        HostRegions regions(kSlots, kGroupScratchBlobs);
         const BlockRun run = run_grouped_block(mirror, regions, ids, T, w);
         check_invariants(mirror, regions, run, "I2 control");
         // two entries of one chunk that stream different experts

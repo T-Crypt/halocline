@@ -76,6 +76,19 @@ int run() {
     require(src.pin_cache_complement(cache, err, false, {}, -1, 0), err);
     require(src.reserve_exchanges(4, err), err);
 
+    // the shared home helper copies a GPU-only slot and skips one already in the resident copy
+    {
+        size_t moved = 0;
+        const std::vector<ExpertHomePlace> places = {{0, 60, cache.slot_of(0, 60)}, {0, 0, cache.slot_of(0, 0)}};
+        const auto bytes = [&](int32_t) { return blob; };
+        require(home_experts(src, cache, places, bytes, &moved, err), "home_experts: " + err);
+        require(moved == 1 && src.has_resident(0, 0), "home_experts moved the wrong experts");
+        require(src.equals_file(0, 0, src.blob(0, 0)), "home_experts copied the wrong bytes");
+        require(src.home_release(0, 0), "release helper home");
+        require(src.homes_reclaim() > 0, "reclaim helper home");
+        require(!src.has_resident(0, 0), "helper home survived reclaim");
+    }
+
     // an adaptive swap lands: from here the exchange table stays allocated (the case a plain emptiness guard misses)
     require(src.has_resident(0, 60) && !src.has_resident(0, 0), "start state");
     std::vector<uint8_t> out_blob(src.blob(0, 0), src.blob(0, 0) + blob);

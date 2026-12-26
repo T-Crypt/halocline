@@ -24,9 +24,12 @@ struct PackVocab {
 
 /// `vocab_json` is tokenizer/vocab.json ({"token text": id}, byte-level BPE spelling), `types_json` is
 /// tokenizer/token_type.json (one type per id: 3 control, 4 user-defined added token, 5 unused, 6 byte). Ids from
-/// 0 to n_vocab - 1; an id without an entry has no text. `end_ids` are the tokens that finish generation.
+/// 0 to n_vocab - 1; an id without an entry has no text. Control tokens keep their literal text when a model emits
+/// them in output. `think_open` and `think_close` are the model's thinking delimiters; leaving both empty keeps
+/// the legacy `<think>`/`[THINK]` and `</think>`/`[/THINK]` markers. `end_ids` are the tokens that finish generation.
 bool vocab_from_pack(std::string_view vocab_json, std::string_view types_json, size_t n_vocab,
-                     const std::vector<int32_t>& end_ids, PackVocab& out, std::string& err);
+                     const std::vector<int32_t>& end_ids, PackVocab& out, std::string& err,
+                     std::string_view think_open = {}, std::string_view think_close = {});
 
 class Guard {
 public:

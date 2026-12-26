@@ -10,7 +10,7 @@
 #include "loan_moves.hpp"
 #include "halo/models/qwen4exp/options.hpp"
 #include "halo/program/community_row.hpp"
-#include "halo/models/qwen4exp/kernels/cvec.hpp"
+#include "halo/kernels/cvec.hpp"
 #include "halo/core/logit_bias.hpp"
 #include "halo/program/grammar/guard.hpp"
 #include "halo/core/device.hpp"

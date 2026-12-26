@@ -1,5 +1,6 @@
 // src/models/qwen4exp/decode/expert_dispatch.cpp - the pool's side of a layer: which routed experts go where.
 #include "halo/core/expert_source.hpp"
+#include "halo/core/pcie_probe.hpp"
 #include "halo/models/qwen4exp/decode/expert_dispatch.hpp"
 #include "halo/core/load_progress.hpp"
 #include "halo/kernels/cpu/expert_layout.hpp"
@@ -129,7 +130,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
             }
         }
         const bool pcie_ok = d.pcie_num > 0 && d.src->pcie_layer(d.layers);
-        const int m = pcie_ok ? (nmiss * d.pcie_num) >> 8 : 0;
+        const int m = pcie_ok ? halo::core::pcie_share_misses(nmiss, d.pcie_num) : 0;
         int miss_rank = 0, groups = 0, entries = 0, fetches = 0;
         GpuPlanSink& P = *d.plan;
         int64_t pcie_i0[64];
