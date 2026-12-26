@@ -107,13 +107,9 @@ bool QfnRuntime::vram_command(const std::string& cmd, std::string& e, bool for_s
         // the homes are committed by now: whatever the shrink left or took is followed from the cache itself
         const bool shrunk = xcache.shrink(keep, e);
         const int64_t live = xcache.slots();
-        for (size_t i = 0; i < host_res.size(); ++i)
-            if (host_res[i] >= live) {
-                vram_evicted.emplace_back((int32_t) i, host_res[i]);
-                host_res[i] = halo::core::kNotResident;
-            }
-        res_upload();
-        if (!shrunk) return false;
+        if (!finish_shrink(shrunk, host_res, live, vram_evicted, halo::core::kNotResident,
+                           [&] { res_upload(); }, [&] { relend(); }))
+            return false;
     } else if (mapped < xcache.full_bytes()) {
         std::string gerr;
         if (!xcache.grow(mapped + ((int64_t) free_b - want_free), gerr)) note = " (" + gerr + ")";
