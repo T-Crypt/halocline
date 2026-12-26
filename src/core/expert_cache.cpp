@@ -195,7 +195,7 @@ bool ExpertCache::open_segmented(uint64_t want, std::string& err) {
 void ExpertCache::release_segmented() {
     if (base_ != nullptr) cudaDeviceSynchronize();
     for (size_t i = 0; i < segs_.size(); ++i)
-        if (segs_[i] != 0) vmm::unmap(base_ + seg_off_[i], (uint64_t) seg_size_[i], segs_[i]);
+        if (segs_[i] != 0) (void) vmm::unmap(base_ + seg_off_[i], (uint64_t) seg_size_[i], segs_[i]);
     if (base_ != nullptr && reserved_ > 0) vmm::release_range(base_, reserved_);
     segs_.clear();
     seg_off_.clear();
@@ -253,7 +253,9 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
         return false;
     }
     for (int64_t i = mapped_segs_ - 1; i >= keep; --i) {
-        if (!vmm::unmap(base_ + seg_off_[(size_t) i], (uint64_t) seg_size_[(size_t) i], segs_[(size_t) i])) {
+        const vmm::UnmapResult u =
+            vmm::unmap(base_ + seg_off_[(size_t) i], (uint64_t) seg_size_[(size_t) i], segs_[(size_t) i]);
+        if (!u.unmapped) {
             err = "the driver refused to release an expert-cache segment";
             live_slots_ = slots_within(mapped_bytes());
             update_layered_live();
@@ -262,6 +264,13 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
         }
         segs_[(size_t) i] = 0;
         mapped_segs_ = i;
+        if (!u.released) {
+            err = "the expert-cache segment was unmapped but its handle release failed";
+            live_slots_ = slots_within(mapped_bytes());
+            update_layered_live();
+            mark_address_changed();
+            return false;
+        }
     }
     live_slots_ = slots_within(mapped_bytes());
     update_layered_live();

@@ -198,12 +198,14 @@ unsigned long long map(uint8_t* va, uint64_t bytes) {
     return (unsigned long long) h;
 }
 
-bool unmap(uint8_t* va, uint64_t bytes, unsigned long long handle) {
+UnmapResult unmap(uint8_t* va, uint64_t bytes, unsigned long long handle) {
     const Fns& v = fns();
-    if (!v.ok || handle == 0) return false;
-    const bool a = v.unmap(reinterpret_cast<CUdeviceptr>(va), (size_t) bytes) == CUDA_SUCCESS;
-    const bool b = v.release((CUmemGenericAllocationHandle) handle) == CUDA_SUCCESS;
-    return a && b;
+    UnmapResult out;
+    if (!v.ok || handle == 0) return out;
+    if (v.unmap(reinterpret_cast<CUdeviceptr>(va), (size_t) bytes) != CUDA_SUCCESS) return out;
+    out.unmapped = true;
+    out.released = v.release((CUmemGenericAllocationHandle) handle) == CUDA_SUCCESS;
+    return out;
 }
 
 }  // namespace halo::core::vmm

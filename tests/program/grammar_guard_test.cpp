@@ -148,6 +148,9 @@ int main() {
         PackVocab mpv;
         std::string merr;
         CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, mpv, merr, "[THINK]", "[/THINK]"));
+        PackVocab legacy;
+        CHECK(vocab_from_pack(mistral_vocab, mistral_types, 16, {}, legacy, merr));
+        CHECK(legacy.think_open == 13 && legacy.think_close == 14);
         CHECK(mpv.vocab->bytes(0) == "[TOOL_CALLS]" && mpv.vocab->bytes(1) == "[ARGS]");
         CHECK(mpv.think_open == 13 && mpv.think_close == 14);
         Guard g(mpv);

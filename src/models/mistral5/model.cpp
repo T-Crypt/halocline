@@ -3106,6 +3106,8 @@ public:
         if (!idx_arena_.valid() || idx_cells_ <= keep) return true;
         const int64_t had = idx_cells_;
         if (!idx_arena_.unmap((uint64_t) keep * idx_row_bytes(), err)) {
+            const int64_t backed = (int64_t) (idx_arena_.mapped_bytes() / (uint64_t) idx_row_bytes());
+            idx_cells_ = std::min(idx_cells_, std::max<int64_t>(0, backed));
             err = "mistral5: elastic indexer: " + err;
             return false;
         }
@@ -3271,6 +3273,10 @@ public:
             return false;
         }
         if (!prefill_region_.unmap(0, err)) {
+            prefill_mapped_ = false;
+            prefill_rows_mapped_ = 0;
+            prefill_stage_cells_mapped_ = 0;
+            use_rows(decode_rows_);
             err = "mistral5: prefill scratch: " + err;
             return false;
         }

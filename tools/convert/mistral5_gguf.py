@@ -413,8 +413,8 @@ class VisionPlan:
         if "clip.vision.rope_theta" in md and (
                 not _is_number(md["clip.vision.rope_theta"]) or abs(float(md["clip.vision.rope_theta"]) - 10000.0) > 1e-6):
             raise ConvertError("mmproj rope_theta does not match Pixtral")
-        if "clip.projector.gelu_tanh_approximate" in md and md["clip.projector.gelu_tanh_approximate"] is not True:
-            raise ConvertError("mmproj must use the tanh-approximate GELU projector")
+        if md.get("clip.projector.gelu_tanh_approximate") is not True:
+            raise ConvertError("mmproj must declare clip.projector.gelu_tanh_approximate=true")
         if "clip.vision.image_min_pixels" in md and md["clip.vision.image_min_pixels"] != 0:
             raise ConvertError("mmproj image_min_pixels must be 0")
         src = {t.name: t for t in self.gg.tensors}

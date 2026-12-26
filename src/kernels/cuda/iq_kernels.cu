@@ -3239,14 +3239,7 @@ bool gu_mma_usable(const NativeExpertLayout& L) {
 }
 // iq_mmvq's IQ3_S calls of 2..8 columns with n_in % 512 == 0 on mmvq_iq3s_mma_kernel where the device runs it (the
 // same bits); iq_set_mmvq_mma turns it on for tests.
-bool env_mmvq_mma() {
-    static const bool on = []() {
-        const char* e = std::getenv("MMVQ_MMA");
-        return e != nullptr && e[0] != '\0' && !(e[0] == '0' && e[1] == '\0');
-    }();
-    return on;
-}
-bool g_mmvq_mma = env_mmvq_mma();
+bool g_mmvq_mma = false;
 // the fewest columns that take it
 int g_mmvq_mma_min_t = 4;
 std::atomic<long> g_mmvq_mma_launches{0};

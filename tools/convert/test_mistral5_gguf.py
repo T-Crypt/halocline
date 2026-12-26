@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 import gguf_reader  # noqa: E402
 import mistral5 as M5  # noqa: E402
 import mistral5_gguf as M  # noqa: E402
+import model_file  # noqa: E402
 import tokenizer as tokmod  # noqa: E402
 
 
@@ -309,6 +310,7 @@ def _mmproj_metadata():
         "clip.vision.block_count": 30, "clip.vision.attention.head_count": 16,
         "clip.vision.spatial_merge_size": 2, "clip.vision.projection_dim": 3072,
         "clip.vision.attention.layer_norm_epsilon": 1e-5,
+        "clip.projector.gelu_tanh_approximate": True,
         "clip.vision.image_mean": [0.48145466, 0.4578275, 0.40821073],
         "clip.vision.image_std": [0.26862954, 0.26130258, 0.27577711],
     }
@@ -443,6 +445,12 @@ class VisionPlanTests(unittest.TestCase):
         bad_meta = _mmproj_metadata()
         bad_meta["general.architecture"] = "llama"
         cases.append(("wrong architecture", bad_meta, _mmproj_tensors(), "Pixtral clip projector"))
+        bad_meta = _mmproj_metadata()
+        del bad_meta["clip.projector.gelu_tanh_approximate"]
+        cases.append(("missing gelu flag", bad_meta, _mmproj_tensors(), "gelu_tanh_approximate"))
+        bad_meta = _mmproj_metadata()
+        bad_meta["clip.projector.gelu_tanh_approximate"] = False
+        cases.append(("false gelu flag", bad_meta, _mmproj_tensors(), "gelu_tanh_approximate"))
         for label, metadata, tensors, needle in cases:
             with self.subTest(label):
                 with self.assertRaises(M.ConvertError) as cm:
@@ -1660,6 +1668,67 @@ class TokenizerContractTests(unittest.TestCase):
 
 
 class ConversionAccountingTests(PlanFixtureBase):
+    def test_convert_mmproj_writes_readable_vision_section(self):
+        plan = self.make_plan()
+        plan.token_info = _small_token_info()
+        plan.meta.pop("tokenizer.chat_template", None)
+        plan.tensors = []
+        plan.experts = []
+        plan.expert_total = 0
+        plan.max_expert_bytes = 0
+        plan.mtp_path = None
+        plan.mtp_expert = None
+        plan.tensor_chunks = lambda spec: iter(())
+        plan.experts_chunks = lambda: iter(())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mmproj = Path(tmp.name) / "mmproj.gguf"
+        mmproj.write_bytes(b"source projector")
+        plan.mmproj_path = mmproj
+        kv = dict(M5.VISION_HYPER)
+        name = "vision_encoder.ln_pre.weight"
+        shape = [2048]
+        payload = b"\x00\x3f" * 2048
+        header = b"GGUF" + struct.pack("<IQQ", 3, 1, len(kv))
+        header += b"".join(M5._vision_kv_bytes(k, kind, value) for k, (kind, value) in kv.items())
+        directory = (M5._gguf_str(name) + struct.pack("<I", len(shape)) +
+                     struct.pack("<" + "Q" * len(shape), *shape) + struct.pack("<IQ", 30, 0))
+        data_offset = (len(header) + len(directory) + 31) // 32 * 32
+        head = header + directory + b"\0" * (data_offset - len(header) - len(directory))
+        plan.vision = types.SimpleNamespace(
+            path=mmproj, gg=types.SimpleNamespace(tensors=[1]), bytes=data_offset + len(payload),
+            data_offset=data_offset, tensors=[{
+                "name": name, "source": "v.pre_ln.weight", "shape": shape, "source_type": "BF16",
+                "source_offset": 0, "source_bytes": len(payload), "bytes": len(payload), "offset": 0,
+            }],
+            hparams=dict(M.MMPROJ_HPARAMS),
+            metadata={k: (list(v) if isinstance(v, tuple) else v) for k, (_, v) in kv.items()},
+            chunks=lambda: iter((head, payload)))
+        out = Path(tmp.name) / "pack.halo"
+
+        def open_plan(gguf, mtp_source=None, mmproj_source=None):
+            self.assertEqual(Path(gguf), plan.gguf_path)
+            self.assertIsNone(mtp_source)
+            self.assertEqual(Path(mmproj_source), mmproj)
+            return plan
+
+        with mock.patch.object(M, "Plan", side_effect=open_plan), redirect_stdout(io.StringIO()):
+            returned = M.convert(plan.gguf_path, out, mmproj_source=mmproj)
+        self.assertIs(returned, plan)
+        pack = model_file.ModelFile(str(out))
+        self.assertTrue(pack.verify("vision/mmproj"))
+        section = pack.read("vision/mmproj")
+        parsed_kv, tensors, parsed_data_offset = M5.parse_vision_gguf_head(section)
+        self.assertIs(parsed_kv["clip.projector.gelu_tanh_approximate"], True)
+        self.assertEqual(tensors, [{"name": name, "type_id": 30, "shape": shape, "offset": 0}])
+        self.assertEqual(parsed_data_offset, data_offset)
+        self.assertEqual(section[data_offset:], payload)
+        meta = json.loads(pack.read("meta"))
+        self.assertTrue(meta["vision"]["present"])
+        self.assertEqual(meta["vision"]["bytes"], len(section))
+        self.assertEqual(meta["vision"]["tensor_count"], 1)
+        self.assertTrue(meta["gguf_kv"]["mistral5.vision.packed"])
+
     def test_dry_run_reports_compact_estimate_without_writing(self):
         plan = self.make_plan()
         info = _small_token_info()

@@ -67,8 +67,14 @@ bool vocab_from_pack(std::string_view vocab_json, std::string_view types_json, s
             if (ty == 5 || ty == 6) continue;   // unused and byte entries never appear as text
             if (ty == 3 || ty == 4) {          // control and added tokens keep their literal text
                 b = key;
-                if (std::string_view(key) == think_open) out.think_open = (int32_t) id;
-                else if (std::string_view(key) == think_close) out.think_close = (int32_t) id;
+                if (think_open.empty() && think_close.empty()) {
+                    if (key == "<think>" || key == "[THINK]") out.think_open = (int32_t) id;
+                    else if (key == "</think>" || key == "[/THINK]") out.think_close = (int32_t) id;
+                } else if (std::string_view(key) == think_open) {
+                    out.think_open = (int32_t) id;
+                } else if (std::string_view(key) == think_close) {
+                    out.think_close = (int32_t) id;
+                }
                 continue;
             }
             for (size_t i = 0; i < key.size();) {

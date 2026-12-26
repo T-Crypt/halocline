@@ -43,9 +43,9 @@ public:
     /// VRAM that map(bytes) would add across all arrays (0 when covered already).
     uint64_t grow_bytes_for(uint64_t bytes) const;
 
-    /// Backs at least the first `bytes` of every array.  `zero` zeroes the newly backed range and waits for it,
-    /// as a fresh cache page must read as zero.  On failure, this call's new mappings are rolled back and `err`
-    /// says why.
+    /// Backs at least the first `bytes` of every array.  `zero` zeroes each array's newly backed range and waits
+    /// for it, as a fresh cache page must read as zero.  On failure, this call's new mappings are rolled back
+    /// after a device sync; if rollback cannot complete, `err` reports the incomplete rollback.
     bool map(uint64_t bytes, bool zero, std::string& err);
     /// Releases every backing extent that starts at or after `keep_bytes` (rounded up to a granule).
     /// Waits for the device before releasing.  On a driver failure, the other arrays still release what they can

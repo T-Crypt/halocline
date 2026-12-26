@@ -1,6 +1,6 @@
 # Mistral 5 Nano on the RTX 4090: performance and roadmap
 
-> Measurement note: the numbers below are local development observations. Only results with a committed directory under `branches/halo-mistral/evals/` are reproducible repository evidence; uncommitted run labels are historical notes, not acceptance claims.
+> Measurement note: the numbers below are historical local development observations, not reproducible repository evidence or acceptance claims. Prefer a committed eval directory when one exists.
 
 **Current prefill: Q8_0 MMQ dense projections with split-BF16 fallback, one-term BF16 grouped experts (`--diag-mistral-moe-terms 2` for two), and the tensor-core WY GDP scan. The compact native pack batches native IQ expert MMQ products in groups of up to 16 experts with a staged device gather.**
 **Decode and projection weights: BF16X near-lossless by default. `--trunk bf16` keeps the stored BF16 trunk, `--trunk bf16x-lossless` adds sparse overflow tables for exact BF16 weights, and `--trunk mxfp8` selects runtime MXFP8 block-32 quantization of the 112 `qscale_weight` matrices.** The opt-in MXFP8 path is lossy: a 16-token prompt diagnostic kept top-1 agreement at 100% with first-row KL 0.02518; an earlier 20-chunk MXFP8 pack gate measured KLD 0.00372 and top-1 97.27%.
@@ -33,8 +33,8 @@ Use the measurements here for the integrated build.
 |---|---|
 | `m5-consolidated` | Current consolidated source and the new build artifact when validated. Includes the integrated Mistral5 work, shared expert tiers, QFN option parsing and validation, short-read, periodic checkpoints, MTP cap and window ring with an 8-row ceiling, full cache-mode cell parking, expert-profile save and reload, native MXFP4 PROBE rates, shared control vectors, fixed split-BF16 prefill, packed word-plane BF16X device rows, single-pass tensor-core prompt FP8 attention, transposed eight-token tensor-core decode MoE with duplicate-expert task grouping and early CPU-plan publication, dynamic small-row tensor-core FP8 indexer scoring, compact multi-CTA radix top-k, split-key FP8 sparse attention, split-K BF16X decode projections, tagged recent-window KV ring, solo MTP chain graph capture, shared `--kv-resident` streaming, elastic indexer backing, adaptive-width score batching, and borrowed prefill, KV-stage and aliased tensor scratch. |
 | `86b064b` | Earlier measured control for the document tests below; its binary is not retained in this checkout. |
-| `models/Mistral-5-Nano-MXFP4-mtp.halo` | Local text pack, 59,995,682,610 bytes. MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
-| `models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` | Local pack, 45,021,923,566 bytes. IQ3_S source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices), and the BF16 Pixtral projector in `vision/mmproj`. |
+| Local Mistral5 pack | A local text pack with MXFP4 routed experts, BF16 trunk and multi-token prediction (MTP). |
+| Local NemoChonk IQ3_S pack | A local pack with IQ3_S source-quantized trunk and per-layer IQ experts kept in their GGUF encodings, the companion MTP GGUF converted into the pack (MXFP4 MTP experts and dense MTP matrices), and the BF16 Pixtral projector in `vision/mmproj`. |
 
 Compare future changes against the current build **in the same precision mode**. Do not count the precision change twice.
 
@@ -229,10 +229,9 @@ The tensor-core scan uses a 31.1 MiB shared VRAM scratch, 64 chunks of 24 packed
 1,024-row strips. Explicit CPU MXFP4 row prefetch is retained in the BF16 dot4 and W2 loops although
 isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts across alternating runs.
 
-## Deployed 1,000,000-token configuration
+## Earlier 1,000,000-token configuration
 
-`halo_config.json` serves
-`models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` as alias `nemochonk-5-nano` on port 9931 with
+An earlier local configuration (the untracked `halo_config.json` changes between runs) served a local NemoChonk pack as alias `nemochonk-5-nano` on port 9931 with
 `--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 6`, `--mtp-window 32768`,
 `--expert-profile-save ~/.cache/halocline/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
@@ -276,8 +275,7 @@ device-count sparse-attention kernel, so graph replay starts at position 1. The 
 count-zero-filled top-k, device-count attention and fused norm-indexer-store path works for BF16 KV as well as
 FP8 KV. Graphs are pre-captured in
 `prepare()` for 2- and 3-draft chains, the MoE service runs inline after the graph launch, and slot-pointer and
-residency-table uploads skip unchanged snapshots. `MMVQ_MMA=1` enables the IQ3_S/IQ4_XS tensor-core multi-column
-paths at startup. Single-row target FP8 indexer scoring uses the tensor-core row kernel. Prompt-end cache regrowth
+residency-table uploads skip unchanged snapshots. Single-row target FP8 indexer scoring uses the tensor-core row kernel. Prompt-end cache regrowth
 keeps the borrowed slots as free slots and decode admits needed experts lazily from retained RAM homes; no eager
 2.1 GiB refill or synchronous RAM-home compaction runs inside decode. With `--spec 0` the loader skips every
 `mtp_*` tensor and maps only the 28 target expert layers. With `--spec 4` it maps the MTP layer and its initial
@@ -562,11 +560,10 @@ the file.
 
 ### KV format comparison
 
-The deployed configuration uses `--kv fp8`: 528-byte K/V and 132-byte indexer rows. The
+The 1,000,000-token configuration above used `--kv fp8`: 528-byte K/V and 132-byte indexer rows. The
 lossless `--kv bf16` option stores 1,024-byte K/V rows and 256-byte indexer rows at full
-precision; `--kv fp16` is an alias for the same BF16 rows and matches its output. FP8 KV has the measured
-distribution shift recorded against the frozen BF16 self-reference
-([validation](../branches/halo-mistral/evals/2026-12-17/validation.md)). Mistral5 refuses
+precision; `--kv fp16` is an alias for the same BF16 rows and matches its output. FP8 KV carries the
+distribution shift recorded against the frozen BF16 self-reference in the historical Mistral validation notes. Mistral5 refuses
 `--kv int8`.
 
 Decode throughput depends on depth: short prompts keep most drafts accepted, while a longer
@@ -592,7 +589,7 @@ See the [QFN vs NemoChonk 5 Nano feature matrix](mistral5-qfn-matrix.md) for the
 | Drafting | `spec` (0–8), `mtp-max-t`, `mtp-window`, `draft-log`, `draft-vocab`, `suffix-draft` | Mistral MTP windows, separate drafter caps, a windowed ring cache, draft logging, draft-head subset selection, and shared prompt lookup in native generation and serving. `--draft-window` caps native and solo serving windows up to 8 rows and disables prompt lookup. `--serve --spec 0|1` uses one-token windows without lookup, as QFN does. |
 | KV and vision | `kv` (`bf16`, `fp16`, `fp8`), `kv-resident`, `vision-weights` | Mistral-specific sparse KV: `bf16` and `fp16` alias, `fp8` reference rows; `kv-resident N` uses the shared streaming contract, keeping the first N target cells of each sparse layer in VRAM and the rest in pinned mapped RAM. The indexer cache is VMM-elastic from a 32,768-cell floor (4,096 per slot with `parallel`). `vision-weights` accepts `resident` (page-locked host image) and `on-demand` (re-read per image). |
 | Shared serving controls | `short-read`, `prompt-cache-every`, `mtp-max-t`, `mtp-window`, `expert-profile-save`, `expert-profile-save-every`, `control-vector*`, `cvec-*` | Shared with QFN: short prompt parts can read through decode windows, periodic prompt checkpoints save on part stride, MTP windows cap separately from suffix lookup with a windowed ring cache, the current placement and heat can be saved as a profile, and loaded control vectors steer residual streams with a per-request switch. |
-| Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `profile`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `shared-expert-arena` | QFN architecture, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. |
+| Model-specific QFN controls not applicable | `ple-*`, `dump-residual`, `dump-mixed`, `dump-routing`, `dump-final-r`, `prefill-until`, `stage-timing`, `graph-only`, `gpu-only-full`, `stats`, `wait-stats`, `decode-timing`, `force-zero-doorbell`, `exp`, `gpu-stages`, `spec-oracle`, `spec-corrupt`, `bf16-tc`, `route-tail-skip`, `route-prior`, `relaxed-drafting`, `shared-expert-arena` | QFN architecture, lossy-routing, PLE, or graph-measurement features with no Mistral5 counterpart. |
 
 ## Current fast prefill
 
@@ -867,8 +864,7 @@ projections on the main stream before the combine join. Small-row projection win
 activation load across two or four output rows per warp, dispatch exact token widths, and share a
 double-buffered activation slice for long-input T=6..8 windows.
 
-On the deployed model with `--parallel 4`, 256k cells per slot, `--prefill auto:16384`, and
-`--kv-resident 5120`, startup chooses 2,048-row automatic blocks, reports 851.5 MiB of borrowable
+On an earlier local run with `--parallel 4 --max-context 262144 --prefill auto:16384 --kv-resident 5120`, startup chose 2,048-row automatic blocks, reported 851.5 MiB of borrowable
 prefill scratch per slot, 3,761 shared expert-cache slots (11.71 GiB), 1.96 GiB of pinned target KV
 tail per slot, and 823 MiB of free VRAM. With `--kv bf16 --no-pool --prompt-cache 0 --spec 4`,
 four concurrent short-prompt deterministic requests matched the single-slot baseline exactly over
@@ -949,9 +945,9 @@ The current build passed 30 selected Mistral5 CTest entries. `mistral5_grouped_m
 passed separately with the service stopped. The `mistral5_gdp_window_test` cases cover the
 tensor-core and pre-normalized scans.
 
-## Measured performance
+## Historical local measurements
 
-All local GPU results below use one RTX 4090 at 450 W. These run names are local labels; committed eval records are under `branches/halo-mistral/evals/`.
+All local GPU results below use one RTX 4090 at 450 W. These run names are local labels and historical observations, not repository evidence or acceptance claims.
 The document tests use fresh engine processes, warm filesystem cache, mapped expert weights and zero prompt reuse.
 The GPU expert cache starts empty. These are native prompt rates, not HTTP latency or cold storage guarantees.
 
@@ -1026,7 +1022,7 @@ Both sessions consumed the exact continuation at each step. This isolates distri
 The divergence is from exact to accelerated. The two greedy continuations in `ppDoc1` also matched token for token.
 This is a self-comparison against the MXFP4 pack, not an independent full-precision reference or a 100-chunk quality gate.
 
-- `build/Testing/Temporary/LastTest.log`: all 16 selected Mistral CPU tests passed. CTest can overwrite this local log.
+- A local CTest run recorded all 16 selected Mistral CPU tests passing; CTest overwrites its local log.
 - `ppProfConv`: prefill parity and Gated DeltaProduct (GDP) window tests passed. Tensor expert relative L2 error was 0.00370791.
 - `ppProfConv`: relative L2 errors for the earlier FP32 parallel GDP scan were 2.52e-7 for outputs and 5.91e-8 for final state.
 - `mistral5_gdp_window_test`: the FP32 scan measures `2.48275e-7` output and `5.88822e-8` state relative L2 on the 17-row window case. The tensor-core WY scan measures `0.00376` output and `0.00314` state relative L2 on the 1,025-row case. That case covers both scratch strips and the partial tail chunk.
@@ -1124,10 +1120,10 @@ Compare equal-sized blocks at increasing prefix depths to separate attention gro
 ## Resume and verify
 
 1. Check `git status --short --branch` and `df -h .` before building. The home filesystem was nearly full during testing.
-2. Preserve the measured binary, request files, `job.json`, `.out`, `.err` and `.metrics` files. Git ignores `build/`.
+2. When repeating locally, preserve the measured binary, request files, `job.json`, `.out`, `.err` and `.metrics` files; build artifacts are not committed.
 3. Verify the binary hashes below. Build the candidate separately with Ninja, Release, CUDA architecture `89`, `HALO_MODELS=mistral5`, `BUILD_TESTING=ON` and `WERROR=ON`.
 4. Use `~/.cache/halocline-calibrate/prompt1143.py` and `peak1143.py` as local references, not reusable launch commands. They depend on previous binaries and temporary files.
-5. Bind both executable paths and hashes to a fresh worker. Validate it with `../Homelab/scripts/halocline-calibrate.sh --berth-worker WORKER.py --plan` before requesting a lease.
+5. Bind both executable paths and hashes to a fresh worker. Validate it with the operator's Homelab calibration runner before requesting a lease.
 6. Use that runner only in a new authorized idle GPU window. Leave production services untouched. Prior measurements do not authorize deployment.
 
 | Binary | SHA-256 from the local run manifests |

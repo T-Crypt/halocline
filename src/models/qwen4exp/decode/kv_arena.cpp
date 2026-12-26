@@ -49,7 +49,7 @@ void KvArena::set_contents(size_t i, std::vector<uint8_t> bytes) {
 void KvArena::close() {
     if (!arrays_.empty()) cudaDeviceSynchronize();
     for (Array& a : arrays_) {
-        for (const Extent& x : a.extents) vmm::unmap(a.base + x.off, x.bytes, x.handle);
+        for (const Extent& x : a.extents) (void) vmm::unmap(a.base + x.off, x.bytes, x.handle);
         vmm::release_range(a.base, a.reserved);
     }
     arrays_.clear();
@@ -127,6 +127,7 @@ bool KvArena::map(int64_t cells, std::string& err) {
 
 bool KvArena::unmap(int64_t cells, std::string& err) {
     bool synced = false;
+    bool ok = true;
     for (Array& a : arrays_) {
         const uint64_t want = need(a, cells);
         while (!a.extents.empty() && a.extents.back().off >= want) {
@@ -139,16 +140,21 @@ bool KvArena::unmap(int64_t cells, std::string& err) {
                 synced = true;
             }
             const Extent x = a.extents.back();
-            if (!vmm::unmap(a.base + x.off, x.bytes, x.handle)) {
-                recount();
-                err = "the driver refused to release a KV pool mapping";
-                return false;
+            const vmm::UnmapResult u = vmm::unmap(a.base + x.off, x.bytes, x.handle);
+            if (!u.unmapped) {
+                if (ok) err = "the driver refused to release a KV pool mapping";
+                ok = false;
+                break;
             }
             a.extents.pop_back();
+            if (!u.released && ok) {
+                err = "the KV pool mapping was unmapped but its handle release failed";
+                ok = false;
+            }
         }
     }
     recount();
-    return true;
+    return ok;
 }
 
 }  // namespace halo::core

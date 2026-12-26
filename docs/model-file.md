@@ -123,10 +123,9 @@ dense tensors sit in `gguf`; its per-layer expert blobs keep their source encodi
 for the 28 target layers, `mxfp4_e2m1_ue8m0` for the optional MTP layer), and `experts.layout` is JSON (`version` 2),
 not the text layout above. With `--mmproj`, the converter maps the llama.cpp `clip` Pixtral tensor names to the pack
 names, converts F32 projector tensors to BF16, and writes the 276-tensor BF16 `vision/mmproj` section.
-`NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo` is 45,021,923,566 bytes: its `gguf` section is 4,330,037,248
-bytes (1,081 tensors, 25 under `mtp_*`), its `experts` section is 37,320,916,992 bytes (29 layers of 512 experts:
-28 native IQ target layers and the MXFP4 MTP layer), and its `vision/mmproj` section is 3,339,257,984 bytes (276
-BF16 tensors).
+The `gguf` section holds the source tensors plus 25 dense `mtp_*` tensors when the optional MTP GGUF is supplied. The
+`experts` section holds 28 native IQ target layers and, with MTP, one MXFP4 MTP layer of 512 experts. The
+`vision/mmproj` section, when built with `--mmproj`, holds the 276-tensor BF16 Pixtral projector.
 
 ## Drafters
 
@@ -143,8 +142,8 @@ A sparse pack stores its drafter as sections: `mtp/dense` (the BF16 tensors from
 may propose a token subset only. Its adapter turns `--spec` on when the first three are present
 ([adapter.cpp](../src/models/qwen4exp/adapter.cpp)).
 
-A compact native `mistral5` pack stores its optional MTP layer as `mtp_*` tensors in `gguf` (25 dense tensors,
-1,081 tensors total in the local pack) and its routed experts as expert layer ordinal 28 in the `experts` section
+A compact native `mistral5` pack stores its optional MTP layer as `mtp_*` tensors in `gguf` (25 dense tensors) and
+its routed experts as expert layer ordinal 28 in the `experts` section
 (`native_experts` format `mxfp4_e2m1_ue8m0`, 3,342,336 bytes per expert). `meta.mtp` and the `mistral5.mtp.*`
 `gguf_kv` keys describe that layer; `--spec 0` loads only the 28 target expert layers.
 
