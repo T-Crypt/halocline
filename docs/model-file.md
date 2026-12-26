@@ -77,7 +77,7 @@ keys and sampling defaults.
 | `experts`, `experts.layout` | the routed experts' blobs and their text layout (`# experts v5` in the pack on disk; v6 for NVFP4 packs, v7 for a layer whose gate and up types differ) | no | yes |
 | `mtp/dense`, `mtp/dense.index`, `mtp/experts`, `mtp/draft_vocab` | the sparse path's drafter files; `mtp/draft_vocab` optional | no | yes, without one in this pack |
 | `hc8` | the 8-bit hyper-connection copies the sparse decoder reads | no | yes, required by that start |
-| `vision/mmproj` | the projector GGUF, whole | yes | only with `--mmproj` |
+| `vision/mmproj` | the projector GGUF: copied whole for Qwen packs; rewritten to a BF16 GGUF with pack tensor names for Mistral5 native packs | yes | only with `--mmproj` |
 | `vision/text_vocab` | a metadata-only GGUF of the text model's tokenizer | yes | only with `--mmproj` |
 | `engram`, `dspark/gguf` | reserved, see below | no | no |
 
@@ -158,7 +158,8 @@ this machine carries them, so this path is read from the code only.
 
 ## Vision
 
-`vision/mmproj` is the projector GGUF copied whole. The engine opens the section in the pack, and the server's vision
+`vision/mmproj` holds the projector GGUF: Qwen packs copy it whole, while the Mistral5 native converter maps tensor
+names and converts F32 tensors to BF16 in a rewritten GGUF section. The engine opens the section in the pack, and the server's vision
 config names the pack so the sidecar opens the section itself ([modelfile.py](../serve/engine/modelfile.py)). A start
 with `--vision` reads the same section in the engine. `vision/text_vocab` is a metadata-only GGUF of the text model's
 tokenizer, written beside the projector ([pack_vision.py](../tools/convert/pack_vision.py)); nothing in this tree reads

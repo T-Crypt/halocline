@@ -546,6 +546,9 @@ def vision_hparams(params: dict) -> dict:
     v = params.get("vision_encoder")
     if not isinstance(v, dict):
         raise ConvertError("params.json has no vision_encoder object")
+    gelu = v.get("projector_gelu_tanh_approximate", True)
+    if gelu is not True:
+        raise ConvertError("params.json vision_encoder projector_gelu_tanh_approximate must be true")
     out = {
         "image_size": int(v.get("image_size") or v.get("max_image_size") or 1540),
         "patch_size": int(v.get("patch_size") or 14),
@@ -560,7 +563,7 @@ def vision_hparams(params: dict) -> dict:
         "image_token_id": int(v.get("image_token_id") or 10),
         "image_break_token_id": int(v.get("image_break_token_id") or 12),
         "image_end_token_id": int(v.get("image_end_token_id") or 13),
-        "gelu_tanh_approximate": bool(v.get("projector_gelu_tanh_approximate", False)),
+        "gelu_tanh_approximate": True,
     }
     for key, want in (("patch_size", 14), ("embedding_length", 2048), ("feed_forward_length", 6144),
                       ("block_count", 30), ("attention_head_count", 16), ("spatial_merge_size", 2)):

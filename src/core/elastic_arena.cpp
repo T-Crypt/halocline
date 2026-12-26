@@ -75,13 +75,8 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
     const uint64_t want = std::min(reserved_, round_up(bytes, gran_));
     const uint64_t chunk = std::max<uint64_t>(gran_, (512ull << 20) / gran_ * gran_);
     std::vector<size_t> before_extents;
-    std::vector<uint64_t> before_mapped;
     before_extents.reserve(arrays_.size());
-    before_mapped.reserve(arrays_.size());
-    for (const Array& a : arrays_) {
-        before_extents.push_back(a.extents.size());
-        before_mapped.push_back(a.mapped);
-    }
+    for (const Array& a : arrays_) before_extents.push_back(a.extents.size());
     const auto rollback = [&](std::string& why) {
         bool added = false;
         for (size_t i = 0; i < arrays_.size(); ++i)
@@ -104,6 +99,7 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
                 }
                 a.extents.pop_back();
                 a.mapped = a.extents.empty() ? 0 : a.extents.back().off + a.extents.back().bytes;
+                a.ready = std::min(a.ready, a.mapped);
                 if (!u.released) {
                     if (why.empty()) why = "a rollback extent was unmapped but its handle release failed";
                     complete = false;
@@ -118,7 +114,6 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
         err = std::move(message);
         return false;
     };
-    bool any = false;
     for (Array& a : arrays_) {
         if (want <= a.mapped) continue;
         while (a.mapped < want) {
@@ -131,20 +126,27 @@ bool ElasticArena::map(uint64_t bytes, bool zero, std::string& err) {
             a.extents.push_back({a.mapped, len, h});
             a.mapped += len;
         }
-        any = true;
     }
-    if (zero && any) {
-        for (size_t i = 0; i < arrays_.size(); ++i) {
-            Array& a = arrays_[i];
-            if (want <= before_mapped[i]) continue;
-            if (cudaMemset(a.base + before_mapped[i], 0, (size_t) (want - before_mapped[i])) != cudaSuccess)
+    if (zero) {
+        bool needs_zero = false;
+        for (const Array& a : arrays_)
+            if (want > a.ready) {
+                needs_zero = true;
+                break;
+            }
+        if (needs_zero) {
+            for (Array& a : arrays_)
+                if (want > a.ready &&
+                    cudaMemset(a.base + a.ready, 0, (size_t) (want - a.ready)) != cudaSuccess)
+                    return fail(std::string("ElasticArena: zeroing new bytes failed: ") +
+                                cudaGetErrorString(cudaGetLastError()));
+            if (cudaDeviceSynchronize() != cudaSuccess)
                 return fail(std::string("ElasticArena: zeroing new bytes failed: ") +
                             cudaGetErrorString(cudaGetLastError()));
         }
-        if (cudaDeviceSynchronize() != cudaSuccess)
-            return fail(std::string("ElasticArena: zeroing new bytes failed: ") +
-                        cudaGetErrorString(cudaGetLastError()));
     }
+    for (Array& a : arrays_)
+        if (want > a.ready) a.ready = want;
     return true;
 }
 
@@ -172,6 +174,7 @@ bool ElasticArena::unmap(uint64_t keep_bytes, std::string& err) {
             }
             a.extents.pop_back();
             a.mapped = a.extents.empty() ? 0 : a.extents.back().off + a.extents.back().bytes;
+            a.ready = std::min(a.ready, a.mapped);
             if (!u.released && ok) {
                 err = "ElasticArena: a mapping was unmapped but its handle release failed";
                 ok = false;

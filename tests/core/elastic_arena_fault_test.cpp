@@ -183,6 +183,19 @@ int main() {
         check(err.find("rollback incomplete") != std::string::npos, "rollback sync failure is reported");
         check(arena.mapped_bytes() == kFirst && arena.total_mapped_bytes() == 2 * kFirst + kFirst,
               "failed rollback reports only the common backed prefix");
+        fill(arena.array(0), kFirst, 0x6b);
+        fill(arena.array(1), kFirst, 0x6b);
+        fill(arena.array(0) + kFirst, kSecond - kFirst, 0x7f);   // left over from the failed map
+        g.fail_map_call = g.fail_sync_call = 0;
+        check(arena.map(kSecond, true, err), "retry after incomplete rollback");
+        bool preserved = true, zeroed = true;
+        for (uint64_t i = 0; i < kFirst; ++i)
+            preserved = preserved && arena.array(0)[i] == 0x6b && arena.array(1)[i] == 0x6b;
+        for (uint64_t i = kFirst; i < kSecond; ++i)
+            zeroed = zeroed && arena.array(0)[i] == 0 && arena.array(1)[i] == 0;
+        check(preserved && zeroed, "a retry zeroes the incomplete rollback extent and preserves old bytes");
+        check(arena.mapped_bytes() == kSecond && arena.total_mapped_bytes() == 2 * kSecond,
+              "retry restores both arrays");
         arena.close();
     }
 

@@ -231,10 +231,10 @@ isolated pool timing was flat: 41.9 versus 41.8 us per expert at 128 experts acr
 
 ## Earlier 1,000,000-token configuration
 
-An earlier local configuration (the untracked `halo_config.json` changes between runs) served a local NemoChonk pack as alias `nemochonk-5-nano` on port 9931 with
+An earlier local configuration served a local NemoChonk pack as alias `nemochonk-5-nano` on port 9931 with
 `--trunk bf16`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 6`, `--mtp-window 32768`,
-`--expert-profile-save ~/.cache/halocline/mistral5-72x512.prof`, and `--gpu 0`. The pack has 1.66 GiB of
+`--expert-profile-save PROFILE.prof`, and `--gpu 0`. The pack has 1.66 GiB of
 BF16 storage, mostly the 1.50 GiB host token embedding; BF16X would save about 432 MiB host RAM and 45 MiB VRAM at the
 cost of load encoding and decode work, so this pack keeps stored BF16 weights unchanged. Its IQ4_XS output head is
 source-quantized, so the config does not pass `--draft-vocab`; the MTP draft head reads rows 0..32767 of the main head.
@@ -415,8 +415,8 @@ Measured live-load budget on the RTX 4090 (24 GiB):
 The earlier 60 GB MXFP4-pack deployment selected
 `--trunk bf16x`, `--resident-experts`, `--kv fp8`, `--kv-resident 5120`, `--prefill auto:16384`, `--max-context 1000000`,
 `--slot-full-context`, `--spec 4`, `--parallel 3`, `--mtp-window 32768`,
-`--draft-vocab data/draft_vocab/mistral5-nano-docs-src-n32768.bin`,
-`--expert-profile-save ~/.cache/halocline/mistral5-72x512.prof`, and
+`--draft-vocab DRAFT_VOCAB.bin`,
+`--expert-profile-save PROFILE.prof`, and
 `--gpu 0`. The default `--trunk bf16x` keeps near-lossless 11.5 bpw blocks of the stored BF16 trunk; `--trunk bf16` keeps the stored weights unchanged and `--trunk mxfp8` is an opt-in lossy runtime quantization path.
 MTP drafts when one slot is active; with two or more active slots verification rows compete with fresh batch rows,
 so the server leaves MTP idle and preserves the non-drafting rate. Drafter history stays current through those
@@ -470,8 +470,8 @@ logical slot whose physical backing is dropped into RAM homes and clears that sl
 load, an 89-token random prompt with 79.5% expert cache hits reported `pcie_share` 0.139 and `ssd_share` null, and a 452-token
 prompt that borrowed prefill VRAM decoded at 70.9 tok/s with `pcie_share` 0.081 and `ssd_share` null.
 
-`--draft-vocab FILE` maps selected token rows from the main output head instead of copying them into VRAM. The shipped
-`data/draft_vocab/mistral5-nano-docs-src-n32768.bin` is frequency-ranked over the repository prose and source corpus
+`--draft-vocab FILE` maps selected token rows from the main output head instead of copying them into VRAM. A locally
+generated 32K-token draft-vocab file was frequency-ranked over the repository prose and source corpus
 (27,050 distinct tokens seen, 100% corpus coverage). In 120-token single-request runs on the parallel-4 server, default leading
 32K rows accepted 46/93 and 48/100 drafts, the mapped frequency-ranked 32K subset accepted 53/104 and 52/94, and a 64K
 frequency-ranked subset accepted 57/99 and 53/94 while reading twice the draft-head bytes. The target verifier always scores
@@ -1122,7 +1122,7 @@ Compare equal-sized blocks at increasing prefix depths to separate attention gro
 1. Check `git status --short --branch` and `df -h .` before building. The home filesystem was nearly full during testing.
 2. When repeating locally, preserve the measured binary, request files, `job.json`, `.out`, `.err` and `.metrics` files; build artifacts are not committed.
 3. Verify the binary hashes below. Build the candidate separately with Ninja, Release, CUDA architecture `89`, `HALO_MODELS=mistral5`, `BUILD_TESTING=ON` and `WERROR=ON`.
-4. Use `~/.cache/halocline-calibrate/prompt1143.py` and `peak1143.py` as local references, not reusable launch commands. They depend on previous binaries and temporary files.
+4. Use the local prompt and peak helpers only as references, not reusable launch commands. They depend on previous binaries and temporary files.
 5. Bind both executable paths and hashes to a fresh worker. Validate it with the operator's Homelab calibration runner before requesting a lease.
 6. Use that runner only in a new authorized idle GPU window. Leave production services untouched. Prior measurements do not authorize deployment.
 

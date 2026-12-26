@@ -61,6 +61,7 @@ private:
     struct Array {
         uint8_t* base = nullptr;
         uint64_t mapped = 0;
+        uint64_t ready = 0;   // prefix accepted by a completed map; zeroed when requested
         std::vector<Extent> extents;
     };
 

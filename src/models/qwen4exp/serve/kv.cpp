@@ -251,15 +251,11 @@ bool QfnRuntime::kv_fit(halo::core::SessionState& s, int64_t cells, std::string&
         const int64_t gran = (int64_t) std::max<uint64_t>(halo::core::vmm::granularity(), 1);
         const int64_t keep = std::max<int64_t>(0, (xcache.mapped_bytes() - (add - room)) / gran * gran);
         if (kv_keep_routed && !move_routed_below(xcache.slots_after_shrink(keep), "elastic KV", e)) return false;
-        if (!xcache.shrink(keep, e)) return false;
+        const bool shrunk = xcache.shrink(keep, e);
         const int64_t live = xcache.slots();
-        for (size_t i = 0; i < host_res.size(); ++i)
-            if (host_res[i] >= live) {
-                vram_evicted.emplace_back((int32_t) i, host_res[i]);
-                host_res[i] = halo::core::kNotResident;
-            }
-        res_upload();
-        relend();
+        if (!finish_shrink(shrunk, host_res, live, vram_evicted, halo::core::kNotResident,
+                           [&] { res_upload(); }, [&] { relend(); }))
+            return false;
     }
     if (!halo::core::session_kv_map(s, cells, e)) { e = "elastic KV: " + e; return false; }
     if (parked > 0 && !cache_regrow(e)) return false;   // the rest of what they held is the cache's again
