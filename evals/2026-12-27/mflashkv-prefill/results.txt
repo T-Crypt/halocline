@@ -1,0 +1,20 @@
+Flash-Next INT8, 450 W. A: RAM, B: MFlashKV. Times include expert refill.
+arm       prefill_ms    tok/s   KV_GiB  loan_slots  CPU_experts  swap_in/out_pages
+8192-A1     28479.6  3595.52   1.26        1493         2648  73934/460829
+8192-B1    176453.1   580.32   0.00        1493         2640  1145324/1485735
+8192-B2    176937.4   578.73   0.00        1493         2640  702799/1144337
+8192-A2     28787.0  3557.13   1.26        1493         2648  56894/371460
+First difference (1-based position, RAM ID, SSD ID): (23, 30742, 7318)
+Mean seconds: A 28.633, B 176.695, B-A 148.062
+Isolated one-layer timings x 12 (s): append 130.399, prefix 17.194, sum 147.593
+4096-A1     44498.1  2301.20   1.26         838        75697  61398/368600
+4096-B1    207950.3   492.42   0.00         838        74360  442866/772570
+4096-B2    206794.3   495.17   0.00         838        74360  506853/687137
+4096-A2     43951.9  2329.80   1.26         838        75697  16910/273157
+First difference (1-based position, RAM ID, SSD ID): None
+Mean seconds: A 44.225, B 207.372, B-A 163.147
+Isolated one-layer timings x 12 (s): append 130.399, prefix 33.029, sum 163.428
+Full-context projections, not batch runs:
+slots=1: 3.09 GiB of pinned main KV or 6 GiB on NVMe
+slots=4: 12.38 GiB of pinned main KV or 24 GiB on NVMe
+slots=8: 24.75 GiB of pinned main KV or 48 GiB on NVMe

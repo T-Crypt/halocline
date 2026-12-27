@@ -1,0 +1,89 @@
+Flash-Next INT8 prefill | PR #247 | author measurements, not the reference machine
+
+Both arms: b006c1a309d5b5ea28d4b3a1f860b6acd88935ae, same executable and pack.
+Host: terminaltor, Ryzen 9 7950X3D, RTX 4090 at 450 W, driver 620.85.02, Intel Optane M10 (13.4 GiB).
+Build: Release, sm_89, BUILD_TESTING=ON, WERROR=ON, CUDA 13.5.79, Ninja, local target with LLVM=1.
+
+Result
+------
+The earlier direct run in the original PR description did not have matched expert placement or a retained input.
+This is a new controlled comparison at the same length, not a replay of those bytes.
+Neither chunk size reproduced the earlier high SSD prefill rate. See results.txt for every arm.
+At 4096, all 32 greedy IDs matched across both repeats of each backend.
+At 8192, both repeats matched within each backend, but RAM and SSD first differed at output 23.
+The numbers of CPU experts also differed across backends. The cause of the output difference is unknown.
+The small device parity test passed. It does not establish long-context parity. Do not compare decode rates.
+
+The standard engine reports 102399 prefill positions for 102400 input tokens. The final prompt token starts verification.
+Use stdout's prefill time, including expert refill, not the shorter phase in stderr or time to first token.
+Each arm requested 32 greedy tokens as an output check, not a natural-stop test.
+The profile, 6411 GPU slots, 35 GiB pinned expert tier, 2861 file experts and PCIe fraction 0.55 matched.
+Loan sizes matched within each chunk size. Host swap activity varied. Counters span the process, not just prefill.
+
+Attribution
+-----------
+src/models/qwen4exp/prefill/qsa.cpp calls mflashkv_append once per token in each QSA layer.
+src/models/qwen4exp/decode/mflashkv.cu reads two 4 KiB pages, waits, updates one token, writes the pages and waits again.
+That is 102399 x 12 = 1228788 read-modify-write cycles regardless of chunk size.
+Each later chunk also reads its preceding prefix. Bigger chunks reduce those reads, not the number of appends.
+
+probe.py extends the parity fixture in a separate executable linked to the same libraries.
+CUDA events time one layer's append sequence with constant K/V inputs and separate prefix sweeps for both chunk sizes.
+The probe does not run the model. Multiplying by 12 estimates aggregate cost, not an in-engine timing breakdown.
+The projected costs closely track the measured differences. This does not establish the cause of the historical result.
+
+Capacity
+--------
+262144 cells per slot is an allocation example, not the measured context or a batch run.
+12 QSA layers, two 256-wide heads, K and V, one FP16 scale per 64 INT8 values: 1056 bytes per cell per layer.
+The mirror includes the resident cells. Add 1024 bytes of allocator padding per layer.
+The SSD uses two 4096-byte pages per four cells per layer. The Optane cannot hold four full 262144-cell regions.
+These totals exclude GPU staging, draft K/V, experts and other state. This backend refuses --batch.
+
+Reproduction
+------------
+Run python3 -B summary.py from this directory to check raw.tar.xz and print the results without a GPU.
+The archive includes stdout, stderr, command.json, exit.json and host snapshots before and after each run.
+The snapshots include timestamps, load, memory, swap counters, power, temperature and active throttle bits.
+
+Build halocline, halocline-bench and mflashkv_kv_parity per docs/mflashkv.md at the tested revision.
+Use the evaluation scripts from this directory. For a separate build tree, use the same sources at b006c1a3.
+Run python3 probe.py BUILD NEW_DIRECTORY to build the timing probe from the Ninja parity recipe.
+Run python3 fixture.py ENGINE PACK NEW_INPUT 8192 to write the prompt and print the RAM command.
+Use --ssd for the SSD command. Repeat with 4096. Use a fresh output path for each invocation.
+
+Warning: the local target writes raw NVMe blocks. Use only an authorized, dedicated scratch controller.
+Check the namespace, serial, driver, mounts, swap, holders and open files before any takeover.
+Use a fresh local target for each SSD process, one queue at depth 128, with CAP_SYS_RAWIO.
+Run mflashkv_kv_parity and the probe before loading the model. Stop the target and restore its driver after use.
+Measure fresh processes in RAM, SSD, SSD, RAM order at each chunk size. Warm the link with halocline-bench --hardware.
+
+Lease record
+------------
+Independent Berth calibrate-worker leases, one engine per lease. Serving recovered between leases.
+Each transient unit started once, with no restart in the journal. UTC starts on 2026-12-27:
+18:30:35  3296  parity, probe
+18:32:13  3298  8192-A1
+18:34:02  3300  8192-B1
+18:38:36  3302  8192-B2
+18:43:08  3304  8192-A2
+18:45:39  3306  4096-A1
+18:47:42  3308  admission refused at 1043 MiB of desktop VRAM, before target takeover or engine launch
+18:56:15  3310  4096-B1
+19:01:22  3312  4096-B2
+19:06:25  3314  4096-A2
+The last three leases allowed up to 1200 MiB of desktop VRAM instead of 1000 MiB.
+All model launches required at least 52 GiB available RAM and no other compute user except the compositor.
+
+SHA-256
+-------
+d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7  QFN-UD-IQ4_XS-draft64.halo
+c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50  qwen4exp-48x512.prof
+fc4785c9559ba16c9e16ba6f378f94f6b18e66d190f02694394c971ec52012d0  prompt.ids
+ebd3e482c2601756ddc21f44c207e159ea96348ca533fc4512eeadbe83458240  halocline
+357c4e66ad72b23c59d944a1b4c1fbe9a953ab79158f40a75293e0730c20bbad  halocline-bench
+ab534098780ebe4ab05c67b30c8dd4157141e56c31e6d7b870ef07655443c493  mflashkv_kv_parity
+577fa40dcbcc5e4515006ac4f2ed41dd64b2b60fd7b393431060ddeae9720b83  probe
+440ffaf5b4530346353b0029153606b0ec6248d343b2a92ebc721d97aa979417  mflashkv_target.ko
+242f9fa315def3c8dfc207924c88d612a64a8ac8933fde72e5091ba17b9bf98e  target_ctl
+0c1072fa9dfa464be2e4ed719b2d60f4cc195e4589163afaa0b4566a5cbddcba  raw.tar.xz
