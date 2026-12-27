@@ -1,7 +1,10 @@
 MFlashKV #247 eval run record
 =============================
 
-Candidate tree: /home/sam/projects/halocline-mflashkv at commit 346f5374 (base 622c4beb5759eeb61f489ea635533a021bcc6ece)
+Candidate working tree: /home/sam/projects/halocline-mflashkv (base 622c4beb5759eeb61f489ea635533a021bcc6ece)
+Both ABBA sets report c8da798040 in B1/result.json and B2/result.json. This is the benchmark build's HEAD stamp.
+Commit 346f5374 contains the queue and kernel changes and the results. It postdates the runs.
+Use the binary hashes below to identify the tested builds. These are author results, not reference-machine gates.
 Reference tree: /home/sam/projects/halocline-mflashkv-ref at commit 622c4beb5759eeb61f489ea635533a021bcc6ece
 Candidate build: build/, Release, CMAKE_CUDA_ARCHITECTURES=89, nvcc 13.5 V13.5.79
 Pack: /home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo

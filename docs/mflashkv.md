@@ -27,16 +27,20 @@ build/mflashkv_kv_parity
 
 ## Enable
 
-Run with `CAP_SYS_RAWIO` and access to `/dev/mflashkv_target`, for example through `sudo -n`. Pass `--mflashkv` with `--kv-resident N`, where N is greater than zero, and use a context longer than N cells so streaming activates. The backend then replaces the pinned host mirror for the streamed QSA layers. The local target retires the claimed QID when the process exits; reload `mflashkv_target` before the next run.
+Run with `CAP_SYS_RAWIO` and access to `/dev/mflashkv_target`. Use `--mflashkv --kv int8 --kv-resident N` with a positive N.
+MFlashKV rejects every other KV format, including the FP16 default. Use a context longer than the resident window to activate streaming.
+The backend then replaces the pinned host mirror for the streamed QSA layers.
+The local target retires the claimed QID when the process exits. Reload `mflashkv_target` before the next run.
 
 ## Current scope
 
-- Cost: at `--max-context 65536 --kv-resident 20480`, a 32768-token prefill measured 549-550 tok/s
-  against 2231-2262 tok/s for the reference build's RAM KV; decode measured 66.8-75.1 tok/s against
-  88.9-91.7 tok/s. Pinned RAM fell from 0.77 GiB to 0.00 GiB (`evals/2026-12-23/mflashkv/mflash-abba/`).
+- [Author's measurements](../evals/2026-12-23/mflashkv/run-record.txt) on `terminaltor` (RTX 4090, 450 W), not the reference machine:
+  `--kv int8 --max-context 65536 --kv-resident 20480` with a 32768-token prompt.
+  Prefill measured 549-550 tok/s on NVMe versus 2231-2262 tok/s with RAM KV.
+  Decode measured 66.8-75.1 versus 88.9-91.7 tok/s. Pinned KV RAM fell from 0.77 GiB to 0.00 GiB.
 - The backend supports QSA decode append and resolve.
 - Prefill stages prior blocks and appends new cells through MFlashKV.
-- Conversation snapshot save, restore, copy, and verify use ranged MFlashKV I/O.
+- Conversation snapshot save, restore, copy and verify use ranged MFlashKV I/O. The parity test does not cover these operations.
 - Solo verify windows use MFlashKV for streamed layers.
 - Batch verify windows refuse MFlashKV explicitly.
 - One shared MFlashKV QID is used sequentially by all layers.

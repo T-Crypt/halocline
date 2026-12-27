@@ -125,6 +125,9 @@ std::optional<int> validate_kv_streaming(const Options& o) {
     if (o.kv_resident < 0) {
         return bad("halo generate", "--kv-resident must be >= 0");
     }
+    if (o.mflashkv && o.kv != "int8") {
+        return bad("halo generate", "--mflashkv requires --kv int8");
+    }
     if (o.kv == "k8v4" && o.kv_resident > 0) {
         return bad("halo generate", "--kv k8v4 does not support --kv-resident streaming (yet)");
     }

@@ -63,12 +63,12 @@ K 6144 for the parity test, so the FP8 prompt product decodes to FP16 and runs F
 
 ## MFlashKV KV storage
 
-`--mflashkv --kv-resident N` stores the streamed INT8 KV blocks in the local NVMe target instead of the pinned host
-mirror. The bytes and layout are unchanged: each block moves in two 4 KiB pages and no new rounding enters.
-`mflashkv_kv_parity` compares K, V and both scale arrays read back from MFlashKV against the host INT8 reference
-([`parity`](../../evals/2026-12-23/mflashkv/parity/)). With `--kv-resident 20480`, 300 greedy tokens over the conv,
-struct and prose fixtures are identical to RAM KV streaming (token sha256
-`d3f35e72895649ff98d0301d313073de1e15fd67b4766d57db22bd34767ca576`,
-[`identity-mflash`](../../evals/2026-12-23/mflashkv/identity-mflash/)). At a 32768-token prefill the MFlashKV arm
-removes 0.77 GiB of pinned RAM and lowers prefill and decode throughput; the measured cost is in
-[`mflash-abba`](../../evals/2026-12-23/mflashkv/mflash-abba/).
+`--mflashkv --kv int8 --kv-resident N` stores streamed KV blocks on local NVMe instead of in pinned RAM.
+Only INT8 is supported. Each block moves in two 4 KiB pages without new rounding.
+The [author's results](../../evals/2026-12-23/mflashkv/run-record.txt) are from `terminaltor` (RTX 4090, 450 W), not the reference machine.
+
+- [`mflashkv_kv_parity`](../../evals/2026-12-23/mflashkv/parity/) compared K, V and both scale arrays with the host INT8 reference.
+- With `--kv-resident 20480`, all 300 greedy tokens per fixture matched RAM KV streaming for conv, struct and prose.
+  [Combined token SHA-256](../../evals/2026-12-23/mflashkv/identity-mflash/python/stdout):
+  `d3f35e72895649ff98d0301d313073de1e15fd67b4766d57db22bd34767ca576`.
+- At [32768 prompt tokens](../../evals/2026-12-23/mflashkv/mflash-abba/), MFlashKV saved 0.77 GiB of pinned KV RAM but reduced prefill and decode throughput.
