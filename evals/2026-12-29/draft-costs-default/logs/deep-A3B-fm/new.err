@@ -1,0 +1,435 @@
+halo: gpu: RTX 4090 (nvidia-smi 0)
+halo generate: experts Q6_K/Q6_K, layers 0-39: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+halo generate: PCIe probe: 23.9 GB/s host->device (best of 23.9[16.0x16] 23.9[16.0x16] 23.9[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: host RAM read: 79.1 GB/s (the CPU expert pool's batch stage rate)
+halo generate: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+halo generate: /mnt/models/halocline/packs/Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo experts (largest blob 2.58 MB), token embedding Q8_0 in mapped host memory (515 MiB, 0.1 s), its first 8192 rows in VRAM (17.0 MiB)
+halo generate: profile ~/halo-gates/rc055b/data/profiles/qwen4exp-40x256.prof: 10000 ranked pairs, built for 10000 slots
+halo load: total 29243133440
+halo load: plan cuda0 2819018240
+halo load: cuda0 0 130175488
+halo load: cuda0 2298624 130175488
+halo load: cuda0 19211008 130175488
+halo load: cuda0 35988224 130175488
+halo load: cuda0 44475136 130175488
+halo load: cuda0 45856384 130175488
+halo load: cuda0 47502080 130175488
+halo load: cuda0 49599744 130175488
+halo load: cuda0 51898368 130175488
+halo load: cuda0 53218048 130175488
+halo load: cuda0 54994944 130175488
+halo load: cuda0 57092608 130175488
+halo load: cuda0 59391232 130175488
+halo load: cuda0 60710912 130175488
+halo load: cuda0 62487808 130175488
+halo load: cuda0 64585472 130175488
+halo load: cuda0 66884096 130175488
+halo load: cuda0 68203776 130175488
+halo load: cuda0 69585024 130175488
+halo load: cuda0 71230720 130175488
+halo load: cuda0 73328384 130175488
+halo load: cuda0 75627008 130175488
+halo load: cuda0 76946688 130175488
+halo load: cuda0 78723584 130175488
+halo load: cuda0 80821248 130175488
+halo load: cuda0 83119872 130175488
+halo load: cuda0 84441600 130175488
+halo load: cuda0 87064064 130175488
+halo load: cuda0 89364736 130175488
+halo load: cuda0 92056832 130175488
+halo load: cuda0 94355456 130175488
+halo load: cuda0 95675136 130175488
+halo load: cuda0 97452032 130175488
+halo load: cuda0 99549696 130175488
+halo load: cuda0 101848320 130175488
+halo load: cuda0 103168000 130175488
+halo load: cuda0 104944896 130175488
+halo load: cuda0 107042560 130175488
+halo load: cuda0 109341184 130175488
+halo load: cuda0 110660864 130175488
+halo load: cuda0 112437760 130175488
+halo load: cuda0 114535424 130175488
+halo load: cuda0 116834048 130175488
+halo load: cuda0 118247936 130175488
+halo load: cuda0 119558656 130175488
+halo load: cuda0 120869376 130175488
+halo load: cuda0 122180096 130175488
+halo load: cuda0 123490816 130175488
+halo load: cuda0 124801536 130175488
+halo load: cuda0 126112256 130175488
+halo load: cuda0 127422976 130175488
+halo load: cuda0 128733696 130175488
+halo load: cuda0 130044416 130175488
+halo load: cuda0 130175488 130175488
+halo generate: 124 MiB of weights loaded from /mnt/models/halocline/packs/Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo in 0.2 s (414 tensors skipped: served from the source tensors)
+halo hc8: 162 hyper-connection matrices held only as 8-bit copies (347 MiB of copies) in 0.0 s
+halo load: cuda0 0 1492910080
+halo load: cuda0 26738688 1492910080
+halo load: cuda0 47906816 1492910080
+halo load: cuda0 65732608 1492910080
+halo load: cuda0 86900736 1492910080
+halo load: cuda0 104726528 1492910080
+halo load: cuda0 127008768 1492910080
+halo load: cuda0 144834560 1492910080
+halo load: cuda0 176029696 1492910080
+halo load: cuda0 197197824 1492910080
+halo load: cuda0 215023616 1492910080
+halo load: cuda0 236191744 1492910080
+halo load: cuda0 254017536 1492910080
+halo load: cuda0 276299776 1492910080
+halo load: cuda0 294125568 1492910080
+halo load: cuda0 325320704 1492910080
+halo load: cuda0 346488832 1492910080
+halo load: cuda0 364314624 1492910080
+halo load: cuda0 385482752 1492910080
+halo load: cuda0 403308544 1492910080
+halo load: cuda0 425590784 1492910080
+halo load: cuda0 443416576 1492910080
+halo load: cuda0 474611712 1492910080
+halo load: cuda0 495779840 1492910080
+halo load: cuda0 513605632 1492910080
+halo load: cuda0 534773760 1492910080
+halo load: cuda0 552599552 1492910080
+halo load: cuda0 573767680 1492910080
+halo load: cuda0 591593472 1492910080
+halo load: cuda0 613875712 1492910080
+halo load: cuda0 631701504 1492910080
+halo load: cuda0 662896640 1492910080
+halo load: cuda0 684064768 1492910080
+halo load: cuda0 701890560 1492910080
+halo load: cuda0 723058688 1492910080
+halo load: cuda0 740884480 1492910080
+halo load: cuda0 763166720 1492910080
+halo load: cuda0 780992512 1492910080
+halo load: cuda0 812187648 1492910080
+halo load: cuda0 833355776 1492910080
+halo load: cuda0 851181568 1492910080
+halo load: cuda0 873463808 1492910080
+halo load: cuda0 891289600 1492910080
+halo load: cuda0 922484736 1492910080
+halo load: cuda0 944766976 1492910080
+halo load: cuda0 962592768 1492910080
+halo load: cuda0 993787904 1492910080
+halo load: cuda0 1014956032 1492910080
+halo load: cuda0 1032781824 1492910080
+halo load: cuda0 1053949952 1492910080
+halo load: cuda0 1071775744 1492910080
+halo load: cuda0 1094057984 1492910080
+halo load: cuda0 1111883776 1492910080
+halo load: cuda0 1143078912 1492910080
+halo load: cuda0 1164247040 1492910080
+halo load: cuda0 1182072832 1492910080
+halo load: cuda0 1203240960 1492910080
+halo load: cuda0 1221066752 1492910080
+halo load: cuda0 1243348992 1492910080
+halo load: cuda0 1261174784 1492910080
+halo load: cuda0 1292369920 1492910080
+halo load: cuda0 1313538048 1492910080
+halo load: cuda0 1331363840 1492910080
+halo load: cuda0 1352531968 1492910080
+halo load: cuda0 1370357760 1492910080
+halo load: cuda0 1392640000 1492910080
+halo load: cuda0 1410465792 1492910080
+halo load: cuda0 1441660928 1492910080
+halo load: cuda0 1462829056 1492910080
+halo load: cuda0 1480654848 1492910080
+halo load: cuda0 1492910080 1492910080
+halo generate: 250 native projection matrices, 1423.75 MiB of weights, in 0.9 s
+halo generate: the SSD is kept awake while rows are read: one page of the table after 40 ms without a read, until 60 s after the last request 
+halo generate: PLE on, table 160003584 rows of /mnt/models/halocline/packs/Qwen4-35B-A3B-UD-Q6_K_XL-v3.1-vision.halo
+halo load: kv cuda0 788903680 32768 788903680
+halo mtp: draft geometry: n_embd 2048, n_ff 512, 256 experts, 16 heads, blob 884736
+halo hc8: the draft layer's hyper-connection matrices as 8-bit copies only (24.0 MiB of bf16 left out)
+halo load: cuda0 0 270433280
+halo load: cuda0 43940864 270433280
+halo load: cuda0 270433280 270433280
+halo load: cuda0 270433280 270433280
+halo load: kv draft cuda0 71339424 32768 71339424
+halo mtp: draft layer loaded, 335 MiB of VRAM (experts 216, dense 42), files read in 0.19 s (1390 MiB/s)
+halo load: cuda0 0 540344320
+halo load: cuda0 540344320 540344320
+halo load: cuda0 540344320 540344320
+halo generate: native head: Q8_0, 540344320 bytes, in 0.3 s
+halo generate: GPU 0: NVIDIA GeForce RTX 4090, compute capability 8.9
+halo generate: experts via mmap (--mmap-experts)
+halo load: cuda0 0 385155072
+halo load: cuda0 4718592 385155072
+halo load: cuda0 9474048 385155072
+halo load: cuda0 14229504 385155072
+halo load: cuda0 18984960 385155072
+halo load: cuda0 23740416 385155072
+halo load: cuda0 28495872 385155072
+halo load: cuda0 33251328 385155072
+halo load: cuda0 38006784 385155072
+halo load: cuda0 42762240 385155072
+halo load: cuda0 47517696 385155072
+halo load: cuda0 52273152 385155072
+halo load: cuda0 57028608 385155072
+halo load: cuda0 61784064 385155072
+halo load: cuda0 66539520 385155072
+halo load: cuda0 71294976 385155072
+halo load: cuda0 76050432 385155072
+halo load: cuda0 80805888 385155072
+halo load: cuda0 85561344 385155072
+halo load: cuda0 90316800 385155072
+halo load: cuda0 95072256 385155072
+halo load: cuda0 99827712 385155072
+halo load: cuda0 104583168 385155072
+halo load: cuda0 109338624 385155072
+halo load: cuda0 114094080 385155072
+halo load: cuda0 118849536 385155072
+halo load: cuda0 123604992 385155072
+halo load: cuda0 128360448 385155072
+halo load: cuda0 133115904 385155072
+halo load: cuda0 137871360 385155072
+halo load: cuda0 142626816 385155072
+halo load: cuda0 147382272 385155072
+halo load: cuda0 152137728 385155072
+halo load: cuda0 156893184 385155072
+halo load: cuda0 161648640 385155072
+halo load: cuda0 166404096 385155072
+halo load: cuda0 171159552 385155072
+halo load: cuda0 175915008 385155072
+halo load: cuda0 180670464 385155072
+halo load: cuda0 185425920 385155072
+halo load: cuda0 190181376 385155072
+halo load: cuda0 194936832 385155072
+halo load: cuda0 199692288 385155072
+halo load: cuda0 204447744 385155072
+halo load: cuda0 209203200 385155072
+halo load: cuda0 213958656 385155072
+halo load: cuda0 218714112 385155072
+halo load: cuda0 223469568 385155072
+halo load: cuda0 228225024 385155072
+halo load: cuda0 232980480 385155072
+halo load: cuda0 237735936 385155072
+halo load: cuda0 242491392 385155072
+halo load: cuda0 247246848 385155072
+halo load: cuda0 252002304 385155072
+halo load: cuda0 256757760 385155072
+halo load: cuda0 261513216 385155072
+halo load: cuda0 266268672 385155072
+halo load: cuda0 271024128 385155072
+halo load: cuda0 275779584 385155072
+halo load: cuda0 280535040 385155072
+halo load: cuda0 285290496 385155072
+halo load: cuda0 290045952 385155072
+halo load: cuda0 294801408 385155072
+halo load: cuda0 299556864 385155072
+halo load: cuda0 304312320 385155072
+halo load: cuda0 309067776 385155072
+halo load: cuda0 313823232 385155072
+halo load: cuda0 318578688 385155072
+halo load: cuda0 323334144 385155072
+halo load: cuda0 328089600 385155072
+halo load: cuda0 332845056 385155072
+halo load: cuda0 337600512 385155072
+halo load: cuda0 342355968 385155072
+halo load: cuda0 347111424 385155072
+halo load: cuda0 351866880 385155072
+halo load: cuda0 356622336 385155072
+halo load: cuda0 361377792 385155072
+halo load: cuda0 366133248 385155072
+halo load: cuda0 370888704 385155072
+halo load: cuda0 375644160 385155072
+halo load: cuda0 380399616 385155072
+halo load: cuda0 385155072 385155072
+halo load: cuda0 385155072 385155072
+halo hc8: 8-bit hyper-connection copies, 360 MiB of VRAM
+halo generate: expert cache 4000 slots, 9.61 GiB of VRAM; policy is
+halo generate: the GPU computes the experts in the cache; it rounds differently from the CPU,
+                 so a reply can differ slightly from a run without the cache (same quality).
+                 PROFILE, ranked by routing frequency, no eviction.
+halo load: plan cuda0 13140938240
+halo load: plan ram 16102195200
+halo load: cuda0 0 10321920000
+halo load: cuda0 103219200 10321920000
+halo load: cuda0 206438400 10321920000
+halo load: cuda0 309657600 10321920000
+halo load: cuda0 412876800 10321920000
+halo load: cuda0 516096000 10321920000
+halo load: cuda0 619315200 10321920000
+halo load: cuda0 722534400 10321920000
+halo load: cuda0 825753600 10321920000
+halo load: cuda0 928972800 10321920000
+halo load: cuda0 1032192000 10321920000
+halo load: cuda0 1135411200 10321920000
+halo load: cuda0 1238630400 10321920000
+halo load: cuda0 1341849600 10321920000
+halo load: cuda0 1445068800 10321920000
+halo load: cuda0 1548288000 10321920000
+halo load: cuda0 1651507200 10321920000
+halo load: cuda0 1754726400 10321920000
+halo load: cuda0 1857945600 10321920000
+halo load: cuda0 1961164800 10321920000
+halo load: cuda0 2064384000 10321920000
+halo load: cuda0 2167603200 10321920000
+halo load: cuda0 2270822400 10321920000
+halo load: cuda0 2374041600 10321920000
+halo load: cuda0 2477260800 10321920000
+halo load: cuda0 2580480000 10321920000
+halo load: cuda0 2683699200 10321920000
+halo load: cuda0 2786918400 10321920000
+halo load: cuda0 2890137600 10321920000
+halo load: cuda0 2993356800 10321920000
+halo load: cuda0 3096576000 10321920000
+halo load: cuda0 3199795200 10321920000
+halo load: cuda0 3303014400 10321920000
+halo load: cuda0 3406233600 10321920000
+halo load: cuda0 3509452800 10321920000
+halo load: cuda0 3612672000 10321920000
+halo load: cuda0 3715891200 10321920000
+halo load: cuda0 3819110400 10321920000
+halo load: cuda0 3922329600 10321920000
+halo load: cuda0 4025548800 10321920000
+halo load: cuda0 4128768000 10321920000
+halo load: cuda0 4231987200 10321920000
+halo load: cuda0 4335206400 10321920000
+halo load: cuda0 4438425600 10321920000
+halo load: cuda0 4541644800 10321920000
+halo load: cuda0 4644864000 10321920000
+halo load: cuda0 4748083200 10321920000
+halo load: cuda0 4851302400 10321920000
+halo load: cuda0 4954521600 10321920000
+halo load: cuda0 5057740800 10321920000
+halo load: cuda0 5160960000 10321920000
+halo load: cuda0 5264179200 10321920000
+halo load: cuda0 5367398400 10321920000
+halo load: cuda0 5470617600 10321920000
+halo load: cuda0 5573836800 10321920000
+halo load: cuda0 5677056000 10321920000
+halo load: cuda0 5780275200 10321920000
+halo load: cuda0 5883494400 10321920000
+halo load: cuda0 5986713600 10321920000
+halo load: cuda0 6089932800 10321920000
+halo load: cuda0 6193152000 10321920000
+halo load: cuda0 6296371200 10321920000
+halo load: cuda0 6399590400 10321920000
+halo load: cuda0 6502809600 10321920000
+halo load: cuda0 6606028800 10321920000
+halo load: cuda0 6709248000 10321920000
+halo load: cuda0 6812467200 10321920000
+halo load: cuda0 6915686400 10321920000
+halo load: cuda0 7018905600 10321920000
+halo load: cuda0 7122124800 10321920000
+halo load: cuda0 7225344000 10321920000
+halo load: cuda0 7328563200 10321920000
+halo load: cuda0 7431782400 10321920000
+halo load: cuda0 7535001600 10321920000
+halo load: cuda0 7638220800 10321920000
+halo load: cuda0 7741440000 10321920000
+halo load: cuda0 7844659200 10321920000
+halo load: cuda0 7947878400 10321920000
+halo load: cuda0 8051097600 10321920000
+halo load: cuda0 8154316800 10321920000
+halo load: cuda0 8257536000 10321920000
+halo load: cuda0 8360755200 10321920000
+halo load: cuda0 8463974400 10321920000
+halo load: cuda0 8567193600 10321920000
+halo load: cuda0 8670412800 10321920000
+halo load: cuda0 8773632000 10321920000
+halo load: cuda0 8876851200 10321920000
+halo load: cuda0 8980070400 10321920000
+halo load: cuda0 9083289600 10321920000
+halo load: cuda0 9186508800 10321920000
+halo load: cuda0 9289728000 10321920000
+halo load: cuda0 9392947200 10321920000
+halo load: cuda0 9496166400 10321920000
+halo load: cuda0 9599385600 10321920000
+halo load: cuda0 9702604800 10321920000
+halo load: cuda0 9805824000 10321920000
+halo load: cuda0 9909043200 10321920000
+halo load: cuda0 10012262400 10321920000
+halo load: cuda0 10115481600 10321920000
+halo load: cuda0 10218700800 10321920000
+halo load: cuda0 10321920000 10321920000
+halo load: cuda0 10321920000 10321920000
+halo generate: pre-filled 4000 of 4000 slots from the profile in 5.4 s (1926 MB/s); slot 0 verified
+halo generate: R4 hit path ON - resident experts are computed on the GPU
+halo generate: session is up (engine 0.5.4)
+halo generate: token graph hit path: 4000 resident experts, decided on the device
+halo generate: 23 expert-pool workers + the host thread
+halo: FileExpertSource: allocating 22.65 GiB page-locked cache complement
+halo load: plan ram 16102195200
+halo load: ram 0 16102195200
+halo: FileExpertSource: copied cache complement through layer 8/40 (2.96 GiB, 2 s)
+halo load: ram 247726080 16102195200
+halo: FileExpertSource: copied cache complement through layer 16/40 (7.88 GiB, 6 s)
+halo load: ram 908328960 16102195200
+halo load: ram 1568931840 16102195200
+halo load: ram 2229534720 16102195200
+halo load: ram 2890137600 16102195200
+halo load: ram 3550740480 16102195200
+halo load: ram 4211343360 16102195200
+halo load: ram 4871946240 16102195200
+halo load: ram 5532549120 16102195200
+halo: FileExpertSource: copied cache complement through layer 24/40 (12.80 GiB, 9 s)
+halo load: ram 6193152000 16102195200
+halo load: ram 6853754880 16102195200
+halo load: ram 7514357760 16102195200
+halo load: ram 8174960640 16102195200
+halo load: ram 8835563520 16102195200
+halo load: ram 9496166400 16102195200
+halo load: ram 10156769280 16102195200
+halo load: ram 10817372160 16102195200
+halo: FileExpertSource: copied cache complement through layer 32/40 (17.73 GiB, 11 s)
+halo load: ram 11477975040 16102195200
+halo load: ram 12138577920 16102195200
+halo load: ram 12799180800 16102195200
+halo load: ram 13459783680 16102195200
+halo load: ram 14120386560 16102195200
+halo load: ram 14780989440 16102195200
+halo load: ram 15441592320 16102195200
+halo load: ram 16102195200 16102195200
+halo: FileExpertSource: copied cache complement through layer 40/40 (22.65 GiB, 13 s)
+halo load: ram 16102195200 16102195200
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 13.3 s (1.82 GB/s, 100.0% unbuffered), registration 0.4 s
+halo: FileExpertSource: mapped pinned cache complement ready: resident 22.65 GiB, pinned 22.65 GiB in 14 s; page-locked and mapped
+halo: FileExpertSource: 3184 of the prompt path's 3184 lendable slots keep their experts in RAM too
+halo generate: resident RAM mode: 22.65 GiB of experts in RAM (page-locked), 4000 in the GPU cache; adaptive swaps off
+halo generate: prompt path lends at most 90% of the cache (92% of the expert bytes pinned)
+halo serve: prompt chunk auto: 32768 tokens, a 384-slot ring
+halo serve: the prompt path borrows 3184 CUDA0 cache slots (7.65 GiB)
+halo: mid_chain: sm_89 kernel, 128 CTAs of 512 threads
+halo: hc read: sm_89 kernel, 128 CTAs of 512 threads
+halo verify: side branches at stream priority -5
+halo verify: lazy GDN commit off, L2 read-ahead after the MoE grid: compute capability 8.x
+halo verify: the staged share: pool 79.1 GB/s, link 23.9 GB/s
+halo verify: the MoE tail planned on the device
+halo verify: the CPU pool warms its likeliest next-layer expert between doorbells
+halo verify: window up to 8 tokens, 59.5 MiB of device buffers
+halo serve: 10166 MiB of VRAM free with everything loaded
+halo generate: experts live in VRAM 9.6 GiB (39%), RAM 15.0 GiB (61%), file (SSD) 0.0 GiB (0%); 24.6 GiB in all
+halo serve: RAM 33.84 GiB free, guard 2.00 GiB
+halo verify: captured the 1-token projection, 0 programmatic dependent launches
+halo verify: captured the 1-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 2-token projection, 0 programmatic dependent launches
+halo verify: captured the 2-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 3-token projection, 0 programmatic dependent launches
+halo verify: captured the 3-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 4-token projection, 0 programmatic dependent launches
+halo verify: captured the 4-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 5-token projection, 0 programmatic dependent launches
+halo verify: captured the 5-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 6-token projection, 0 programmatic dependent launches
+halo verify: captured the 6-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 7-token projection, 0 programmatic dependent launches
+halo verify: captured the 7-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo verify: captured the 8-token projection, 0 programmatic dependent launches
+halo verify: captured the 8-token window (upload no error, sync no error), 0 programmatic dependent launches
+halo serve: VRAM ok: 10040 MiB free at READY, floor 128 MiB
+halo serve: prompt 9063 tokens = 0 reused + 9063 read in 1933 ms (4689.5 tok/s), 1000 generated in 10403 ms (96.1 tok/s), drafts accepted 423 of 564, 1 checkpoints
+halo serve: decode expert cache hit rate: 39.1% (143511 hits / 367040 lookups)
+halo serve: resident RAM: 22.65 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 143511 hits this request; since the start RAM 181933 blobs, files 0 blobs 2.6 MB read
+halo serve: suffix drafts: 11 windows, 25 of 44 drafts accepted
+halo serve: prompt 9123 tokens = 0 reused + 9123 read in 1384 ms (6593.2 tok/s), 1000 generated in 8879 ms (112.6 tok/s), drafts accepted 682 of 800, 1 checkpoints
+halo serve: decode expert cache hit rate: 38.9% (140342 hits / 360320 lookups)
+halo serve: resident RAM: 22.65 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 140342 hits this request; since the start RAM 353936 blobs, files 0 blobs 2.6 MB read
+halo serve: suffix drafts: 43 windows, 221 of 264 drafts accepted
+halo serve: prompt 9044 tokens = 0 reused + 9044 read in 1388 ms (6516.7 tok/s), 844 generated in 8999 ms (93.8 tok/s), drafts accepted 280 of 405, 1 checkpoints
+halo serve: decode expert cache hit rate: 39.2% (122484 hits / 312320 lookups)
+halo serve: resident RAM: 22.65 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+halo serve: expert tiers: GPU 122484 hits this request; since the start RAM 508648 blobs, files 0 blobs 2.6 MB read
+halo serve: suffix drafts: 9 windows, 9 of 20 drafts accepted
