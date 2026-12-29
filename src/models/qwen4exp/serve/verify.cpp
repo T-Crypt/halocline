@@ -53,8 +53,8 @@ int QfnRuntime::capture_windows() {
         halo::log::error("halo serve", "capturing the verify windows failed: %s", err.c_str());
         return 1;
     }
-    // the solo windows of every slot session, so a lone request in any slot runs the solo path in place
-    if (o.serve && slot0_is_solo && o.batch > 1) {
+    // Streamed slots capture extra solo widths on demand when a lone request runs in place.
+    if (o.serve && slot0_is_solo && o.batch > 1 && ss.qsa_states[ss.qsa_primary()].kv_mode != 1) {
         const auto tw = Clock::now();
         size_t free0 = 0, total0 = 0;
         cudaMemGetInfo(&free0, &total0);

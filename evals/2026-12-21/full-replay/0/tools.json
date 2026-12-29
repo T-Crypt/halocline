@@ -1,0 +1,46 @@
+{
+  "argv": [
+    "/home/sam/projects/halocline/.venv/bin/python",
+    "-B",
+    "-m",
+    "unittest",
+    "-v",
+    "tools.test_bench_flags",
+    "tools.test_config_examples",
+    "tools.test_bench_fixtures",
+    "tools.test_serve_launcher",
+    "tools.test_tokenizer",
+    "tools.test_greedy_identity",
+    "tools.test_package_release",
+    "tools.test_halo_card",
+    "tools.test_window_stats",
+    "tools.test_kld_bootstrap",
+    "tools.test_batch_identity",
+    "tools.test_day0_config"
+  ],
+  "exit": 0,
+  "host": [
+    1797818527.322626,
+    [
+      0.265625,
+      0.5908203125,
+      1.44580078125
+    ],
+    "1, 16"
+  ],
+  "finish": [
+    1797818529.904013,
+    [
+      0.265625,
+      0.5908203125,
+      1.44580078125
+    ]
+  ],
+  "delta": {
+    "pswpin": 0,
+    "pswpout": 0,
+    "pgscan_direct": 0,
+    "pgscan_kswapd": 0,
+    "pgmajfault": 2
+  }
+}

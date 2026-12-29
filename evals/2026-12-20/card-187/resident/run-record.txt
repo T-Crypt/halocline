@@ -1,0 +1,18 @@
+Reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6
+Candidate: 9ad547b5091034626b6ce4629fc0091953200346
+See pins.json for binaries. QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Each phase used a separate exclusive lease on an RTX 4090 at 450 W. Host logs include load, service state and restart count.
+The solo greedy comparison matched 900 tokens with 6,411 GPU slots and a PCIe fraction of 0.55.
+The extended control stopped slot 1 at 1,469 tokens on each build. Each slot matched its counterpart.
+The first batch lease ended before NEW2 because load exceeded the admission limit. Exclude both partial arms from timing.
+
+cold/: four fresh processes with 5,709 GPU slots, PCIe fraction 0.55 and no expert spill. Each produced 464 tokens.
+All shared prefixes matched across slots. Tokens, slot order, widths and draft counts matched across processes.
+Eight slots contributed one row each for the first 40 windows. Two slots then finished. Each run accepted 30 of 41 drafts.
+The host swap counters moved. The draft component increased. No speed claim. The earlier spill results remain separate.
+The engine reported 61 windows per process. Passes/s below use 1,000 divided by rounded ms/window.
+arm    ms/window  passes/s  draft ms/window
+REF0   35.67      28.0348   1.05
+NEW1   35.11      28.4819   1.28
+NEW2   35.04      28.5388   1.28
+REF3   35.06      28.5225   1.05

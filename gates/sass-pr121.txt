@@ -1,0 +1,12 @@
+Streamed attention: SASS for the changed CUDA source
+Base 086fb2ee037e96343cbd3bfbd971d06f557e602d
+Head 8897f6fe84278705a0fb21ec7bcc5f0c368a3e4f
+CUDA 13.5.79, sm_89, Release, WERROR=ON. Ninja built this object alone in 1.666 s.
+
+src/models/qwen4exp/kernels/kv_stream.cu.o
+Object hash (base -> head): f8aeb7e226852482 -> 8ee453b860ca3c09
+Functions: 5 identical, 1 differs, 0 gone, 0 new.
+Changed: copy_seg_kernel 848d4c2d33fdf645 -> fa656f4ebb584905
+
+Run tools/halocline/sass_gate.py hash and funcs on each build.
+Compare the rows for this object with compare and compare-funcs.

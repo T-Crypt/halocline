@@ -1,0 +1,5 @@
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_24gdn_step_norm_seg_kernelEPKNS0_6SegRowEmPKfiS6_S6_S6_S6_fPfii
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_28gdn_commit_layers_seg_kernelENS0_12GdnCommitSegEi
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_24gdn_step_norm_seg_kernelEPKNS0_6SegRowEmPfiPKfS7_S7_S7_fS5_ii
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_28gdn_commit_layers_seg_kernelENS0_12GdnCommitSegE
+274 identical, 0 differ, 2 gone, 2 new

@@ -1,0 +1,4 @@
+1fd5a19af9898e7bdf2bd3ededaa2c180df839af
+All 900 greedy IDs matched. All four automatic launches reported 7641 expert slots. Both full replay processes exited 1. The base lacked post graphs. The candidate failed during layer-zero capture on the plane metadata for `blk.0.attn_qkv.weight`. No speed claim.
+The launch logs omit the admission challenge. REF is the control. NEW is the candidate.
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7

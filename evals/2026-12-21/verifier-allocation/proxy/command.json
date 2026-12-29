@@ -1,0 +1,18 @@
+[
+  "/home/sam/projects/halocline/.venv/bin/python",
+  "-B",
+  "/home/sam/halo-review-796/sync796/189/branches/halo-mistral/evals/2026-12-19/verifier-staging/run_card_coverage.py",
+  "/home/sam/halo-review-796/evidence/alloc189/diagnostic/halocline",
+  "--model",
+  "/home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo",
+  "--expect-head",
+  "proxy",
+  "--tokens",
+  "16",
+  "--prompts",
+  "prose,conv",
+  "--log-dir",
+  "/home/sam/halo-review-796/evidence/alloc189/proxy",
+  "--report",
+  "/home/sam/halo-review-796/evidence/alloc189/proxy/report.json"
+]

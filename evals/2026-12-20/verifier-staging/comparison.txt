@@ -1,0 +1,23 @@
+LAUNCH 189 quality189REFa1 {"CUDA_VISIBLE_DEVICES": "-1", "HALO_PAIR_ID": "quality189REFa1", "NEW": "/home/sam/halo-review-796/sync796/189/build/bin/halocline", "REF": "/home/sam/halo-review-796/sync796/control/build/bin/halocline"}
+RESULT 189 quality189REFa1 exit=0
+LAUNCH 189 quality189NEWb1 {"CUDA_VISIBLE_DEVICES": "-1", "HALO_PAIR_ID": "quality189NEWb1", "NEW": "/home/sam/halo-review-796/sync796/189/build/bin/halocline", "REF": "/home/sam/halo-review-796/sync796/control/build/bin/halocline"}
+RESULT 189 quality189NEWb1 exit=0
+CHECK quality189NEWb1 ["/usr/bin/python3", "-B", "evidence/owners/189/compare.py", "quality189REFa1", "quality189NEWb1", "9a6b285294991ee46629bbf1112a5f01253aadbf52b2a37866bf65fc644f5e05", "eceb6421286084f7d46b83c142d1159af4d1e2b44a6c4faa8ca038367dbbe3fe"]
+quality189REFa1 9a6b285294991ee46629bbf1112a5f01253aadbf52b2a37866bf65fc644f5e05 ecd355f768f99c94d81d3397c64bbeebe8928115caac3a7ab60409ce0a3a3781 {'context': '4096', 'kv': 'int8', 'kv_resident': '0', 'expert_slots': '575', 'expert_slots_primary': '575', 'expert_cache_mib': '1366', 'spec': '5', 'lookup': '0', 'arena_mib': '32767', 'pool_workers': '15', 'pcie_frac': '0.55'}
+quality189NEWb1 eceb6421286084f7d46b83c142d1159af4d1e2b44a6c4faa8ca038367dbbe3fe ecd355f768f99c94d81d3397c64bbeebe8928115caac3a7ab60409ce0a3a3781 {'context': '4096', 'kv': 'int8', 'kv_resident': '0', 'expert_slots': '575', 'expert_slots_primary': '575', 'expert_cache_mib': '1366', 'spec': '5', 'lookup': '0', 'arena_mib': '32767', 'pool_workers': '15', 'pcie_frac': '0.55'}
+REF chunks 20  rows 5100
+PPL 2.2649 +/- 0.0559   base PPL 2.2883   ln(PPL/base) -0.01026
+KLD mean 0.08873  median 0.00881  p99 1.2063  max 5.4187
+  per window (20): mean 0.08873  SE 0.00845  95% [0.07218, 0.10529]   (row-iid SE 0.00346, too narrow: rows inside a window are correlated)
+same top-1 92.63%   per window: 92.63%  95% [91.45, 93.81]   mean |dlogp| of the base top-1 0.13591
+NEW chunks 20  rows 5100
+PPL 2.2649 +/- 0.0559   base PPL 2.2883   ln(PPL/base) -0.01026
+KLD mean 0.08873  median 0.00881  p99 1.2063  max 5.4187
+  per window (20): mean 0.08873  SE 0.00845  95% [0.07218, 0.10529]   (row-iid SE 0.00346, too narrow: rows inside a window are correlated)
+same top-1 92.63%   per window: 92.63%  95% [91.45, 93.81]   mean |dlogp| of the base top-1 0.13591
+NEW minus REF rows 5100: identical 5100 (100.00%), same top-1 5100, max |dNLL| 0.000000, max |dKLD| 0.000000, first difference none
+per window (20): dKLD mean +0.00000  SE 0.00000  95% [+0.00000, +0.00000]   sign-flip p=1.000   (row-iid: +0.00000 +/- 0.00000, z 0.00, too narrow)
+block bootstrap (2000 resamples over 20 chunks, seed 20261218): dKLD mean +0.00000 95% [+0.00000, +0.00000]  p99 +0.00000 95% [+0.00000, +0.00000]
+truncation bias (mean KLD over chunk halves): first half A +0.09744 B +0.09744 dKLD +0.00000 (2540 rows); second half A +0.08009 B +0.08009 dKLD +0.00000 (2560 rows)
+Quick solo screen only. No automatic quality verdict or runtime proxy claim.
+BATCH COMPLETE

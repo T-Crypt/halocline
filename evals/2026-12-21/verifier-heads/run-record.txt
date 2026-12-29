@@ -1,0 +1,39 @@
+Verifier storage and output. RTX 4090, sm_89, 450 W, driver 620.85.02.
+A: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3. B: 5292ca4b903e519d97bb13fb7ff84c935d9a9213.
+The B engine sources match e2ba39661b5f1b30654b6f74523bb9a2fb2cf1ac.
+Pack: QFN-UD-IQ4_XS-draft64.halo. SHA-256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Profile: data/profiles/qwen4exp-48x512.prof. See job.json for commands and hashes.
+Production stayed inactive. PA.lease and EA.lease record the start timestamp and zero restarts.
+
+P: normal proxy creation. E: omit proxy creation in both diagnostic builds and use the original Q6_K weights.
+All four builds record the actual proxy, staging and logits pointers by presence or equality after initialization.
+Only EB reused staging. Both paths used the same pack and profile. The changes apply only to the diagnostics.
+The diagnostics used 589 GPU slots with SSD spill. PLE, speculative decoding and expert misses were active.
+The two prompts each produced 16 greedy IDs. All solo and batch replies matched for each prompt across all four runs.
+
+EA and EB copied the full FP32 logits after the head selected each row, before commit.
+Each captured 53 solo rows and 39 batch rows. Six of the eleven batch windows used both slots.
+Both streams matched byte for byte locally. Each row contained 248320 finite scores and the selected ID had a maximum score.
+The archive contains row hashes, not the large binary dumps. Columns: mode, width, row, segments, slot, position, input, pick and SHA-256.
+These checks do not measure speed, proxy logits or a second model. They do not replace the solo quality comparison.
+
+Run `sh steps.sh` to check the archive without a GPU. See comparison.txt for counts and ordered IDs.
+For a new diagnostic, supply matching Release Ninja builds. Run `python3 build_head.py ROOT OUT NAME` for each executable below.
+Use A for base and B for new. See build/ for commands. Use the B checkout for the card driver.
+Under exclusive GPU admission, run each verify_head.py command from job.json with fresh output directories and local paths.
+Compare EA/rows.bin and EB/rows.bin with `cmp`. The normal build of this pack creates a proxy.
+
+Lease, arm, load averages and executable:
+```
+2114 PA (13.09130859375, 5.26904296875, 2.7392578125) basePROXY
+2114 PB (11.314453125, 5.61865234375, 2.9375) newPROXY
+2115 EA (8.94873046875, 5.375, 2.89990234375) baseEXACT
+2115 EB (8.29248046875, 5.4052734375, 2.94970703125) newEXACT
+
+SHA-256:
+1a23b74b33a00e0976c45e4ddbe019cfde46be0db498c3b6e24919820f27c573  basePROXY
+a9e22c73614ff7b8a4e501dd14b4414634cbbe205c628370a1c80937cbed5915  newPROXY
+be4d0748af7183f3e579bfaf78b78f6eb81fac07665b12f9b5a1fdbecd9680d9  baseEXACT
+62135fa51ca815905803579ee8c91fce45752415bd1a29905e6a52e4d44397c2  newEXACT
+0ea8bfe4a227db8e06958f8ae10a4594c52adf0a987c378269647bce47adf677  raw.tar.gz
+```

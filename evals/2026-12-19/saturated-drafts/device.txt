@@ -1,0 +1,37 @@
+gdn_seg_split_parity
+n_embd 5120 segments 1 1: bitwise
+n_embd 5120 segments 5 3: bitwise
+n_embd 5120 segments 8 8: bitwise
+n_embd 5120 segments 2 14: bitwise
+n_embd 5120 segments 16: bitwise
+n_embd 5120 segments 4 4 4: bitwise
+n_embd 5120 segments 9 7: bitwise
+n_embd 2560 segments 1 1: bitwise
+n_embd 2560 segments 5 3: bitwise
+n_embd 2560 segments 8 8: bitwise
+n_embd 2560 segments 2 14: bitwise
+n_embd 2560 segments 16: bitwise
+n_embd 2560 segments 4 4 4: bitwise
+n_embd 2560 segments 9 7: bitwise
+n_embd 5120 segments 1 1, dst, silu, in place: bitwise
+n_embd 5120 segments 5 3, dst, silu, in place: bitwise
+n_embd 5120 segments 8 8, dst, silu, in place: bitwise
+n_embd 5120 segments 2 14, dst, silu, in place: bitwise
+n_embd 5120 segments 16, dst, silu, in place: bitwise
+n_embd 5120 segments 4 4 4, dst, silu, in place: bitwise
+n_embd 5120 segments 9 7, dst, silu, in place: bitwise
+n_embd 2560 segments 6 3, dst, in place: bitwise
+PASS
+qsa_seg_parity
+one sequence                   S 1 int8, 24 windows, 118 rows: bitwise
+two, one at cell 0             S 2 int8, 24 windows, 183 rows: bitwise
+five, around the width         S 5 int8, 24 windows, 334 rows: bitwise
+eight, mixed                   S 8 int8, 24 windows, 382 rows: bitwise
+one sequence                   S 1 fp16, 24 windows, 117 rows: bitwise
+two, one at cell 0             S 2 fp16, 24 windows, 206 rows: bitwise
+five, around the width         S 5 fp16, 24 windows, 324 rows: bitwise
+eight, mixed                   S 8 fp16, 24 windows, 383 rows: bitwise
+S 2 (8 rows): kv_post    9.3 ->    5.0 us | scores    7.7 ->    9.4 | attn+merge   48.9 ->   36.5 | commit (2 layers)   15.7 ->    4.7   (per-segment launches -> one segment launch)
+S 5 (8 rows): kv_post   23.0 ->    5.0 us | scores   17.0 ->   10.4 | attn+merge   82.2 ->   37.0 | commit (2 layers)   27.7 ->    3.8   (per-segment launches -> one segment launch)
+S 8 (11 rows): kv_post   36.7 ->    5.0 us | scores   27.0 ->   13.2 | attn+merge  128.8 ->   49.7 | commit (2 layers)   44.6 ->    3.8   (per-segment launches -> one segment launch)
+qsa_seg_parity: OK (bitwise)

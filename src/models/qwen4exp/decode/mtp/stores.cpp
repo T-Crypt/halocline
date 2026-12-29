@@ -88,7 +88,7 @@ bool MtpDrafter::copy_store(int from, int to, int64_t cells, std::string& err) {
     if (n_stores_ == 0 || from == to) return true;
     if (from < 0 || from > n_stores_ || to < 0 || to > n_stores_) { err = "mtp: no such K/V store"; return false; }
     if (!flush(from, err)) return false;
-    pend_tok_[(size_t) to].clear();
+    if (to != main_store()) pend_tok_[(size_t) to].clear();
     const OnDevice on_device(device_);
     KvArr lay[4];
     const int na = kv_layout(lay);
@@ -107,7 +107,7 @@ bool MtpDrafter::save_store(int id, int64_t cells, ConversationKv& out, std::str
     if (n_stores_ == 0) return conversation_kv_save(out, st_, *g_, cells, false, err);
     if (id < 0 || id > n_stores_) { err = "mtp: no such K/V store"; return false; }
     const int prev = cur_;
-    if (!pend_tok_[(size_t) id].empty()) {
+    if (id != main_store() && !pend_tok_[(size_t) id].empty()) {
         // its deferred rows are computed in the working state; the sequence there comes back whole within its ring
         note_cells(0, store_hi_[(size_t) prev]);
         if (!flush(id, err)) return false;

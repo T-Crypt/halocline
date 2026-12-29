@@ -33,7 +33,7 @@ int cache_size(Context& context) {
         return 1;
     }
     halo::core::ExpertCache xcache;
-    // THE HEAD BEFORE THE CACHE: the native head and the logits are allocated above, before the expert arena
+    // Before cache sizing, sessions loads the native head and allocates logits only for --gpu-only-full.
     // Profiled slots are padded; sizing and allocation must charge the same stride.
     const uint64_t max_cache_blob = halo::kernels::cpu::expert_layout().max_blob;
     const uint64_t cache_slot_bytes = profile.empty() ? max_cache_blob : (max_cache_blob + 255) / 256 * 256;

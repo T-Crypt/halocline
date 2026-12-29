@@ -30,7 +30,12 @@ void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_
     for (size_t i = 0; i < hist.size(); ++i) usage[i] = usage[i] * kSeedKeep + (allow[i] ? scale * (float) hist[i] : 0.0f);
 }
 
+static bool fully_resident(const std::vector<int32_t>& slots) {
+    return !slots.empty() && std::all_of(slots.begin(), slots.end(), [](int32_t r) { return r >= 0; });
+}
+
 void QfnRuntime::res_upload() {
+    all_experts_resident = xcache.slots() >= (int64_t) host_res.size() && fully_resident(host_res);
     if (d_res != nullptr)
         res_put(d_res);
 }
@@ -200,12 +205,12 @@ bool QfnRuntime::xq_drain() {
 }
 
 int QfnRuntime::init_tiers() {
-    all_experts_resident = !host_res.empty() &&
-        std::all_of(host_res.begin(), host_res.end(), [](int32_t r) { return r >= 0; });
-    if (o.adapt_every > 0 && o.adapt_swaps > 0 && !all_experts_resident)
+    all_experts_resident = fully_resident(host_res);
+    const bool can_spill = !all_experts_resident || xcache.elastic_bytes() > 0;
+    if (o.adapt_every > 0 && o.adapt_swaps > 0 && can_spill)
         drive.d.usage.assign((size_t) (g.n_layers * g.n_expert), 0.0f);
 
-    if (!o.expert_profile_save.empty() && !all_experts_resident) {
+    if (!o.expert_profile_save.empty() && can_spill) {
         if (drive.d.usage.empty() || host_res.empty())
             halo::log::warn("halo serve", "--expert-profile-save needs the adaptive tier (--adapt-every and "
                                  "--adapt-swaps above 0) and an expert profile: nothing will be saved");

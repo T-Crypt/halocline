@@ -68,7 +68,6 @@ int run_gpu_modes(const GpuModeContext& c) {
     halo::core::SessionGraphs& gr = *c.gr;
     halo::core::Doorbell& db = *c.db;
     void* const main_cs = c.stream;
-    int* const d_next = (int*) c.d_next;
     const std::function<bool(void*)>& run_head = c.run_head;
     std::string& err = *c.err;
 
@@ -219,7 +218,6 @@ int run_gpu_modes(const GpuModeContext& c) {
         std::printf("  three sum slightly above it because each launch carries the driver's gap.\n");
         halo::core::session_graphs_free(gr);
         halo::core::doorbell_free(db);
-        cudaFree(d_next);
         return 0;
     }
 

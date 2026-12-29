@@ -45,11 +45,12 @@ struct PleWindowArgs {
     const float* inject = nullptr;      ///< [T][4] its inject
     const float* key = nullptr;         ///< [T][10240] projected keys
     const float* value = nullptr;       ///< [T][2560] projected values
-    float* history = nullptr;           ///< 9 rows per channel, advanced past the T rows ([T][9 * 10240] if segs)
-    float* hist_snap = nullptr;         ///< [T][9 * 10240]: the history after each row
-    /// The rows are segments of different sequences (device table, one entry per row): a segment's first row holds its
-    /// history, which its rows advance in order, as a window of that segment alone would.
+    float* hist_snap = nullptr;         ///< [T][9 * channels]: the history after each row
+    float* history = nullptr;           ///< Solo only: advance this history past all T rows.
+    /// Segmented windows use both device tables instead of history. Read each slot once per segment.
+    /// Commit the last accepted snapshot separately, after verification.
     const SegRow* segs = nullptr;
+    const float* const* slot_history = nullptr;
     float* scratch = nullptr;           ///< 2 * T * 10240 floats
     int T = 0;
 };

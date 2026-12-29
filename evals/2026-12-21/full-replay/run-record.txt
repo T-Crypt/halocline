@@ -1,0 +1,27 @@
+RTX 4090, driver 620.85.02, 450 W. Exclusive leases with production inactive.
+Each lease.log records the unit timestamp, restarts, GPU state and host load.
+The JSON files contain the commands, exits, load and host counter deltas.
+
+REF: 93fa64f4fbb897049e1126c33fff22696a6f6ce6.
+NEW: 721e6a3ddc864c41afb2bd22615ca1457b7e69be plus the layer.cpp and full_replay_test.cpp changes in this commit.
+model.json lists SHA256 values for both engines, the changed files, fixtures and profile.
+pack.json identifies QFN-UD-IQ4_XS-draft64.halo. Both model engines use qwen4exp only.
+The strict build-host tree includes both default models. Both builds use Release, sm_89 and WERROR.
+The link commands, incremental Ninja logs and test selections accompany the results.
+
+red.log: the new host case failed on the previous layer.cpp, which matches REF.
+The new code reaches the native scratch guard and still rejects a malformed canonical output.
+All 110 CPU tests passed. The GPU selection includes the CPU fixture iq_parity_fixtures.
+It passed 126 cases and skipped four for missing packs or a second GPU.
+The previous tool group failed with CUDA hidden. The leased run passed 72 tests and skipped the optional tokenizer case.
+
+See evals/2026-12-20/card-188/ for the missing post graphs on REF and the earlier layer-zero failure.
+The same full diagnostic on NEW completed 48 layers and the Q6_K head. Both synchronization checks passed.
+It used one warm pass and 20 timed passes. The diagnostic does not generate tokens.
+Normal generation matched 300 greedy IDs per fixture across conv, struct and prose.
+Both builds used 575 GPU slots with 9995 experts on SSD and PCIe fraction 0.55.
+Automatic sizing in REF, NEW, NEW, REF order planned 6551 slots and supplied 7641 each time.
+Each reported 721 MiB free at READY and 741 MiB in INFO. All had 2945 experts on SSD.
+Spill and host reclaim make these functional checks unsuitable for comparing speed.
+
+Use steps.sh under an exclusive lease. Run python3 -B check.py suite full greedy auto here to check the archived results.

@@ -1,0 +1,21 @@
+RTX 4090, 450 W, driver 620.85.02. The service stayed inactive.
+The host records and launch logs include load averages, service timestamps and restart counts.
+REF (A): c5f0b5d325. NEW (B): e2ba39661b. The control benchmark driver ran all four arms.
+The checked JSON files identify the engines, frozen BF16 reference, commands and raw row hashes.
+The identity and ABBA logs include the engine, benchmark and profile hashes.
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+
+The solo quality check used 575 GPU slots and the first 20 frozen chunks.
+Each chunk supplied 257 prompt tokens and 255 forced targets. Both native engines exited zero.
+The two TSV files match byte for byte. This checks rounded statistics, not full logits.
+See comparison.txt for PPL, KLD, top-1 and the paired intervals. This is not the full 100-chunk gate.
+
+Greedy identity and cold timing used 6411 GPU slots. Each timing arm used a new process.
+All four conversation replies stopped at 957 tokens. The JSON reports give counts, not token IDs.
+Arm  decode ms/window  passes/s  prefill tokens/s
+A1   20.3458           49.1501   2583.14
+B1   20.2486           49.3861   2600.87
+B2   20.0225           49.9439   2570.68
+A2   21.5322           46.4421   2584.62
+The two controls differ in decode time. These results do not establish a speed gain.
+Neither solo check establishes batch history parity or proves the runtime allocation for a head without a proxy.

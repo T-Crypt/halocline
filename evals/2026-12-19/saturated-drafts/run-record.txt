@@ -1,0 +1,25 @@
+Source: 9ad547b5091034626b6ce4629fc0091953200346, Release, sm_89, RTX 4090, 450 W, driver 620.85.02.
+Engine SHA256 5038be35dfd12a6f58e019a2a9e0ba3d641118af9b60e7f58296f97885806d94
+Pack QFN-UD-IQ4_XS-draft64.halo, 97645345797 bytes.
+Profile SHA256 c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50
+data/bench/prose.ids SHA256 0677b11b48ba92d4aedcfa19fb1b4cb33c20fb560b8e72f0fcd4a7e8a410521f
+Serving unit inactive throughout. ActiveEnterTimestamp Fri 2026-12-18 20:59:43 EST, NRestarts 0.
+One-minute load averages before first and repeat: 0.0669 and 3.9341. Both processes exited 0.
+
+Use the checkout root. Set PACK and PROFILE to the pack and data/profiles/qwen4exp-48x512.prof.
+Start a fresh process for each run:
+
+build/bin/halocline --serve --model "$PACK" --gpu 0 --spec 8 --adapt-swaps 0 --prompt-cache 0 \
+  --prompt-cache-every 0 --expert-profile "$PROFILE" --kv int8 --max-context 8192 --expert-cache 500 \
+  --prefill 4096 --resident-experts --resident-budget-gib 32 --suffix-draft 0 --batch 8 --decode-timing
+
+Generate the input with python3 -B evals/2026-12-19/saturated-drafts/check.py requests.
+After READY, send all eight lines in one 1024-byte write to the input pipe.
+After eight distinct BDONE records, send QUIT. Check the exit status.
+Compare the transcripts with python3 -B evals/2026-12-19/saturated-drafts/check.py FIRST REPEAT.
+
+Host checks: mtp_router_test, draft_policy_test, batch_plan_test and batch_draft_budget_test passed.
+Device commands from build/: ./gdn_seg_split_parity and ./qsa_seg_parity 20.
+Each test exited 0 in a separate allocation. The utilization guard stopped the first allocation after GDN.
+GDN SHA256 19989d189b63e086db9f39887e6969c6b1ead35aca7c7ce1e6fdb0ef2a603fa6
+QSA SHA256 9c83559de8dab693198df2b40b633d6e8c8492ccb768e5f02127bb48e09e50e5

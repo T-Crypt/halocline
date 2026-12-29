@@ -1,0 +1,50 @@
+{
+  "placement": {
+    "expert_slots": "575",
+    "expert_cache_mib": "1366",
+    "arena_mib": "32767",
+    "pool_workers": "15",
+    "spill_experts": "9995",
+    "spill_bytes": "24593203200",
+    "pcie_frac": "0.55",
+    "mtp_max": "0",
+    "gpus": "0000:01:00.0",
+    "quant": "IQ4_XS",
+    "eos_ids": "248044,248046",
+    "ram_lock": "page-locked"
+  },
+  "arms": {
+    "REF0": {
+      "windows": 61,
+      "accepted": 30,
+      "offered": 41,
+      "ms_window": 71.34,
+      "passes_s_from_rounded_ms": 14.017381553125876,
+      "commit_ms_window": 1.38
+    },
+    "NEW1": {
+      "windows": 61,
+      "accepted": 30,
+      "offered": 41,
+      "ms_window": 71.6,
+      "passes_s_from_rounded_ms": 13.966480446927376,
+      "commit_ms_window": 0.01
+    },
+    "NEW2": {
+      "windows": 61,
+      "accepted": 30,
+      "offered": 41,
+      "ms_window": 71.31,
+      "passes_s_from_rounded_ms": 14.023278642546627,
+      "commit_ms_window": 0.02
+    },
+    "REF3": {
+      "windows": 61,
+      "accepted": 30,
+      "offered": 41,
+      "ms_window": 71.73,
+      "passes_s_from_rounded_ms": 13.941168269901016,
+      "commit_ms_window": 1.38
+    }
+  }
+}
