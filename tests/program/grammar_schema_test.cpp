@@ -441,8 +441,49 @@ static void test_boolean_schemas() {
           err.find("false") != std::string::npos);
 }
 
+// Schemas whose grammar would double with every level, or grow with a power of the alternatives, are refused at once
+// with one line for the client; what a schema of a few levels writes is untouched.
+static bool too_large(const std::string& schema) {
+    std::string err;
+    const std::string g = json_schema_to_gbnf(schema, err);
+    return g.empty() && err.find("too large") != std::string::npos && err.find('\n') == std::string::npos;
+}
+
+static bool tool_too_large(const std::string& params) {
+    std::string err;
+    const std::string g = tool_call_gbnf(R"([{"type":"function","function":{"name":"f","parameters":)" + params + "}}]", {}, err);
+    return g.empty() && err.find("too large") != std::string::npos && err.find('\n') == std::string::npos;
+}
+
+static std::string nested_all_of(int depth) {   // two references to one object, whose property has two references ...
+    std::string defs = R"("o0":{"type":"object","properties":{"z":{"type":"string"}}})", two;
+    for (int i = 0; i < depth; ++i) {
+        const std::string ref = R"({"$ref":"#/$defs/o)" + std::to_string(i) + "\"}";
+        two = R"({"allOf":[)" + ref + "," + ref + "]}";
+        defs += R"(,"o)" + std::to_string(i + 1) + R"(":{"type":"object","properties":{"p":)" + two + "}}";
+    }
+    return R"({"type":"object","properties":{"q":)" + two + R"(},"$defs":{)" + defs + "}}";
+}
+
+static std::string self_union(int alternatives) {   // a union of references to itself
+    std::string alts;
+    for (int i = 0; i < alternatives; ++i) alts += std::string(i ? "," : "") + R"({"$ref":"#/$defs/u"})";
+    return R"({"oneOf":[{"$ref":"#/$defs/u"}],"$defs":{"u":{"oneOf":[)" + alts + "]}}}";
+}
+
+static void test_schema_growth() {
+    CHECK(build(nested_all_of(3)) != nullptr);
+    // sizes the unlimited converter still finishes, then ones it would not
+    const bool all = too_large(nested_all_of(19)), self = tool_too_large(self_union(5));
+    CHECK(all);
+    CHECK(self);
+    if (all) CHECK(too_large(nested_all_of(60)));
+    if (self) CHECK(tool_too_large(self_union(100)));
+}
+
 int main() {
     set_test_tool_form();
+    test_schema_growth();
     test_request();
     test_scalars();
     test_enum_const();

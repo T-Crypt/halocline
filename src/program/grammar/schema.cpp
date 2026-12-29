@@ -59,6 +59,8 @@ std::string json_schema_to_gbnf(const std::string& schema_json, std::string& err
     if (!read_json(schema_json, schema, err)) return "";
     try {
         return schema_document_to_gbnf(build_schema_document(schema));
+    } catch (const SchemaLimitError& e) {
+        err = std::string("schema: ") + e.what();
     } catch (const std::invalid_argument& e) {
         err = std::string("schema: ") + e.what();
     } catch (const std::runtime_error& e) {
@@ -162,14 +164,16 @@ std::string add_free_text(SchemaConverter& c, const std::string& tag) {
 }
 
 // The object variants of a oneOf/anyOf union, nested unions flattened.
-void collect_variants(const JsonValue* root, const JsonValue* s, std::vector<const JsonValue*>& out, int depth) {
+void collect_variants(const JsonValue* root, const JsonValue* s, std::vector<const JsonValue*>& out, int depth,
+                      SchemaBudget& budget) {
+    budget.built();
     s = deref(root, s);
     if (!s || !s->is(Type::Object) || depth > 8) return;
     bool is_union = false;
     for (const char* k : {"oneOf", "anyOf"}) {
         if (const JsonValue* u = s->get(k); u && u->is(Type::Array)) {
             is_union = true;
-            for (const JsonValue& alt : u->items) collect_variants(root, &alt, out, depth + 1);
+            for (const JsonValue& alt : u->items) collect_variants(root, &alt, out, depth + 1, budget);
         }
     }
     const JsonValue* p = s->get("properties");
@@ -218,13 +222,13 @@ JsonValue merge_property(const JsonValue& cur, const JsonValue& add) {
 // Parameters sent as a union of objects ({"properties": {}, "oneOf": [...]}, as zod-generated tools do) become one
 // object: every property of every variant, and required only what every variant requires (the client still checks
 // the variant). False when the parameters are not such a union.
-bool flatten_union(const JsonValue* params, JsonValue& out) {
+bool flatten_union(const JsonValue* params, JsonValue& out, SchemaBudget& budget) {
     if (!params || !params->is(Type::Object)) return false;
     if (const JsonValue* p = params->get("properties"); p && p->is(Type::Object) && !p->members.empty()) return false;
     std::vector<const JsonValue*> variants;
     for (const char* k : {"oneOf", "anyOf"}) {
         if (const JsonValue* u = params->get(k); u && u->is(Type::Array))
-            for (const JsonValue& alt : u->items) collect_variants(params, &alt, variants, 0);
+            for (const JsonValue& alt : u->items) collect_variants(params, &alt, variants, 0, budget);
     }
     if (variants.empty()) return false;
 
@@ -271,7 +275,7 @@ ToolForm g_tool_form;
 void set_tool_form(const ToolForm& form) { g_tool_form = form; }
 const ToolForm& tool_form() { return g_tool_form; }
 
-std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptions& opt, std::string& err) {
+std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptions& opt, std::string& err) try {
     const ToolForm& form = tool_form();
     if (form.call_open.empty()) {
         err = "tools: this model has no tool-call grammar";
@@ -297,7 +301,7 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
         const JsonValue* params = tool->get("parameters");
         if (!params) params = tool->get("input_schema");
         JsonValue flat;
-        if (flatten_union(params, flat)) params = &flat;
+        if (flatten_union(params, flat, c.budget())) params = &flat;
         const JsonValue* props = params && params->is(Type::Object) ? params->get("properties") : nullptr;
         std::set<std::string> required;
         if (const JsonValue* r = params && params->is(Type::Object) ? params->get("required") : nullptr) {
@@ -349,7 +353,7 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
                 }
                 if (!raw) {
                     try {
-                        SchemaDocument d = build_schema_document(*ps, params);
+                        SchemaDocument d = build_schema_document(*ps, params, &c.budget());
                         value = c.add_schema(fn_id + "-" + m.first, *d.root);
                     } catch (const std::exception& e) {
                         err = "tools: " + nm->s + "." + m.first + ": " + e.what();
@@ -395,7 +399,7 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
         JsonValue answer;
         if (!read_json(opt.answer_schema, answer, err)) return "";
         try {
-            SchemaDocument d = build_schema_document(answer);
+            SchemaDocument d = build_schema_document(answer, nullptr, &c.budget());
             root = "(" + root + ") | " + c.add_schema("answer", *d.root);
         } catch (const std::exception& e) {
             err = std::string("schema: ") + e.what();
@@ -410,6 +414,9 @@ std::string tool_call_gbnf(const std::string& tools_json, const ToolGrammarOptio
         return "";
     }
     return c.format_grammar();
+} catch (const SchemaLimitError& e) {   // from a rule outside one parameter's schema
+    err = std::string("tools: ") + e.what();
+    return "";
 }
 
 RequestGrammar grammar_from_request(const std::string& grammar_json, std::string& err) {

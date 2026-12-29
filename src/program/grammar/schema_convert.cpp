@@ -473,11 +473,16 @@ struct SchemaConverter::Impl {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
 
+    SchemaBudget budget;
+
     explicit Impl(bool d) : dotall(d) { rules["space"] = kSpaceRule; }
 
     std::string add_rule(const std::string& name, const std::string& rule) {
         std::string esc_name = sanitize(name);
-        if (rules.find(esc_name) == rules.end() || rules[esc_name] == rule) {
+        const auto it = rules.find(esc_name);
+        if (it != rules.end() && it->second == rule) return esc_name;
+        budget.text(esc_name.size() + rule.size());
+        if (it == rules.end()) {
             rules[esc_name] = rule;
             return esc_name;
         }
@@ -898,6 +903,7 @@ struct SchemaConverter::Impl {
     }
 
     std::string visit(const SchemaNode& schema, const std::string& name) {
+        budget.converted();
         std::string rule_name = is_reserved_name(name) ? name + "-" : name.empty() ? "root" : name;
         std::string sub_name = name + (name.empty() ? "" : "-");
 
@@ -994,6 +1000,8 @@ std::string SchemaConverter::add_rule(const std::string& name, const std::string
 std::string SchemaConverter::add_schema(const std::string& name, const SchemaNode& schema) {
     return impl_->visit(schema, name == "root" ? "" : name);
 }
+
+SchemaBudget& SchemaConverter::budget() { return impl_->budget; }
 
 void SchemaConverter::check_errors() {
     if (!impl_->errors.empty()) {

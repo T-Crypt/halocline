@@ -47,6 +47,13 @@ class EngineErrStatus(unittest.TestCase):
             e = request_err(text)
             self.assertIs(type(e), ValueError, text)
 
+    def test_a_schema_past_the_grammar_limits_is_a_400(self):
+        err = ("grammar: tools: f.p: the schema is too large: it expands to more than 8 MiB of grammar; "
+               "use fewer nested anyOf, oneOf or allOf levels")
+        for path, code, text in self.statuses(err):
+            self.assertEqual(code, 400, (path, text))
+            self.assertIn("the schema is too large", text, path)
+
     def statuses(self, err, counted=False):
         tok = ByteTokenizer()
         eng = ErrEngine(tok, "xy", max_context=CTX)
