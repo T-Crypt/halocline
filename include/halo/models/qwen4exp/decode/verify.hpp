@@ -27,6 +27,7 @@
 #include "halo/core/expert_source.hpp"
 #include "halo/models/qwen4exp/decode/layer.hpp"
 #include "halo/models/qwen4exp/decode/session.hpp"
+#include "halo/kernels/draft_draw.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/models/qwen4exp/kernels/qsa_seg.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -203,6 +204,18 @@ public:
     }
     /// Skip exact head scoring below this row for the next window.
     void set_head_from(int t) { head_from_ = t; }
+    /// On for the next window: its tokens 1 .. T-1 are drafts, each the drafter's single proposal for the token after
+    /// the row before it (argmax drafts: a point mass).  A sampled window whose request lets its drafts be drawn
+    /// (SamplerParams::draw_drafts, a request without its own seed) then keeps row t's draft with probability p(d) and
+    /// otherwise draws from p without d (speculative sampling, sampler.hpp): each token keeps the row's distribution p
+    /// exactly.  For a point mass the kept rate is p(d), as for the row's own draw; a drafter that draws from q would
+    /// keep sum min(p, q) under the same rule.  Off: the row's own draw, which keeps a draft only when they agree.
+    /// Cleared by run(); never with the draft probe.
+    void set_drawn_drafts(bool on) { drawn_next_ = on; }
+    /// With set_drawn_drafts, for the next window: draft t (t < T - 1) was drawn from the weights p[t * kDraftQ + j]
+    /// over the ids ids[t * kDraftQ + j] (host arrays, read by run(); unused slots -1 and 0), not a point mass.  The
+    /// sampler divides them by their summed mass.  Cleared by run().  False (with `err`) when its buffers cannot be had.
+    bool set_draft_q(const int32_t* ids, const float* p, std::string& err);
     /// On: a sampled window also leaves draft_prob(t), the probability row t's final distribution gives the window's
     /// token t + 1 (t < T - 1), for relaxed acceptance.  The picks are unchanged.  Off by default; set per request.
     void set_draft_probe(bool on) { draft_probe_ = on; }
@@ -372,7 +385,8 @@ private:
     struct WindowFlight {
         int T = 0;
         int64_t pos0 = 0;
-        bool do_ple = false, ple_early = false, sampled = false, biased = false, early_sample = false, probe = false;
+        bool do_ple = false, ple_early = false, sampled = false, biased = false, early_sample = false, probe = false,
+             drawn = false, drawn_q = false;
         std::vector<uint32_t> ple_rows;
         int64_t k = 0;                      ///< the next ring to serve
         bool waiting = false;               ///< the wait for ring k has started
@@ -444,6 +458,13 @@ private:
     int32_t* h_head_from_ = nullptr; int32_t* m_head_from_ = nullptr;
     bool head_sampling_ = true;          ///< the current solo window requests output
     bool draft_probe_ = false;           ///< set_draft_probe
+    bool drawn_next_ = false;            ///< set_drawn_drafts, for the next window only
+    const int32_t* q_ids_next_ = nullptr;   ///< set_draft_q, for the next window only
+    const float* q_p_next_ = nullptr;
+    int32_t* h_dq_ids_ = nullptr;        ///< pinned staging and device copies of the drafts' q (T rows of kDraftQ)
+    float* h_dq_p_ = nullptr;
+    int32_t* d_dq_ids_ = nullptr;
+    float* d_dq_p_ = nullptr;
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
     float* row_bias_device_ = nullptr;   ///< resample_row's bias
@@ -518,6 +539,7 @@ private:
     int32_t* h_out_ = nullptr;   int32_t* m_out_ = nullptr;     // T argmax ids
     int32_t* h_q_ = nullptr;     int32_t* m_q_ = nullptr;       // the probe's tokens: the window's drafts
     float* h_qp_ = nullptr;      float* m_qp_ = nullptr;        // the probe's probabilities
+    float* h_q1_ = nullptr;      float* m_q1_ = nullptr;        // T ones: the drawn drafts' proposal, a point mass
     int32_t* h_top_ = nullptr;   int32_t* m_top_ = nullptr;     // T * kTopIds: the sampled rows' kept lists
     bool top_valid_ = false;                                    // the last window wrote them
     float* h_x_ = nullptr;       float* m_x_ = nullptr;         // doorbell payload: T * n_embd

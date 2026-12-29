@@ -28,6 +28,7 @@ bool MtpDrafter::draft_seq(int id, const float* R_rows, int T, const int32_t* to
             return false;
         }
     }
+    // no draw state: a batch slot's drafts stay argmax picks (its window compares them with its own draws)
     return draft_rows(T, tokens, p, a, drafts, err, probs, n_drafts);
 }
 

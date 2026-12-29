@@ -19,7 +19,7 @@ bool MtpDrafter::draft(int T, const int32_t* tokens, int64_t p, int a, int32_t* 
 }
 
 bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err,
-                            float* probs, int* n_drafts) {
+                            float* probs, int* n_drafts, halo::kernels::DraftDrawState* draw, bool* drawn_out) {
     const OnDevice on_device(device_);
     if (T < 1 || T > std::min(max_t_, halo::kernels::kVerifyMaxT) || a < 0 || a >= T) {
         err = "mtp: draft arguments out of range";
@@ -37,8 +37,23 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
         tier_ = tier2_recent_ > 0 ? 1 : 0;
         if (tier2_recent_ > 0) --tier2_recent_;
     }
+    // a drawn round: its own graphs, and the request's next draw indices
+    round_drawn_ = draw != nullptr && draw->enabled && draw_head();
+    if (round_drawn_) {
+        if (!prepare_draw(err)) return false;
+        halo::kernels::DraftDrawParams p{};
+        if (!draw->next_round(p, kMtpChainMax)) {
+            round_drawn_ = false;
+        } else {
+            h_dpar_->seed = p.seed;
+            h_dpar_->counter = p.counter;
+            h_dpar_->temperature = p.temperature;
+            h_dpar_->pad = 0;
+        }
+    }
+    if (drawn_out != nullptr) *drawn_out = round_drawn_;
     // the chain in one graph (falls back to the graphs below for good if it cannot be built)
-    const bool cond = !cond_off_ && max_steps > 1 && capture_cond(T, max_steps);
+    const bool cond = !cond_off_slot() && max_steps > 1 && capture_cond(T, max_steps);
     if (!cond) {
         if (!capture_round(T, err)) return false;
         for (int j = 1; j < max_steps; ++j)
@@ -83,7 +98,7 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
     int n = 0;
     if (max_steps > 0) {
         decode_gaps().mark(6);
-        const cudaGraphExec_t first = cond ? cond_exec_[tier_][T] : round_exec_[tier_][T];
+        const cudaGraphExec_t first = cond ? cond_slot(T) : round_slot(T);
         decode_events().record(DecodeEvents::kDraftPre, cs_);
         if (cudaGraphLaunch(first, cs_) != cudaSuccess) {
             err = std::string("mtp draft: ") + cudaGetErrorString(cudaGetLastError());
@@ -117,7 +132,7 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
         chain_steps_ = max_steps;
         for (int j = 1; j < max_steps && draft_keep(pr, j - 1, host_th); ++j) {
             if (!cond) {   // the conditional graph runs step j on the device by the same comparison
-                if (cudaGraphLaunch(step_exec_[tier_][j], cs_) != cudaSuccess) {
+                if (cudaGraphLaunch(step_slot(j), cs_) != cudaSuccess) {
                     err = std::string("mtp draft step: ") + cudaGetErrorString(cudaGetLastError());
                     return false;
                 }
@@ -167,6 +182,45 @@ bool MtpDrafter::draft_rows(int T, const int32_t* tokens, int64_t p, int a, int3
     return true;
 }
 
+bool MtpDrafter::draw_head() const {
+    return dvocab_ != nullptr && proxy_ != nullptr && (tier_ == 0 ? n_tier1_ : n_dvocab_) == n_tier1_ &&
+           diag_ == nullptr;
+}
+
+bool MtpDrafter::prepare_draw(std::string& err) {
+    const OnDevice on_device(device_);
+    // once: the list, the parameters and q per chain step, apart from the argmax buffers (each kept once made); this
+    // allocates the shared buffers only and changes no request's draw state
+    const size_t nq = (size_t) kMtpChainMax * halo::kernels::kDraftQ;
+    auto dev = [](auto** p, size_t bytes) { return *p != nullptr || cudaMalloc((void**) p, bytes) == cudaSuccess; };
+    auto host = [](auto** h, auto** m, size_t bytes) {
+        if (*h == nullptr && cudaHostAlloc((void**) h, bytes, cudaHostAllocMapped) != cudaSuccess) return false;
+        return cudaHostGetDevicePointer((void**) m, *h, 0) == cudaSuccess;
+    };
+    if (!dev(&list_rows_, 64 * 4) || !dev(&list_ex_, 64 * 4) || !dev(&list_n_, 4) ||
+        !dev(&dpar_, sizeof(halo::kernels::DraftDrawParams)) ||
+        !host(&h_dpar_, &m_dpar_, sizeof(halo::kernels::DraftDrawParams)) || !host(&h_qp_, &m_qp_, nq * 4) ||
+        !host(&h_qids_, &m_qids_, nq * 4)) {
+        err = "mtp: the drawn drafts' buffers do not fit";
+        return false;
+    }
+    return true;
+}
+
+void MtpDrafter::draft_q(int j, int32_t* ids, float* p, bool drawn) const {
+    using halo::kernels::kDraftQ;
+    if (drawn && j >= 0 && j < kMtpChainMax) {
+        for (int i = 0; i < kDraftQ; ++i) {
+            ids[i] = ((volatile const int32_t*) h_qids_)[(size_t) j * kDraftQ + i];
+            p[i] = ((volatile const float*) h_qp_)[(size_t) j * kDraftQ + i];
+        }
+        return;
+    }
+    for (int i = 0; i < kDraftQ; ++i) { ids[i] = -1; p[i] = 0.0f; }
+    ids[0] = j >= 0 && j < max_t_ ? ((volatile const int32_t*) h_out_)[j] : -1;
+    p[0] = 1.0f;
+}
+
 // The drafts the device made past the ones draft() waited for: its conditional graph runs the chain on while the host
 // does other work.  Those that have arrived are taken; the host never waits here, because a window on this card may be
 // holding its SMs until the host serves its rings, and the chain's kernels would wait behind it.
@@ -203,7 +257,8 @@ bool MtpDrafter::stage_rows(const float* R_rows, int n, const float** staged, st
 }
 
 bool MtpDrafter::draft_from(const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts,
-                            std::string& err, float* probs, int* n_drafts) {
+                            std::string& err, float* probs, int* n_drafts, halo::kernels::DraftDrawState* draw,
+                            bool* drawn_out) {
     if (R_rows != window_R_) {
         const OnDevice on_device(device_);
         if (cudaMemcpyAsync((void*) window_R_, R_rows, (size_t) T * (size_t) (g_->hc * g_->n_embd) * sizeof(float),
@@ -212,7 +267,7 @@ bool MtpDrafter::draft_from(const float* R_rows, int T, const int32_t* tokens, i
             return false;
         }
     }
-    return draft_rows(T, tokens, p, a, drafts, err, probs, n_drafts);
+    return draft_rows(T, tokens, p, a, drafts, err, probs, n_drafts, draw, drawn_out);
 }
 
 bool MtpDrafter::draft_first(int T, const float* R_row, int32_t token, int64_t cell, int32_t* drafts, std::string& err,

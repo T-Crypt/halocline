@@ -24,6 +24,14 @@ MtpDrafter::~MtpDrafter() {
         for (auto& e : row) if (e) cudaGraphExecDestroy(e);
     for (auto& row : cond_exec_)
         for (auto& e : row) if (e) cudaGraphExecDestroy(e);
+    for (auto& row : round_exec_d_)
+        for (auto& e : row) if (e) cudaGraphExecDestroy(e);
+    for (auto& row : step_exec_d_)
+        for (auto& e : row) if (e) cudaGraphExecDestroy(e);
+    for (auto& row : cond_exec_d_)
+        for (auto& e : row) if (e) cudaGraphExecDestroy(e);
+    void* drawn[] = {list_rows_, list_ex_, list_n_, dpar_};
+    for (void* d : drawn) if (d) cudaFree(d);
     if (cs_) cudaStreamDestroy(cs_);
     if (cs2_) cudaStreamDestroy(cs2_);
     if (cs3_) cudaStreamDestroy(cs3_);
@@ -42,7 +50,7 @@ MtpDrafter::~MtpDrafter() {
     if (proxy_) cudaFree(proxy_);
     if (proxy_scratch_) cudaFree(proxy_scratch_);
     if (gstamp_) cudaFree(gstamp_);
-    void* hosts[] = {h_tok_, h_step_, h_pos_, h_row_, h_out_, h_prob_};
+    void* hosts[] = {h_tok_, h_step_, h_pos_, h_row_, h_out_, h_prob_, h_dpar_, h_qids_, h_qp_};
     for (void* h : hosts) if (h) cudaFreeHost(h);
 }
 
