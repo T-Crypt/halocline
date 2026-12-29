@@ -4,6 +4,13 @@ Halocline scores a model against a full-precision reference on the same text, th
 tokens. Both paths use this method. Their numbers: [Qwen3.8-Flash-Next](qwen38-flash-next.md),
 [Qwen4-35B-A3B](../models/qwen4-a3b.md#quality-against-bf16) and [Qwen3.8-27B](qwen38-27b.md).
 
+## Segmented GDN identity
+
+Solo greedy identity does not exercise segmented verification. Compare concurrent `BGEN` requests against the reference with both expert tiers fixed.
+Check each slot's token sequence and accepted prefix lengths. Include partial commits and discarded windows in `dec_gdn_parity`.
+Run `dec_commit_parity --bench` for the segmented state comparison. The default commit test does not run it.
+The CPU comparison reports absolute error and scales each difference by `1 + abs(reference)` before taking the maximum.
+
 ## The gate
 
 `halocline-bench --quality` runs the gate. `tools/ppl_gate.py` runs it offline against a built engine

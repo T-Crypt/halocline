@@ -181,8 +181,7 @@ __global__ void __launch_bounds__(RT) resolve_kernel(KvStreamMap m, const int32_
 
 // Blocks blk, blk + nblk, ... of a copy: each copies one missed block's runs from the host copy into its slot, 16 B
 // per thread.
-__device__ void copy_misses(const KvStreamMap& m, const Runs& r, int blk, int nblk) {
-    const int need = m.ctl[2];
+__device__ void copy_misses(const KvStreamMap& m, const Runs& r, int need, int blk, int nblk) {
     for (int k = blk; k < need; k += nblk) {
         const long long b = m.miss_block[k], sl = m.miss_slot[k];
         for (int a = 0; a < r.n; ++a) {
@@ -193,7 +192,7 @@ __device__ void copy_misses(const KvStreamMap& m, const Runs& r, int blk, int nb
     }
 }
 
-__global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, blockIdx.x, gridDim.x); }
+__global__ void copy_kernel(KvStreamMap m, Runs r) { copy_misses(m, r, m.ctl[2], blockIdx.x, gridDim.x); }
 
 // Block j: segment j's rows resolve into its slot's map.  A segment without a slot or rows, or a resident slot (null
 // map), does nothing.  The segments name distinct slots, so no two blocks touch one map.
@@ -213,8 +212,11 @@ __global__ void copy_seg_kernel(QsaSegTable t, QsaShapes s) {
     if (sg.slot < 0 || sg.len <= 0) return;
     const QsaSegSlot& sl = t.slots[sg.slot];
     if (sl.map.ctl == nullptr) return;
+    // The captured grid covers cold slots. Only active blocks need the pool pointers and runs.
+    const int need = sl.map.ctl[2];
+    if ((int) blockIdx.x >= need) return;
     const Runs runs = sl.k_pool ? runs_f16(sl.pools(), sl.host, s) : runs_int8(sl.pools(), sl.host, s);
-    copy_misses(sl.map, runs, blockIdx.x, gridDim.x);
+    copy_misses(sl.map, runs, need, blockIdx.x, gridDim.x);
 }
 
 __global__ void reset_kernel(KvStreamMap m) {
@@ -257,8 +259,7 @@ void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const Kv
         std::exit(1);
     }
     // one sweep step looks at RT consecutive slots `(hand + thread) % n_slots`; with fewer slots than RT two
-    // threads see the same slot and may both take it for two different misses.  The engine never streams with fewer
-    // than qsa_kv_resident_min() / page_size = 5,120 slots, so this is a guard, not a limit.
+    // threads see the same slot and may both take it for two different misses.
     if (m.n_slots < kKvStreamMinSlots) {
         halo::log::error("halo", "kv_stream: %lld slots is fewer than the resolve block (%d): the clock sweep would take a "
                              "slot twice", (long long) m.n_slots, RT);

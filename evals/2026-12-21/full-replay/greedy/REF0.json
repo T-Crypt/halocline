@@ -1,0 +1,50 @@
+{
+  "argv": [
+    "/home/sam/halo-review-796/qwen/base/build/bin/halocline",
+    "--serve",
+    "--model",
+    "/home/sam/projects/halocline/models/QFN-UD-IQ4_XS-draft64.halo",
+    "--spec",
+    "0",
+    "--max-context",
+    "8192",
+    "--kv",
+    "int8",
+    "--expert-cache",
+    "500",
+    "--adapt-swaps",
+    "0",
+    "--resident-experts",
+    "--resident-budget-gib",
+    "32",
+    "--expert-profile",
+    "/home/sam/halo-review-796/qwen/base/data/profiles/qwen4exp-48x512.prof",
+    "--gpu",
+    "0"
+  ],
+  "exit": 0,
+  "host": [
+    1797819018.0247684,
+    [
+      1.85400390625,
+      1.99951171875,
+      1.7509765625
+    ],
+    "1, 16"
+  ],
+  "finish": [
+    1797819064.11734,
+    [
+      8.79248046875,
+      3.73388671875,
+      2.34521484375
+    ]
+  ],
+  "delta": {
+    "pswpin": 12783,
+    "pswpout": 332062,
+    "pgscan_direct": 3827432,
+    "pgscan_kswapd": 20124685,
+    "pgmajfault": 93476
+  }
+}

@@ -11,7 +11,7 @@
 //   5. that ring saved back (kv_ring_save) over a second host copy gives the first's bytes.
 // INT8, FP16 and Q4_0 pools. Then the batch windows' form, kv_stream_resolve_seg (run_segments).
 //
-//     build/kv_stream_parity [--bench]
+//     build/kv_stream_parity [--bench | --copy-bench]
 #include "halo/models/qwen4exp/kernels/kv_q4.hpp"
 #include "halo/models/qwen4exp/kernels/kv_q8.hpp"
 #include "halo/models/qwen4exp/kernels/kv_stream.hpp"
@@ -216,7 +216,10 @@ bool run(int fmt) {
             }
         }
         for (int64_t sl = 0; sl < n_slots; ++sl)
-            if (sb[sl] >= 0 && pt[sb[sl]] != sl) { if (bad++ < 5) std::fprintf(stderr, "  slot %lld not in the table\n", (long long) sl); break; }
+            if (sb[sl] < -1 || sb[sl] >= n_blocks || (sb[sl] >= 0 && pt[sb[sl]] != sl)) {
+                if (bad++ < 5) std::fprintf(stderr, "  slot %lld not in the table\n", (long long) sl);
+                break;
+            }
         ++batches;
     }
     const k::KvStreamCounters c = k::kv_stream_counters(m);
@@ -476,7 +479,7 @@ bool run_segments(int fmt, int heads, bool bench) {
                     break;
                 }
             for (int64_t sl = 0; sl < n_slots; ++sl)
-                if (sb[sl] >= 0 && pt[sb[sl]] != sl) {
+                if (sb[sl] < -1 || sb[sl] >= n_blocks || (sb[sl] >= 0 && pt[sb[sl]] != sl)) {
                     if (bad++ < 5) std::fprintf(stderr, "  slot %d: pool page %lld not in the table\n", i, (long long) sl);
                     break;
                 }
@@ -538,13 +541,201 @@ bool run_segments(int fmt, int heads, bool bench) {
                         us_seg > 0 ? mb / 1e3 / (us_seg * 1e-6) : 0.0, us_solo);
         }
     }
+    // Split three-row segments across two-row passes. Resolve uses absolute row indices;
+    // attention consumes each pass with its own row base before the next resolve.
+    make_window(N - 1, NS, 3);
+    for (int i = 0; i < RESIDENT; ++i) k::kv_stream_reset(maps[i], nullptr);
+    k::qsa_dec_attn_seg(q, table(d_res), int8, ids, steps, cap, s, scratch, out_ref, R, nullptr);
+    std::vector<k::QsaSeg> parts(R, {-1, 0, 0, 0});
+    for (int t = 0; t < R; t += parts[t].len) {
+        const auto& row = rows[t];
+        parts[t] = {row.slot, t, std::min(row.first + row.len - t, 2 - t % 2), 0};
+    }
+    ck(cudaMemcpy(d_segs, parts.data(), R * sizeof(k::QsaSeg), cudaMemcpyHostToDevice), "split descriptors");
+    for (int t = 0; t < R; t += 2) {
+        k::QsaSegTable part{d_str, d_rows + t, d_segs + t, 2, 2};
+        k::kv_stream_resolve_seg(part, ids, steps, cap, s, nullptr);
+        k::qsa_dec_attn_seg(q + t * NH * D, part, int8, ids + t * cap, steps + t * k::kStepCount, cap, s,
+                            scratch, out_str + t * NH * D, 2, nullptr);
+    }
+    const size_t size = (size_t) R * NH * D * sizeof(float);
+    ck(cudaMemcpy(a.data(), out_ref, size, cudaMemcpyDeviceToHost), "resident reference");
+    ck(cudaMemcpy(b2.data(), out_str, size, cudaMemcpyDeviceToHost), "split attention");
+    if (std::memcmp(a.data(), b2.data(), size)) ++bad;
+    for (int i = 0; i < RESIDENT; ++i) {
+        const auto c = k::kv_stream_counters(maps[i]);
+        if (c.overflow || c.calls != 2 || c.misses == 0) ++bad;
+    }
+    std::printf("  split %s, %d heads: %d passes, %d failures\n", name, heads, R / 2, bad);
     return bad == 0;
+}
+
+// The resolver and copy are consecutive kernel nodes. Keep the full executable for parity;
+// time only its copy node, replaying the exact miss lists produced by the last resolve.
+cudaGraphExec_t isolate_copy(cudaGraph_t graph, int slots) {
+    auto root = [&](size_t count, int x, int y, int threads) {
+        size_t n = 0;
+        ck(cudaGraphGetNodes(graph, nullptr, &n), "node count");
+        if (n != count) std::exit(2);
+        ck(cudaGraphGetRootNodes(graph, nullptr, &n), "root count");
+        if (n != 1) std::exit(2);
+        cudaGraphNode_t node{};
+        ck(cudaGraphGetRootNodes(graph, &node, &n), "root");
+        cudaKernelNodeParams p{};
+        ck(cudaGraphKernelNodeGetParams(node, &p), "kernel root");
+        if ((int) p.gridDim.x != x || (int) p.gridDim.y != y || p.gridDim.z != 1 ||
+            (int) p.blockDim.x != threads || p.blockDim.y != 1 || p.blockDim.z != 1) std::exit(2);
+        return node;
+    };
+    ck(cudaGraphDestroyNode(root(2, slots, 1, 1024)), "remove resolver");
+    root(1, 96, slots, 128);
+    cudaGraphExec_t copy{};
+    ck(cudaGraphInstantiate(&copy, graph, 0), "instantiate copy");
+    return copy;
+}
+
+void run_copy(int fmt, bool bench) {
+    constexpr int NS = 8, pages = 1280, blocks = 1320;
+    const char* name = fmt == k::kKvInt8 ? "int8" : "fp16";
+    auto s = k::qsa_real_shapes();
+    s.n_head = 16;
+    const int cap = (int) k::qsa_selection_width(k::kTopkMaxCells, s);
+    const int width = (cap + s.page_size - 1) / s.page_size;
+    const int stride = blocks + k::kv_stream_map_bytes(pages) / sizeof(int32_t);
+    auto* maps = dalloc<int32_t>(NS * stride);
+    k::QsaSegSlot slots[NS]{};
+    struct Plane { uint8_t* host; void* pool; size_t bytes; };
+    std::vector<Plane> planes[NS];
+    std::mt19937 rng(398);
+    for (int i = 0; i < NS; ++i) {
+        auto& e = slots[i];
+        auto* p = maps + i * stride;
+        e.page_table = p;
+        p += blocks;
+        e.map = {e.page_table, p, p + pages, p + 2 * pages, p + 5 * pages, p + 3 * pages, p + 4 * pages, blocks, pages};
+        k::kv_stream_reset(e.map, nullptr);
+        Pools host, pool;
+        host.alloc(blocks, s, fmt, true);
+        pool.alloc(pages, s, fmt, false);
+        e.host = host.p;
+        e.k_pool = pool.p.k_pool; e.v_pool = pool.p.v_pool;
+        e.k_q = pool.p.k_q; e.v_q = pool.p.v_q; e.k_scale = pool.p.k_scale; e.v_scale = pool.p.v_scale;
+        void* dest[] = {e.k_pool ? (void*) e.k_pool : e.k_q, e.v_pool ? (void*) e.v_pool : e.v_q, e.k_scale, e.v_scale};
+        for (const auto& a : host_arrays(host, host, fmt, s)) {
+            auto* src = const_cast<uint8_t*>(a.x);
+            planes[i].push_back({src, dest[planes[i].size()], a.len});
+            std::generate_n(src, blocks * a.len, [&] { return 1 + rng() % 255; });
+        }
+    }
+    auto* device = dalloc<k::QsaSegSlot>(NS);
+    auto* segs = dalloc<k::QsaSeg>(NS);
+    auto* ids = dalloc<int32_t>(NS * cap);
+    auto* steps = dalloc<int32_t>(NS * k::kStepCount);
+    ck(cudaMemcpy(device, slots, sizeof(slots), cudaMemcpyHostToDevice), "copy slots");
+    cudaStream_t stream{};
+    cudaGraph_t graph{};
+    cudaGraphExec_t full{};
+    ck(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "create stream");
+    ck(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "begin capture");
+    k::kv_stream_resolve_seg({device, segs, segs, NS, NS}, ids, steps, cap, s, stream);
+    ck(cudaStreamEndCapture(stream, &graph), "end capture");
+    ck(cudaGraphInstantiate(&full, graph, 0), "instantiate resolve and copy");
+    const auto copy = bench ? isolate_copy(graph, NS) : nullptr;
+    ck(cudaGraphDestroy(graph), "destroy graph");
+
+    // Sliding the selection by m pages requires exactly m fresh pages. Rotate slots across rows.
+    const int skew[NS] = {0, 1, 95, 96, 97, 2, 3, 512};
+    int end[NS]{}, calls = 0;
+    std::vector<int32_t> selected(NS * cap), pt(blocks), sb(pages);
+    std::vector<uint8_t> bytes;
+    for (int shift : {width, 0, 1, 95, 96, 97, -1}) {
+        int total = 0;
+        k::QsaSeg rows[NS];
+        int32_t st[NS * k::kStepCount];
+        for (int r = 0; r < NS; ++r) {
+            const int i = (r + calls) % NS, n = shift < 0 ? skew[i] : shift;
+            rows[r] = {i, r, 1, 0};
+            end[i] += n;
+            total += n;
+            if (end[i] > blocks) std::exit(2);
+            const int start = (end[i] - width) * s.page_size;
+            k::qsa_step_fill(st + r * k::kStepCount, start + cap - 1, s);
+            for (int j = 0; j < cap; ++j) selected[r * cap + j] = start + j;
+        }
+        ++calls;
+        ck(cudaMemcpy(segs, rows, sizeof(rows), cudaMemcpyHostToDevice), "copy rows");
+        ck(cudaMemcpy(steps, st, sizeof(st), cudaMemcpyHostToDevice), "copy steps");
+        ck(cudaMemcpy(ids, selected.data(), selected.size() * sizeof(int32_t), cudaMemcpyHostToDevice), "copy ids");
+        ck(cudaStreamSynchronize(nullptr), "finish uploads");
+        ck(cudaGraphLaunch(full, stream), "resolve and copy");
+        ck(cudaStreamSynchronize(stream), "finish copy");
+        for (int i = 0; i < NS; ++i) {
+            const auto& m = slots[i].map;
+            auto require = [&](bool ok, const char* check) {
+                if (ok) return;
+                std::fprintf(stderr, "copy %s pass %d slot %d: %s\n", name, calls, i, check);
+                std::exit(1);
+            };
+            const auto c = k::kv_stream_counters(m);
+            int32_t placed;
+            ck(cudaMemcpy(&placed, m.ctl + 2, sizeof(placed), cudaMemcpyDeviceToHost), "placed");
+            require(!c.overflow && c.calls == (uint64_t) calls && c.lookups == (uint64_t) calls * width &&
+                    c.misses == (uint64_t) end[i] && placed == (shift < 0 ? skew[i] : shift), "miss counters");
+            ck(cudaMemcpy(pt.data(), m.page_table, blocks * sizeof(int32_t), cudaMemcpyDeviceToHost), "copy table");
+            ck(cudaMemcpy(sb.data(), m.slot_block, pages * sizeof(int32_t), cudaMemcpyDeviceToHost), "copy inverse");
+            for (int b = 0; b < blocks; ++b)
+                require(pt[b] == -1 || (pt[b] >= 0 && pt[b] < pages && sb[pt[b]] == b), "forward map");
+            for (int j = 0; j < pages; ++j)
+                require(sb[j] == -1 || (sb[j] >= 0 && sb[j] < blocks && pt[sb[j]] == j), "inverse map");
+            for (const auto& a : planes[i]) {
+                bytes.resize(pages * a.bytes);
+                ck(cudaMemcpy(bytes.data(), a.pool, bytes.size(), cudaMemcpyDeviceToHost), "copy plane");
+                for (int b = end[i] - width; b < end[i]; ++b)
+                    require(pt[b] >= 0 && !std::memcmp(bytes.data() + pt[b] * a.bytes, a.host + b * a.bytes, a.bytes),
+                            "selected page bytes");
+            }
+        }
+        if (bench) {
+            cudaEvent_t begin, finish;
+            ck(cudaEventCreate(&begin), "begin event");
+            ck(cudaEventCreate(&finish), "finish event");
+            const int reps = total <= NS ? 1024 : 32;
+            for (int j = 0; j < 8; ++j) ck(cudaGraphLaunch(copy, stream), "warm copy");
+            ck(cudaEventRecord(begin, stream), "record begin");
+            for (int j = 0; j < reps; ++j) ck(cudaGraphLaunch(copy, stream), "time copy");
+            ck(cudaEventRecord(finish, stream), "record finish");
+            ck(cudaEventSynchronize(finish), "finish timing");
+            float ms = 0;
+            ck(cudaEventElapsedTime(&ms, begin, finish), "elapsed");
+            if (!(ms > 0)) std::exit(2);
+            const double us = 1000.0 * ms / reps;
+            std::printf("bench copy %s %s pages=%d reps=%d %.3f us %.3f GB/s\n", name,
+                        shift < 0 ? "skew" : "uniform", total, reps, us, total * k::kv_block_bytes(s, fmt) / (1000 * us));
+            ck(cudaEventDestroy(begin), "destroy begin");
+            ck(cudaEventDestroy(finish), "destroy finish");
+        }
+    }
+    if (copy) ck(cudaGraphExecDestroy(copy), "destroy copy");
+    ck(cudaGraphExecDestroy(full), "destroy full");
+    ck(cudaStreamDestroy(stream), "destroy stream");
+    for (const auto& slot : planes)
+        for (const auto& plane : slot) {
+            ck(cudaFreeHost(plane.host), "free host");
+            ck(cudaFree(plane.pool), "free pool");
+        }
+    for (auto* p : {maps, steps, ids}) ck(cudaFree(p), "free map or input");
+    ck(cudaFree(device), "free slots");
+    ck(cudaFree(segs), "free segments");
+    std::printf("  copy %s: %d captured windows, 8 streamed slots, 1280 pages, byte-identical\n", name, calls);
 }
 }  // namespace
 
 int main(int argc, char** argv) {
     const bool bench = argc > 1 && std::strcmp(argv[1], "--bench") == 0;
+    const bool copy_bench = argc > 1 && std::strcmp(argv[1], "--copy-bench") == 0;
     std::printf("kv_stream_parity: streamed vs resident KV, bitwise\n");
+    for (int fmt : {k::kKvInt8, k::kKvF16}) run_copy(fmt, copy_bench);
+    if (copy_bench) { std::printf("PASS\n"); return 0; }
     const bool a = run(k::kKvInt8), b = run(k::kKvF16), c = run(k::kKvQ4);
     if (!a || !b || !c) ++g_fail;
     for (int heads : {24, 16})   // Flash-Next and 35B-A3B

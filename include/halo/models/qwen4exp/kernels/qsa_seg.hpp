@@ -26,6 +26,7 @@
 #include "halo/models/qwen4exp/kernels/qsa_decode_attn.hpp"
 #include "halo/models/qwen4exp/kernels/rope_scaling.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 #ifdef __CUDACC__
@@ -62,6 +63,26 @@ struct QsaSeg {
     int32_t len = 0;     ///< the segment's row count
     int32_t pad = 0;
 };
+
+/// The mode-1 split: one entry per intersection of the segment [r0, r0 + n) with the KV passes of
+/// `rows_per_pass` rows. `out` points at the table's kVerifyMaxT row slot, so entry kVerifyMaxT + t is
+/// written as out[t]. Returns the number of entries written, or -1 if an entry would exceed max_entries.
+inline int qsa_seg_pass_intersections(int slot, int r0, int n, int rows_per_pass, QsaSeg* out, int max_entries) {
+    if (rows_per_pass <= 0 || r0 < 0 || n < 0) return -1;
+    int written = 0;
+    for (int t = r0; t < r0 + n;) {
+        if (t >= max_entries) return -1;
+        const int count = std::min(r0 + n - t, rows_per_pass - t % rows_per_pass);
+        t += count;
+        ++written;
+    }
+    for (int t = r0; t < r0 + n;) {
+        const int count = std::min(r0 + n - t, rows_per_pass - t % rows_per_pass);
+        out[t] = QsaSeg{slot, t, count, 0};
+        t += count;
+    }
+    return written;
+}
 
 /// Device pointers. `rows[r]` for every row r, `segs[j]` for every segment j (distinct slots).  `n_seg` is the number
 /// of entries the kernels visit; an entry with a negative slot is skipped, so one launch covers any split of the rows.

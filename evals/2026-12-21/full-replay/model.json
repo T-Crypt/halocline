@@ -1,0 +1,13 @@
+{
+  "/home/sam/halo-review-796/qwen/base/build/bin/halocline": "8d5106cb9bee50336462c403c2332187d793e0b0b40d0fea9ff4979e83ed5606",
+  "/home/sam/halo-review-796/qwen/repair188/build/bin/halocline": "f17540bd4e1112957966682b861be9a1d3614837af7ca9ba84c1d53a01ac9331",
+  "/home/sam/halo-review-796/qwen/base/data/profiles/qwen4exp-48x512.prof": "c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/bin/halocline": "21bedd720a88db325dfa671aba3a050aac3c295f92af3a50c4921ffce5f34acc",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/bin/halocline-bench": "f4e248bf813a0fd916a5cef7a54f84819285f237f501c3dbf2e683bd65e18b84",
+  "/home/sam/halo-review-796/qwen/repair188/src/models/qwen4exp/decode/layer.cpp": "37fbb50d54b5386252125917b59a44445e61fcac858f2087a99229fbe8e42684",
+  "/home/sam/halo-review-796/qwen/repair188/tests/models/qwen4exp/full_replay_test.cpp": "aca1a61a867575974402758a54a5413bb08b555c40650084be811ca029413923",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/full_replay_test": "f952dbdf11e50b17539bad98bcece18cc6f8da94dfd3745c728864ed82158024",
+  "/home/sam/halo-review-796/qwen/base/data/bench/conv.ids": "d11820f93433545689cb29d964b924bb8dccae38ce3513ae07c8e33352705ca0",
+  "/home/sam/halo-review-796/qwen/base/data/bench/struct.ids": "e18d5aa0114ed9669ad552c7762a657b2e8dca2b2a87cd3715b60af1bd76350f",
+  "/home/sam/halo-review-796/qwen/base/data/bench/prose.ids": "0677b11b48ba92d4aedcfa19fb1b4cb33c20fb560b8e72f0fcd4a7e8a410521f"
+}

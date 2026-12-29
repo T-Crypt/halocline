@@ -1,0 +1,7 @@
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/native_ple_postops_a3b.cu.o _ZN4halo7kernels5v_a3b58_ANON_23ple_win_conv_seg_kernelEPfPKfS5_PKtS3_S3_PKNS0_6SegRowE
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/native_ple_postops_fn.cu.o _ZN4halo7kernels4v_fn57_ANON_23ple_win_conv_seg_kernelEPfPKfS5_PKtS3_S3_PKNS0_6SegRowE
+only in old: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_19ple_hist_seg_kernelEPfPKS2_PKNS0_6SegRowEli
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/native_ple_postops_a3b.cu.o _ZN4halo7kernels5v_a3b58_ANON_23ple_win_conv_seg_kernelEPfPKfS5_PKtPKS5_S3_PKNS0_6SegRowE
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/native_ple_postops_fn.cu.o _ZN4halo7kernels4v_fn57_ANON_23ple_win_conv_seg_kernelEPfPKfS5_PKtPKS5_S3_PKNS0_6SegRowE
+only in new: CMakeFiles/model_qwen4exp_kernels.dir/src/models/qwen4exp/kernels/verify_kernels.cu.o _ZN4halo7kernels50_ANON_23ple_hist_scatter_kernelEPKPfPKfPKNS0_6SegRowEl
+274 identical, 0 differ, 3 gone, 3 new

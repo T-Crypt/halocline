@@ -144,6 +144,10 @@ A [console](../console.md) on this release reads each engine's key the same way 
 | `rope-freq-base`, `rope-freq-scale` | engine | number | 0 (model's own) | Flash-Next and Qwen3.8-27B. Raw RoPE values. Leave at 0 unless you know them. |
 | `yarn-orig-ctx`, `yarn-ext-factor`, `yarn-attn-factor`, `yarn-beta-fast`, `yarn-beta-slow` | engine | number | 0 (the model's trained context), -1 (auto), 1, 32, 1 | Flash-Next and Qwen3.8-27B. YaRN parameters, as in llama.cpp. |
 
+`kv-resident` changed, 2026-12-19: the QSA minimum is now 5,120 cells (was 20,480). With `vram-elastic` off, each
+streamed slot's FP32 attention index grows with its prefix and can take space from the expert cache; the K/V pool
+stays fixed, and wide selections use multiple attention passes without shortening the verification window.
+
 ## Expert cache and memory
 
 | Setting | Where | Type, values | Default | What it does |
@@ -181,7 +185,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | --- | --- | --- | --- | --- |
 | `spec` | engine | integer; 0 to 16 on Qwen3.8-27B | 8 with a drafter on either path, 0 without one | Verify windows of at most N tokens. `0` or `1` turns it off. On Flash-Next the prompt lookup may widen a window by up to 2 tokens (at most 8); `mtp-max-t` caps the drafter's own windows. |
 | `suffix-draft` | engine | tokens | 3 (`0` = the drafter only) | Flash-Next and Qwen3.8-27B. Prompt lookup: fill a window from an earlier repeat of at least N tokens. |
-| `draft-costs` | engine | `measured` or `fixed` | `measured` | Both paths. Window costs the draft policy uses. `measured` learns each size's round time; `fixed` uses a constant cost table for the path and ignores round times, resetting the policy's learned counts at each request start so greedy windows do not move with round times. |
+| `draft-costs` | engine | `fixed` or `measured` | `fixed` | Both paths. Window costs the draft policy uses. `fixed` uses a constant cost table for the path, timed on an RTX 4090, and resets the policy's learned counts at each request start, so greedy windows do not move with round times. `measured` learns each size's round time on this machine; two runs of one greedy prompt can then differ. |
 | `mtp-max-t` | engine | integer | 0 (= `spec`) | Flash-Next only. Caps the MTP's own windows. |
 | `mtp-window` | engine | cells | Flash-Next: 32768 (`0` = all); Qwen3.8-27B: 0 (`0` = every cell) | The drafter attends to the last N cells. On Qwen3.8-27B a nonzero N keeps a ring of N + 15 cells (at least 32), so a conversation from such a run is read again rather than parked. |
 | `relaxed-drafting` | engine (`[P]`) | `true` or 0 to 1 | off | Flash-Next only. **Changes output.** Under sampling, keeps a draft the model gives probability P or more. Greedy, `logit_bias`, JSON and tool calls stay exact. |

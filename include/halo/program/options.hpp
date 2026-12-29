@@ -98,10 +98,10 @@ struct CommonOptions {
     /// of the drafter's drafts, where the draft policy expects it to pay (halo/spec/draft_policy.hpp).  Read by the models
     /// that take --suffix-draft; 0 = the drafter only.
     int suffix_draft = 3;
-    /// --draft-costs measured|fixed: the draft policy's window costs.  measured (default) learns each size's round
-    /// time; fixed uses the model path's constant table and ignores the clock, so greedy windows do not move with
-    /// round times.  Fixed resets the policy's learned counts at each request start.
-    std::string draft_costs = "measured";
+    /// --draft-costs fixed|measured: the draft policy's window costs.  fixed (default) uses the model path's constant
+    /// table and ignores the clock, so greedy windows do not move with round times; it resets the policy's learned
+    /// counts at each request start.  measured learns each size's round time.
+    std::string draft_costs = "fixed";
     std::string spec_oracle;
     int draft_experts = 32;            ///< --draft-experts N: the drafter's routed experts each stage keeps (0: all)
     int drafter_device = -1;           ///< --diag-drafter-gpu N: the CUDA device it runs on (-1: the main card)

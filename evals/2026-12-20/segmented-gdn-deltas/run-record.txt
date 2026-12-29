@@ -1,0 +1,27 @@
+Reference: 93fa64f4fbb897049e1126c33fff22696a6f6ce6
+Candidate: 28fb675c7e75dc319d92af5cdf9fb002569f1553
+RTX 4090, 450 W. The production service stayed inactive. The host logs include unit metadata and load averages.
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+See pins.json for executable hashes. Each phase used a separate GPU lease. Run steps.sh with fresh output paths.
+
+Both geometries matched the per-segment kernels in all 18 cases each. Graph replay matched bitwise.
+All six segmented commit profiles matched state bytes. The profiles report logical state traffic, not measured DRAM traffic.
+Maximum CPU errors by column: convolution, recurrence, commit. Scaled error divides absolute error by 1 + abs(reference).
+Geometry       absolute maxima                         scaled maxima (rounded)
+Flash-Next     9.53674316e-07 3.09944153e-06 8.34465027e-07   1.9e-07 2.0e-06 3.0e-07
+A3B            9.53674316e-07 2.74181366e-06 9.53674316e-07   1.8e-07 1.6e-06 2.8e-07
+The solo greedy test matched 900 tokens. The reference PCIe fraction was 0.51 versus 0.55 on the candidate.
+
+The natural control raised slot 1 to 3,072 tokens. Both engines stopped that slot at 1,341 tokens.
+All eight slots matched their counterparts. Batch and solo ABBA used fresh engines in REF0, NEW1, NEW2, REF3 order.
+Both series used 575 GPU slots and a PCIe fraction of 0.55. Both spilled 9,995 experts.
+The batch test matched token IDs by slot, row order, widths and draft counts. Each arm accepted 30 of 41 drafts.
+Identical prompts differed across slots at positions 61 and 63 on both builds. This does not establish cross-slot identity.
+The solo control does not use the segmented path. Each conversation stopped at 999 tokens. The prefill reused no tokens.
+Both comparisons include SSD reads. The host recorded swap-ins during batch generation. No speed claim.
+Batch passes/s use 1,000 divided by rounded ms/window. The commit field is not a device timer.
+arm     batch ms/window  batch passes/s  solo ms/window  solo passes/s
+REF0        71.34         14.0174         27.0973         36.9040
+NEW1        71.60         13.9665         27.1629         36.8150
+NEW2        71.31         14.0233         27.0598         36.9552
+REF3        71.73         13.9412         26.9871         37.0548

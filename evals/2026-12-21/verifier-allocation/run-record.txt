@@ -1,0 +1,22 @@
+Verifier allocation diagnostic, RTX 4090 at 450 W, driver 620.85.02.
+Berth lease 2036. Production stayed inactive. ActiveEnterTimestamp: Sun 2026-12-20 19:07:50 EST. NRestarts=0.
+lease.log.gz gives the start and end times, load averages, process exit and release.
+
+Source: f4b77c7273822537ebfb6be39ff1202d78d79933. The engine sources match e2ba39661b5f1b30654b6f74523bb9a2fb2cf1ac.
+The diagnostic links one instrumented lifecycle.cpp object before the original Release sm_89 archives.
+build_probe.py adds a log after dm_init. It checks the proxy pointer, logits address and PLE state.
+The build leaves the checkout's ordinary engine unchanged. See build.log.gz for compile and link commands.
+pins.json identifies both executables, the driver, the model, the profile and both fixtures.
+The test used QFN-UD-IQ4_XS-draft64.halo with the same file identity as the SHA-256 check.
+
+control.py uses synthetic logs. The driver at f4b77c7 accepted missing allocation evidence (red.txt).
+The revised checker rejects missing, duplicate and inconsistent records, disabled PLE, reduced speculation and single-row solo coverage (green.txt).
+
+proxy/command.json: the diagnostic ran two solo requests and two concurrent slots in one process.
+proxy/verifier_staging_card.log.gz: head proxy=1 logits=separate ple=1. The profile filled 589 GPU slots.
+Both solo requests used CPU experts. Their mean window widths were 3.00 and 2.90 tokens.
+Batch: 11 windows, 1.55 slots/window, 3.55 rows/window and 23.63 CPU experts per layer-window.
+proxy/report.json: both batch streams match all 16 solo IDs. Each request finished at the token limit.
+The engine reported 23987 experts on SSD. This is a functional check, not a speed comparison.
+The observation applies to the diagnostic executable. It does not prove allocation in the earlier build or cover the alias.
+Use steps.sh as shown in the verifier-staging README. No non-proxy input was available for this run.

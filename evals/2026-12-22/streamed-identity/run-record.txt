@@ -1,0 +1,14 @@
+Candidate: 1c3acfa5e94ec3a5bb39afb4706481110ed6b114 (qwen4exp/slot-sizing)
+Reference: f0800af1cf630fe00b64333ba645db7a56ff484a (main).
+Binaries: reference SHA-256 842e469da4a5ed261228e178c5996859e895bca9942362acc4c6195b8703ca1b;
+candidate SHA-256 f0af0c195825185c9ad1160435f9ba6b4f87baa47cd93717e7fcf365829a6ea8.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89, swap off, under a Berth calibrate-worker lease.
+Flags: --gpu 0 --spec 7 --adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof
+--kv int8 --expert-cache 5500 --prefill 4096 --resident-experts --resident-budget-gib 35
+--max-context 65536 --kv-resident 5120, `GEN 300 temperature=0` on 3 fixtures (conv prompt 33,340 tokens).
+The reference binary clamps --kv-resident 5120 to its minimum 20480 (log: `KV streaming: 20480 of 65536
+cells`); the candidate uses 5120 (`KV streaming: 5120 of 65536 cells`, 0.77 GiB pinned RAM), giving 2 rows
+per pass. Both engines generated 900 tokens across 3 requests with identical SHA-256
+96d0532107d4bd2bfe70fb33b2153d7e9a66e8b06556974d7232c60a933fa2a3; GREEDY IDENTICAL.
+File traffic in the 33,340-token request: reference and candidate both 498 file blocks / 1224.4 MB.
+Full transcripts are run/ref.err.gz, run/new.err.gz, run/ref.out, run/new.out; token arrays are in run/tokens.json.

@@ -1,0 +1,11 @@
+{
+  "/home/sam/halo-review-796/qwen/repair188/build-host/dec_moe_parity": "39c54c2751777990a8bab4644ca296cd8d5e8cca6ccb8594ff2d197a8a2f91ce",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/fp4_dense_tma_test": "94243748241e115fb106c1ffc7b22d5a3c70735460ae3f922625d3abf964da95",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/iq1s_parity": "ef9d4bb4b5a8f1cf193ca0541eccbb3e1ecb52bd3015269f75d4d20d9e45f924",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/native_expert_parity": "d770ad0f2fe864d470e02b5b2eb7f6212202d57746afcdbdb7f8ab8b611e3d40",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/prefill_hc_up_mix_test": "c331bd3fb9e57bb2ba0e5dba33577863afcafc15401e1de526cd06f5cb297757",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/prefill_mmq_iq1s_test": "9e68b3a0fffd20db448b131b9e35ac3a815d24d8c23d8f81ae96f5f661136d22",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/prefill_mmq_kq_test": "8a8faf45c62280eb0b8d7520531d499a949d296a278466f24d8f1af7ab990c76",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/prefill_mmq_nvfp4_test": "e68b623e83254a88094439bba97c609c2edac9837623633a00bce0239914ca99",
+  "/home/sam/halo-review-796/qwen/repair188/build-host/silu_parity": "e749574c759451d3aa1ff3f0867ae31b4e6bd9677fcbfdff10f07b5414f1dad1"
+}

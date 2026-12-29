@@ -49,15 +49,11 @@ namespace halo::core {
 
 class KvArena;
 
-/// Every buffer one GDN layer needs, carved from an arena ONCE.  Sizes are functions of `ModelGeometry`, and
-/// `gdn_buffers_bytes` returns the total so a caller can size the arena before committing.
+/// Shared scratch for one session. Bind the layer's persistent state before each GDN call.
 struct GdnBuffers {
-    // the activation, in the formats the contract asks for.  BOTH quantized images are produced for every
-    // layer, because WHICH ONE A WEIGHT WANTS IS A PROPERTY OF THE WEIGHT and the pack mixes them by layer -
-    // `attn_qkv` alone is IQ4_XS on 13 layers, Q3_K on 18, Q4_K on 4 and S2 on 1.
+    // Canonical projections select the activation format by weight type.
     uint8_t* x_q8k = nullptr;      ///< n_embd, block_q8_K
     uint8_t* x_q8_0 = nullptr;     ///< n_embd, block_q8_0
-    uint16_t* x_bf16 = nullptr;    ///< n_embd, bf16 bits
 
     // the qkv path
     float* qkv = nullptr;          ///< conv_channels
@@ -74,14 +70,14 @@ struct GdnBuffers {
     uint8_t* y_q8k = nullptr;      ///< value_dim, block_q8_K
     uint8_t* y_q8_0 = nullptr;     ///< value_dim, block_q8_0
 
-    // the recurrent state, which outlives the call
+    // Borrowed from the session's per-layer state bank.
     float* state = nullptr;        ///< S * h_v * S
     float* conv_state = nullptr;   ///< conv_channels * (d_conv-1)
 };
 
-/// Bytes needed for `b`, 16-byte aligned between regions.
+/// Scratch bytes only, with 16-byte alignment between regions.
 uint64_t gdn_buffers_bytes(const ModelGeometry& g);
-/// Carves `base` (which must be DEVICE memory) into `b`.  Returns the bytes used.
+/// Assign scratch from device memory or count bytes with a null base. Clear both state pointers.
 uint64_t gdn_buffers_init(const ModelGeometry& g, void* base, GdnBuffers& b);
 
 /// `Mixed` (n_embd f32) through one GDN layer to `out` (n_embd f32).  `state` and `conv_state` are updated.
@@ -216,8 +212,8 @@ struct QsaState {
     /// back: for Q4_0
     bool kv_rot = false;
     int32_t* page_table = nullptr;   ///< (n_pages,) logical page -> physical page (-1: not resident, streamed)
-    /// The elastic KV (qsa_set_kv_elastic): the pool arrays above live in this arena's ranges, and only its first
-    /// `cells()` cells are backed.  Null: the pools are carved from the session arena, all backed.
+    /// Prefix backing for the pooled index. In mode 0 this also backs K/V and any owned rotation tables.
+    /// Streamed K/V slots stay in the session arena regardless of the index prefix length.
     KvArena* kv_arena = nullptr;
     int64_t n_pages = 0;
     int64_t max_cells = 0;
@@ -261,7 +257,7 @@ struct QsaState {
     int32_t* host_pos = nullptr;     ///< (n_head,) pinned
 };
 
-/// The RoPE cos/sin table (max_cells x n_rot/2 x 2 floats) is identical in every QSA layer.  `with_rope = false` sizes a
+/// Streamed layers compute rotations without a table. Otherwise `with_rope = false` sizes a
 /// state that borrows it; `share_rope` points `st` at another state's table instead of building a copy (the session
 /// builds it once, in the first QSA layer).
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope = true, int64_t ring_cells = 0);
@@ -270,16 +266,21 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
 /// Also puts the MTP drafter's K/V in a ring of its window (`ring_cells` of qsa_state_bytes/init; -1 forces a fully
 /// resident state).
 void qsa_set_kv_resident(int64_t cells);
-/// The fewest resident cells a streamed layer may have: one verify window's selections (8 queries x 2,051 cells
-/// in whole blocks) must fit at once, with room to spare.
+/// The smallest streamed pool holds a full clock sweep and two disjoint query selections.
 int64_t qsa_kv_resident_min();
+/// True when the rounded resident budget leaves pages outside the main layer's K/V pool.
+bool qsa_kv_streamed(const ModelGeometry& g, int64_t max_cells);
+/// One page per indexer block. Allow partial pages at both the score cutoff and the context tail.
+inline int qsa_stream_rows(const QsaState& st, const halo::kernels::QsaShapes& s) {
+    return (int) (st.n_slots / (s.idx_top_k / s.idx_block + 2));
+}
 /// Pinned host bytes the streamed states hold (their host copies).
 uint64_t qsa_kv_host_bytes();
 /// Store K/V as INT8 with FP16 scales per 64 values (half the VRAM of FP16). Set before sizing and initializing the
 /// session; default off.
 void qsa_set_kv_int8(bool enabled);
-/// The elastic KV: states initialized while `floor_cells` > 0 (and not streamed, not a ring) put their K/V pools in a
-/// KvArena with the first `floor_cells` cells backed, instead of in the session arena; 0 turns it off.
+/// Back the first `floor_cells` cells of the index and nonstreamed pools. Zero disables prefix backing.
+/// The drafter's ring always stays fixed.
 void qsa_set_kv_elastic(int64_t floor_cells);
 int64_t qsa_kv_elastic();
 /// Frees a state's elastic KV (no-op without one).
@@ -325,19 +326,15 @@ void stage_timing_report(int64_t n_layers);
 struct QsaBuffers {
     uint8_t* x_q8_0 = nullptr;     ///< n_embd, block_q8_0 - `attn_q` is Q2_0, whose vec_dot_type is Q8_0
     uint8_t* x_q8k = nullptr;      ///< n_embd, block_q8_K - the three K-quant projections
-    uint16_t* x_bf16 = nullptr;    ///< n_embd - the two BF16 indexer projections
     float* q_full = nullptr;       ///< n_head * 2 * head_dim: the raw `attn_q` output, q | gate per head
     float* qcur = nullptr;         ///< n_head * head_dim: the FIRST half of each head, contiguously
     float* kcur = nullptr;         ///< n_head_kv * head_dim
     float* vcur = nullptr;         ///< n_head_kv * head_dim
     float* idx_raw = nullptr;      ///< idx_key_dim: NEVER normed and NEVER rotated
     float* q_idx = nullptr;        ///< idx_q_heads * idx_key_dim
-    float* cell_scores = nullptr;  ///< max_cells
+    float* cell_scores = nullptr;  ///< one query, max_cells / idx_block + 2 block scores
     int32_t* ids = nullptr;        ///< cap = qsa_selection_width(kTopkMaxCells, s)
-    uint16_t* k_scratch = nullptr; ///< cap * n_head_kv * head_dim
-    uint16_t* v_scratch = nullptr;
     float* attn = nullptr;         ///< n_head * head_dim
-    uint16_t* attn16 = nullptr;    ///< n_head * head_dim, for a fp16-activation consumer
     /// `attn * sigmoid(gate)` in f32 and then in Q8_K - what `attn_output` ACTUALLY wants.  Its weights are
     /// Q4_K/Q5_K/Q6_K, whose `vec_dot_type` is Q8_K, and the fp16 path is off against the reference.
     float* attn32 = nullptr;
@@ -360,12 +357,10 @@ uint64_t qsa_buffers_init(const ModelGeometry& g, int64_t max_cells, void* base,
 ///   * `q_full` is split into q and gate by HALVES of each head's 2*head_dim block, contiguous, not
 ///     interleaved - `qsa_gate_apply` reads the second half and `qcur` is copied out of the first.
 ///
-/// THE THREE ACTIVATION FORMATS FOLLOW the activation contract, and they are not interchangeable:
-/// `attn_q` is Q2_0 (Q8_0 activation), `attn_k`/`attn_v`/`attn_output` are K-quants (Q8_K), and the two
-/// indexer projections are BF16 (bf16).
+/// The BF16 indexer projections read `x` directly. Canonical quantized projections use Q8_0 or Q8_K.
 bool qsa_layer(const WeightTable& tables, const ModelGeometry& g, int64_t layer, int64_t pos, int32_t pos_base,
                const QsaState& st, const QsaBuffers& b, const float* x, float* out, void* stream,
-               std::string& err, float* dump = nullptr);
+               std::string& err);
 
 // ================================ THE DOORBELL ================================
 
@@ -425,16 +420,6 @@ struct BlockBuffers {
     float* gr_rs = nullptr;                   ///< hc: the fused read's per-stream 1/rms
     uint8_t* head_q8k = nullptr;              ///< `q8k_bytes(n_embd)`: the head's Q8_K activation image
     halo::kernels::GrWorkspace gr;          ///< `gr_read`'s scratch
-
-    /// THE HALF-LEVEL ORACLE, and it is a HOST buffer of `(2 * n_embd + 2 * hc + n_head * head_dim)` floats
-    /// PER LAYER: `[0, n_embd)` the attention half's `block_out`, `[n_embd, 2*n_embd)` the MoE half's, the two
-    /// `hc`-vectors of `inject`, and finally the QSA layers' PRE-GATE attention (`n_head * head_dim`, unused by
-    /// GDN).  The residual ladder (`session_loop`'s `dump_layers`) says WHICH LAYER diverges; this says which
-    /// stage, and it is the only way to separate the reference's `linear_attn_out-<l>` from its `ffn_out-<l>`
-    /// without re-deriving one of them.  The copies are issued from inside `block_layer_pre`/`_post`, so they
-    /// are recorded as nodes of the per-layer captured graph and replay with the layer they belong to.  Null
-    /// means no dumping, which is the default and costs nothing.
-    float* dump = nullptr;
 };
 
 uint64_t block_buffers_bytes(const ModelGeometry& g);

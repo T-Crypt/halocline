@@ -1,0 +1,41 @@
+{
+  "argv": [
+    "ctest",
+    "--test-dir",
+    "/home/sam/halo-review-796/qwen/repair188/build-host",
+    "-L",
+    "gpu",
+    "-j1",
+    "--no-tests=error",
+    "--tests-from-file",
+    "/home/sam/halo-review-796/evidence/replay188/0/names",
+    "-V",
+    "--output-junit",
+    "/home/sam/halo-review-796/evidence/replay188/0/cases.xml"
+  ],
+  "exit": 0,
+  "host": [
+    1797818534.9730058,
+    [
+      0.244140625,
+      0.58056640625,
+      1.43798828125
+    ],
+    "1, 16"
+  ],
+  "finish": [
+    1797818657.1555161,
+    [
+      1.9921875,
+      1.1259765625,
+      1.52392578125
+    ]
+  ],
+  "delta": {
+    "pswpin": 12,
+    "pswpout": 0,
+    "pgscan_direct": 0,
+    "pgscan_kswapd": 346720,
+    "pgmajfault": 27
+  }
+}
