@@ -206,6 +206,7 @@ Each branch builds from its own clone and serves on its own port. `main` uses 80
 | [docs/building.md](docs/building.md) | Build, install, tests, pack checks and benchmarks. |
 | [docs/windows.md](docs/windows.md) | Windows via WSL2: setup, differences and the experimental status. |
 | [docs/running.md](docs/running.md) | Server start-up, parallel requests, the log, the stats page, sleep and memory limits. |
+| [docs/clients.md](docs/clients.md) | Client config files for Claude Code and Codex, and what is not qualified yet. |
 | [docs/configuration](docs/configuration/index.md) | Every setting, security, GPU choice, documents and sampling. |
 | [docs/console.md](docs/console.md) | The console: one page and one port for every model on the machine. |
 | [docs/hosting.md](docs/hosting.md) | CPU, RAM and PCIe: what makes the sparse path faster and what to measure. |

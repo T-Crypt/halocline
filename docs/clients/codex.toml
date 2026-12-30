@@ -1,0 +1,14 @@
+model = "Qwen3.8-27B UD-Q4_K_XL"
+model_provider = "halocline"
+# Replace with the absolute path to your copy of codex-models.json.
+model_catalog_json = "/absolute/path/to/codex-models.json"
+web_search = "disabled"
+
+[model_providers.halocline]
+name = "Halocline"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+supports_websockets = false
+requires_openai_auth = false
+# Optional client-side variable containing the configured Halocline serving key.
+# env_key = "HALOCLINE_API_KEY"
