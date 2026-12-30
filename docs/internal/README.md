@@ -15,3 +15,4 @@ research recipe and the reference machine. They record how the engine was built 
 | [`VRAM_BUDGET_AUDIT.md`](VRAM_BUDGET_AUDIT.md) | the 2026-12-18 VRAM and pinned-RAM budget audit (port row E7, issue #79 context) |
 | [`CPU_KERNELS_M6_AUDIT.md`](CPU_KERNELS_M6_AUDIT.md) | the 2026-12-18 CPU kernels and tokenizer audit (port row M6: Q5_0 offset, AVX2 IQ tiles, tokenizer speed) |
 | [`research/qwen4-a3b-plans-2026-12/`](research/qwen4-a3b-plans-2026-12/README.md) | the 2026-12-09 A3B roadmap: pilots with go/no-go thresholds, rejected ideas, corrected facts |
+| [`design/serve-latency-evals.md`](design/serve-latency-evals.md) | measurement plan (planned, 2026-12-29) for conversation-cache isolation, restore break-even and first-token fairness on the reference card |
