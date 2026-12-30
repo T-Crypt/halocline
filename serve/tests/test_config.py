@@ -28,6 +28,7 @@ from serve.config import (  # noqa: E402
     model_settings,
     parallel_count,
     parse_settings,
+    queue_count,
     sampling_defaults_from_config,
     sampling_items,
     start_items,
@@ -490,7 +491,7 @@ class EveryOption(unittest.TestCase):
             return True
         if act.choices:
             return [c for c in act.choices][-1]
-        if act.type is int or act.type is parallel_count or act.type is budget_count:
+        if act.type is int or act.type is parallel_count or act.type is budget_count or act.type is queue_count:
             return 7
         if act.dest == "answer_room":
             return 7

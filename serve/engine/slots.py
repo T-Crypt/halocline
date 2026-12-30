@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import itertools
 
+from serve.engine.errors import QUEUE_FULL_MESSAGE, QueueFull
+
 OVERTAKE_MAX = 4        # times a waiting request may be passed by later ones before it must go next
 
 
@@ -18,10 +20,13 @@ class AdmissionQueue:
     first only when `hit` says its prompt resumes a slot's held prefix, and not past the oldest's overtake budget.
     All calls are made under the caller's lock."""
 
-    def __init__(self, overtake_max: int = OVERTAKE_MAX):
+    def __init__(self, overtake_max: int = OVERTAKE_MAX, limit: int = 0):
         self.overtake_max, self.waiters, self._tickets = overtake_max, [], itertools.count()
+        self.limit = limit               # most waiters; 0 is no limit
 
     def join(self) -> Waiter:
+        if self.limit and len(self.waiters) >= self.limit:
+            raise QueueFull(QUEUE_FULL_MESSAGE)
         w = Waiter(next(self._tickets))
         self.waiters.append(w)
         return w

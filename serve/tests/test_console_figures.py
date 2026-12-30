@@ -128,7 +128,7 @@ class Totals(unittest.TestCase):
     def setUp(self):
         tok = ByteTokenizer()
         self.engine = Done(tok, "Hello.", max_context=16384, delay_s=0.002, batch=4)
-        self.svc = Service(self.engine, tok, ChatTemplate.from_file(TEMPLATE))
+        self.svc = Service(self.engine, tok, ChatTemplate.from_file(TEMPLATE), queue_limit=64)
         self.httpd = serve(self.svc, port=0)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.addCleanup(self.httpd.server_close)

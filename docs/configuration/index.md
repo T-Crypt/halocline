@@ -80,6 +80,7 @@ Command line `--name`; the Where column says which config block takes it.
 | `min-free-vram-mib` | entry | integer | off | Load an unloaded model only when this much VRAM is free; else 503. |
 | `grammar` | entry | switch (`--no-grammar`) | on | Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400. |
 | `max-payload-mib` | server | MiB | `256` | Largest request body the server reads; a bigger one gets a 413. |
+| `queue-limit` | server | integer, at least 1 (`0` is refused) | `16` | Most generation requests that may wait for a turn or for a free slot; one more gets HTTP 429 with `error.code` `queue_full`. The default 16 is not measured yet and awaits a measured burst. |
 | `debug` | server | switch | off | One log line per request, and the raw model text. |
 | `request-lines` | server | switch | off | Echo the per-request summary on stdout. |
 | `temperature`, `top-p`, `top-k`, `min-p`, `presence-penalty`, `frequency-penalty`, `repetition-penalty`, `penalty-last-n`, `seed` | entry | number (`top-k`, `penalty-last-n`, `seed`: integer) | the model file's `sampling`, else the engine's | Default for a request that leaves the field out. See [sampling](sampling.md). |
@@ -198,6 +199,8 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | --- | --- | --- | --- | --- |
 | `parallel` | entry | 1..8 | 1 | Serve N requests at once. Sets the engine's `batch`. Each slot holds `max-context / N`; with `kv-resident`, each slot keeps only those cells in VRAM. |
 | `slot-full-context` | entry | switch | off | Give every slot the whole `max-context`, at N times the KV. |
+
+2026-12-29: `queue-limit` bounds the requests waiting for a turn or a free slot on both the single-stream path and `--parallel`. The default 16 awaits a measured burst.
 
 ## Conversation cache
 

@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from serve.engine.errors import ClientGone, EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
+from serve.engine.errors import (ClientGone, EngineDied, EngineSilent, EngineStartError, EngineStarting, EngineStuck,
+                                 GpuBusy, ModelBusy, QUEUE_FULL_MESSAGE, QueueFull)
 from serve.engine.mock import Engine
 from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, OutputParser, effort_kwargs, images_of, mark_think_literals,
                             media_of, unmark_think_literals)
@@ -24,7 +25,7 @@ from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND,
 from serve.engine.vision import (IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision)
 from serve.api.grammar import grammar_spec, unenforced
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, Channels as LogprobChannels, entry as logprob_entry
-from serve.config import GRAMMAR_DEFAULT
+from serve.config import GRAMMAR_DEFAULT, QUEUE_LIMIT_DEFAULT
 
 
 def available_ram_mib() -> int | None:
@@ -170,12 +171,14 @@ class Service:
     def __init__(self, engine: Engine, tokenizer, template: ChatTemplate, model_name: str = "halo",
                  vision: Vision | None = None, sampling_defaults: dict | None = None,
                  fit_max_tokens: bool = False, grammar: bool = GRAMMAR_DEFAULT, grammar_engine: bool = True,
-                 dialect: Dialect | None = None, video_max_tokens: int = VIDEO_MAX_TOKENS):
+                 dialect: Dialect | None = None, video_max_tokens: int = VIDEO_MAX_TOKENS,
+                 queue_limit: int = QUEUE_LIMIT_DEFAULT):
         self.engine, self.tok, self.template, self.model, self.vision = engine, tokenizer, template, model_name, vision
         self.dialect = dialect or dialect_for(None)      # how this model's prompts and replies are written
         self.literals = self.dialect.literal_tags(control_literals(tokenizer))   # control texts that stay text inside a message
         self._marks = None                            # control token id -> the Detokenizer's mark for it
         self.fit_max_tokens = fit_max_tokens          # clamp the output cap instead of a 400
+        self.queue_limit = queue_limit                # waiting requests before a generation request gets a 429
         self.video_max_tokens = video_max_tokens      # one video's merged tokens over all its groups
         self._video_reserve: tuple[int, int] | None = None   # (frames ceiling it was derived at, the reserve)
         self.grammar = grammar                        # the `grammar` option: every tool or JSON request gets one
@@ -235,6 +238,20 @@ class Service:
         self.thinking_loop_lines = 128                   # a window of thinking lines this long, 3/16 distinct, ends it (0: off)
         self.anthropic_think_unasked = True               # "anthropic_thinking": "on_request" -> False
         self.stop_ids = {t for s in self.dialect.stop_texts for t in tokenizer.encode(s, parse_special=True)}
+
+    @property
+    def queue_limit(self) -> int:
+        return self._queue_limit
+
+    @queue_limit.setter
+    def queue_limit(self, n: int) -> None:
+        self._queue_limit = int(n)
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            engine.queue_limit = self._queue_limit
+            admission = getattr(engine, "admission", None)
+            if admission is not None:
+                admission.limit = self._queue_limit
 
     @property
     def marks(self) -> dict:
@@ -680,14 +697,31 @@ class Service:
             reading = self.status.get("busy") and self.status.get("first_token") is None
         return getattr(self.engine, "prefill_tok_s_mean", None) if reading else 0.0
 
+    def _engine_waiting(self, total: int) -> int:
+        """The engine's own waiting requests: a turn on its controls or a free batch slot."""
+        depth = getattr(self.engine, "queue_depth", None)
+        return depth() if total and depth else 0
+
+    def waiting_count(self) -> int:
+        """Requests waiting for a turn or a free slot; the running ones are not counted."""
+        total = int(getattr(self.engine, "batch", 0) or 0)
+        with self.status_lock:
+            queued = int(self.status.get("queued") or 0)
+        return queued + self._engine_waiting(total)
+
+    def check_queue(self) -> None:
+        """Raise QueueFull when as many requests as --queue-limit allows already wait for a turn or a slot."""
+        if self.queue_limit and self.waiting_count() >= self.queue_limit:
+            self._drop_embedding()
+            raise QueueFull(QUEUE_FULL_MESSAGE)
+
     def slot_stats(self) -> dict:
         """Request slots: how many exist, how many requests run in them, and how many wait for one."""
         total = int(getattr(self.engine, "batch", 0) or 0)
         with self.status_lock:
             running = len(self.live_reqs) if total else int(bool(self.status.get("busy")))
             queued = int(self.status.get("queued") or 0)
-        depth = getattr(self.engine, "queue_depth", None)
-        waiting = depth() if total and depth else 0
+        waiting = self._engine_waiting(total)
         return {"total": max(1, total), "active": max(0, min(max(1, total), running - waiting)),
                 "queue_depth": queued + waiting}
 
@@ -1006,10 +1040,15 @@ class Service:
         try:
             return self._prepare(messages, tools, kwargs, max_new, force, image_access or self.image_sources)
         except BaseException:
-            if self.embeddings.path:
-                Path(self.embeddings.path).unlink(missing_ok=True)
-                self.embeddings.path = None
+            self._drop_embedding()
             raise
+
+    def _drop_embedding(self) -> None:
+        """Delete this request thread's encoded image embedding file, if prepare made one."""
+        path = getattr(self.embeddings, "path", None)
+        if path:
+            Path(path).unlink(missing_ok=True)
+            self.embeddings.path = None
 
     def _prepare_text(self, messages, tools, kwargs, max_new, force):
         """The text path: the engine tokenizes, so the server sends the rendered prompt as it is and settles the
@@ -1087,6 +1126,7 @@ class Service:
                 raise ModelBusy("too many images are waiting to be encoded; try again shortly")
             self.images_waiting += held
         try:
+            self.check_queue()                      # a full queue refuses before waiting for the encoder's turn
             # encode under the fifo: the encoder and a running engine must not use the GPU together
             with self.fifo:
                 if getattr(self.vision, "in_engine", False):   # the encoder lives in the engine: it must be running
@@ -1366,12 +1406,22 @@ class Service:
         st = {} if par else self.status
         rate = collections.deque(maxlen=RATE_SAMPLES) if par else self.rate
         wait_key = object()                             # this request's entry in self.waiting
+        refused = False
         with self.status_lock:
-            self.status["queued"] += 1
-            if not par:
-                self.waiting[id(wait_key)] = {"api": "anthropic" if path == "/v1/messages" else "openai",
-                                              "model": getattr(self.request_ctx, "model", None) or self.model,
-                                              "prompt_tokens": len(ids), "started": time.time()}
+            total_slots = int(getattr(self.engine, "batch", 0) or 0)
+            engine_waiting = self._engine_waiting(total_slots) if self.queue_limit else 0
+            waiting_now = int(self.status.get("queued") or 0) + engine_waiting
+            if self.queue_limit and waiting_now >= self.queue_limit:
+                refused = True
+            else:
+                self.status["queued"] += 1
+                if not par:
+                    self.waiting[id(wait_key)] = {"api": "anthropic" if path == "/v1/messages" else "openai",
+                                                  "model": getattr(self.request_ctx, "model", None) or self.model,
+                                                  "prompt_tokens": len(ids), "started": time.time()}
+        if refused:
+            self._drop_embedding()
+            raise QueueFull(QUEUE_FULL_MESSAGE)
         try:
             # batch slots run requests concurrently, so no fifo
             turn = contextlib.ExitStack()
@@ -1574,6 +1624,10 @@ class Service:
                         except ValueError as e:             # the engine's ERR line
                             finish = "error"
                             print(f"[server] error: engine reported {e}", flush=True)
+                            raise
+                        except QueueFull:                   # refused for a slot after it was counted
+                            with self.status_lock:
+                                st["busy"] = False
                             raise
                         except GeneratorExit:               # the client went away
                             leaving = True                  # an unacknowledged STOP below must not replace this
