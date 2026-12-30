@@ -25,6 +25,7 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_l
 from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
+from serve.api import completions as completions_api
 from serve.api import score as score_api
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
@@ -556,6 +557,8 @@ def make_handler(target: Service | Router):
                         self._responses(req)
                     elif path == "/v1/chat/completions":
                         self._openai(req)
+                    elif path == "/v1/completions":
+                        self._completions(req)
                     elif path == "/v1/chat/completions/count_tokens":
                         self._count_chat_tokens(req)
                     elif path == "/v1/messages":
@@ -768,6 +771,16 @@ def make_handler(target: Service | Router):
             except ValueError as e:                          # engine ERR after the stream started: no 400 now
                 err = {"error": {"type": "server_error", "message": str(e)}}
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+
+        def _completions(self, req):
+            """POST /v1/completions: raw text or token-id completions (serve/api/completions.py)."""
+            completions_api.check(req)
+            checked_sampling(req)
+            stop_strings(req)
+            self._take_turn(False)
+            self.svc.load()
+            cancel = self._client_cancel()
+            self._json(200, completions_api.respond(self.svc, req, cancel, session=self._session_id(req)))
 
         def _score(self, req):
             """POST /v1/score: teacher-forced logprobs of a continuation, nothing generated."""
