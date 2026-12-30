@@ -158,3 +158,28 @@ while video is on) that this model takes video parts now (image input on, a mode
 
 The model's GGUF metadata keys `general.sampling.temp`, `top_p`, `top_k`, `min_p`, `penalty_repeat` and `penalty_last_n` are the defaults of
 the matching fields. A bad value stops the start. The defaults in effect print on the model's line (`temp=1.0 top_p=0.95 ...`).
+
+## Raw completions: `POST /v1/completions` (2026-12-29)
+
+OpenAI-compatible raw text completions, without a chat template, a thinking budget or a parser. Eval tools such as
+LocalBench call it with `echo: true` and `logprobs: 40` to read prompt-token log probabilities.
+
+```json
+{"model": "halo", "prompt": "The capital of France is", "max_tokens": 8, "logprobs": 5, "echo": true}
+```
+
+| Field | Value |
+| --- | --- |
+| `prompt` | Required. A string, an array of strings (one choice per prompt), a token-ID array, or an array of token-ID arrays. Empty text and empty token arrays get a 400. |
+| `max_tokens` | Integer >= 0. Omitted is 16. `0` generates nothing; with `echo: true` it returns the prompt only. |
+| `echo` | `true` returns the prompt text before the generated text. |
+| `logprobs` | Integer 0..256. With `max_tokens` > 0 the limit is 20 (the engine's generated-token limit); up to 256 applies to prompt scoring with `max_tokens: 0`. Each choice gets `logprobs: {tokens, token_logprobs, top_logprobs, text_offset}`. Prompt token 0 has `null` logprob and `null` top_logprobs. |
+| `stop`, `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `penalty_last_n`, `seed`, `relaxed_drafting` | As in Chat Completions (see the table above). |
+| `stream`, `stream_options` | Not supported. `stream: true` gets a 400 naming `stream`. |
+| `n`, `best_of` | Only `1` is supported; any other value gets a 400 naming the field. |
+| `suffix`, `tools`, `tool_choice`, `logit_bias` and any other field | A 400 naming the field. |
+
+Generated tokens use the normal generation path. Prompt logprobs with `echo: true` come from the teacher-forced score
+path (`POST /v1/score` with token 0 as the prompt prefix), so token 0 is `null` and the rest match `/v1/score` with the
+same `top_k` (the request's `logprobs`). The answer has `object: "text_completion"`, `id`, `created`, `model`,
+`choices`, and `usage` with `prompt_tokens`, `completion_tokens` and `total_tokens`.
