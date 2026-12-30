@@ -215,6 +215,8 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | `conversation-cache-disk-mib` | engine | MiB | 0 (off) | Disk budget for parked conversations. [running](../running.md#conversations-on-disk---conversation-cache-disk-mib) |
 | `conversation-cache-dir` | engine | directory | model cache folder | Another folder for the disk tier. |
 
+Eviction policy (2026-12-29): under the RAM budget and slot cap, the cache evicts parked conversations that were never restored in park order (oldest first). A conversation restored before ranks by saved prefill tokens per byte, scaled by its restore count. Idle slot conversations still leave oldest first.
+
 ## Vision
 
 | Setting | Where | Type, values | Default | What it does |
