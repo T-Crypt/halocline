@@ -20,6 +20,7 @@ import json
 import time
 import uuid
 
+from serve.api.errors import error_body
 from serve.api.logprobs import MAX_TOP as MAX_TOP_LOGPROBS, REQUEST_KEY as LOGPROBS_KEY
 from serve.frontend import IMAGE_PARTS, VIDEO_PARTS, Event, _late_system_to_user, _parts_of, effort_kwargs, stable_tool_order
 
@@ -39,12 +40,6 @@ class ResponsesError(ValueError):
 
     def body(self):
         return error_body(str(self), self.kind, self.param, self.code, self.extra)
-
-
-def error_body(message, kind="invalid_request_error", param=None, code=None, extra=None) -> dict:
-    """The Responses form of a request error. `extra` carries any counts the caller holds that a client can act on,
-    as a context overflow's token counts."""
-    return {"error": {"message": message, "type": kind, "param": param, "code": code, **(extra or {})}}
 
 
 def new_id(prefix: str) -> str:

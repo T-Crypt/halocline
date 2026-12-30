@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from serve.api import responses as responses_api
-from serve.api.responses import error_body as responses_error_body
+from serve.api.errors import error_body
 from serve import ROOT
 from serve.api.anthropic import anthropic_collect, anthropic_events
 from serve.api.documents import sources as document_sources
@@ -289,7 +289,7 @@ def make_handler(target: Service | Router):
         def _stream_error(self, obj) -> None:
             """An error after the stream's headers went out (a request that waited for a swap), in the API's own form."""
             path = self.path.split("?")[0].rstrip("/")
-            err = obj.get("error") if isinstance(obj.get("error"), dict) else {"message": str(obj)}
+            err = obj.get("error") if isinstance(obj.get("error"), dict) else error_body(str(obj), "server_error", code="server_error")["error"]
             if path == "/v1/messages":
                 data = b"event: error\ndata: " + json.dumps({"type": "error", "error": err}, ensure_ascii=False).encode() + b"\n\n"
             elif path == "/v1/responses":
@@ -332,7 +332,7 @@ def make_handler(target: Service | Router):
                     print(f"[server] error: refused a request with no API key from the network or a proxy (peer "
                           f"{self.client_address[0]}). Send the key in {svc.key_source}, or start with --no-api-key",
                           flush=True)
-            self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong API key"}})
+            self._json(401, error_body("missing or wrong API key", "authentication_error"))
             return False
 
         def _needs_key(self) -> bool:
@@ -465,7 +465,7 @@ def make_handler(target: Service | Router):
                 try:
                     r = router.shown().unload()
                 except EngineStuck as e:
-                    self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                    self._json(503, error_body(str(e), "server_error", code="server_error"))
                     return
                 self._json(409 if r == "busy" else 200, {"status": r})
                 return
@@ -476,7 +476,7 @@ def make_handler(target: Service | Router):
                     self.svc.load()
                     self._json(200, {"status": "loaded"})
                 except (GpuBusy, EngineDied) as e:
-                    self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                    self._json(503, error_body(str(e), "server_error", code="server_error"))
                 except ClientGone:
                     pass
                 finally:
@@ -487,15 +487,15 @@ def make_handler(target: Service | Router):
                 if not isinstance(req, dict):
                     raise ValueError("send a JSON object")
                 if path.startswith("/v1/responses/"):        # nothing is stored
-                    self._json(404, responses_error_body("this server keeps no responses (stateless); send the "
-                                                         "whole conversation to POST /v1/responses", code="not_found"))
+                    self._json(404, error_body("this server keeps no responses (stateless); send the "
+                                               "whole conversation to POST /v1/responses", code="not_found"))
                     return
                 if path in ("/v1/load", "/v1/unload"):
                     if not self._own_page("the model can be loaded or unloaded"):
                         return
                     target = router.shown() if req.get("model") is None else router.service_for(req["model"])
                     if target is None:
-                        self._json(404, {"error": {"message": "model not found"}})
+                        self._json(404, error_body("model not found"))
                         return
                     self.svc = target
                     if path == "/v1/unload":
@@ -539,7 +539,7 @@ def make_handler(target: Service | Router):
                     try:
                         self._json(200, router.vram(r))
                     except EngineDied as e:
-                        self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                        self._json(503, error_body(str(e), "server_error", code="server_error"))
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer routes name no model: the shown one's tokenizer, as /props describes it
@@ -569,31 +569,23 @@ def make_handler(target: Service | Router):
                     elif path == "/detokenize":
                         self._detokenize(req)
                     else:
-                        self._json(404, {"error": {"message": "not found"}})
+                        self._json(404, error_body("not found"))
             except EngineError as e:                         # the engine failed: not the request's fault
-                if path == "/v1/responses":
-                    self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
-                else:
-                    self._json(500, {"error": {"type": "server_error", "message": str(e)}})
+                self._json(500, error_body(str(e), "server_error", code="server_error"))
             except BadBody as e:
-                if path == "/v1/responses":
-                    self._json(e.status, responses_error_body(str(e)))
-                else:
-                    self._json(e.status, {"error": {"type": "invalid_request_error", "message": str(e)}})
+                self._json(e.status, error_body(str(e)))
             except ValueError as e:
                 counts = e.fields() if isinstance(e, ExceedsContext) else {}      # an overflow names what to retry at
-                if path == "/v1/responses":
-                    self._json(400, responses_error_body(str(e), extra=counts))
-                else:
-                    self._json(400, {"error": {"type": "invalid_request_error", "message": str(e), **counts}})
+                code = "context_length_exceeded" if isinstance(e, ExceedsContext) else None
+                self._json(400, error_body(str(e), code=code, extra=counts))
             except ModelBusy as e:
-                self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
+                self._json(409, error_body(str(e), "model_busy", code="model_busy"))
             except (GpuBusy, EngineStarting) as e:
-                self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                self._json(503, error_body(str(e), "server_error", code="server_error"))
             except EngineDied as e:                          # before the answer started
-                self._json(503, {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}})
+                self._json(503, error_body(f"{e}; the next request restarts it", "server_error", code="server_error"))
             except EngineStuck as e:                         # the engine could not be ended
-                self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                self._json(503, error_body(str(e), "server_error", code="server_error"))
             except ClientGone:                               # it left while queued
                 pass
             finally:
@@ -612,15 +604,15 @@ def make_handler(target: Service | Router):
             name = parse_qs(urlsplit(self.path).query).get("model", [None])[0]
             svc = router.shown() if name is None else router.service_for(name)
             if svc is None:
-                self._json(404, {"error": {"message": "model not found"}})
+                self._json(404, error_body("model not found"))
                 return
             try:
                 svc.wait_load()                              # a load in progress is waited for, not refused
             except (GpuBusy, EngineDied) as e:
-                self._json(503, {"error": {"type": "server_error", "message": str(e)}})
+                self._json(503, error_body(str(e), "server_error", code="server_error"))
                 return
             if not svc.loaded() and not getattr(svc.engine, "unloaded", False):
-                self._json(503, {"error": {"message": "the engine is not running"}})
+                self._json(503, error_body("the engine is not running"))
                 return
             names = {"repetition_penalty": "repeat_penalty", "penalty_last_n": "repeat_last_n"}
             params = {names.get(k, k): v for k, v in svc.sampling_defaults.items()
@@ -726,7 +718,7 @@ def make_handler(target: Service | Router):
             if anthropic:
                 self._json(404, {"type": "error", "error": {"type": "not_found_error", "message": text}})
             else:
-                self._json(404, responses_error_body(text, "invalid_request_error", "model", "model_not_found"))
+                self._json(404, error_body(text, "invalid_request_error", "model", "model_not_found"))
 
         def _openai(self, req):
             messages, tools, kw, force, prompt_tools = self._openai_input(req)
@@ -763,10 +755,10 @@ def make_handler(target: Service | Router):
                 cancel.set()                                 # client left: stop the engine
                 chunks.close()
             except EngineDied as e:                          # mid-stream
-                err = {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}}
+                err = error_body(f"{e}; the next request restarts it", "server_error", code="server_error")
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
             except ValueError as e:                          # engine ERR after the stream started: no 400 now
-                err = {"error": {"type": "server_error", "message": str(e)}}
+                err = error_body(str(e), "server_error", code="server_error")
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
 
         def _score(self, req):
@@ -789,9 +781,9 @@ def make_handler(target: Service | Router):
             except ResponsesError as e:
                 return self._json(e.status, e.body())
             except ModelBusy as e:
-                return self._json(409, responses_error_body(str(e), "server_error", code="model_busy"))
+                return self._json(409, error_body(str(e), "server_error", code="model_busy"))
             except (GpuBusy, EngineStarting, EngineStuck, EngineDied) as e:
-                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
+                return self._json(503, error_body(str(e), "server_error", code="server_error"))
             cancel = self._client_cancel()
 
             def events():
@@ -822,10 +814,10 @@ def make_handler(target: Service | Router):
                 try:
                     result = responses_api.collect(items)
                 except EngineDied as e:
-                    return self._json(503, responses_error_body(f"{e}; the next request restarts it", "server_error",
-                                                                code="server_error"))
+                    return self._json(503, error_body(f"{e}; the next request restarts it", "server_error",
+                                                      code="server_error"))
                 except EngineError as e:                     # the engine failed
-                    return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
+                    return self._json(500, error_body(str(e), "server_error", code="server_error"))
                 except ValueError as e:                      # the engine refused the request
                     ours = isinstance(e, ExceedsContext)
                     err = ResponsesError(str(e), "input", "context_length_exceeded" if ours else None,

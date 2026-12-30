@@ -63,6 +63,17 @@ without them.
 - 2026-12-06: every close the server writes is also named in the usage (`thinking_closed`, below), so a client need not
   infer it from a missing logprobs entry.
 
+## Streaming usage and error bodies (2026-12-29)
+
+- **`stream_options.include_usage`.** On `/v1/chat/completions` with `"stream": true` and
+  `"stream_options": {"include_usage": true}`, every chunk carries `usage: null`, the finish chunk keeps its
+  `finish_reason` with `usage: null`, and a final chunk with `choices: []` and the total `usage` comes before
+  `[DONE]`, as OpenAI documents. `timings` rides that final usage chunk. Without the flag, or with it `false`, the
+  finish chunk keeps the usage as before.
+- **OpenAI-shaped error bodies.** Chat Completions and the other OpenAI-shaped routes return `type`, `message`,
+  `param` and `code`; a context overflow sets `code: "context_length_exceeded"` and `param: null` beside its token
+  counts. Responses errors already used this shape.
+
 ## Score a given text: `POST /v1/score`
 
 Since 0.5.4. The server reads a prompt and returns the log-probability of each token of a `continuation` you supply. It
