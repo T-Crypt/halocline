@@ -12,6 +12,8 @@ import subprocess
 import threading
 import time
 
+from console import berth as berth_mod
+from console import telemetry as telem
 from console.fleet import mask_args
 from console.supervisor import Supervisor, fetch_json, get_json
 from serve.util.telemetry import Telemetry
@@ -48,6 +50,12 @@ class Collector:
         self.read_prev: dict = {}                                   # (model, slot) -> (time, prefill_done) during a read
         self.seen: dict[str, set] = collections.defaultdict(set)    # request ids already turned into prefill points
         self.prefill_done: list[tuple[float, float]] = []            # (time, t/s) of requests finished since the sample
+        self.telem_page: telem.TelemetryPage | None = None          # /dev/shm/halo-telem-<port> of the active model
+        self.telem_port: int | None = None
+        self.telem_prev: bytes | None = None                        # last dense payload sent to viewers (XOR basis)
+        self.telem_frame: dict | None = None                        # newest binary delta frame for /api/stream
+        self.berth: dict = {}                                       # {model: lease pill} from Berth, when known
+        self.berth_at = 0.0
         self.stopping = threading.Event()
         threading.Thread(target=self._loop, daemon=True, name="collector").start()
 
@@ -118,6 +126,13 @@ class Collector:
         }
         with self.lock:
             self.live.append(row)
+        self._telemetry_tick(m, now)
+        if now - self.berth_at >= (5.0 if self.viewers else 30.0):
+            self.berth_at = now
+            try:
+                self.berth = berth_mod.read_pills(self.sup.fleet)
+            except Exception:  # noqa: BLE001 - Berth is optional; never stop collection
+                self.berth = {}
         if self.history is not None and now - self.sampled >= SAMPLE_EVERY:
             self.sampled = now
             recent = [r for r in self.live if r["t"] > now - SAMPLE_EVERY]
@@ -132,6 +147,48 @@ class Collector:
         if now - self.apps_at >= (APPS_EVERY if self.viewers else APPS_IDLE):
             self.apps_at = now
             self.apps = gpu_apps()
+
+    # ------------------------------------------------------------------ glass-box telemetry (phase 2 page)
+    def _telem_close(self) -> None:
+        if self.telem_page is not None:
+            self.telem_page.close()
+        self.telem_page, self.telem_port, self.telem_prev, self.telem_frame = None, None, None, None
+
+    def _telemetry_tick(self, m, now: float) -> None:
+        """Read the engine's shm page while a viewer watches, write viewer_ns so the engine packs, and turn the dense
+        arrays into one XOR + zlib + base64 delta frame.  No viewer, no viewer_ns write and no frame."""
+        if m is None:
+            self._telem_close()
+            return
+        if self.telem_port != m.port:
+            self._telem_close()
+            self.telem_port = m.port
+            self.telem_page = telem.try_open(m.port)
+        if self.viewers <= 0:
+            self.telem_prev, self.telem_frame = None, None
+            return
+        if self.sup.state.get(m.name) not in ("ready", "loading", "external", "stopping"):
+            self.telem_frame = None
+            return
+        if self.telem_page is None or not self.telem_page.awake():
+            self.telem_page = telem.try_open(m.port)
+        if self.telem_page is None:
+            self.telem_frame = None
+            return
+        try:
+            self.telem_page.touch_viewer()
+            reading = self.telem_page.read()
+        except (OSError, ValueError):
+            reading = None
+        if reading is None:
+            self.telem_frame = None
+            return
+        prev = self.telem_prev
+        try:
+            frame, payload = telem.build_frame(prev, reading)
+        except (KeyError, TypeError, ValueError):
+            frame, payload = telem.build_frame(None, reading)
+        self.telem_prev, self.telem_frame = payload, frame
 
     @staticmethod
     def _start_of(metrics) -> object:
@@ -203,6 +260,8 @@ class Collector:
                     "metrics_at": self.metrics_at.get(name) if name else None,
                     "metrics_refused": bool(name and self.refused.get(name)),
                     "slots": self.slots.get(name, []) if name else [], "apps": self.apps,
+                    "telem": getattr(self, "telem_frame", None), "leases": getattr(self, "berth", {}),
+                    "telem_ready": bool(getattr(self, "telem_page", None) and self.telem_page.valid()),
                     "static": self.tel.static, "hw": self.host}
 
     def model_metrics(self, name: str) -> dict | None:

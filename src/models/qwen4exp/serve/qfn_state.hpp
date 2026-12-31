@@ -57,6 +57,7 @@
 #include "halo/spec/draft_policy.hpp"
 #include "halo/spec/suffix_drafter.hpp"
 #include "halo/core/progress.hpp"
+#include "halo/core/telemetry_shm.hpp"
 #include "halo/vision/encoder_cuda.hpp"
 #include "halo/vision/mmproj.hpp"
 #include "halo/vision/preprocess.hpp"
@@ -141,6 +142,7 @@ class QfnRuntime final : public Runtime, private Context {
 public:
     explicit QfnRuntime(Context& context)
         : Runtime(context.o, context.model_file, context.err, context.n_vocab, context.grammar_vocab), Context(context) {}
+    ~QfnRuntime() override;
     int init_before_input() override;
     int init_after_input() override;
     void after_input_start() override;
@@ -249,6 +251,23 @@ private:
     int S_mtp{};
     std::vector<int32_t> res_at_start{};
     std::vector<int32_t> prof_rank_start{};
+    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>, see core/telemetry_shm.hpp).  The poll runs on
+    // progress_at: one relaxed viewer load and return when nobody watches; packs host state while a viewer does.
+    halo::core::HaloTelemShm* telem_page_{};
+    int telem_fd_{-1};
+    bool telem_hook_{};
+    std::atomic<uint64_t> telem_stale_v_{0};
+    std::atomic<uint64_t> telem_last_pack_ns_{0};
+    std::atomic_flag telem_busy_ = ATOMIC_FLAG_INIT;
+    std::array<uint8_t, halo::core::kHaloTelemCells> telem_ram_{};
+    std::array<int32_t, halo::core::kHaloTelemCells> telem_res_snap_{};
+    std::array<float, halo::core::kHaloTelemCells> telem_use_snap_{};
+    std::thread telem_thread_;
+    std::atomic<bool> telem_stop_{false};
+    void telem_init();
+    void telem_close();
+    void telem_poll();
+    friend void telem_progress_hook();
     int64_t rounds{};
     std::optional<halo::spec::SuffixDrafter> sfx;
     std::optional<halo::spec::DraftPolicy> policy;

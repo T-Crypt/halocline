@@ -170,3 +170,32 @@ model with `--no-api-key` gets no key.
 A request through `tailscale serve` or another proxy counts as one from the network. The page asks for the key once per
 device and keeps it for 30 days. An API client sends it as `Authorization: Bearer KEY` or `x-api-key: KEY`.
 **Clients on other machines that sent no key stop working** until they send it.
+2026-12-31: glass-box engine observatory (Command Deck and telemetry page). The page is now a five-view deck (keys
+1-5: Command Deck, Fleet, Gates & KLD, History, Logs; Support stays in the tab row) under local-host safe rules:
+no WebGL/WebGPU, no `backdrop-filter` blur, opaque surfaces, `contain: strict` chart boxes, CPU
+Uint8Array/Uint32Array canvas pixels, redraws only on SSE ticks and never while the tab is hidden. Instruments:
+A arena ribbon (VMM slabs, granule zone, prompt loan, guard, squatters), B water column (L x E cells, 4 tiers x 64
+heat palette, water column / canonical / prior drift lenses, pycnocline contour, local hover inspector), C layer
+spine and progress X-ray, D verify funnel and window costs (per-position survival is a dash), E KV and conversation
+tree (NVMe checkpoint state is a dash), F compact fleet blades (body bpw and engine KLD from `<pack>.card.json`,
+Berth lease pill, 4px static/VRAM/KV fit bar).
+
+The collector (stdlib only) reads `/dev/shm/halo-telem-<port>` with a seqlock retry, writes `viewer_ns` only while
+viewers are connected, sends XOR + zlib level 1 + base64 delta frames in `/api/stream` (existing keys unchanged),
+ingests `<pack>.card.json` in `console/fleet.py`, and reads Berth lease state from `berth status --format json` or
+the gateway's `/v1/berth/board`. The qwen4exp engine maps the page when `HALO_TELEM_PORT` is set (the Python
+server sets it to its own port) and packs host arrays into `include/halo/core/telemetry_shm.hpp` under a seqlock at
+most 10 Hz only while `viewer_ns` is within 2 s: header 1024 B, cells[28672] (bits 7..6 tier SSD/pinned/VRAM-prior/
+VRAM-adapted, bits 5..0 log heat), prior_bits[3072] from `res_at_start`, `vram_per_layer[64]`, arena/KV/loan/spill
+and xq counters, progress stage, draft window costs. Unwatched cost is one relaxed `viewer_ns` load and return in
+the progress hook (plus one load per second in the idle sampler); the pack uses no locks, syscalls or heap, and no
+arithmetic changed. Still dashes because the engine does not export them yet: per-position verify survival, NVMe
+checkpoint state, per-expert slot, DDR5 spill traffic, bytes per window, exact static-core and KV byte split.
+
+Tests: `python3 -m unittest console.tests.test_console` (50 tests OK; palette, XOR delta round trip, seqlock page
+reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_shm_test` passes. Build on omarchy
+2026-12-31: `cmake -DHALO_MODELS="qwen4exp;qwen35"` (qwen4exp alone still fails on main's dense_kv_planner_test),
+`ninja -j 2` exit 0, `ctest -L cpu` 117/119 passed (platform_system_test out-of-tree install_root and convert_tests
+missing the Python `regex` module are pre-existing/environment). GPU gate request:
+`/home/tcrypt/halo-plan-2026-12-31/gates/console-telemetry.md` (greedy identity and ABBA on QFN and A3B with the
+viewer open and closed; expected 0 speed delta, KLD unchanged).

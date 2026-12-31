@@ -263,6 +263,7 @@ int QfnRuntime::init_tiers() {
     // a round made resident before its copies were done: the bookkeeping that waits for them (the next round or
     // a drain), and the RAM pages of its experts
     xq_unsettled = false;
+    telem_init();
     return 0;
 }
 

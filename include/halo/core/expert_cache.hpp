@@ -104,6 +104,11 @@ public:
     /// The bytes of the granule-sized tail (0 when there is none).
     int64_t elastic_bytes() const;
     bool segmented() const { return !segs_.empty(); }
+    /// The VMM arena's reserved address range and where the granule-sized tail begins (0 when not segmented).
+    int64_t reserved_bytes() const { return (int64_t) reserved_; }
+    int64_t head_end_bytes() const { return head_end_; }
+    int64_t mapped_segments() const { return mapped_segs_; }
+    int64_t total_segments() const { return (int64_t) segs_.size(); }
     int64_t segment_bytes() const { return seg_; }
     /// Bytes of the arena backed by VRAM now (a whole number of segments; the arena when not segmented).
     int64_t mapped_bytes() const;

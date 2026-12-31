@@ -31,6 +31,11 @@ inline int64_t progress_now_ms() {
 
 /// What the watchdog prints about a part of the engine when it fires (the expert pool, the verify window).
 using DiagFn = void (*)(std::FILE*);
+/// Optional glass-box telemetry hook: a model registers it to sample host state while a console viewer is connected.
+/// It runs on every progress_at call; a null pointer (the default) costs one relaxed load, and a registered hook
+/// checks its viewer word first and returns when nobody watches.
+using ProgressHookFn = void (*)();
+inline std::atomic<ProgressHookFn>& progress_hook_fn() { static std::atomic<ProgressHookFn> f{nullptr}; return f; }
 inline std::atomic<DiagFn>& diag_pool_fn() { static std::atomic<DiagFn> f{nullptr}; return f; }
 inline std::atomic<DiagFn>& diag_verify_fn() { static std::atomic<DiagFn> f{nullptr}; return f; }
 /// What a path that ends the engine runs first - it releases the GPU's spin waits on host flags (the verify
@@ -54,6 +59,7 @@ inline void progress_at(const char* where, int64_t detail = -1, int64_t chunk = 
     p.detail.store(detail, std::memory_order_relaxed);
     p.chunk.store(chunk, std::memory_order_relaxed);
     p.since_ms.store(progress_now_ms(), std::memory_order_relaxed);
+    if (auto fn = progress_hook_fn().load(std::memory_order_relaxed)) fn();
 }
 
 inline void progress_beat() { progress().beats.fetch_add(1, std::memory_order_relaxed); }
