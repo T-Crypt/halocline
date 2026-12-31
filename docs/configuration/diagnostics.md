@@ -57,6 +57,10 @@ and step changes, not absolute ms. `--decode-timing` adds the request timing lin
 | `copy+combine (holds CPU wait)` | `dec_moe_combine`; without `--wait-stats` the kernel itself waits for the CPU pool's word (`m_flag_ >= ring`) before reading the CPU rows | No kernel change; the CPU wait sits inside this row |
 | `(gap)` / `head` | post's write and control vector to the next layer's first stamp; head hyper-connection read, LM head and sample | No kernel change |
 
+2026-12-31: `mid_chain` also runs the mixed (Q6_K, Q6_K, Q8_0) projection triple on 8.9, so the GDN rows above stay
+fused on the QFN-UD-IQ4_XS packs (35 of Flash-Next's 36 GDN layers; the 36th is all-Q8_0). A3B UD-Q8_K_XL's BF16
+projections still run the separate `bf16_proj` kernels.
+
 ## Dumps and speculation tests
 
 | Flag | Binary | What it does |

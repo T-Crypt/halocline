@@ -1,6 +1,8 @@
 // tests/models/qwen4exp/kernels/mid_chain_parity.cpp - the sm_89 mid chain (mid_chain_ada.cu) against the engine's unfused
 // sequence of a GDN layer's middle, bit for bit on every output, with real geometry, random inputs and the packs'
-// projection-type triples; then the time per layer, hot and cold, next to that sequence.  See ada_main.
+// projection-type triples (Q8_0/Q8_0/Q8_0, Q6_K/Q6_K/Q6_K and the QFN packs' Q6_K/Q6_K/Q8_0); window-width invariance and
+// the projection rows' independence of their place in the window; then the time per call, hot and cold, next to that
+// sequence.  See ada_main.
 //
 //     build/mid_chain_parity [iters] [--a3b]      (--a3b: Qwen4-35B-A3B's GDN widths)
 #include "halo/kernels/gdn_window.hpp"
@@ -84,9 +86,10 @@ struct Bufs {
 
 // Compute capability 8.9: the mid chain's kernel there against the engine's unfused sequence it runs
 // (native_quantize_q8_1, dense_tc qkv, native_mmvq z, gdn_conv_l2_multi, gdn_ab_multi, gdn_step_norm_multi,
-// native_quantize_q8_1, dense_tc out), bit for bit on every output, with real geometry, random inputs, the all-Q8_0 and
-// all-Q6_K triples, the device's grid and smaller ones, and its z_dense_tc form against that sequence with z on
-// dense_tc; then the time per layer in a graph of 48 layers (cold: 8 distinct layers in turn; hot: one) next to the
+// native_quantize_q8_1, dense_tc out), bit for bit on every output, with real geometry, random inputs, the projection
+// triples with an instance (8/8/8, 14/14/14, 14/14/8), the device's grid and smaller ones, and its z_dense_tc form
+// against that sequence with z on dense_tc; window-width invariance and projection rows independent of their place in
+// the window; then the time per call in a graph of 48 layers (cold: 8 distinct layers in turn; hot: one) next to the
 // engine's sequence, and the pair phase next to its four kernels.
 int ada_main(int iters) {
     K::mid_chain_ada_enable(true, false);
@@ -99,12 +102,13 @@ int ada_main(int iters) {
     const size_t XQB = (size_t) TM * (N / 32) * 36, YQB = (size_t) TM * (ZV / 32) * 36;
     uint8_t* xq = upload(std::vector<uint8_t>(XQB));
     uint8_t* yq = upload(std::vector<uint8_t>(YQB));
-    struct AL { uint8_t *wq, *wz, *wo; K::DecRecArgs rec; int t; };
-    auto make = [&](int t) {
+    struct AL { uint8_t *wq, *wz, *wo; K::DecRecArgs rec; int tq, tz, to; };
+    auto make = [&](int tq, int tz, int to) {
         AL w{};
-        w.t = t;
-        w.wq = upload(rand_type_host(t, (size_t) NQ * 10, rng)); w.wz = upload(rand_type_host(t, (size_t) NZ * 10, rng));
-        w.wo = upload(rand_type_host(t, (size_t) 2560 * (NO_IN / 256), rng));
+        w.tq = tq; w.tz = tz; w.to = to;
+        w.wq = upload(rand_type_host(tq, (size_t) NQ * (N / 256), rng));
+        w.wz = upload(rand_type_host(tz, (size_t) NZ * (N / 256), rng));
+        w.wo = upload(rand_type_host(to, (size_t) N * (NO_IN / 256), rng));
         K::DecRecArgs& a = w.rec;
         a.state = upload(randn((size_t) S * HV * S + (size_t) C * 3, 0.1f, rng));
         a.conv_w = upload(randn((size_t) C * 4, 0.5f, rng));
@@ -125,20 +129,21 @@ int ada_main(int iters) {
     auto seq = [&](const AL& w, int T, bool pair, bool zd, cudaStream_t s) {
         const K::DecRecArgs& a = w.rec;
         K::native_quantize_q8_1(x, xq, N, T, s);
-        K::dense_tc(w.t, w.wq, xq, qkv, N, C, T, s);
+        K::dense_tc(w.tq, w.wq, xq, qkv, N, C, T, s);
         if (!pair) K::gdn_conv_l2_multi(a.state + (size_t) S * HV * S, qkv, a.conv_w, hh, C, 2 * HK, a.eps, T, s, 0);
         K::gdn_ab_multi(x, a.w_alpha, a.w_beta, a.dt, a.ssm_a, gate, beta, N, HV, T, s);
-        if (zd) K::dense_tc(w.t, w.wz, xq, z, N, ZV, T, s);
-        else K::native_mmvq(w.t, w.wz, xq, z, N, ZV, T, s);
+        if (zd) K::dense_tc(w.tz, w.wz, xq, z, N, ZV, T, s);
+        else K::native_mmvq(w.tz, w.wz, xq, z, N, ZV, T, s);
         if (pair) return;
         K::gdn_step_norm_multi(const_cast<float*>(a.state), hh, C, gate, beta, z, a.gamma, a.eps, y, HK, HV, T, nullptr, s, 0);
         K::native_quantize_q8_1(y, yq, ZV, T, s);
-        K::dense_tc(w.t, w.wo, yq, bo, ZV, N, T, s);
+        K::dense_tc(w.to, w.wo, yq, bo, ZV, N, T, s);
     };
     int grid = 0;
     auto margs = [&](const AL& w, int T) {
         K::MidChainArgs m;
-        m.T = T; m.xq = xq; m.wq = w.wq; m.wz = w.wz; m.wo = w.wo; m.type_q = m.type_z = m.type_o = w.t;
+        m.T = T; m.xq = xq; m.wq = w.wq; m.wz = w.wz; m.wo = w.wo;
+        m.type_q = w.tq; m.type_z = w.tz; m.type_o = w.to;
         m.rec = w.rec; m.bo = bo; m.ctas = grid;
         return m;
     };
@@ -167,7 +172,10 @@ int ada_main(int iters) {
     cudaStream_t s;
     CK(cudaStreamCreate(&s));
     int bad = 0;
-    std::vector<AL> layers = {make(8), make(14)};
+    struct Trip { int q, z, o; };
+    const Trip trips[] = {{8, 8, 8}, {14, 14, 14}, {14, 14, 8}};   // the last: QFN-UD-IQ4_XS's 35 GDN layers
+    std::vector<AL> layers;
+    for (const Trip& t : trips) layers.push_back(make(t.q, t.z, t.o));
     {   // the output's q8_1 rows in the read's buffer: not covered (the output projection's cached loads)
         K::MidChainArgs m = margs(layers[0], 1);
         m.rec.yq = xq;
@@ -176,7 +184,9 @@ int ada_main(int iters) {
     for (const bool zd : {false, true}) for (const int gr : {0, 64, 20}) for (const AL& w : layers) {
         K::mid_chain_ada_enable(true, zd);
         grid = gr;
-        if (!K::mid_chain_supported(margs(w, 1))) { std::printf("sm_89 grid %d types %d: not supported\n", gr, w.t); ++bad; continue; }
+        if (!K::mid_chain_supported(margs(w, 1))) {
+            std::printf("sm_89 grid %d types %d/%d/%d: not supported\n", gr, w.tq, w.tz, w.to); ++bad; continue;
+        }
         size_t tot = 0;
         std::vector<size_t> perk(9, 0);
         for (int T = 1; T <= TM; ++T) {
@@ -190,7 +200,7 @@ int ada_main(int iters) {
             }
         }
         std::printf("sm_89 grid %3d types %2d/%2d/%2d z on %s: T1-T%d x%d vs the unfused sequence %zu differing bytes\n", gr,
-                    w.t, w.t, w.t, zd ? "dense_tc   " : "native_mmvq", TM, iters, tot);
+                    w.tq, w.tz, w.to, zd ? "dense_tc   " : "native_mmvq", TM, iters, tot);
         if (tot) { std::printf("  differing bytes by output:"); for (size_t k = 0; k < perk.size(); ++k) std::printf(" %s %zu", names[k], perk[k]); std::printf("\n"); }
         bad += (int) tot;
     }
@@ -198,14 +208,47 @@ int ada_main(int iters) {
     K::mid_chain_ada_enable(true, false);
     if (K::wait_abort_code() != 0) { std::printf("sm_89: abort word %s\n", K::wait_abort_text(K::wait_abort_code()).c_str()); ++bad; }
 
-    // time per layer in a graph of 48 layers
+    // window-width invariance: the layer is causal, so rows 0..T-1 at width T are the first T rows at width TM bit for
+    // bit; and the projection rows (qkv, z) do not depend on the row's place in the window: row r of the TM window
+    // equals row 0 of a one-row window holding row r's input
+    for (const AL& w : layers) {
+        reset();
+        mid(w, TM, false, 0, s); CK(cudaStreamSynchronize(s));
+        const auto wide = snap(TM);
+        size_t dbad = 0, pbad = 0;
+        for (int T = 1; T < TM; ++T) {
+            reset();
+            mid(w, T, false, 0, s); CK(cudaStreamSynchronize(s));
+            const auto g = snap(T);
+            for (size_t k = 0; k < wide.size(); ++k)
+                for (size_t j = 0; j < per_row[k] * (size_t) T; ++j) dbad += wide[k][j] != g[k][j];
+        }
+        for (int r = 0; r < TM; ++r) {
+            AL one = w;
+            one.rec.x = x + (size_t) r * N;
+            reset();
+            mid(one, 1, false, 0, s); CK(cudaStreamSynchronize(s));
+            const auto g = snap(1);
+            for (const size_t k : {1u, 2u})   // qkv and z rows
+                for (size_t j = 0; j < per_row[k]; ++j)
+                    pbad += wide[k][(size_t) r * per_row[k] + j] != g[k][j];
+        }
+        std::printf("sm_89 types %2d/%2d/%2d: width invariance %zu differing bytes, projection position %zu\n",
+                    w.tq, w.tz, w.to, dbad, pbad);
+        bad += (int) (dbad + pbad);
+    }
+
+    // time per call in a graph of 48 layers
     cudaEvent_t e0, e1;
     CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1));
-    for (const int tt : {8, 14}) {
+    auto tname = [](int t) { return t == 8 ? "Q8_0" : t == 14 ? "Q6_K" : "?"; };
+    for (size_t ti = 0; ti < sizeof(trips) / sizeof(trips[0]); ++ti) {
+        const Trip& tr = trips[ti];
         std::vector<AL> cold;
-        for (int i = 0; i < 8; ++i) cold.push_back(make(tt));
-        const AL& hot = tt == 8 ? layers[0] : layers[1];
-        const double bytes = ((double) NQ * 10 + (double) NZ * 10 + 2560.0 * (NO_IN / 256)) * sb_bytes(tt);
+        for (int i = 0; i < 8; ++i) cold.push_back(make(tr.q, tr.z, tr.o));
+        const AL& hot = layers[ti];
+        const double bytes = sb_bytes(tr.q) * (double) NQ * (N / 256) + sb_bytes(tr.z) * (double) NZ * (N / 256) +
+                             sb_bytes(tr.o) * (double) N * (NO_IN / 256);
         for (const int T : {1, 2, 4, 8}) for (int cold_run = 1; cold_run >= 0; --cold_run) {
             enum { kEngine, kMid, kMidZd, kSeqPair, kMidPair, kModes };
             double us[kModes] = {};
@@ -234,10 +277,10 @@ int ada_main(int iters) {
                 us[m] = 1e3 * ms / reps / 48;
                 CK(cudaGraphExecDestroy(ge)); CK(cudaGraphDestroy(g));
             }
-            std::printf("sm_89 %s T=%d %s (us per layer, graph of 48): engine sequence %.2f, mid_chain %.2f "
+            std::printf("sm_89 %s/%s/%s T=%d %s (us per call, graph of 48): engine sequence %.2f, mid_chain %.2f "
                         "(%.1f%% of the engine's, %.0f GB/s of %.1f MB), z on dense_tc %.2f (%.1f%%); pair: 4 kernels %.2f, "
                         "mid_chain %.2f (%.1f%%)\n",
-                        tt == 8 ? "Q8_0" : "Q6_K", T, cold_run ? "cold" : "hot ", us[kEngine], us[kMid],
+                        tname(tr.q), tname(tr.z), tname(tr.o), T, cold_run ? "cold" : "hot ", us[kEngine], us[kMid],
                         100.0 * us[kMid] / us[kEngine], bytes / us[kMid] / 1e3, bytes / 1e6, us[kMidZd],
                         100.0 * us[kMidZd] / us[kEngine], us[kSeqPair], us[kMidPair], 100.0 * us[kMidPair] / us[kSeqPair]);
         }

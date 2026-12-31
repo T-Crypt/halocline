@@ -29,6 +29,7 @@ constexpr unsigned long long kAdaWaitNs = 200000000ull;   // a barrier wait's bo
 // Qwen4-35B-A3B (2048).  Every other dimension (C, ZV, h_k, h_v) is read from the arguments.
 constexpr int kAbNJFlash = 10, kAbNJA3B = 8;
 __host__ __device__ constexpr int nj_of(int n_embd) { return n_embd / 256; }
+__host__ __device__ constexpr int max3(int a, int b, int c) { return a > b ? (a > c ? a : c) : (b > c ? b : c); }
 
 // a group's dense_tc_block<TYPE, 3, 1, 1> shared memory (smem_bytes), 128-byte aligned
 template <int TYPE>
@@ -243,8 +244,7 @@ __global__ void __launch_bounds__(kAdaThreads, 1) k_mid_ada(const __grid_constan
     namespace gu = gdn_unfused;
     extern __shared__ __align__(128) uint8_t sm_ada[];
     __shared__ float conv_part[4][gu::S / 32];
-    constexpr int GS0 = dtc_smem<TQ>() > dtc_smem<TZ>() ? dtc_smem<TQ>() : dtc_smem<TZ>();
-    constexpr int GS = GS0 > dtc_smem<TO>() ? GS0 : dtc_smem<TO>();
+    constexpr int GS = max3(dtc_smem<TQ>(), dtc_smem<TZ>(), dtc_smem<TO>());
     const int tid = threadIdx.x, b = blockIdx.x, G = gridDim.x, grp = tid >> 7, gt = tid & 127;
     const int T = p.T;
     const DecRecArgs& a = p.rec;
@@ -316,18 +316,27 @@ __global__ void __launch_bounds__(kAdaThreads, 1) k_mid_ada(const __grid_constan
 }
 
 using AFn = void (*)(AdaArgs);
-// the type triples with an instance (all three projections of one type)
-AFn ada_pick(int q, int z, int o, int nj) {
-    if (nj == kAbNJFlash) {
-        if (q == 8 && z == 8 && o == 8) return k_mid_ada<8, 8, 8, kAbNJFlash>;
-        if (q == 14 && z == 14 && o == 14) return k_mid_ada<14, 14, 14, kAbNJFlash>;
-    } else if (nj == kAbNJA3B) {
-        if (q == 8 && z == 8 && o == 8) return k_mid_ada<8, 8, 8, kAbNJA3B>;
-        if (q == 14 && z == 14 && o == 14) return k_mid_ada<14, 14, 14, kAbNJA3B>;
-    }
+// The projection-type (qkv, z, out) triples with an instance: both widths' all-Q8_0 and all-Q6_K, and the mixed
+// (Q6_K, Q6_K, Q8_0) of the QFN-UD-IQ4_XS packs (35 of Flash-Next's 36 GDN layers; one is all-Q8_0).  Every triple
+// has z in {8, 14} for the default z phase (ZqFmt); dense_tc_block covers both for q and out.  A3B's UD-Q8_K_XL
+// projections are BF16, which run bf16_proj's fp32 arithmetic and do not take this kernel.
+struct AdaInst {
+    int q, z, o, nj, smem;
+    AFn fn;
+};
+template <int Q, int Z, int O, int NJ>
+constexpr AdaInst ada_inst() {
+    return AdaInst{Q, Z, O, NJ, kAdaDtc * max3(dtc_smem<Q>(), dtc_smem<Z>(), dtc_smem<O>()), &k_mid_ada<Q, Z, O, NJ>};
+}
+const AdaInst kAdaInsts[] = {
+    ada_inst<8, 8, 8, kAbNJFlash>(), ada_inst<14, 14, 14, kAbNJFlash>(), ada_inst<14, 14, 8, kAbNJFlash>(),
+    ada_inst<8, 8, 8, kAbNJA3B>(), ada_inst<14, 14, 14, kAbNJA3B>(), ada_inst<14, 14, 8, kAbNJA3B>(),
+};
+const AdaInst* ada_find(int q, int z, int o, int nj) {
+    for (const AdaInst& in : kAdaInsts)
+        if (in.q == q && in.z == z && in.o == o && in.nj == nj) return &in;
     return nullptr;
 }
-int ada_smem(int q) { return kAdaDtc * (q == 8 ? dtc_smem<8>() : dtc_smem<14>()); }
 
 struct AdaDev {
     bool checked = false, ok = false, ada = false;
@@ -375,13 +384,12 @@ void mid_ada_init() {
     }
     wait_abort_init();
     bool ok = cudaMalloc((void**) &d.bar, 8) == cudaSuccess && cudaMemset(d.bar, 0, 8) == cudaSuccess;
-    for (const int t : {8, 14}) for (const int nj : {kAbNJFlash, kAbNJA3B}) {
+    for (const AdaInst& in : kAdaInsts) {
         if (!ok) break;
-        const AFn f = ada_pick(t, t, t, nj);
         int occ = 0;
-        ok = optin >= ada_smem(t) &&
-             cudaFuncSetAttribute((const void*) f, cudaFuncAttributeMaxDynamicSharedMemorySize, ada_smem(t)) == cudaSuccess &&
-             cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, f, kAdaThreads, (size_t) ada_smem(t)) == cudaSuccess && occ >= 1;
+        ok = optin >= in.smem &&
+             cudaFuncSetAttribute((const void*) in.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, in.smem) == cudaSuccess &&
+             cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, in.fn, kAdaThreads, (size_t) in.smem) == cudaSuccess && occ >= 1;
     }
     cudaDeviceSynchronize();
     d.ok = ok && cudaGetLastError() == cudaSuccess;
@@ -403,7 +411,7 @@ bool mid_ada_supported(const MidChainArgs& a) {
     };
     // dense_tc's own choice for these shapes is the <3, 1, 1> persistent block: the output projection's 160 tiles
     // are not fewer than the SMs
-    return d.ok && ada_pick(a.type_q, a.type_z, a.type_o, nj_of(r.n_embd)) != nullptr && a.stamps == nullptr && a.T >= 1 &&
+    return d.ok && ada_find(a.type_q, a.type_z, a.type_o, nj_of(r.n_embd)) != nullptr && a.stamps == nullptr && a.T >= 1 &&
            a.T <= kMidChainMaxT && a.T <= kVerifyMaxT && a.ctas >= 0 && a.ctas <= d.ctas && d.ctas <= 160 &&
            al(a.wq, 4) && al(a.wz, 4) && al(a.wo, 4) && al(a.xq, 4) && al(a.bo, 4) && al(r.x, 16) && al(r.qkv, 4) &&
            al(r.z, 4) && al(r.h, 4) && al(r.gate, 4) && al(r.beta, 4) && al(r.y, 4) && al(r.yq, 4) && al(r.state, 4) &&
@@ -437,7 +445,12 @@ void mid_ada(const MidChainArgs& a, void* stream) {
     // the first launch of a graph clears the barrier (a launch that gave up a wait leaves it mid-count)
     if (a.ord == 0) cudaMemsetAsync(d.bar, 0, 8, (cudaStream_t) stream);
     const int g = a.ctas > 0 ? a.ctas : d.ctas;
-    ada_pick(a.type_q, a.type_z, a.type_o, nj_of(a.rec.n_embd))<<<g, kAdaThreads, (size_t) ada_smem(a.type_q), (cudaStream_t) stream>>>(p);
+    const AdaInst* in = ada_find(a.type_q, a.type_z, a.type_o, nj_of(a.rec.n_embd));
+    if (in == nullptr) {
+        halo::log::error("halo", "mid_chain_ada: no kernel for types %d/%d/%d", a.type_q, a.type_z, a.type_o);
+        std::exit(1);
+    }
+    in->fn<<<g, kAdaThreads, (size_t) in->smem, (cudaStream_t) stream>>>(p);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "mid_chain_ada: %s", cudaGetErrorString(e));
