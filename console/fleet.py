@@ -23,6 +23,7 @@ its own release, so builds from different branches run side by side, one at a ti
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -74,6 +75,7 @@ class Model:
     engine: str | None = None                   # gateway mode: the berth engine that serves it (default: lease)
     parallel: list[int] = field(default_factory=list)  # requests at once the page offers besides one, each tried here
     meta: dict = field(default_factory=dict)    # free-form, unread by the console: for tools that render client configs
+    card: dict | None = None                    # summary of <pack>.card.json beside the pack (bpw, verified KLD)
 
     @property
     def base(self) -> str:
@@ -174,7 +176,8 @@ class Model:
         return {"name": self.name, "label": self.label or self.name, "release": Path(self.release).name,
                 "aliases": list(self.aliases),
                 "branch": self.branch, "port": self.port, "lease": self.lease, "notes": self.notes,
-                "args": shlex.join(mask_args(self.args)), "specs": self.specs(), "parallel": self.parallel_view()}
+                "args": shlex.join(mask_args(self.args)), "specs": self.specs(), "parallel": self.parallel_view(),
+                "card": self.card}
 
 
 @dataclass
@@ -218,6 +221,47 @@ class Fleet:
     def choice_file(self, m: Model) -> Path:
         """Berth mode: where the page's choice for the model's next start waits for console/launch.py."""
         return self.data_dir / "parallel" / quote(m.name, safe="")
+
+
+def read_card(pack: str | None) -> dict | None:
+    """The summary fields of a pack's preservation card (<pack>.card.json): its effective bpw lines and the quality
+    measured against the BF16 base.  None when the pack has no card, or the card does not parse; never raises."""
+    if not pack:
+        return None
+    path = pack + ".card.json"
+    try:
+        with open(path, "rb") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("card") != "halo-preservation-card":
+        return None
+    bpw = doc.get("bpw") if isinstance(doc.get("bpw"), dict) else {}
+
+    def line(name):
+        x = bpw.get(name) if isinstance(bpw.get(name), dict) else {}
+        return {"bpw": x.get("bpw"), "bytes": x.get("bytes"), "params": x.get("params")}
+
+    comps = {}
+    for name, c in (bpw.get("components") or {}).items():
+        if isinstance(c, dict):
+            comps[name] = {"bpw": c.get("bpw"), "bytes": c.get("bytes")}
+    q = doc.get("quality") if isinstance(doc.get("quality"), dict) else {}
+    eng = q.get("engine") if isinstance(q.get("engine"), dict) else {}
+    ref = q.get("reference") if isinstance(q.get("reference"), dict) else {}
+    src = doc.get("source") if isinstance(doc.get("source"), dict) else {}
+    ladder = doc.get("ladder") if isinstance(doc.get("ladder"), dict) else {}
+    return {
+        "name": doc.get("name"), "source": src.get("kind"), "repo": src.get("repo"),
+        "body": line("body"), "head": line("head"), "ple": line("ple"),
+        "all_but_drafter": line("all_but_drafter"),
+        "components": comps,
+        "target_bpw": ladder.get("target_bpw"),
+        "kld": eng.get("mean_kld"), "kld_se": eng.get("kld_se"), "p99_kld": eng.get("p99_kld"),
+        "same_top1": eng.get("same_top1"),
+        "reference_kld": ref.get("mean_kld"),
+        "measured": bool(eng.get("mean_kld") is not None),
+    }
 
 
 def _expand(p: str, here: Path) -> str:
@@ -271,13 +315,14 @@ def parse(raw: dict, here: Path) -> Fleet:
         if e["port"] in ports:
             raise ValueError(f"{where}: port {e['port']} is also {ports[e['port']]!r}'s")
         ports[e["port"]] = e["name"]
-        m = Model(name=e["name"], release=_expand(e["release"], here), port=e["port"],
-                  args=[os.path.expanduser(a) if a.startswith("~/") else a for a in e["args"]],
+        args = [os.path.expanduser(a) if a.startswith("~/") else a for a in e["args"]]
+        m = Model(name=e["name"], release=_expand(e["release"], here), port=e["port"], args=args,
                   label=e.get("label", ""), lease=e.get("lease"), branch=e.get("branch"),
                   priority=e.get("priority", "foreground"), min_turn=e.get("min_turn"), notes=e.get("notes", ""),
                   env={str(k): str(v) for k, v in e.get("env", {}).items()},
                   exe=_expand(e["exe"], here) if e.get("exe") else None, aliases=list(aliases),
                   engine=e.get("engine"), parallel=sorted(set(par)), meta=dict(e.get("meta", {})))
+        m.card = read_card(next((a for a in args if a.endswith((".halo", ".basalt"))), None))
         models.append(m)
     f = Fleet(models=models, **{k: con[k] for k in con if k not in ("berth_config", "gateway_key_file")})
     if con.get("gateway_key_file"):

@@ -7,7 +7,7 @@
   const T = (key, text, skip) => TERMS.term(key, text, skip);
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-  const S = { state: null, live: [], view: "overview", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
+  const S = { state: null, live: [], view: "deck", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
               connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
               reportBusy: false, reportTimer: null, reportAgain: false, reportFile: "report.md", setup: {}, lostAt: 0, retry: null,
@@ -80,7 +80,9 @@
       const cut = st.now - 300;
       S.live = S.live.filter((r) => r.t >= cut);
       S.state = st;
-      render();
+      // a telemetry delta frame is decoded off the paint path; the deck paints once when it lands
+      if ("telem" in d && window.HCDeck) HCDeck.applyFrame(d.telem).then(render, render);
+      else render();
     };
     es.onerror = async () => {
       S.connected = false;
@@ -172,12 +174,44 @@
     renderTop(st);
     renderNotice();
     if (Date.now() - S.statsAt > 30000) loadStats();
-    if (S.view === "overview") renderOverview(st);
+    if (S.view === "deck") { if (window.HCDeck) HCDeck.render(st); }
     else if (S.view === "fleet") renderFleet(st);
-    else if (S.view === "engine") renderEngine(st);
+    else if (S.view === "gates") renderGates(st);
     else if (S.view === "history") { if (Date.now() - S.historyAt > 30000) loadHistory(false); }
-    else if (S.view === "hardware") renderHardware(st);
     else if (S.view === "support") renderSupport(st);
+  }
+  // number keys 1-5 jump between the Command Deck, Fleet, Gates & KLD, History and Logs
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const t = e.target, tag = (t && t.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return;
+    const map = { "1": "deck", "2": "fleet", "3": "gates", "4": "history", "5": "logs" };
+    const view = map[e.key];
+    if (!view) return;
+    const b = document.querySelector(`.views button[data-view="${view}"]`);
+    if (b) { e.preventDefault(); b.click(); }
+  });
+  function renderGates(st) {
+    const models = st.models || [];
+    const rows = models.map((m) => {
+      const c = m.card || {}, sp = m.specs || {};
+      const body = c.body || {}, all = c.all_but_drafter || {};
+      return `<tr><td><i class="swatch" style="--c:${color(m.name)}"></i>${esc(m.label || m.name)}<div class="hint">${esc(m.name)}</div></td>
+        <td>${esc(sp.quant || "?")}</td><td class="n">${body.bpw != null ? Number(body.bpw).toFixed(4) : "-"}</td>
+        <td class="n">${all.bytes != null ? gib(all.bytes) : "-"}</td>
+        <td class="n">${c.kld != null ? Number(c.kld).toFixed(5) + (c.kld_se != null ? " ± " + Number(c.kld_se).toFixed(5) : "") : "-"}</td>
+        <td class="n">${c.same_top1 != null ? Number(c.same_top1).toFixed(2) + "%" : "-"}</td>
+        <td class="n">${c.reference_kld != null ? Number(c.reference_kld).toFixed(5) : "-"}</td>
+        <td class="n">${c.target_bpw != null ? Number(c.target_bpw).toFixed(2) : "-"}</td>
+        <td>${sp.gated == null ? '<span class="na">not stated</span>' : sp.gated ? '<span class="ok">passed</span>' : '<span class="na">not passed</span>'}</td>
+        <td>${sp.tools == null ? "?" : sp.tools ? "yes" : "no"}</td></tr>`;
+    }).join("");
+    put($("gates-table"), rows ? `<div class="tscroll" tabindex="0" role="region" aria-label="Cards and gates"><table class="gate-table"><thead><tr><th>Model</th><th>Quant</th><th class="n">Body bpw</th><th class="n">All bytes</th><th class="n">Engine KLD</th><th class="n">Top-1</th><th class="n">Reference KLD</th><th class="n">Target bpw</th><th>Gate</th><th>Tools</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No models in the fleet</div>');
+    const pts = models.filter((m) => m.card && m.card.body && m.card.body.bpw != null && m.card.kld != null).map((m) => ({
+      x: m.card.body.bpw, y: m.card.kld, color: color(m.name),
+      html: `<div class="tt">${esc(m.label || m.name)}</div><div class="tr"><span>body bpw</span><b>${Number(m.card.body.bpw).toFixed(4)}</b></div><div class="tr"><span>KLD</span><b>${Number(m.card.kld).toFixed(5)}</b></div>` }));
+    HC.scatter($("gates-scatter"), { points: pts, xName: "body bpw", yName: "KLD to BF16", xFmt: (v) => Number(v).toFixed(2), yFmt: (v) => Number(v).toFixed(4) });
+    $("gates-note").textContent = pts.length ? `${pts.length} carded model${pts.length === 1 ? "" : "s"} · <pack>.card.json read at console start` : "no <pack>.card.json found beside the fleet's packs: every figure is a dash until cards exist";
   }
 
   // ------------------------------------------------------------------------------------------------ top bar
@@ -345,6 +379,7 @@
     return `<div class="mcard ${on ? "on" : ""}" data-card="${esc(m.name)}" style="--c:${color(m.name)}" aria-busy="${busy}">
       <div class="mh"><span class="mn">${esc(m.label)}</span><span class="pill"><i class="dot" data-s="${esc(m.state)}"></i>${esc(m.state === "loading" && m.percent != null ? `Loading ${Math.round(m.percent)}%` : m.state === "external" ? "External" : STATE_TEXT[m.state] || m.state)}</span></div>
       <div class="mid">${esc(m.name)}<span class="mport"> :${m.port}${full && m.lease ? " · lease " + esc(m.lease) : ""}</span></div>
+      ${window.HCDeck ? HCDeck.metaHtml(m, st) : ""}
       <div class="badges">${badges.map((b) => `<span class="badge${b.cls ? " " + b.cls : ""}"><em>${T(b.t, b.k, true)}</em>${esc(b.v)}</span>`).join("")}</div>
       ${(s.recent || []).length > 1 ? `<div class="spark" data-spark="${esc(m.name)}"></div>` : `<div class="spark-empty">${m.state === "external" ? "history starts now" : m.state === "ready" ? "waiting for its first request" : "no requests yet · load it to start its history"}</div>`}
       <div class="mstats"><span>decode t/s<b>${n1(s.decode_mean)}</b></span><span>best t/s<b>${n1(s.decode_best)}</b></span><span>requests<b>${n0(s.requests)}</b></span>
@@ -396,7 +431,7 @@
     render();
   });
 
-  const goto = (view) => document.querySelector(`.views button[data-view="${view}"]`).click();
+  const goto = (view) => { const b = document.querySelector(`.views button[data-view="${view}"]`); if (b) b.click(); };
 
   // ------------------------------------------------------------------------------------------------ one model's setup
   // what the engine said it offers, the flags it starts with and the settings a client needs: /api/models/NAME

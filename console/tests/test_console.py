@@ -969,3 +969,245 @@ class EngineKeyCase(unittest.TestCase):
         (self.dir / "halo").mkdir()
         (self.dir / "halo" / "api.key").write_text("made-by-engine\n")
         self.assertEqual(self.model([]).engine_key(), "made-by-engine")
+
+
+class TelemetryDeltaCase(unittest.TestCase):
+    """The binary delta frame, seqlock reader and viewer_ns handshake of the /dev/shm telemetry page."""
+
+    def make_page(self, path, *, n_layers=4, n_experts=8, seq=2, cells=None, vram=None):
+        import struct
+        from console import telemetry as t
+        buf = bytearray(t.PAGE_SIZE)
+        struct.pack_into("<IHH", buf, 0, t.MAGIC, t.VERSION, 0)
+        struct.pack_into("<Q", buf, t.SEQ_OFF, seq)
+        stage = b"reading the prompt (batched): layer"
+        buf[t.STAGE_OFF:t.STAGE_OFF + len(stage)] = stage
+        struct.pack_into("<q", buf, 0x38, 7)
+        struct.pack_into("<q", buf, 0x40, 512)
+        struct.pack_into("<q", buf, 0x60, 24 << 30)
+        struct.pack_into("<q", buf, 0x68, 20 << 30)
+        struct.pack_into("<H", buf, 0xF4, n_layers)
+        struct.pack_into("<H", buf, 0xF6, n_experts)
+        struct.pack_into("<H", buf, 0xFA, 4)
+        struct.pack_into("<H", buf, 0xFC, 1)
+        struct.pack_into("<H", buf, 0xFE, 12)
+        struct.pack_into("<H", buf, 0x100, 16)
+        vpl = vram if vram is not None else [1, 2, 3, 4] + [0] * 60
+        struct.pack_into("<64H", buf, t.VRAM_PER_LAYER_OFF, *vpl)
+        struct.pack_into("<17I", buf, t.DRAFT_COST_OFF, *([0, 1200, 1800] + [0] * 14))
+        n = n_layers * n_experts
+        buf[t.CELLS_OFF:t.CELLS_OFF + n] = cells if cells is not None else bytes([0x85] * n)
+        prior = bytearray((n + 7) // 8)
+        prior[0] = 0b10101010
+        buf[t.PRIOR_OFF:t.PRIOR_OFF + len(prior)] = prior
+        Path(path).write_bytes(bytes(buf))
+
+    def test_xor_delta_round_trip_and_seqlock(self):
+        from console import telemetry as t
+        import struct
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "halo-telem-1")
+            self.make_page(path, cells=bytes([0x85] * 32))
+            page = t.TelemetryPage(1, path=path)
+            self.assertTrue(page.valid())
+            self.assertEqual(page.touch_viewer(123456), 123456)
+            with open(path, "rb") as fh:
+                self.assertEqual(struct.unpack_from("<Q", fh.read(), t.VIEWER_OFF)[0], 123456)
+            r1 = page.read()
+            self.assertIsNotNone(r1)
+            self.assertEqual((r1["n_layers"], r1["n_experts"], r1["stage_detail"], r1["stage_chunk"]), (4, 8, 7, 512))
+            self.assertEqual(r1["vram_per_layer"][:4], [1, 2, 3, 4])
+            self.assertEqual(r1["draft_cost_us"][1:3], [1200, 1800])
+            self.assertEqual(len(r1["_cells"]), 32)
+            f1, p1 = t.build_frame(None, r1)
+            self.assertTrue(f1["full"])
+            self.assertEqual(t.apply_frame(f1, None), p1)
+            # only one cell changes: the delta is small and XORs back to the new payload
+            cells2 = bytearray([0x85] * 32)
+            cells2[5] = 0xC1
+            page.close()
+            self.make_page(path, cells=bytes(cells2), seq=4)
+            page = t.TelemetryPage(1, path=path)
+            r2 = page.read()
+            f2, p2 = t.build_frame(p1, r2)
+            self.assertFalse(f2["full"])
+            self.assertNotEqual(p2, p1)
+            self.assertEqual(t.apply_frame(f2, p1), p2)
+            self.assertLess(len(f2["d"]), len(f1["d"]) + 8)
+            # an odd seq (write in flight) never yields a torn read
+            page.close()
+            self.make_page(path, cells=bytes(cells2), seq=5)
+            page = t.TelemetryPage(1, path=path)
+            self.assertIsNone(page.read(tries=2))
+            page.close()
+            page = t.TelemetryPage(1, path=path)
+            struct.pack_into("<Q", page._mm, t.SEQ_OFF, 6)
+            self.assertIsNotNone(page.read())
+            page.close()
+
+    def test_bad_magic_is_rejected(self):
+        from console import telemetry as t
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "p")
+            Path(path).write_bytes(b"\0" * t.PAGE_SIZE)
+            page = t.TelemetryPage(1, path=path)
+            self.assertFalse(page.valid())
+            self.assertIsNone(page.read())
+            page.close()
+
+    def test_collector_only_touches_page_with_a_viewer(self):
+        import struct
+        from types import SimpleNamespace
+        from unittest import mock
+        from console import telemetry as t
+        from console.collector import Collector
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "page")
+            self.make_page(path)
+            col = Collector.__new__(Collector)
+            col.viewers, col.telem_port, col.telem_page = 0, None, None
+            col.telem_prev, col.telem_frame = None, None
+            col.sup = SimpleNamespace(state={"M": "ready"}, fleet=SimpleNamespace())
+            m = SimpleNamespace(name="M", port=43210)
+            with mock.patch.object(t, "try_open", side_effect=lambda port: t.TelemetryPage(port, path=path)):
+                col._telemetry_tick(m, 1.0)
+                self.assertIsNone(col.telem_frame)
+                with open(path, "rb") as fh:
+                    self.assertEqual(struct.unpack_from("<Q", fh.read(), t.VIEWER_OFF)[0], 0)
+                col.viewers = 1
+                col._telemetry_tick(m, 2.0)
+                self.assertEqual(col.telem_frame["page"], "ok")
+                self.assertTrue(col.telem_frame["full"])
+                first = col.telem_frame
+                with open(path, "rb") as fh:
+                    self.assertGreater(struct.unpack_from("<Q", fh.read(), t.VIEWER_OFF)[0], 0)
+                col._telemetry_tick(m, 3.0)
+                self.assertFalse(col.telem_frame["full"])
+                self.assertEqual(col.telem_frame["n"], 32)
+                if col.telem_page:
+                    col.telem_page.close()
+
+
+class PaletteCase(unittest.TestCase):
+    """The 4 tiers x 64 heat palette in charts.js: 256 opaque entries, each ramp monotonic from deep to bright."""
+
+    def test_palette_ramps(self):
+        import re
+        text = (Path(__file__).resolve().parents[1] / "web" / "charts.js").read_text()
+        body = re.search(r"const PALETTE_RAMPS = \[(.*?)\];", text, re.S)
+        self.assertIsNotNone(body)
+        ramps = [[[int(x) for x in pair] for pair in re.findall(r"\[(\d+),\s*(\d+),\s*(\d+)\]", chunk)]
+                 for chunk in re.findall(r"\[(\[\s*\d+.*?\])\]", body.group(0), re.S)]
+        self.assertEqual(len(ramps), 4, body.group(0)[:300])
+        for ramp in ramps:
+            self.assertEqual(len(ramp), 2)
+        entries = []
+        for lo, hi in ramps:
+            last = -1
+            for q in range(64):
+                f = q / 63
+                rgb = [round(lo[i] + (hi[i] - lo[i]) * f) for i in range(3)]
+                lum = sum(rgb)
+                self.assertGreaterEqual(lum, last)
+                last = lum
+                entries.append(rgb)
+        self.assertEqual(len(entries), 256)
+        for r, g, b in entries:
+            self.assertTrue(all(0 <= c <= 255 for c in (r, g, b)))
+        # the deep end is darker than the bright end in every tier, and the tiers differ
+        self.assertEqual(len({tuple(e) for e in entries}), 256)
+
+    def test_charts_uses_cpu_imagedata_only(self):
+        text = (Path(__file__).resolve().parents[1] / "web" / "charts.js").read_text()
+        self.assertIn('getContext("2d"', text)
+        self.assertNotRegex(text, r'getContext\(["\'](webgl|webgpu)')
+        self.assertIn("putImageData", text)
+        self.assertIn("DecompressionStream", text)
+
+
+class CardIngestCase(unittest.TestCase):
+    """<pack>.card.json summary: effective bpw and the verified engine KLD, or None when absent or invalid."""
+
+    def card_doc(self, **kw):
+        doc = {"card": "halo-preservation-card", "version": 1, "name": "Qwen4-A3B-UD-Q6_K_XL",
+               "source": {"kind": "unsloth", "repo": "unsloth/Qwen4-35B-A3B-GGUF"},
+               "ladder": None,
+               "bpw": {"body": {"params": 10, "bytes": 8, "bpw": 6.4},
+                       "head": {"bpw": 16, "bytes": 2}, "ple": {"bpw": 1.1, "bytes": 3},
+                       "all_but_drafter": {"params": 10, "bytes": 13, "bpw": 10.4},
+                       "components": {"experts": {"bytes": 6, "bpw": 6.0, "params": 8}}},
+               "quality": {"engine": {"mean_kld": 0.0269, "kld_se": 0.0004, "p99_kld": 0.12, "same_top1": 93.1},
+                           "reference": {"mean_kld": 0.0261}}}
+        doc.update(kw)
+        return doc
+
+    def test_ingest_and_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            pack = Path(d) / "Qwen4-35B-A3B-UD-Q6_K_XL.halo"
+            pack.write_bytes(b"not read")
+            self.assertIsNone(fleet_mod.read_card(str(pack)))
+            self.assertIsNone(fleet_mod.read_card(None))
+            (Path(str(pack) + ".card.json")).write_text(json.dumps(self.card_doc()))
+            card = fleet_mod.read_card(str(pack))
+            self.assertEqual(card["body"]["bpw"], 6.4)
+            self.assertEqual(card["kld"], 0.0269)
+            self.assertEqual(card["same_top1"], 93.1)
+            self.assertTrue(card["measured"])
+            self.assertEqual(card["components"]["experts"]["bytes"], 6)
+            (Path(str(pack) + ".card.json")).write_text("{bad json")
+            self.assertIsNone(fleet_mod.read_card(str(pack)))
+            (Path(str(pack) + ".card.json")).write_text(json.dumps({"card": "other"}))
+            self.assertIsNone(fleet_mod.read_card(str(pack)))
+
+    def test_model_public_carries_card(self):
+        with tempfile.TemporaryDirectory() as d:
+            pack = Path(d) / "A3B-UD-Q6_K_XL.halo"
+            pack.write_bytes(b"x")
+            (Path(str(pack) + ".card.json")).write_text(json.dumps(self.card_doc()))
+            f = fleet_mod.parse({"model": [{"name": "A", "release": d, "port": 8001,
+                                            "args": ["serve", str(pack)]}]}, Path(d))
+            pub = f.models[0].public()
+            self.assertEqual(pub["card"]["body"]["bpw"], 6.4)
+            self.assertNotIn("tensors", pub["card"])
+
+
+class BerthPillCase(unittest.TestCase):
+    """Berth lease pill parsing: CLI status JSON and the gateway board."""
+
+    def test_cli_status_pill_fields(self):
+        from console import berth
+        doc = {"leases": [
+            {"engine": "other", "state": "active", "priority": "foreground", "used": 1},
+            {"engine": "halocline", "group": "llama-swap", "state": "active", "priority": "foreground",
+             "pinned": False, "turn_s": 184.5, "age_seconds": 42, "used": 23 << 30, "needs": 24 << 30},
+        ], "waiting": [{"engine": "halocline", "state": "waiting", "position": 1, "estimate_start_s": 30}]}
+        pill = berth.parse_status(doc, "halocline")
+        self.assertEqual(pill["state"], "active")
+        self.assertEqual(pill["priority"], "foreground")
+        self.assertEqual(pill["turn_s"], 184.5)
+        self.assertEqual(pill["used_bytes"], 23 << 30)
+        self.assertEqual(pill["source"], "cli")
+        self.assertIsNone(berth.parse_status(doc, "unknown"))
+        waiting = berth.parse_status({"waiting": [{"engine": "e", "state": "waiting", "position": 2}]}, "e")
+        self.assertEqual((waiting["state"], waiting["position"]), ("waiting", 2))
+
+    def test_board_holder_and_read_pills(self):
+        from console import berth
+        board = {"cards": [{"card": "gpu0", "holders": [
+            {"name": "llama-swap (halocline)", "state": "draining", "pinned": True}]}],
+            "engines": [{"name": "halocline", "state": "draining"}]}
+        pill = berth.parse_board(board, "halocline")
+        self.assertEqual((pill["state"], pill["pinned"], pill["source"]), ("draining", True, "board"))
+        self.assertEqual(berth.parse_board(board, "nope"), None)
+
+        from types import SimpleNamespace
+        fleet = SimpleNamespace(models=[SimpleNamespace(name="Sparse", lease="halocline", engine=None)],
+                                gateway=None, berth="berth", gateway_key=lambda: None)
+        with mock.patch.object(berth, "_cli_status", return_value={"leases": [{"engine": "halocline", "state": "active",
+                                                                             "priority": "interactive", "turn_s": 60}]}):
+            pills = berth.read_pills(fleet)
+        self.assertEqual(pills["Sparse"]["state"], "active")
+        self.assertEqual(pills["Sparse"]["priority"], "interactive")
+        self.assertEqual(pills["Sparse"]["source"], "cli")
+        with mock.patch.object(berth, "_cli_status", return_value=None):
+            self.assertEqual(berth.read_pills(fleet), {})

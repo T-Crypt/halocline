@@ -353,5 +353,182 @@
     if (focused) el.querySelector(".term")?.focus({ preventScroll: true });
   }
 
-  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip };
+
+  // ------------------------------------------------------------------------------------------------ local-host safe renderers
+  // No WebGL, no WebGPU, no backdrop filters: dense visuals are Uint32Array / ImageData drawn once per SSE tick.
+  // Palette: 4 tiers x 64 heat levels, packed ABGR (little-endian Uint32Array in ImageData).
+  const PALETTE_RAMPS = [
+    [[26, 10, 16], [214, 48, 84]],      // 0 SSD spill (hadal floor): crimson
+    [[8, 26, 46], [78, 158, 214]],      // 1 pinned DDR5 (twilight): cerulean
+    [[4, 42, 54], [127, 247, 232]],     // 2 VRAM prior (sunlit): deep teal to glow
+    [[30, 72, 72], [216, 255, 250]],    // 3 VRAM adapted / loaned: foam cyan
+  ];
+  function packABGR(r, g, b, a = 255) {
+    return ((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
+  }
+  let paletteCache = null;
+  function palette() {
+    if (paletteCache) return paletteCache;
+    const out = new Uint32Array(256);
+    for (let t = 0; t < 4; t++) {
+      const [lo, hi] = PALETTE_RAMPS[t];
+      for (let q = 0; q < 64; q++) {
+        const f = q / 63;
+        out[t * 64 + q] = packABGR(
+          Math.round(lo[0] + (hi[0] - lo[0]) * f),
+          Math.round(lo[1] + (hi[1] - lo[1]) * f),
+          Math.round(lo[2] + (hi[2] - lo[2]) * f), 255);
+      }
+    }
+    paletteCache = out;
+    return out;
+  }
+  const hexABGR = (hex) => {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(hex || "").trim());
+    return m ? packABGR(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16), 255) : packABGR(20, 40, 50, 255);
+  };
+
+  // Base64 -> Uint8Array, zlib inflate (DecompressionStream), optional XOR against the previous payload.
+  function b64Bytes(text) {
+    const bin = atob(text || "");
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function inflate(bytes) {
+    if (typeof DecompressionStream === "undefined") throw new Error("no DecompressionStream");
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  function xorInto(prev, next) {
+    if (!prev || prev.length !== next.length) return next;
+    const out = new Uint8Array(next.length);
+    for (let i = 0; i < next.length; i++) out[i] = prev[i] ^ next[i];
+    return out;
+  }
+  async function decodeFrame(frame, prevPayload) {
+    const raw = await inflate(b64Bytes(frame.d));
+    return frame.full || !prevPayload || prevPayload.length !== raw.length ? raw : xorInto(prevPayload, raw);
+  }
+
+  // The 24 GiB arena ribbon: one row of pixels, segments by byte fraction, ticks and amber markers.
+  function ribbon(canvas, spec) {
+    const w = Math.max(64, Math.min(2048, spec.width || 1024)), h = Math.max(12, spec.height || 34);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const img = ctx.createImageData(w, h);
+    const px = new Uint32Array(img.data.buffer);
+    const bg = hexABGR(spec.background || "#041118");
+    px.fill(bg);
+    for (const seg of spec.segments || []) {
+      const x0 = Math.max(0, Math.round(Math.min(seg.a, seg.b) * w));
+      const x1 = Math.min(w, Math.round(Math.max(seg.a, seg.b) * w));
+      if (x1 <= x0 && seg.minPx == null) continue;
+      const end = Math.max(x1, Math.min(w, x0 + (seg.minPx == null ? 1 : seg.minPx)));
+      const col = hexABGR(seg.color);
+      const y0 = seg.y0 == null ? 0 : Math.round(seg.y0 * h), y1 = seg.y1 == null ? h : Math.round(seg.y1 * h);
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        const row = y * w;
+        for (let x = x0; x < end; x++) px[row + x] = col;
+      }
+    }
+    for (const m of spec.markers || []) {
+      const x = Math.max(0, Math.min(w - 1, Math.round(m.x * w)));
+      const col = hexABGR(m.color || "#e9c341");
+      const y0 = Math.max(0, Math.round((m.y0 == null ? 0 : m.y0) * h));
+      const y1 = Math.min(h, Math.round((m.y1 == null ? 1 : m.y1) * h));
+      for (let y = y0; y < y1; y++) px[y * w + x] = col;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // The Halocline water column: L columns (layers) x E rows (experts), CPU ImageData, plus a vector contour canvas.
+  // lens: "strat" (VRAM-resident experts sorted to the top of each column), "canon" (expert id order),
+  //       "drift" (expert id order, prior bitmap: gained amber, lost crimson, kept palette, non-VRAM dim).
+  function waterColumn(canvas, overlay, d) {
+    const nL = Math.max(1, d.nLayers | 0), nE = Math.max(1, d.nExperts | 0);
+    const cells = d.cells, prior = d.prior, pal = palette();
+    if (canvas.width !== nL || canvas.height !== nE) { canvas.width = nL; canvas.height = nE; }
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(nL, nE);
+    const px = new Uint32Array(img.data.buffer);
+    let order = null;
+    if (d.lens === "strat") {
+      order = new Uint16Array(nL * nE);
+      const idx = new Array(nE);
+      for (let l = 0; l < nL; l++) {
+        const base = l * nE;
+        for (let e = 0; e < nE; e++) idx[e] = e;
+        idx.sort((a, b) => {
+          const ca = cells[base + a], cb = cells[base + b];
+          const ta = ca >> 6, tb = cb >> 6;
+          if (ta !== tb) return tb - ta;
+          return (cb & 63) - (ca & 63) || a - b;
+        });
+        for (let r = 0; r < nE; r++) order[base + r] = idx[r];
+      }
+    }
+    const amberGain = packABGR(255, 196, 84, 255);
+    const crimLost = packABGR(229, 72, 107, 255);
+    for (let l = 0; l < nL; l++) {
+      const base = l * nE;
+      for (let r = 0; r < nE; r++) {
+        const e = order ? order[base + r] : r;
+        const cell = cells[base + e] || 0, tier = cell >> 6, heat = cell & 63;
+        let col = pal[cell];
+        if (d.lens === "drift") {
+          const bit = (prior && ((prior[(base + e) >> 3] >> ((base + e) & 7)) & 1)) === 1;
+          const vram = tier >= 2;
+          if (vram && !bit) col = amberGain;
+          else if (!vram && bit) col = crimLost;
+          else if (!vram) {
+            // dim the non-VRAM sea, keeping the tier hue faintly visible
+            const c = pal[tier * 64 + heat];
+            const a = (c >>> 24) & 255, b = (c >>> 16) & 255, g = (c >>> 8) & 255, rr = c & 255;
+            col = packABGR((rr * 0.28) | 0, (g * 0.28) | 0, (b * 0.28) | 0, 255);
+          }
+        }
+        px[r * nL + l] = col;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    // the pycnocline contour: one point per layer at its VRAM-resident count / nExperts (or quota if supplied)
+    if (overlay) {
+      const ow = Math.max(1, Math.min(2048, Math.round(overlay.clientWidth || nL * 8)));
+      const oh = Math.max(1, Math.min(1024, Math.round(overlay.clientHeight || nE)));
+      if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
+      const oc = overlay.getContext("2d");
+      oc.clearRect(0, 0, ow, oh);
+      const vpl = d.vramPerLayer || [];
+      const quota = d.quota == null ? null : d.quota;
+      const pt = (l) => {
+        const count = quota != null ? quota : (vpl[l] || 0);
+        const f = Math.max(0, Math.min(1, count / nE));
+        // in stratified view rows are sorted by tier, so top = 0; otherwise the boundary is still the quota row
+        return [ow * (l + 0.5) / nL, oh * f];
+      };
+      oc.lineWidth = 1.5;
+      oc.strokeStyle = "rgba(127,247,232,0.95)";
+      oc.shadowColor = "rgba(127,247,232,0.55)";
+      oc.shadowBlur = 5;
+      oc.beginPath();
+      for (let l = 0; l < nL; l++) { const [x, y] = pt(l); if (l === 0) oc.moveTo(x, y); else oc.lineTo(x, y); }
+      oc.stroke();
+      oc.shadowBlur = 0;
+      if ((d.swaps || 0) > 0) {
+        oc.fillStyle = "rgba(242,166,43,0.95)";
+        for (let l = 0; l < nL; l++) {
+          const base = l * nE;
+          let hasAdapted = false;
+          for (let e = 0; e < nE; e++) if ((cells[base + e] >> 6) === 3) { hasAdapted = true; break; }
+          if (!hasAdapted) continue;
+          const [x, y] = pt(l);
+          oc.fillRect(x - 1, Math.max(0, y - 2), 2, 3);
+        }
+      }
+    }
+    return { order, nL, nE };
+  }
+
+  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip, palette, decodeFrame, ribbon, waterColumn, PALETTE_RAMPS };
 })();
