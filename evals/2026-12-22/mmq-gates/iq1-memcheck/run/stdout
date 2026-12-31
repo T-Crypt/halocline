@@ -1,0 +1,16 @@
+========= COMPUTE-SANITIZER
+IQ1_S gate+up 5120 -> 4608: rel RMS 5.37e-03, worst row 5.65e-03, 12612 us/product (257 rows), 1.0 int8 TOP/s  ok
+IQ1_M gate+up 5120 -> 4608: rel RMS 5.35e-03, worst row 5.66e-03, 19283 us/product (257 rows), 0.6 int8 TOP/s  ok
+IQ1_M down 2304 -> 5120: rel RMS 5.34e-03, worst row 5.71e-03, 12798 us/product (257 rows), 0.5 int8 TOP/s  ok
+IQ2_XXS down 2304 -> 5120: rel RMS 5.35e-03, worst row 5.81e-03, 10134 us/product (257 rows), 0.6 int8 TOP/s  ok
+IQ2_XXS gate+up 5120 -> 4608: rel RMS 5.35e-03, worst row 5.62e-03, 20247 us/product (257 rows), 0.6 int8 TOP/s  ok
+IQ2_XS gate+up 5120 -> 4608: rel RMS 5.34e-03, worst row 5.65e-03, 19517 us/product (257 rows), 0.6 int8 TOP/s  ok
+IQ2_XS down 2304 -> 5120: rel RMS 5.33e-03, worst row 5.72e-03, 7737 us/product (257 rows), 0.8 int8 TOP/s  ok
+IQ2_S down 2304 -> 5120: rel RMS 5.34e-03, worst row 5.83e-03, 7633 us/product (257 rows), 0.8 int8 TOP/s  ok
+iq1_m 4608 x 5120: launch-independent no (rel RMS 1.78e-07), row order no (1.80e-07), against the dp4a matvec rel RMS 2.20e-04  ok
+iq1_m 5120 x 2304: launch-independent no (rel RMS 1.22e-07), row order no (1.21e-07), against the dp4a matvec rel RMS 2.25e-04  ok
+iq2_xxs 4608 x 5120: launch-independent no (rel RMS 1.77e-07), row order no (1.79e-07), against the dp4a matvec rel RMS 2.20e-04  ok
+iq2_xxs 5120 x 2304: launch-independent no (rel RMS 1.23e-07), row order no (1.22e-07), against the dp4a matvec rel RMS 2.20e-04  ok
+iq2_xs 4608 x 5120: launch-independent no (rel RMS 1.77e-07), row order no (1.78e-07), against the dp4a matvec rel RMS 2.23e-04  ok
+iq2_xs 5120 x 2304: launch-independent no (rel RMS 1.22e-07), row order no (1.21e-07), against the dp4a matvec rel RMS 2.25e-04  ok
+========= ERROR SUMMARY: 0 errors

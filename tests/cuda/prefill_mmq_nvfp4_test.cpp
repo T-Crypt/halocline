@@ -16,6 +16,7 @@
 // Then a microbench line: one layer at a 2048-token chunk (512 experts, top 10) - gathers plus products - in us and
 // TFLOP/s.  --no-bench.  Exit 77 without a CUDA device.
 #include "halo/prefill/moe_mmq.hpp"
+#include "mmq_identity.hpp"
 
 #include "halo/ggml/ggml.h"
 
@@ -164,7 +165,8 @@ struct Bufs {
     Dev xq, gu, h, hq, dm, ident, bounds, grp_gu, grp_d;
     Bufs(int64_t rows, size_t nb)
         : xq(mmq::q8_bytes(rows, N)), gu((size_t) rows * 1280 * 4), h((size_t) rows * FF * 4),
-          hq(mmq::q8_bytes(rows, FF)), dm((size_t) rows * N * 4), ident((size_t) rows * 4), bounds(nb * 4),
+          hq(mmq::q8_bytes(rows, FF)), dm((size_t) rows * N * 4), ident((size_t) fixture::identity_entries(rows, K) * 4),
+          bounds(nb * 4),
           grp_gu(GROUP * mmq::matrix_bytes(GGML_TYPE_NVFP4, 1280, N) + TAIL),
           grp_d(GROUP * mmq::matrix_bytes(GGML_TYPE_NVFP4, N, FF) + TAIL + GROUP * 16) {}
     float* scales() const { return (float*) (grp_d.as<uint8_t>() + GROUP * mmq::matrix_bytes(GGML_TYPE_NVFP4, N, FF) + TAIL); }
@@ -177,7 +179,7 @@ void run_mmq(mmq::Context& ctx, Bufs& b, const Layer& L, const float* x_dev, con
     const int64_t rows = (int64_t) L.T * K;
     const size_t n = L.order.size();
     ck(cudaMemcpyAsync(b.bounds.p, L.bh.data(), L.bh.size() * 4, cudaMemcpyHostToDevice, s), "bounds");
-    mmq::iota(b.ident.as<int32_t>(), rows, s);
+    mmq::iota(b.ident.as<int32_t>(), fixture::identity_entries(rows, K), s);
     mmq::quantize(x_dev, src_dev, b.xq.p, GGML_TYPE_NVFP4, N, N, rows, s);
     mmq::GatherGroup gg;
     for (size_t j = 0; j < n; ++j) {

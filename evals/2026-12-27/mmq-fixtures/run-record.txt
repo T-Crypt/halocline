@@ -1,0 +1,15 @@
+prefill_mmq_nvfp4_test --no-bench, synthetic inputs, no pack or model load
+terminaltor, RTX 4090, 450 W, driver 620.85.02, CUDA 13.5.79, Compute Sanitizer 2026.4.0.0
+Release sm_89, BUILD_TESTING=ON, WERROR=ON. Serving stayed active. No timing comparison.
+
+Before: a439205ed8a8787a39e5574be91571f5ecd69d93
+SHA-256: 1286fac39ac7f896dd931966f5652873960e1b82a682252dfbbf5ec82cd9a818
+14:47:09 UTC  before-memcheck.txt.gz  exit 99  222 errors, including reads past the 6,400-byte allocation
+
+After: dc78a7d7d2c251d62a3ac545a63cce2ede81787b
+SHA-256: 4c13e668a93a7395de912240b133ed0a7d5a34235eb012b8e5d5739dc9025f8b
+14:49:48 UTC  memcheck.txt            exit 0   parity passed, 0 errors
+14:50:04 UTC  initcheck.txt           exit 0   parity passed, 0 errors
+
+Times are log completion times on 2026-12-27. The two successful runs printed identical output.
+Build prefill_mmq_nvfp4_test at each revision. Run sh steps.sh BEFORE_BUILD AFTER_BUILD in an empty directory.
