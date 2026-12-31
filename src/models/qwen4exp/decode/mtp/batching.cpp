@@ -18,6 +18,7 @@ const float* MtpDrafter::keep_rows(const float* R_rows, int rows, std::string& e
 bool MtpDrafter::draft_seq(int id, const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts,
                            std::string& err, float* probs, int* n_drafts) {
     if (!flush(id, err) || !use_store(id, err)) return false;
+    // no draw state: a batch slot's drafts stay argmax picks (its window compares them with its own draws)
     return draft_from(R_rows, T, tokens, p, a, drafts, err, probs, n_drafts);
 }
 

@@ -49,6 +49,15 @@ struct SamplerParams {
     int n_drawn = 0;
 };
 
+/// Whether a request's drafts are drawn from the drafter's distribution (speculative sampling): a sampled request
+/// without its own seed (`draw_drafts`), on a narrow list (the sampled path's drawn support), with a drafter that
+/// draws its drafts (the dense block drafter; an MTP drafter keeps argmax drafts).  The dense session sets its draw
+/// temperature and the serve engine picks DraftPolicy's drawn rule from this one condition.
+inline bool may_draw_drafts(const SamplerParams& sp, bool block_drafter, int n_vocab) {
+    return block_drafter && !sp.greedy && sp.temperature > 0.0f && sp.draw_drafts &&
+           sampler_list_len(sp.top_k, n_vocab) <= kSamplerNarrowMax;
+}
+
 // logits (n_tokens, n_vocab) -> one sampled token id per row in `out`.
 //
 // **`logits` AND `out` ARE DEVICE POINTERS.**  This is a CUDA kernel launch, not a host function, and nothing

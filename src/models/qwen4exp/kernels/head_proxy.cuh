@@ -289,6 +289,15 @@ __device__ __forceinline__ int collect(Final& f, int n_tiles, const int32_t* __r
     return n;
 }
 
+// The list kernels (drawn drafts), after f.ex holds the n listed rows' exact scores: the rows (head rows, ascending)
+// and their exact scores to global memory, for the proposal the draft is drawn from (draft_draw.hpp).
+__device__ __forceinline__ void write_list(const Final& f, int n, int32_t* __restrict__ rows, float* __restrict__ ex,
+                                           int32_t* __restrict__ n_out) {
+    const int tid = threadIdx.x;
+    if (tid < n) { rows[tid] = f.list[tid]; ex[tid] = f.ex[tid]; }
+    if (tid == 0) *n_out = n;
+}
+
 // Warp 0, after f.ex holds the n listed rows' exact scores: the largest exact score (the lowest row on a tie) is the
 // pick; its probability is the tiles' softmax sums with the rescored rows' approximate terms swapped for exact ones.
 __device__ __forceinline__ void pick(const Final& f, int n, int n_tiles, const int32_t* __restrict__ map,

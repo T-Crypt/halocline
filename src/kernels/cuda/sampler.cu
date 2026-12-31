@@ -23,6 +23,7 @@
 // logits sorted in the selection order (`sampler_wide_keys_kernel`, a radix sort), then `sampler_wide_tail_kernel`,
 // the same arithmetic over the sorted list.
 #include "halo/kernels/sampler.hpp"
+#include "halo/kernels/speculative_pick.hpp"
 #include "halo/core/diag.hpp"
 #include "philox.cuh"
 
@@ -174,39 +175,14 @@ __device__ __forceinline__ void warp_first(float& bv, int& bi) {
 }
 
 /// Row t's token under a drawn draft (one thread, after the row's final distribution: prob(i) for ids[0 .. n), n > 0):
-/// the draft kept with probability min(1, p(d) / q(d)) on the keep stream, else the residual max(p - q, 0) drawn with the
-/// row's own uniform.  `pick`, the plain draw, stands when the residual has no mass left (only by rounding: an empty
-/// residual means p <= q everywhere, which keeps the draft).
+/// speculative_pick (speculative_pick.hpp, whose CPU tests prove its output law) with the keep stream's uniform and the
+/// row's own.
 template <class Prob>
 __device__ int drawn_pick(const int* ids, Prob prob, int n, const SamplerParams& p, int t, int pick) {
-    const int d = p.drafts[t];
-    const int* qi = p.q_ids + (size_t) t * p.q_n;
-    const float* qp = p.q_p + (size_t) t * p.q_n;
-    const auto q_of = [&](int v) {
-        for (int j = 0; j < p.q_n; ++j)
-            if (qi[j] == v) return (double) qp[j];
-        return 0.0;
-    };
-    double pd = 0.0;
-    for (int i = 0; i < n; ++i)
-        if (ids[i] == d) { pd = prob(i); break; }
-    const double qd = q_of(d);
-    const float keep = philox_uniform(p.seed, p.counter + (uint64_t) t, kPhiloxKeep);
-    if (qd > 0.0 && (pd >= qd || (double) keep * qd < pd)) return d;
-    double mass = 0.0;
-    for (int i = 0; i < n; ++i) mass += fmax(prob(i) - q_of(ids[i]), 0.0);
-    if (!(mass > 0.0)) return pick;
-    const double thr = (double) philox_uniform(p.seed, p.counter + (uint64_t) t) * mass;
-    double cum = 0.0;
-    int last = -1;
-    for (int i = 0; i < n; ++i) {
-        const double r = fmax(prob(i) - q_of(ids[i]), 0.0);
-        if (r <= 0.0) continue;
-        cum += r;
-        last = i;
-        if (thr < cum) return ids[i];
-    }
-    return last >= 0 ? ids[last] : pick;
+    return speculative_pick(
+        ids, prob, n, p.drafts[t], p.q_ids + (size_t) t * p.q_n, p.q_p + (size_t) t * p.q_n, p.q_n,
+        [&] { return philox_uniform(p.seed, p.counter + (uint64_t) t, kPhiloxKeep); },
+        [&] { return philox_uniform(p.seed, p.counter + (uint64_t) t); }, pick);
 }
 
 /// /// **THE TAIL ON ONE WARP.**  `sel_ids` / `sel_logit` (shared, `k` entries) are the top_k list in selection order;
