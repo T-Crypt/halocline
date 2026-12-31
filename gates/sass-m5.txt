@@ -22,6 +22,7 @@ b101877361a664b3 CMakeFiles/kernels.dir/src/kernels/cuda/native_bf16.cu.o
 dab9a14da83e8d7c CMakeFiles/kernels.dir/src/kernels/cuda/sampler.cu.o
 c0f423ebefdde4ce CMakeFiles/kernels.dir/src/kernels/cuda/wait_abort.cu.o
 7b6d1143adfbe078 CMakeFiles/mistral5_gdp_window_test.dir/tests/models/mistral5/gdp_reference.cu.o
+f059735c0e9140bc CMakeFiles/mistral5_mxfp8_gdp_parity_test.dir/tests/models/mistral5/mxfp8_parity_fill.cu.o
 5039fd928a62f259 CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq1_m.cu.o
 41f101208c514f36 CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq1_s.cu.o
 3f5d7619da819ba7 CMakeFiles/mmq.dir/src/prefill/mmq/instances/mmq_iq2_s.cu.o
@@ -76,7 +77,7 @@ f560c49cdb597b7b CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/index
 6160b94f0e0b3eed CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4.cu.o
 dbd053c071d428fd CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_group.cu.o
 bcfb059e5c374170 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp4_prefill.cu.o
-cdb51ff776513238 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp8.cu.o
+4ab338a2d57e59e4 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/mxfp8.cu.o
 a56a125aca1c98e7 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/ops.cu.o
 c052373202646637 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/proj_rows.cu.o
 b9d7b3d4ec4299b9 CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/q8_prefill.cu.o

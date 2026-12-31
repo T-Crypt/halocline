@@ -102,11 +102,14 @@ __global__ void mxfp8_proj_kernel(const uint8_t* __restrict__ codes, const uint8
 }
 
 __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const uint8_t* __restrict__ scales,
-                                       const float* __restrict__ x, float* __restrict__ y, int n_in, int n_out, int n_tok) {
+                                       const int32_t* __restrict__ map, const float* __restrict__ x,
+                                       float* __restrict__ y, int n_in, int n_out, int n_tok) {
     extern __shared__ __align__(16) unsigned char smem[];
     uint8_t* scodes = smem;
     uint8_t* sscales = smem + n_in;
-    const int row = (int) blockIdx.x;
+    const int out_row = (int) blockIdx.x;
+    const int row = map != nullptr ? map[out_row] : out_row;
+    if (row < 0) return;
     const int blocks = n_in >> 5;
     const uint8_t* c = codes + (size_t) row * (size_t) n_in;
     const uint8_t* s = scales + (size_t) row * (size_t) blocks;
@@ -139,7 +142,7 @@ __global__ void mxfp8_proj_rows_kernel(const uint8_t* __restrict__ codes, const 
             }
         }
         acc = warp_sum(acc);
-        if (lane == 0) y[(size_t) t * (size_t) n_out + row] = acc;
+        if (lane == 0) y[(size_t) t * (size_t) n_out + out_row] = acc;
     }
 }
 
@@ -248,8 +251,8 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
     const int warps = 8, threads = warps * 32;
     if (n_tok > 8) {
         const size_t shmem = (size_t) n_in + (size_t) (n_in >> 5);
-        mxfp8_proj_rows_kernel<<<(unsigned) n_out, threads, shmem, (cudaStream_t) stream>>>(codes, scales, x, y, n_in, n_out,
-                                                                                         n_tok);
+        mxfp8_proj_rows_kernel<<<(unsigned) n_out, threads, shmem, (cudaStream_t) stream>>>(codes, scales, nullptr, x, y,
+                                                                                         n_in, n_out, n_tok);
         check("mxfp8_proj_rows");
         return;
     }
@@ -284,6 +287,19 @@ void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, flo
     }
 #undef MXFP8_CASE
     check("mxfp8_proj");
+}
+
+void mxfp8_proj_map_rows(const uint8_t* codes, const uint8_t* scales, const int32_t* map, const float* x, float* y,
+                         int n_in, int n_out, int n_tok, void* stream) {
+    if (n_in <= 0 || n_out <= 0 || (n_in & 31) != 0 || n_tok < 1 || map == nullptr) {
+        halo::log::error("halo mistral5", "mxfp8_proj_map_rows: bad shape %d x %d x %d", n_tok, n_out, n_in);
+        std::abort();
+    }
+    const int warps = 8, threads = warps * 32;
+    const size_t shmem = (size_t) n_in + (size_t) (n_in >> 5);
+    mxfp8_proj_rows_kernel<<<(unsigned) n_out, threads, shmem, (cudaStream_t) stream>>>(codes, scales, map, x, y, n_in,
+                                                                                      n_out, n_tok);
+    check("mxfp8_proj_map_rows");
 }
 
 }  // namespace halo::models::mistral5::kernels

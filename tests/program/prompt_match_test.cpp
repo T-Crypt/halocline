@@ -32,6 +32,7 @@ struct Cpu final : Runtime {
     void print_info() override { std::abort(); }
     PromptBatch batch;
     int decode_rounds = 0;
+    Clock::duration decode_time = std::chrono::milliseconds(1);
     int budget = 6, passes = 0;
     std::vector<Ids> consumed{2};
     std::vector<int> ended;
@@ -58,9 +59,12 @@ struct Cpu final : Runtime {
     }
     bool next_batch_window() override {
         if (!batch.step(*this)) return false;
-        if (batch.prefill_pending) return true;
         for (const auto& sl : bs)
-            if (sl.decoding()) { ++decode_rounds; break; }
+            if (sl.decoding()) {
+                ++decode_rounds;
+                batch.decoded(decode_time);
+                break;
+            }
         return true;
     }
     void script_command(const std::string&) override { std::abort(); }
@@ -261,6 +265,19 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    // Bounded prefill: the row cap and the decode slice decision at its boundaries.
+    {
+        check(PromptBatch::kPrefillRowCap == 6144 && PromptBatch::kDecodeSlicePermille == 125,
+              "bounded prefill uses the 6,144-row cap and the 12.5% decode slice");
+        check(PromptBatch::prefill_rows(16384, true) == 6144, "an active decoder caps a prefill read at 6,144 rows");
+        check(PromptBatch::prefill_rows(4096, true) == 4096, "a budget below the cap is kept");
+        check(PromptBatch::prefill_rows(16384, false) == 16384,
+              "with no active decoder the full prefill budget applies");
+        check(PromptBatch::decode_slice(std::chrono::milliseconds(8000)) == std::chrono::milliseconds(1000),
+              "the decode slice is 12.5% of the prefill read time");
+        check(PromptBatch::decode_slice(Clock::duration::zero()) == Clock::duration::zero(),
+              "a zero-length prefill read earns no decode slice");
+    }
     {
         halo::program::CommonOptions opts;
         opts.batch = 2;
@@ -458,26 +475,78 @@ int main() {
         r.bs.resize(4);
         r.consumed.resize(4);
         r.budget = 16384;
+        r.decode_time = std::chrono::milliseconds(50);
         r.bs[0].active = true;
         r.bs[0].produced = 128;
         r.bs[0].read_after = Clock::time_point::max();
         Read(r).enqueue(1, Ids(32769, 1), 0);
         Read(r).enqueue(2, Ids(32769, 2), 0);
         r.batch.prefill_first = true;
-        check(r.next_batch_window() && r.passes == 1 && r.bs[1].read_at == 8192 &&
-              r.bs[2].read_at == 8192 && r.batch.prefill_pending && r.decode_rounds == 0,
-              "prefill-first uses the full budget and suppresses decode");
-        check(r.next_batch_window() && r.passes == 2 && r.bs[1].read_at == 16384 &&
-              r.bs[2].read_at == 16384 && r.batch.prefill_pending && r.decode_rounds == 0,
-              "prefill-first continues draining reads");
-        check(r.next_batch_window() && r.passes == 3 && r.bs[1].read_at == 24576 &&
-              r.bs[2].read_at == 24576 && r.batch.prefill_pending && r.decode_rounds == 0,
-              "prefill-first ignores stale decode intervals");
-        check(r.next_batch_window() && r.passes == 4 && !r.batch.prefill_pending &&
-              r.bs[1].decoding() && r.bs[2].decoding() && r.decode_rounds == 1,
-              "decode resumes after all reads drain");
-        check(r.next_batch_window() && r.passes == 4 && r.decode_rounds == 2,
-              "decode-only windows continue after prefill");
+        int bounded_passes = 0;
+        while (r.bs[1].read_at >= 0 || r.bs[2].read_at >= 0) {
+            const int before = r.passes;
+            check(r.next_batch_window() && r.passes == before + 1, "a bounded prefill step advances both reads");
+            ++bounded_passes;
+            check(r.bs[1].read_at == r.bs[2].read_at &&
+                      (r.bs[1].read_at < 0 || r.bs[1].read_at <= 3072 * bounded_passes),
+                  "each bounded pass reads at most 3,072 rows per slot");
+        }
+        check(bounded_passes == 12 && r.bs[1].decoding() && r.bs[2].decoding() && r.decode_rounds == 12,
+              "12 bounded passes drain both prompts beside the active decoder (the 16,384 checkpoint splits one pass)");
+        check(r.next_batch_window() && r.passes == 12 && r.decode_rounds == 13,
+              "decode-only windows continue after the reads drain");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 65536;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 16384;
+        r.bs[0].active = true;
+        r.bs[0].produced = 128;
+        Read(r).enqueue(1, Ids(40000, 1), 0);
+        r.batch.prefill_first = true;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[1].read_at == 6144,
+              "one reader beside an active decoder takes the full 6,144-row cap");
+        r.batch.remaining = std::chrono::milliseconds(100);
+        r.decode_time = std::chrono::milliseconds(30);
+        check(r.next_batch_window() && r.passes == 1 && r.decode_rounds == 2 &&
+              r.batch.remaining == std::chrono::milliseconds(70),
+              "the incumbent decoder yields the prefill read during its decode slice");
+        check(r.next_batch_window() && r.passes == 1 && r.batch.remaining == std::chrono::milliseconds(40),
+              "each decode window is charged against the slice");
+        r.decode_time = std::chrono::milliseconds(50);
+        check(r.next_batch_window() && r.passes == 1 && r.batch.remaining == std::chrono::milliseconds(-10),
+              "the slice runs out after the charged decode time");
+        r.decode_time = std::chrono::milliseconds(1);
+        check(r.next_batch_window() && r.passes == 2 && r.bs[1].read_at == 12288,
+              "the next bounded prefill read resumes after the slice");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 65536;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 16384;
+        Read(r).enqueue(1, Ids(16385, 1), 0);
+        Read(r).enqueue(2, Ids(16385, 2), 0);
+        r.batch.prefill_first = true;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[1].read_at == 8192 && r.bs[2].read_at == 8192,
+              "with no active decoder a prefill-first read keeps the full 16,384-row budget");
+        check(r.next_batch_window() && r.passes == 2 && r.bs[1].decoding() && r.bs[2].decoding(),
+              "the prompts finish reading and become decoders");
     }
     {
         halo::program::CommonOptions opts;

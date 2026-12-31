@@ -1,4 +1,5 @@
 only in new: CMakeFiles/mistral5_gdp_window_test.dir/tests/models/mistral5/gdp_reference.cu.o _ZN4halo6models8mistral57kernels49_ANON_10gdp_kernelEPKfS5_S5_S5_S5_PKtS7_iiiiPfS8_
+only in new: CMakeFiles/mistral5_mxfp8_gdp_parity_test.dir/tests/models/mistral5/mxfp8_parity_fill.cu.o _ZN4halo6models8mistral54test53_ANON_18fill_source_kernelEPtPjmmmm
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq1_m.cu.o _ZN4halo8mistral53mmq24mul_mat_q_stream_k_fixupIL9ggml_type29ELi104ELb0EEEvPKiNS1_12mmq_matricesEPfS7_5uint3iiiS8_S8_
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq1_m.cu.o _ZN4halo8mistral53mmq24mul_mat_q_stream_k_fixupIL9ggml_type29ELi104ELb1EEEvPKiNS1_12mmq_matricesEPfS7_5uint3iiiS8_S8_
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq1_m.cu.o _ZN4halo8mistral53mmq24mul_mat_q_stream_k_fixupIL9ggml_type29ELi112ELb0EEEvPKiNS1_12mmq_matricesEPfS7_5uint3iiiS8_S8_
@@ -2209,4 +2210,4 @@ only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/vision_cuda.cu.o 
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/vision_cuda.cu.o _ZN4halo6models8mistral56vision47_ANON_19softmax_rows_kernelEPKfPtiii
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/vision_cuda.cu.o _ZN4halo6models8mistral56vision47_ANON_20cast_attn_out_kernelEPKfPtiii
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/vision_cuda.cu.o _ZN4halo6models8mistral56vision47_ANON_20cast_f32_bf16_kernelEPKfPti
-2783 identical, 0 differ, 0 gone, 2211 new
+2783 identical, 0 differ, 0 gone, 2212 new

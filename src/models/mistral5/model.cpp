@@ -50,6 +50,7 @@
 #include "cpu_expert.hpp"
 #include "graph_plan.hpp"
 #include "logits_view.hpp"
+#include "mxfp8_pack.hpp"
 #include "parked_cells.hpp"
 #include "sparse_bypass.hpp"
 #include "expert_slot_cache.hpp"
@@ -1190,12 +1191,11 @@ struct Model {
                                      std::to_string(elements));
         if (t.shape.size() != 2 || t.elements() % 32 != 0)
             throw std::runtime_error("mistral5: " + name + " is not an MXFP8 block-32 matrix");
-        if (name.size() < 8 || name.compare(name.size() - 7, 7, ".weight") != 0)
+        std::string qn;
+        if (!mxfp8_qscale_name(name, qn))
             throw std::runtime_error("mistral5: MXFP8 tensor " + name + " is not a .weight");
-        const std::string qn = name.substr(0, name.size() - 7) + ".qscale_weight";
         auto qi = infos.find(qn);
-        if (qi == infos.end() || qi->second.type != 24 ||
-            (int64_t) qi->second.elements() != (int64_t) t.elements() / 32)
+        if (qi == infos.end() || !mxfp8_pair_ok(t, qi->second))
             throw std::runtime_error("mistral5: " + name + " has no matching UE8M0 scale tensor " + qn);
         const uint8_t* codes = (const uint8_t*) ptrs.at(name);
         mx_scales[reinterpret_cast<const uint16_t*>(codes)] = (const uint8_t*) ptrs.at(qn);
@@ -2206,11 +2206,10 @@ bool has_mat(const Model& m, const std::string& name, int64_t elements) {
     }
     if (t.type != 44 || (elements > 0 && (int64_t) t.elements() != elements)) return false;
     if (t.shape.size() != 2 || t.elements() % 32 != 0) return false;
-    if (name.size() < 8 || name.compare(name.size() - 7, 7, ".weight") != 0) return false;
-    const std::string qn = name.substr(0, name.size() - 7) + ".qscale_weight";
+    std::string qn;
+    if (!mxfp8_qscale_name(name, qn)) return false;
     auto qi = m.infos.find(qn);
-    return qi != m.infos.end() && qi->second.type == 24 &&
-           (int64_t) qi->second.elements() == (int64_t) t.elements() / 32;
+    return qi != m.infos.end() && mxfp8_pair_ok(t, qi->second);
 }
 
 void load_mtp_weights(Model& m) {
@@ -2442,19 +2441,13 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         gtypes[t.name] = t.type;
         gtensors[t.name] = &t;
     }
-    auto mx_scale_name = [](const std::string& weight_name, std::string& out) -> bool {
-        if (weight_name.size() < 8 || weight_name.compare(weight_name.size() - 7, 7, ".weight") != 0) return false;
-        out = weight_name.substr(0, weight_name.size() - 7) + ".qscale_weight";
-        return true;
-    };
     for (const TensorInfo& t : gg.tensors()) {
-        if (t.type == 44) {
-            std::string qn;
-            if (!mx_scale_name(t.name, qn) || t.shape.size() != 2 || t.elements() % 32 != 0 ||
-                gtypes.count(qn) == 0 || gtypes[qn] != 24) {
-                err = "mistral5: MXFP8 tensor " + t.name + " has no valid block-32 scale tensor";
-                return nullptr;
-            }
+        if (t.type != 44) continue;
+        std::string qn;
+        auto qi = mxfp8_qscale_name(t.name, qn) ? gtensors.find(qn) : gtensors.end();
+        if (qi == gtensors.end() || !mxfp8_pair_ok(t, *qi->second)) {
+            err = "mistral5: MXFP8 tensor " + t.name + " has no valid block-32 scale tensor";
+            return nullptr;
         }
     }
     for (const TensorInfo& t : gg.tensors()) {
@@ -2463,8 +2456,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
             // kept with its scales below
         } else if (t.type == 24) {
             std::string wn;
-            if (t.name.size() < 15 || t.name.compare(t.name.size() - 14, 14, ".qscale_weight") != 0) continue;
-            wn = t.name.substr(0, t.name.size() - 14) + ".weight";
+            if (!mxfp8_weight_name(t.name, wn)) continue;
             if (gtypes.count(wn) == 0 || gtypes[wn] != 44) continue;   // a plain BF16/F32 pack: skip
         } else if (skipped_weight(t.name)) {
             continue;
@@ -2515,7 +2507,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
         for (const auto& [name, t] : m->infos) {
             if (t.type != 30) continue;
             std::string qn;
-            if (!mx_scale_name(name, qn)) continue;
+            if (!mxfp8_qscale_name(name, qn)) continue;
             auto qi = gtensors.find(qn);
             if (qi == gtensors.end() || qi->second->type != 0) continue;
             const TensorInfo& qt = *qi->second;
@@ -6912,6 +6904,18 @@ private:
         std::abort();
     }
 
+    // MXFP8 projection directly from the packed E4M3 codes and UE8M0 scales; mxfp8_proj's row kernel
+    // takes up to 4096 tokens per launch, so prompt blocks run in chunks.
+    void mx_proj(const uint16_t* w, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
+                 void* st) {
+        constexpr int kMaxMxTokens = 4096;
+        for (int t0 = 0; t0 < n_tok; t0 += kMaxMxTokens) {
+            const int rows = std::min(kMaxMxTokens, n_tok - t0);
+            kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), scales, x + (size_t) t0 * (size_t) n_in,
+                                y + (size_t) t0 * (size_t) n_out, n_in, n_out, rows, st);
+        }
+    }
+
     bool proj(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok) {
         if (const NativeWeight* l = m_->native_weight(w))
             return native_proj(*l, w, x, y, n_in, n_out, n_tok, stream_);
@@ -6927,7 +6931,7 @@ private:
         }
         const auto it = m_->mx_scales.find(w);
         if (it != m_->mx_scales.end())
-            kernels::mxfp8_proj(reinterpret_cast<const uint8_t*>(w), it->second, x, y, n_in, n_out, n_tok, stream_);
+            mx_proj(w, it->second, x, y, n_in, n_out, n_tok, stream_);
         else
             kernels::bf16_proj_small_rows(w, x, y, n_in, n_out, n_tok, stream_);
         return true;
@@ -6985,10 +6989,16 @@ private:
             return;
         }
         auto bx = m_->bf16x.find(w);
-        if (bx != m_->bf16x.end())
+        if (bx != m_->bf16x.end()) {
             kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, false, st);
-        else
-            hk::bf16_proj(w, x, y, n_in, n_out, n_tok, st);
+            return;
+        }
+        const auto mx = m_->mx_scales.find(w);
+        if (mx != m_->mx_scales.end()) {
+            mx_proj(w, mx->second, x, y, n_in, n_out, n_tok, st);
+            return;
+        }
+        hk::bf16_proj(w, x, y, n_in, n_out, n_tok, st);
     }
 
     void dec_proj_relu2(const uint16_t* w, const float* x, float* y, int n_in, int n_out, int n_tok, void* st) {
@@ -7006,10 +7016,17 @@ private:
             return;
         }
         auto bx = m_->bf16x.find(w);
-        if (bx != m_->bf16x.end())
+        if (bx != m_->bf16x.end()) {
             kernels::bf16x_proj(bx->second, x, y, n_in, n_out, n_tok, true, st);
-        else
-            kernels::bf16_proj_small_rows_relu2(w, x, y, n_in, n_out, n_tok, st);
+            return;
+        }
+        const auto mx = m_->mx_scales.find(w);
+        if (mx != m_->mx_scales.end()) {
+            mx_proj(w, mx->second, x, y, n_in, n_out, n_tok, st);
+            kernels::clamped_relu2(y, (int) ((int64_t) n_tok * n_out), y, st);
+            return;
+        }
+        kernels::bf16_proj_small_rows_relu2(w, x, y, n_in, n_out, n_tok, st);
     }
 
     void relu2_for_native_mmq(const uint16_t* w, float* x, int n_in, int n_tok, void* st) {
@@ -7036,10 +7053,17 @@ private:
             std::abort();
         }
         auto bx = m_->bf16x.find(w);
-        if (bx != m_->bf16x.end())
+        if (bx != m_->bf16x.end()) {
             kernels::bf16x_proj_map_rows(bx->second, map, x, y, n_in, n_out, n_tok, st);
-        else
-            kernels::bf16_proj_map_rows(w, map, x, y, n_in, n_out, n_tok, st);
+            return;
+        }
+        const auto mx = m_->mx_scales.find(w);
+        if (mx != m_->mx_scales.end()) {
+            kernels::mxfp8_proj_map_rows(reinterpret_cast<const uint8_t*>(w), mx->second, map, x, y, n_in, n_out,
+                                         n_tok, st);
+            return;
+        }
+        kernels::bf16_proj_map_rows(w, map, x, y, n_in, n_out, n_tok, st);
     }
 
     bool gdp_window(const kernels::GdpProjections& raw, const float* x, int rows) {
@@ -7087,6 +7111,17 @@ private:
                     return true;
                 }
             }
+            for (int i = 0; i < 6; ++i)
+                if (!proj(raw.weights[i], x, raw.outputs[i], kH, kOut[i], rows)) return false;
+            return true;
+        }
+        bool any_mx = false;
+        for (int i = 0; i < 6; ++i)
+            if (m_->mx_scales.find(raw.weights[i]) != m_->mx_scales.end()) {
+                any_mx = true;
+                break;
+            }
+        if (any_mx) {
             for (int i = 0; i < 6; ++i)
                 if (!proj(raw.weights[i], x, raw.outputs[i], kH, kOut[i], rows)) return false;
             return true;

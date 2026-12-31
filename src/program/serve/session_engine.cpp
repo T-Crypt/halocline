@@ -1169,10 +1169,11 @@ bool SessionRuntime::next_batch_window() {
         return false;
     };
     if (!reads_.step(*this)) return failed(err);
-    if (reads_.prefill_pending) return true;
     for (int b = 0; b < (int) bs.size(); ++b)
         if (bs[(size_t) b].decoding()) act.push_back(b);
     if (act.empty()) return true;
+    // Charge only the decode portion, after any prefill in step.
+    const auto decode_start = Clock::now();
     const int cap = sessions_[(size_t) act[0]]->batch_rows();
     if (cap <= 0) {
         SlotWin w;
@@ -1183,6 +1184,7 @@ bool SessionRuntime::next_batch_window() {
             if (const halo::model::Result r = session().decode_window(w.d); !r.ok()) return failed(r.message);
             if (!slot_window_finish(b, w)) return false;
         }
+        reads_.decoded(Clock::now() - decode_start);
         set_active(0);
         return true;
     }
@@ -1341,6 +1343,7 @@ bool SessionRuntime::next_batch_window() {
         for (const size_t i : group)
             if (!slot_window_end(act[i], wins[i])) return false;
     }
+    reads_.decoded(Clock::now() - decode_start);
     set_active(0);
     return true;
 }

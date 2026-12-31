@@ -264,6 +264,9 @@ void router_topk(const float* logits, const float* bias, int n_rows, int n_exper
 // codes: [n_out][n_in] E4M3 bytes; scales: [n_out][n_in/32] UE8M0 bytes; x: [n_tok][n_in] fp32; y: [n_tok][n_out] fp32.
 void mxfp8_proj(const uint8_t* codes, const uint8_t* scales, const float* x, float* y, int n_in, int n_out, int n_tok,
                 void* stream);
+// As mxfp8_proj, but output row o reads source weight row map[o] (map: [n_out] int32, device).
+void mxfp8_proj_map_rows(const uint8_t* codes, const uint8_t* scales, const int32_t* map, const float* x, float* y,
+                         int n_in, int n_out, int n_tok, void* stream);
 
 // Six GDP input matrices in Q, K, V, gate, decay and beta order. Each output keeps its own stride.
 struct GdpProjections {

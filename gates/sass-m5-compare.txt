@@ -1,4 +1,5 @@
 only in new: CMakeFiles/mistral5_gdp_window_test.dir/tests/models/mistral5/gdp_reference.cu.o
+only in new: CMakeFiles/mistral5_mxfp8_gdp_parity_test.dir/tests/models/mistral5/mxfp8_parity_fill.cu.o
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq1_m.cu.o
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq1_s.cu.o
 only in new: CMakeFiles/mmq_m5.dir/src/models/mistral5/prefill/instances/mmq_m5_iq2_s.cu.o
@@ -38,4 +39,4 @@ only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/q8_prefil
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/router.cu.o
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/kernels/sampler_rows.cu.o
 only in new: CMakeFiles/model_mistral5.dir/src/models/mistral5/vision_cuda.cu.o
-107 identical, 0 differ, 0 gone, 40 new
+107 identical, 0 differ, 0 gone, 41 new
