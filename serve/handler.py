@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from serve.api import responses as responses_api
 from serve.api.errors import error_body
@@ -25,6 +25,7 @@ from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_l
 from serve.config import checked_sampling
 from serve.frontend import anthropic_to_messages, forced_call, openai_to_messages
 from serve.api.openai import openai_chunks, openai_collect
+from serve.api import completions as completions_api
 from serve.api import score as score_api
 from serve.api.responses import ResponsesError
 from serve.prompt import CTX_SLACK, ExceedsContext, primed
@@ -435,6 +436,15 @@ def make_handler(target: Service | Router):
                     models = router.models()
                     # "data" is the OpenAI list shape; "models" is what newer Codex builds decode
                     self._json(200, {"object": "list", "data": models, "models": models})
+            elif path.startswith("/v1/models/"):
+                if self._authorized():
+                    # OpenAI's retrieve-model and vLLM's card route; the id may hold a slash, percent-encoded or not
+                    name = unquote(path[len("/v1/models/"):])
+                    shown = router.service_for(name)
+                    if shown is None:
+                        self._unknown_model(path, name)
+                    else:
+                        self._json(200, shown.model_entry())
             elif path == "/props":
                 if self._authorized():
                     self._props()
@@ -556,6 +566,8 @@ def make_handler(target: Service | Router):
                         self._responses(req)
                     elif path == "/v1/chat/completions":
                         self._openai(req)
+                    elif path == "/v1/completions":
+                        self._completions(req)
                     elif path == "/v1/chat/completions/count_tokens":
                         self._count_chat_tokens(req)
                     elif path == "/v1/messages":
@@ -761,6 +773,16 @@ def make_handler(target: Service | Router):
                 err = error_body(str(e), "server_error", code="server_error")
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
 
+        def _completions(self, req):
+            """POST /v1/completions: raw text or token-id completions (serve/api/completions.py)."""
+            completions_api.check(req)
+            checked_sampling(req)
+            stop_strings(req)
+            self._take_turn(False)
+            self.svc.load()
+            cancel = self._client_cancel()
+            self._json(200, completions_api.respond(self.svc, req, cancel, session=self._session_id(req)))
+
         def _score(self, req):
             """POST /v1/score: teacher-forced logprobs of a continuation, nothing generated."""
             score_api.check(req)
@@ -942,14 +964,46 @@ def make_handler(target: Service | Router):
                              "output_max": max(0, context - CTX_SLACK - count)})
 
         def _tokenize(self, req):
-            """llama.cpp's /tokenize: the model's token ids for `content`, special-token text read as its token unless
-            `parse_special` is false."""
-            content, parse = req.get("content"), req.get("parse_special", True)
-            if not isinstance(content, str):
-                raise ValueError("content: a string")
+            """POST /tokenize: the model's token ids for raw text (`content`, as llama.cpp sends it, or `prompt`) or for
+            chat `messages`, encoded the way the Chat Completions count route does. A raw string defaults
+            `parse_special` to true. `messages` takes the chat prompt options (tools, response_format,
+            reasoning_effort, reasoning_budget, chat_template_kwargs) and prices media as the count route does."""
+            strs = req.get("return_token_strs")
+            if strs is not None and not isinstance(strs, bool):
+                raise ValueError("return_token_strs: true or false")
+            parse = req.get("parse_special", True)
             if not isinstance(parse, bool):
                 raise ValueError("parse_special: true or false")
-            self._json(200, {"tokens": self.svc.tok.encode(content, parse_special=parse)})
+            raw = req.get("content") if req.get("content") is not None else req.get("prompt")
+            if raw is not None and req.get("messages") is not None:
+                raise ValueError("send exactly one of content, prompt or messages")
+            if raw is not None:
+                label = "content" if req.get("content") is not None else "prompt"
+                if not isinstance(raw, str):
+                    raise ValueError(f"{label}: a string")
+                ids = self.svc.tok.encode(raw, parse_special=parse)
+                count = len(ids)
+            elif req.get("messages") is not None:
+                messages, _, kw, _, prompt_tools = self._openai_input(req)
+                self.svc.reasoning_budget(req)
+                stop_strings(req)
+                ids = self.svc.encode_prompt(messages, prompt_tools, kw)
+                count = len(ids) + self.svc.media_reserve(messages)
+            else:
+                raise ValueError("send exactly one of content, prompt or messages")
+            out = {"tokens": ids, "count": count, "max_model_len": self.svc.engine.max_context}
+            if strs:
+                out["token_strs"] = self._token_strs(ids)
+            self._json(200, out)
+
+        def _token_strs(self, ids):
+            """Each token id's vocabulary string, as logprobs and /v1/score write it."""
+            tok = self.svc.tok
+            out = []
+            for t in ids:
+                raw = tok.token_bytes(t) if hasattr(tok, "token_bytes") else tok.decode([t]).encode("utf-8")
+                out.append(raw.decode("utf-8", errors="replace"))
+            return out
 
         def _detokenize(self, req):
             """llama.cpp's /detokenize: the text of `tokens`, a list of the model's token ids."""
