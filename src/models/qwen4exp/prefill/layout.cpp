@@ -205,16 +205,20 @@ MoeBufs moe_bufs(size_t T, int64_t n_expert, bool fused) {
             mmq::q8_bytes((int64_t) (ts * K), FF)};
 }
 struct MoeBytes { uint64_t physical, draft; };
+struct Projections { float *logits, *gate, *up; uint16_t* hidden; };
+Projections take_projections(Alloc& a, size_t T, int64_t n_expert, bool& ok) {
+    return {a.take<float>(T * n_expert, ok), a.take<float>(T * FF, ok),
+            a.take<float>(T * FF, ok), a.take<uint16_t>(T * FF, ok)};
+}
 MoeBytes moe_set_bytes(size_t T, int64_t n_expert, const MoeBufs& mb) {
     const MmqPlan& mp = mmq_plan();
     Alloc a; a.count_only = true; bool ok = true;
-    a.take<float>(T * n_expert, ok); a.take<float>(T * K, ok); a.take<int32_t>(T * K, ok); a.take<int32_t>(T * K, ok);
-    a.take<int32_t>(T * K, ok);
+    a.take<float>(T * K, ok); a.take<int32_t>(T * K, ok);
+    a.take<int32_t>(T * K, ok); a.take<int32_t>(T * K, ok);
     if (mp.fallback) a.take<uint16_t>(T * K * N, ok);
     a.take<float>(mb.gu, ok);
     if (mp.fallback) a.take<uint16_t>(T * K * FF, ok);
-    a.take<float>(T * K * N, ok); a.take<float>(T * FF, ok);
-    a.take<float>(T * FF, ok); a.take<uint16_t>(T * FF, ok); a.take<float>(T * N, ok); a.take<float>(T, ok);
+    a.take<float>(T * K * N, ok); a.take<float>(T * N, ok); a.take<float>(T, ok);
     if (mp.any) a.take<uint8_t>(mb.xq, ok);
     const uint64_t compact = a.used;
     if (mp.any) {
@@ -289,7 +293,7 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
         m.attn_scratch = b.take<float>((size_t) m.attn_batch * halo::kernels::qsa_decode_attn_scratch_floats(m.cap, s), ok);
         Alloc c;
         c.base = base; c.cap = region; c.owned = &m.owned;
-        m.logits = c.take<float>(T * m.g->n_expert, ok); m.w = c.take<float>(T * K, ok); m.ids = c.take<int32_t>(T * K, ok);
+        m.w = c.take<float>(T * K, ok); m.ids = c.take<int32_t>(T * K, ok);
         m.slot_dev = c.take<int32_t>(T * K, ok); m.src_dev = c.take<int32_t>(T * K, ok);
         const MmqPlan& mp = mmq_plan();
         m.Xs = mp.fallback ? c.take<uint16_t>(T * K * N, ok) : nullptr;
@@ -301,7 +305,13 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
         // the expert outputs overwrite it. Use the tail to clear the live hyper-connection rows.
         m.mixed = m.Dm + T * (K - 1) * N;
         if (reinterpret_cast<uint8_t*>(m.mixed) < base + h.used) return false;
-        m.sgate = c.take<float>(T * FF, ok); m.sup = c.take<float>(T * FF, ok); m.sh_h = c.take<uint16_t>(T * FF, ok);
+        // Routing and the shared expert finish on m.cs before routed outputs start. Pack their
+        // projections in the front T * (K - 1) rows of Dm and leave the last T rows free.
+        Alloc early;
+        early.base = reinterpret_cast<uint8_t*>(m.Dm);
+        early.cap = T * (K - 1) * N * sizeof(float);
+        const auto p = take_projections(early, T, g.n_expert, ok);
+        m.logits = p.logits; m.sgate = p.gate; m.sup = p.up; m.sh_h = p.hidden;
         m.shared = c.take<float>(T * N, ok); m.sg = c.take<float>(T, ok);
         if (mp.any) {
             m.Xq = c.take<uint8_t>(mb.xq, ok);
@@ -445,6 +455,10 @@ bool Prefill::layout_fits(const core::ModelGeometry& g, core::SessionState& ss, 
     ok = ok && m.ple_emb == m.bo && m.ple_norm == m.gated && halo::kernels::ple_hc_dim() <= D;
     ok = ok && m.mixed_bf == reinterpret_cast<uint16_t*>(m.bo) && m.mixed_h == m.mixed_bf + chunk * N;
     ok = ok && m.mixed + chunk * N == m.Dm + chunk * K * N;
+    ok = ok && m.logits == m.Dm && m.sgate >= m.logits + chunk * g.n_expert && m.sup >= m.sgate + chunk * FF &&
+         m.sh_h >= reinterpret_cast<uint16_t*>(m.sup + chunk * FF) &&
+         m.sh_h + chunk * FF <= reinterpret_cast<uint16_t*>(m.Dm + chunk * (K - 1) * N) &&
+         m.shared >= m.Dm + chunk * K * N && m.sg >= m.shared + chunk * N;
     if (mmq_plan().any && halo::kernels::active_shape() == halo::kernels::Qwen4Shape::A3B) {
         ok = ok && !m.H && m.Hq == m.GU && m.draft_budget >= m.region_bytes;
     }

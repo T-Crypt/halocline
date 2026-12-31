@@ -1,0 +1,20 @@
+450 W. Same engine in all positions: 73463d8d6e644510a2c89f24c9f48b823583da29739c210f412ddb02a2879356
+A1 struct ms/window 18.1003 passes/s 55.2477 probe GB/s 26.8 host swap-ins 11714 engine major faults 5466
+B1 struct ms/window 18.0762 passes/s 55.3212 probe GB/s 26.8 host swap-ins 5375 engine major faults 5221
+B2 struct ms/window 18.0667 passes/s 55.3505 probe GB/s 26.8 host swap-ins 25809 engine major faults 5309
+A2 struct ms/window 18.0514 passes/s 55.3973 probe GB/s 26.8 host swap-ins 2405 engine major faults 5437
+context, resident cells, arena MiB, cache MiB: 32768 0 44374 15037
+outer and inner means 18.07585 18.07145 delta % -0.024 outer span 0.0489 full span 0.0489
+B1 verifier us above outer midpoint at 3767 of 7230 positions, median delta 3.5
+B2 verifier us above outer midpoint at 2934 of 7230 positions, median delta -11.0
+450 W. W field 6, verifier microseconds. B minus A. Indices start at 1.
+original both B slower than both A: 3967 of 7230
+mean delta 787.059 by third 314.562 766.738 1279.878
+total excess (ms) 5690.4395 ten largest deltas (ms) 72.908
+repeat both B slower than both A: 348 of 7230
+mean delta -71.871 by third -0.59 -109.174 -105.848
+total excess (ms) -519.6245 ten largest deltas (ms) 9.389
+reversed both B slower than both A: 1424 of 7230
+mean delta 38.113 by third -1.998 38.636 77.701
+total excess (ms) 275.558 ten largest deltas (ms) 14.536
+same strict ordering in all three comparisons: 37 indices 1040 1041 1224 1225 1226 1243 1245 1247 1250 1253 1255 1260 1262 1263 1279 1283 1299 1498 1529 1530 1599 1738 2350 2464 2570 2850 2904 2907 2931 3012 3036 3079 3105 3174 3631 3705 5846

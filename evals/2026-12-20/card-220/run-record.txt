@@ -1,0 +1,16 @@
+5d705eeb58764c9af2932af198a63d15f009c7bf
+The layout controls, tool tests, K-quant parity and 900-token greedy comparison passed. The initial baseline exceeded 120 seconds with SSD spill. The new comparison used 6411 GPU slots without spill. Structured decode took 18.0077 and 18.3819 ms/window on A versus 18.5948 and 19.3790 on B. The candidate mean was 4.35% slower than the base mean. The base spread was 2.06% of its mean. Prose reached the length limit. The benchmark records counts, not output IDs. No speed claim.
+The model-run files cover greedy identity and the incomplete first A1. model-run-greedy-command.json and pins.json record the 900-token greedy command and hashes. The abbaB files cover the new comparison.
+A: 93fa64f. B: 584900d. The base bench driver ran both engines.
+8d5106cb9bee50336462c403c2332187d793e0b0b40d0fea9ff4979e83ed5606  base/build/bin/halocline
+73463d8d6e644510a2c89f24c9f48b823583da29739c210f412ddb02a2879356  220/build/bin/halocline
+d1cfe8a20e982e8b2b8657d04c9dfb5e133f756d1ead84c78acc9df1faee96ad  base/build/bin/halocline-bench
+c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50  base/data/profiles/qwen4exp-48x512.prof
+The RTX 4090 used a 450 W limit. The service stayed inactive. NRestarts: 0. ActiveEnterTimestamp: Sun 2026-12-20 13:40:07 EST.
+Host records give Unix time and load averages. Each arm started a fresh engine.
+arm slots pcie_frac conv_ms/window conv_passes/s prefill_tokens/s
+A1 6411 0.55 11.6493 85.8419 2655.41
+B1 6411 0.55 11.588 86.2963 2648.58
+B2 6411 0.55 11.5643 86.4733 2649.63
+A2 6411 0.55 11.5537 86.5523 2641.24
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7

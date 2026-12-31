@@ -1,0 +1,21 @@
+RTX 4090, 450 W. Diagnostic builds only. The synchronous readback invalidates timing comparisons.
+A: 93fa64f4fbb897049e1126c33fff22696a6f6ce6.
+B: 60e60ef295cf1b897f432742aea1fc3b51d2da32, with the engine code of 584900df.
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Extract raw.tar.gz for job.json, lease state, load, digests, commands, engine logs and replies.
+
+Use the Release Ninja build in each checkout at build/ with sm_89.
+Build each diagnostic outside its checkout. Run from the repository root under an exclusive lease.
+python3 probe.py ROOT NEW_BINARY
+python3 trace.py NEW_BINARY MODEL EXISTING_EMPTY_DIRECTORY
+
+The copies add tracing to qfn_prompt.cpp and layout.cpp only.
+Both engines had 6,411 GPU slots, PCIe fraction 0.55 and no spill.
+Both used verifier windows for [0,31) and [31,37). The conversation stopped after 957 identical IDs.
+Both used a loan for [0,91) and verifier windows for [91,97) on the 98-token structured prompt.
+The first structured ID matched (58). The cap was one, not the original 8,192.
+Each loan started at slot 6,247 and covered 164 slots. The probe checked each restored mapping and every expert byte.
+It compared the GPU copies to the source immediately after refill, before the verifier read the header.
+Both traces checked 400,793,600 bytes. MTP was off, so draft_kv did not run.
+The 4,096-token startup regions differed (976,412,416 versus 941,808,384 bytes). The 256-token regions matched (66,672,384 bytes).
+INFO reports 44,406 versus 44,374 MiB for the host arena. That startup difference remains a possible confound, not a diagnosis.

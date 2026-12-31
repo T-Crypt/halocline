@@ -1,0 +1,18 @@
+Structured negative control. RTX 4090 at 450 W, driver 620.85.02. Release sm_89.
+Every launch used candidate 584900df4928e058adb95c4a0ddc6d2f71c630d7 and benchmark 93fa64f4fbb897049e1126c33fff22696a6f6ce6.
+QFN-UD-IQ4_XS-draft64.halo SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Order A1 B1 B2 A2. Leases 2092 through 2095. Production stayed inactive. Lease logs include load, timestamp and zero restarts.
+See job.json for commands and hashes. Use observe.py and bench.py from ../structured-order with fresh directories under exclusive GPU admission.
+
+Extract raw.tar.gz in an empty directory. Run `python3 EVAL/checkq.py` there with an absolute EVAL path.
+Here A and B mark positions only. All four processes used 6,411 slots, PCIe fraction 0.55 and no expert spill.
+Each structured request stopped at 7,230 windows. Each recorded 878,045 hits in 3,470,400 lookups. The logs do not give output IDs.
+The conversation ran first. The structured interval includes prompt processing for the host counters. Host swap counts include other processes.
+The first process was slowest and the last was fastest. The full range was 0.04890 ms/window. Inner minus outer mean: -0.00440 ms/window.
+
+Run `python3 EVAL/positions.py CHECKOUT` for the earlier comparisons. See comparison.txt for both reports.
+In that report A is the base and B is the candidate. It uses card-220, structured-repeat and structured-order, not the negative control.
+Field 6 of each W record measures the verifier interval in qfn_decode.cpp. Each third contains 2,410 successive windows.
+The original excess grew across thirds. The ten largest position differences contributed 72.908 ms of the 5,690.4395 ms net excess.
+Both candidates exceeded both controls at 3,967 positions originally, 348 on repeat and 1,424 in reverse order. Only 37 positions met that condition throughout.
+The original slowdown was not a few isolated stalls. Its size and location did not repeat reliably. These data do not identify its cause.

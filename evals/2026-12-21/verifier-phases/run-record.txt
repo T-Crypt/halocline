@@ -1,0 +1,36 @@
+Leases 2106 through 2109 ran B A A B. A is `93fa64f`, B is `547c24e`.
+Structured decode followed conversation and preceded prose. All 7,230 structured picks and per-window expert counts matched.
+Every arm stopped naturally after 98 fresh prompt tokens and 7,230 generated tokens. All reported 6,411 GPU slots without spill.
+
+The control backed 792 lendable slots in RAM. The candidate backed 779. The corresponding arenas were 44,406 and 44,374 MiB.
+`load/resident_plan.cpp:97-107` sizes the startup loan. `src/core/expert_source.cpp:743-757` retains backups for those slots.
+`serve/qfn_commands.cpp:128` reports the resident bytes. These backups differ from GPU residency and the actual short loan.
+See ../structured-refill/ for the matching 164-slot loans. The arena size did not change between B1 and B2.
+
+B1 was fastest and B2 slowest. On that same image, verify increased 0.320420 ms/window, including 0.291715 ms in pool execution.
+Both ended every window on the larger L3 domain. At 6,161 matched positions the main CPU and counters stayed unchanged.
+The verifier difference there was still 0.305885 ms/window. Main-thread preemption alone does not explain the variation.
+Worker scheduling, page faults and reads differed. This locates elapsed time without identifying the cause of the earlier slowdown.
+
+Use `python3 qwen.py ROOT OUT NAME` on each matching Release Ninja build. Both use the same diagnostic object.
+The probes add an S record after each timed W record. The original engine sources remain unchanged.
+S starts with the verifier pick, CPU, voluntary and involuntary switches, minor faults and major faults.
+Next come cumulative milliseconds since decode began: GPU-reach wait, layer host work, staging, planning, quantization, jobs and CPU execution.
+The final fields count CPU jobs, CPU entries, hits and reported PCIe experts. Compare picks and cumulative counts by position.
+
+Verify is the mean of W field six. Pool is per-layer host time. Pool-run is part of pool, not additional time.
+`decode/expert_dispatch.cpp:272-279` times the native CPU pool call. This is elapsed time, not CPU utilization.
+Wait measures the host waiting for a layer signal, not GPU idle time. Remainder subtracts wait and pool from verify.
+Staging can overlap these counters. Do not add it to the remainder.
+
+The process samples span request boundaries and include prompt work. Thread identity uses TID and start ticks.
+Hot threads ran for more than half that interval. Runqueue sums across threads are not wall time.
+The host has one NUMA node. See cpu-domains.txt for its two L3 domains. Each sampled thread had the launcher's full mask.
+Per-window CPU and switch observations cover the main thread only. Equal endpoints cannot exclude migrations between them.
+`bench_main.cpp:1024,1087,1110` seeds decode but uses a separate clock and PID for the final prefill nonce.
+Exclude that request and its reply. The probe overhead makes this a diagnostic, not a throughput gate.
+
+RTX 4090, sm_89, 450 W. Pack: QFN-UD-IQ4_XS-draft64.halo.
+The service stayed inactive. Each lease records the start timestamp, restart count and arm loads.
+Each job.json records the commands, pack identity and SHA-256 pins. See build/ for the compiler and link commands.
+Run `sh steps.sh` to replay the archived checks without a GPU. The archive SHA-256 is `0f1b58ea79faf15dddec805d80adb567ce5f5f5f30b0fae51f395e2eb2d1b4fa`.
