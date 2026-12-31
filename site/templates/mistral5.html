@@ -7,7 +7,7 @@
       <p class="crumb"><a href="../index.html">The dive</a> · <a href="../index.html#families">Model families</a> · {{ v('mistral5.model.family') }}</p>
       <h1>{{ v('mistral5.model.name') }}</h1>
       <p class="tagline">{{ v('mistral5.status.tagline') }}</p>
-      <p class="lede">{{ v('mistral5.model.name') }} is {{ v('mistral5.status.most_promising') }} on Halocline, {{ v('mistral5.status.on_main') }} in {{ v('mistral5.status.phase') }}. This page records its architecture and pack options; speed, quality and full-pack bits-per-weight numbers stay marked pending until the GPU gates land.</p>
+      <p class="lede">{{ v('mistral5.model.name') }} is {{ v('mistral5.status.most_promising') }} on Halocline, {{ v('mistral5.status.on_main') }} in {{ v('mistral5.status.phase') }}. This page records its architecture, pack options and branch quality screens; gate KLD, speed and full-pack bits-per-weight numbers stay marked pending until the GPU gates land.</p>
       <ul class="fact-row">
         <li><span>Parameters</span><strong>{{ m.num('mistral5.facts.total') }}</strong></li>
         <li><span>Active</span><strong>{{ m.num('mistral5.facts.active') }}</strong></li>
@@ -86,31 +86,31 @@
 
       <div class="split-head">
         <h2>Packs and precision</h2>
-        <p>Planned pack options and the verified converter result. Runtime speed, KLD and full-pack bits per weight stay pending until the {{ v('mistral5.status.phase') }} GPU gates land.</p>
+        <p>The pack options and the verified converter result. Runtime speed, gate KLD and full-pack bits per weight stay pending until the {{ v('mistral5.status.phase') }} GPU gates land.</p>
       </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th scope="col">Option</th><th scope="col">What</th><th scope="col">Status</th></tr></thead>
           <tbody>
             <tr>
-              <th scope="row">{{ m.num('mistral5.pack.experts_name') }}</th>
-              <td>{{ v('mistral5.pack.experts_detail') }}.</td>
-              <td>{{ v('mistral5.pack.experts_status') }}</td>
+              <th scope="row">{{ m.num('mistral5.pack.q8_name') }}</th>
+              <td>{{ v('mistral5.pack.q8_experts') }}; trunk has {{ v('mistral5.pack.q8_trunk_count') }}; {{ v('machine.formats.bf16') }} share {{ v('mistral5.pack.q8_bf16_share') }}.</td>
+              <td>{{ v('mistral5.pack.q8_role') }}; default: {{ v('mistral5.pack.default') }}; gate KLD {{ v('mistral5.pending.kld') }}.</td>
             </tr>
             <tr>
-              <th scope="row">{{ m.num('mistral5.pack.trunk_name') }}</th>
-              <td>{{ v('mistral5.pack.trunk_detail') }}; {{ v('mistral5.pack.trunk_derived') }}.</td>
-              <td>{{ v('mistral5.pack.trunk_status') }}</td>
+              <th scope="row">{{ m.num('mistral5.pack.trunk_name') }} option</th>
+              <td>{{ v('mistral5.pack.trunk_option') }}; {{ v('mistral5.pack.trunk_detail') }}; {{ v('mistral5.pack.trunk_derived') }}.</td>
+              <td>{{ v('mistral5.pack.trunk_status') }}; {{ v('mistral5.pending.kld') }} on the gate.</td>
             </tr>
             <tr>
               <th scope="row">{{ m.num('mistral5.pack.iq3s_name') }}</th>
-              <td>{{ v('mistral5.pack.iq3s_detail') }}.</td>
-              <td>{{ v('mistral5.pack.iq3s_role') }}</td>
+              <td>A second quantization: {{ v('mistral5.pack.iq3s_detail') }}; {{ v('mistral5.pack.iq3s_mix') }}, {{ v('mistral5.pack.iq3s_low') }}. {{ v('mistral5.pack.iq3s_2bit_note') }}</td>
+              <td>Not the default. Role: {{ v('mistral5.pack.iq3s_role') }}; {{ v('mistral5.pack.iq3s_kld') }}. Decision rule: {{ v('mistral5.pack.iq3s_keep_rule') }}.</td>
             </tr>
             <tr>
               <th scope="row">{{ m.num('mistral5.kv.name') }}</th>
               <td>{{ m.num('mistral5.kv.target_name') }} {{ m.num('mistral5.kv.target_bytes', 'B') }}; {{ m.num('mistral5.kv.indexer_name') }} {{ m.num('mistral5.kv.indexer_bytes', 'B') }}.</td>
-              <td>{{ v('mistral5.kv.status') }}</td>
+              <td>{{ v('mistral5.kv.status') }}; opt-in and lossy.</td>
             </tr>
           </tbody>
         </table>
@@ -137,9 +137,36 @@
       </div>
       <p class="note">Derived rule: {{ v('mistral5.pack.rule') }}. {{ v('mistral5.pending.converter_note') }} {{ v('mistral5.pending.bpw_note') }}</p>
 
+      <div class="split-head" id="quality">
+        <h2>Quality</h2>
+        <p>The quality gate measures KLD against a base on wikitext chunks. For {{ v('mistral5.model.family') }} no external {{ v('machine.formats.bf16') }} reference has been scored: the base is a {{ v('mistral5.quality.base_kind') }}, and {{ v('mistral5.quality.gate_pending') }} on main yet. The screens below ran on the branch on the {{ v('mistral5.quality.hardware') }} against the {{ v('mistral5.quality.basis') }}. These are {{ v('mistral5.quality.chunks') }}-chunk{{ m.src('mistral5.quality.chunks') }} branch screens, {{ v('mistral5.quality.not_gate') }}; the notes are {{ v('mistral5.quality.note') }}. No vendor claim is shown as a measurement.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Screen</th><th scope="col">What</th><th scope="col">Mean KLD</th><th scope="col">First choice</th><th scope="col">Hardware and base</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">{{ v('mistral5.quality.mxfp8_name') }}</th>
+              <td>{{ v('mistral5.pack.trunk_option') }}</td>
+              <td>{{ m.num('mistral5.quality.mxfp8_kld') }}</td>
+              <td>{{ m.num('mistral5.quality.mxfp8_top1') }}</td>
+              <td>{{ m.num('mistral5.quality.hardware') }}; {{ m.num('mistral5.quality.basis') }}</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('mistral5.quality.fp8kv_name') }}</th>
+              <td>with {{ v('mistral5.quality.fp8kv_experts') }}; standard error {{ m.num('mistral5.quality.fp8kv_se') }}</td>
+              <td>{{ m.num('mistral5.quality.fp8kv_kld') }}</td>
+              <td>{{ m.num('mistral5.quality.fp8kv_top1') }}</td>
+              <td>{{ m.num('mistral5.quality.hardware') }}; {{ m.num('mistral5.quality.basis') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Gate status: {{ v('mistral5.pending.kld') }}. {{ v('mistral5.quality.gate_pending') }} on main yet; the combined request is <a href="{{ repo_file('gates/m5-v060.md') }}">{{ v('mistral5.sources.gates') }}</a>. An external {{ v('machine.formats.bf16') }} reference ({{ v('mistral5.quality.external_name') }}) is an optional check: {{ v('mistral5.quality.external_status') }}, and the gate says {{ v('mistral5.quality.external_rule') }}. The base is a {{ v('mistral5.quality.base_kind') }}; the gate says {{ v('mistral5.quality.external_model_note') }}.</p>
+
       <div class="split-head">
         <h2>Pending until the GPU gates</h2>
-        <p>No {{ v('mistral5.model.family') }} GPU gate, benchmark or KLD run has landed yet. Every value below is a sentinel in the data file, with its note.</p>
+        <p>No {{ v('mistral5.model.family') }} GPU gate, benchmark or gate KLD run has landed yet. Every value below is a sentinel in the data file, with its note.</p>
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -147,7 +174,7 @@
           <tbody>
             <tr><th scope="row">Decode speed</th><td>{{ v('mistral5.pending.speed') }}</td><td>{{ v('mistral5.pending.speed_note') }}</td></tr>
             <tr><th scope="row">Prefill speed</th><td>{{ v('mistral5.pending.prefill') }}</td><td>{{ v('mistral5.pending.speed_note') }}</td></tr>
-            <tr><th scope="row">Mean KLD to the {{ v('machine.formats.bf16') }} base</th><td>{{ v('mistral5.pending.kld') }}</td><td>{{ v('mistral5.pending.kld_note') }}</td></tr>
+            <tr><th scope="row">Mean KLD to the {{ v('machine.formats.bf16') }} base ({{ v('mistral5.quality.gate_chunks') }}-chunk{{ m.src('mistral5.quality.gate_chunks') }} gate)</th><td>{{ v('mistral5.pending.kld') }}</td><td>{{ v('mistral5.pending.kld_note') }}</td></tr>
             <tr><th scope="row">Full pack bits per weight</th><td>{{ v('mistral5.pending.bpw') }}</td><td>{{ v('mistral5.pending.bpw_note') }}</td></tr>
             <tr><th scope="row">Engine on main</th><td>{{ v('mistral5.status.on_main') }}</td><td>{{ v('mistral5.status.phase_note') }}</td></tr>
           </tbody>
@@ -159,7 +186,7 @@
         <h2>Where these facts come from</h2>
         <p>{{ v('mistral5.sources.port_note') }}</p>
       </div>
-      <p class="small">Architecture facts: {{ v('mistral5.sources.readme') }}, {{ v('mistral5.sources.plan') }} and {{ v('mistral5.sources.fp8') }}. Performance notes: {{ v('mistral5.sources.performance') }} and {{ v('mistral5.sources.qfn_matrix') }}. Converter result: commit {{ m.num('mistral5.pack.converter_commit') }}. The <a href="../index.html#families">family roadmap</a> shows where this family sits.</p>
+      <p class="small">Architecture facts: {{ v('mistral5.sources.readme') }}, {{ v('mistral5.sources.plan') }} and {{ v('mistral5.sources.fp8') }}. Performance and quality screens: {{ v('mistral5.sources.performance') }} and {{ v('mistral5.sources.qfn_matrix') }}. Converter result: commit {{ m.num('mistral5.pack.converter_commit') }}. Gate request: {{ v('mistral5.sources.gates') }}. The <a href="../index.html#families">family roadmap</a> shows where this family sits.</p>
     </div>
   </section>
 </main>

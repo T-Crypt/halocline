@@ -1353,7 +1353,7 @@ def build() -> int:
             "index.html",
             page(
                 "Halocline: the engine that hides nothing",
-                f"A research record of one {v('families.engine.model')} inference engine for {v('families.engine.arches')}: model families, what was measured, how, and what is still open.",
+                f"A research record of a {v('families.engine.model')} inference engine for {v('families.engine.arches')}: model families, what was measured, how, and what is still open.",
                 SITE_URL,
                 "",
                 "page-index",
@@ -1401,7 +1401,7 @@ def build() -> int:
             "models/mistral5.html",
             page(
                 f"{v('mistral5.model.family')}: {v('mistral5.model.name')}",
-                f"{v('mistral5.model.name')} on Halocline: the next model family, planned for {v('mistral5.status.phase')}. Architecture, pack options and the pending GPU gates.",
+                f"{v('mistral5.model.name')} on Halocline: on main in {v('mistral5.status.phase')}. Architecture, pack options, branch quality screens and the pending GPU gates.",
                 SITE_URL + "models/mistral5.html",
                 "../",
                 "page-model",

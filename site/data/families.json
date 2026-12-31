@@ -7,7 +7,7 @@
       "arches": "NVIDIA Ada (sm_89) cards",
       "note": "Model families run as architecture adapters in one binary.",
       "reference": "Reference card",
-      "headline": "One engine, one Ada card, several model families"
+      "headline": "One engine, single-GPU Ada, several model families"
     },
     "nav": {
       "supported": "Supported now",
@@ -18,15 +18,15 @@
     },
     "supported": {
       "family": "Qwen4",
-      "state": "supported now",
+      "state": "supported today",
       "path": "sparse and dense paths",
-      "note": "Four models on main"
+      "note": "three models"
     },
     "mistral5": {
-      "state": "supported now",
+      "state": "on main",
       "phase": "v0.6.0",
       "path": "new architecture adapter",
-      "note": "the second model family, on main in v0.6.0"
+      "note": "second model family, on main in v0.6.0"
     },
     "muse": {
       "family": "Muse-Glimmer-1.5",
@@ -60,9 +60,10 @@
       "path": "new adapter",
       "note": "planned architecture adapter"
     },
+    "overview": "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.",
     "planned": {
       "summary": "More families planned",
-      "after_note": "Mistral 5 landed on main in v0.6.0. A future family has no page until its engine work and gates land."
+      "after_note": "Roadmap: Qwen4 supported today; Mistral 5 on main in v0.6.0; Muse-Glimmer-1.5 dense later on the 27B dense line; deepseek41 in v0.7.0; inkling2 and nemotron in v0.8.0. A future family has no page until its engine work and gates land."
     }
   },
   "_sources": {
@@ -104,12 +105,13 @@
     "nemotron.path": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
     "nemotron.phase": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
     "nemotron.state": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
-    "planned.after_note": "site: release note for the family roadmap",
+    "overview": "site: docs/models/index.md line 7 and README.md line 32 (release 0.6.0)",
+    "planned.after_note": "site: roadmap order from docs/models/index.md, release 0.6.0 and the 2026-12-31 family plan",
     "planned.summary": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
     "supported.family": "docs/models/index.md line 7",
-    "supported.note": "README.md line 32",
+    "supported.note": "docs/models/index.md line 7",
     "supported.path": "site: family path label",
-    "supported.state": "plan: mistral5-main-blueprint.md Multi-model maturity phases"
+    "supported.state": "site: family status label"
   },
   "_formats": {
     "deepseek.family": "text",
@@ -150,6 +152,7 @@
     "nemotron.path": "text",
     "nemotron.phase": "text",
     "nemotron.state": "text",
+    "overview": "text",
     "planned.after_note": "text",
     "planned.summary": "text",
     "supported.family": "text",
