@@ -219,6 +219,8 @@ struct SavedConversation {
     bool cvec = true;
     /// an idle batch slot's conversation moved out of VRAM (ConversationCache::put_slot): outside the byte budget
     bool from_slot = false;
+    /// how many times the RAM tier restored this conversation (ConversationCache::take after best() matched it)
+    uint32_t restores = 0;
 
     size_t bytes() const {
         size_t n = live.bytes() + checkpoints.capacity() * sizeof(ConversationCheckpoint) +
@@ -244,6 +246,19 @@ template<class Token>
 bool conversation_ids_equal(const int32_t* ids, size_t n, const Token* prompt) {
     if constexpr (std::is_same_v<Token, int32_t>) return std::memcmp(ids, prompt, n * sizeof(int32_t)) == 0;
     else return conversation_ids_equal_linear(ids, n, prompt);
+}
+
+// FNV-1a over one token prefix: the cache keeps only the hash of a restored conversation's tokens while it waits
+// for the conversation to park again, so a long restore does not copy its token list a second time.
+inline uint64_t conversation_tokens_hash(const int32_t* ids, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i) {
+        h ^= (uint64_t) (uint32_t) ids[i];
+        h *= 1099511628211ull;
+    }
+    h ^= (uint64_t) n;
+    h *= 1099511628211ull;
+    return h;
 }
 
 template<class Token>
@@ -328,6 +343,8 @@ public:
         SavedConversation out = std::move(entries_.at(index));
         entries_.erase(entries_.begin() + (std::ptrdiff_t) index);
         forget(out);
+        if (out.restores < UINT32_MAX) ++out.restores;
+        remember_restore(out);
         return out;
     }
 
@@ -347,6 +364,7 @@ public:
     void put_slot(SavedConversation&& image, size_t keep) {
         drop_superseded(image.live.ids, image.live.imgs, image.checkpoints, image.cvec);
         while (slot_count_ > 0 && slot_count_ >= keep && evict_oldest(true)) {}
+        inherit_restores(image);
         image.from_slot = true;
         const size_t n = image.bytes();
         entries_.push_back(std::move(image));
@@ -406,6 +424,7 @@ public:
         slot_count_ = 0;
         reuse_ = {};
         reuse_owner_ = nullptr;
+        hints_.clear();
         return freed;
     }
 
@@ -414,6 +433,7 @@ public:
         if (!enabled() || held > budget_ || n > budget_ - held) return false;   // make_room's refusal, first
         drop_superseded(image.live.ids, image.live.imgs, image.checkpoints, image.cvec);
         if (!make_room(n, held)) return false;
+        inherit_restores(image);
         image.from_slot = false;
         entries_.push_back(std::move(image));
         bytes_ += n;
@@ -428,24 +448,93 @@ private:
         bytes_ -= n;
         if (e.from_slot) { slot_bytes_ -= n; --slot_count_; }
     }
-    // the oldest entry of one kind (an idle slot's or a budgeted one) leaves; false when there is none
+    // Evidence from a restored entry: its live prefix and restore count wait for the conversation it continues
+    // to park again. A continuing turn grows the token list, so the fresh image carries the restored prefix.
+    struct RestoreHint {
+        uint64_t hash = 0;
+        size_t tokens = 0;
+        std::vector<ConversationImageKey> imgs;
+        uint32_t restores = 0;
+        bool cvec = true;
+    };
+    static constexpr size_t kMaxRestoreHints = 16;
+    void remember_restore(const SavedConversation& e) {
+        if (e.live.ids.empty()) return;
+        if (hints_.size() >= kMaxRestoreHints) hints_.pop_front();
+        RestoreHint h;
+        h.hash = conversation_tokens_hash(e.live.ids.data(), e.live.ids.size());
+        h.tokens = e.live.ids.size();
+        h.imgs = e.live.imgs;
+        h.restores = e.restores;
+        h.cvec = e.cvec;
+        hints_.push_back(std::move(h));
+    }
+    // Carry the longest matching restore hint onto a parking conversation and consume it.
+    void inherit_restores(SavedConversation& image) {
+        if (hints_.empty()) return;
+        size_t best = hints_.size(), best_len = 0;
+        for (size_t i = 0; i < hints_.size(); ++i) {
+            const RestoreHint& h = hints_[i];
+            if (h.tokens == 0 || h.tokens > image.live.ids.size() || h.cvec != image.cvec) continue;
+            if (best != hints_.size() && h.tokens <= best_len) continue;
+            size_t j = 0;
+            bool ok = true;
+            for (const auto& img : image.live.imgs) {
+                if (img.start >= (int64_t) h.tokens) continue;
+                if (j == h.imgs.size() || !(h.imgs[j++] == img)) { ok = false; break; }
+            }
+            if (!ok || j != h.imgs.size()) continue;
+            if (conversation_tokens_hash(image.live.ids.data(), h.tokens) != h.hash) continue;
+            best = i;
+            best_len = h.tokens;
+        }
+        if (best == hints_.size()) return;
+        const RestoreHint h = std::move(hints_[best]);
+        hints_.erase(hints_.begin() + (std::ptrdiff_t) best);
+        image.restores = std::max(image.restores, h.restores);
+    }
+    // Prefill tokens a restore can return: the live conversation, or the longest checkpoint it holds.
+    static uint64_t saved_tokens(const SavedConversation& e) {
+        uint64_t n = e.live.ids.size();
+        for (const auto& c : e.checkpoints) n = std::max<uint64_t>(n, c.ids.size());
+        return n;
+    }
+    // Priority: a never-restored entry has 0, so a cold cache still evicts by park order. Otherwise a restored
+    // entry ranks by saved prefill tokens per byte, scaled by 1 + restores. True when `a` leaves before `b`;
+    // equal priorities keep the earlier entry's place, so the oldest one leaves first.
+    static bool lower_priority(const SavedConversation& a, const SavedConversation& b) {
+        auto num = [](const SavedConversation& e) -> unsigned __int128 {
+            return e.restores == 0 ? 0 : ((unsigned __int128) e.restores + 1) * saved_tokens(e);
+        };
+        const unsigned __int128 an = num(a), bn = num(b);
+        if (an == 0 && bn == 0) return false;
+        const unsigned __int128 ab = std::max<size_t>(a.bytes(), 1);
+        const unsigned __int128 bb = std::max<size_t>(b.bytes(), 1);
+        return an * bb < bn * ab;
+    }
+    // One entry of a kind leaves (an idle slot's or a budgeted one); false when there is none. Slot entries
+    // leave in park order. Budgeted entries leave by lowest eviction priority.
     bool evict_oldest(bool from_slot) {
+        size_t pick = entries_.size();
         for (size_t i = 0; i < entries_.size(); ++i) {
             if (entries_[i].from_slot != from_slot) continue;
-            SavedConversation gone = std::move(entries_[i]);
-            entries_.erase(entries_.begin() + (std::ptrdiff_t) i);
-            forget(gone);
-            if (spill_) spilled_.push_back(std::move(gone));
-            ++evictions_;
-            return true;
+            if (from_slot) { pick = i; break; }
+            if (pick == entries_.size() || lower_priority(entries_[i], entries_[pick])) pick = i;
         }
-        return false;
+        if (pick == entries_.size()) return false;
+        SavedConversation gone = std::move(entries_[pick]);
+        entries_.erase(entries_.begin() + (std::ptrdiff_t) pick);
+        forget(gone);
+        if (spill_) spilled_.push_back(std::move(gone));
+        ++evictions_;
+        return true;
     }
     size_t budget_ = 0, slots_ = 0, bytes_ = 0, evictions_ = 0, superseded_ = 0;
     size_t slot_bytes_ = 0, slot_count_ = 0;
     std::deque<SavedConversation> entries_; // least recently active first
     bool spill_ = false;
     std::vector<SavedConversation> spilled_;
+    std::deque<RestoreHint> hints_;
     ConversationKvReuse reuse_;
     const void* reuse_owner_ = nullptr;
 };

@@ -431,6 +431,7 @@ class ProcessEngine:
             self.control_queue: deque[tuple[object, int]] = deque()
             self.ctl = threading.Lock()                 # one admission or solo request at a time
             self.admission = AdmissionQueue()           # requests waiting for a free slot
+            self.admission.limit = getattr(self, "queue_limit", 0)
             self.prompt_lock = threading.Lock()         # one held prompt asked at a time: its answers come in order
         self.gen = self.__dict__.get("gen", 0) + 1      # which engine process this is
         self._yielded = None                            # (slot, tokens read) of a read that gave way

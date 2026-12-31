@@ -6,7 +6,7 @@ reply segment, engines that take ids), and `+` gives the id list those paths ext
 """
 from __future__ import annotations
 
-from serve.engine.errors import split_err
+from serve.engine.errors import QueueFull, split_err
 
 
 CTX_SLACK = 8               # the engine rejects prompt + max_new + 8 > context
@@ -166,7 +166,7 @@ def primed(events, prompt):
             held.append(next(events))
     except StopIteration:
         pass
-    except ValueError:
+    except (ValueError, QueueFull):
         events.close()
         raise
     except BaseException as e:      # a dead engine and the like reach the stream as they always did
