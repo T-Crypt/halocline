@@ -73,6 +73,11 @@ def source_href(source: str) -> str | None:
         return None
     if source.startswith("computed:"):
         return None
+    if source.startswith("commit:"):
+        return None
+    m = re.match(r"^branch:([^:\s]+):([^\s]+) line (\d+)$", source)
+    if m:
+        return f"{REPO_URL}/blob/{m.group(1)}/{m.group(2)}#L{m.group(3)}"
     m = re.match(r"^(evals/[^\s]+?|docs/[^\s]+?|README\.md|LICENSE|CONTRIBUTING\.md) line (\d+)$", source)
     if m:
         return f"{REPO_URL}/blob/main/{m.group(1)}#L{m.group(2)}"
@@ -103,6 +108,10 @@ def source_label(source: str) -> str:
         return "computed"
     if source.startswith("plan:"):
         return "plan"
+    if source.startswith("branch:"):
+        return "branch doc"
+    if source.startswith("commit:"):
+        return "commit"
     return "source"
 
 
@@ -1175,7 +1184,7 @@ def source_problems() -> list[str]:
         data = json.loads(path.read_text())
         sources = data.get("_sources") or {}
         for key, source in sources.items():
-            if source.startswith(("plan:", "site:", "computed:")):
+            if source.startswith(("plan:", "site:", "computed:", "branch:", "commit:")):
                 continue
             m = re.match(r"^(.*?) line (\d+)$", source)
             target = m.group(1) if m else source.split("#")[0]
@@ -1344,7 +1353,7 @@ def build() -> int:
             "index.html",
             page(
                 "Halocline: the engine that hides nothing",
-                "A research record of one inference engine on one Ada card: what was measured, how, and what is still open.",
+                f"A research record of one {v('families.engine.model')} inference engine for {v('families.engine.arches')}: model families, what was measured, how, and what is still open.",
                 SITE_URL,
                 "",
                 "page-index",
@@ -1387,6 +1396,18 @@ def build() -> int:
                 "qwen4",
             ),
             "qwen4.html",
+        ),
+        (
+            "models/mistral5.html",
+            page(
+                f"{v('mistral5.model.family')}: {v('mistral5.model.name')}",
+                f"{v('mistral5.model.name')} on Halocline: the next model family, planned for {v('mistral5.status.phase')}. Architecture, pack options and the pending GPU gates.",
+                SITE_URL + "models/mistral5.html",
+                "../",
+                "page-model",
+                "mistral5",
+            ),
+            "mistral5.html",
         ),
         (
             "models/kernels.html",

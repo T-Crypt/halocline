@@ -56,6 +56,10 @@ The data files are:
 | `regress.json` | the sparse non-regression gate, its ABBA rerun, sampling and tool-call results |
 | `boundary.json` | one chunk of the rows file, for the probability overlap chart |
 | `runs.json` | the runs ledger: one row per arm that defines a published profile |
+| `qwen4.json` | Qwen4-35B-A3B tiers, engine comparison, floor, decode, long context and cache formats |
+| `kernels.json`, `hosts.json`, `quantlab.json` | the sm_89 hot paths, host tuning and the quant-lab sensitivity sweep |
+| `mistral5.json` | Mistral 5 Nano Preview architecture, planned pack options, the verified converter result and pending sentinels |
+| `families.json` | the model-family roadmap (supported now, next, planned) and the single-GPU Ada positioning |
 
 ## Add a finding
 

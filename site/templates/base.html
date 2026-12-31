@@ -79,12 +79,13 @@
         </div>
       </div>
 
-      <div class="nav-group{% if page.nav_current in ['sparse', 'dense', 'qwen4'] %} is-current{% endif %}" data-group="models">
+      <div class="nav-group{% if page.nav_current in ['sparse', 'dense', 'qwen4', 'mistral5'] %} is-current{% endif %}" data-group="models">
         <button class="nav-group-button" type="button" aria-expanded="false" aria-controls="nav-models">
           Models
           <svg class="nav-chevron" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
         </button>
         <div class="nav-panel" id="nav-models">
+          <span class="nav-label">{{ v('families.nav.supported') }}</span>
           <a class="nav-item" href="{{ page.prefix }}models/sparse.html"{% if page.nav_current == "sparse" %} aria-current="page"{% endif %}>
             <span class="nav-item-title">{{ v('machine.models.sparse.name') }}</span>
             <span class="nav-item-note">Sparse, experts in VRAM and RAM</span>
@@ -96,6 +97,16 @@
           <a class="nav-item" href="{{ page.prefix }}models/dense.html"{% if page.nav_current == "dense" %} aria-current="page"{% endif %}>
             <span class="nav-item-title">{{ v('machine.models.dense.name') }}</span>
             <span class="nav-item-note">Dense, every layer on the card</span>
+          </a>
+          <span class="nav-label">{{ v('families.nav.next') }}</span>
+          <a class="nav-item" href="{{ page.prefix }}models/mistral5.html"{% if page.nav_current == "mistral5" %} aria-current="page"{% endif %}>
+            <span class="nav-item-title">{{ v('mistral5.model.name') }}</span>
+            <span class="nav-item-note">{{ v('mistral5.status.nav_note') }}</span>
+          </a>
+          <span class="nav-label">{{ v('families.nav.planned') }}</span>
+          <a class="nav-item" href="{{ page.prefix }}index.html#families">
+            <span class="nav-item-title">{{ v('families.nav.planned_title') }}</span>
+            <span class="nav-item-note">{{ v('families.nav.planned_note') }}</span>
           </a>
         </div>
       </div>
@@ -187,7 +198,7 @@
     <div class="foot-grid">
       <div>
         <span class="brand-word">halocline</span>
-        <p>{{ v('machine.project.status') }} · {{ v('machine.project.licence') }} licence. One engine, one card, one model family.</p>
+        <p>{{ v('machine.project.status') }} · {{ v('machine.project.licence') }} licence. One engine, one single-GPU path, model families as adapters.</p>
       </div>
       <div>
         <p class="foot-label">Reproduce</p>

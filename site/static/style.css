@@ -222,6 +222,16 @@ strong, b { font-weight: 500; }
 .nav-item[aria-current="page"] .nav-item-title { color: var(--accent); }
 .nav-item-title { font-size: 0.84rem; font-weight: 500; }
 .nav-item-note { font-size: 0.72rem; line-height: 1.4; color: var(--muted); }
+.nav-label {
+  display: block;
+  padding: 0.5rem 0.6rem 0.18rem;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.nav-label:not(:first-child) { margin-top: 0.2rem; border-top: 1px solid var(--line-soft); padding-top: 0.55rem; }
 
 .nav-link {
   padding: 0.45rem 0.6rem;
@@ -794,6 +804,7 @@ pre:hover .copy-code, .copy-code:focus-visible { opacity: 1; }
 .status-exact { color: var(--accent-soft); }
 .status-interim { color: #e8c879; }
 .status-not-isolated { color: var(--faint); }
+.status-pending { color: #e8c879; }
 
 .open-list { margin: 0.9rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.65rem; }
 .open-list li {

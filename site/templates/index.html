@@ -6,24 +6,24 @@
   <section class="layer layer-surface" id="surface" data-depth="{{ v('layers.surface.depth').raw }}" data-label="{{ v('layers.surface.label') }}">
     <div class="hero-water-wrap" aria-hidden="true">{{ hero_svg | safe }}</div>
     <div class="hero-inner">
-      <p class="eyebrow">One engine, two paths, one Ada card</p>
+      <p class="eyebrow">{{ v('families.engine.headline') }}</p>
       <h1>halocline</h1>
       <p class="tagline">The engine that hides nothing.</p>
-      <p class="lede">A research record of one inference engine on one card: the numbers it measured, the runs behind them, and the questions still open. Scroll to descend. The gauge reads context depth.</p>
+      <p class="lede">A research record of one {{ v('families.engine.model') }} inference engine for {{ v('families.engine.arches') }}: the model families it runs, the numbers it measured, the runs behind them, and the questions still open. Scroll to descend. The gauge reads context depth.</p>
       <ul class="facts">
         <li>
-          <span class="fact-label">One card</span>
-          <span class="fact-value">{{ v('machine.gpu.name') }}</span>
-          <span class="fact-sub">{{ m.num('machine.gpu.vram_mib') }} · {{ m.num('machine.gpu.power_w', 'W') }} · compute capability {{ m.num('machine.gpu.compute_cap') }}</span>
+          <span class="fact-label">Single GPU</span>
+          <span class="fact-value">{{ v('families.engine.arches') }}</span>
+          <span class="fact-sub">{{ v('families.engine.reference') }}: {{ v('machine.gpu.name') }} · {{ m.num('machine.gpu.vram_mib') }} · {{ m.num('machine.gpu.power_w', 'W') }}</span>
         </li>
         <li>
-          <span class="fact-label">Three models</span>
-          <span class="fact-value">{{ v('machine.models.sparse.name') }}<br>{{ v('qwen4.facts.name') }}<br>{{ v('machine.models.dense.name') }}</span>
-          <span class="fact-sub"><a href="models/sparse.html">sparse</a>, <a href="models/qwen4.html">{{ v('qwen4.word.family') }}</a>, <a href="models/dense.html">dense</a> pages</span>
+          <span class="fact-label">Model families</span>
+          <span class="fact-value">{{ v('families.supported.family') }} {{ v('families.supported.state') }}<br>{{ v('mistral5.model.family') }} {{ v('families.mistral5.state') }} · {{ v('families.mistral5.phase') }}<br>{{ v('families.planned.summary') }}</span>
+          <span class="fact-sub"><a href="#families">the family roadmap</a> · <a href="models/mistral5.html">{{ v('mistral5.model.family') }} page</a></span>
         </li>
         <li>
           <span class="fact-label">Distance to the {{ v('machine.formats.bf16') }} base</span>
-          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} {{ v('qwen4.word.family') }}<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense</span>
+          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} {{ v('qwen4.word.family') }}<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense<br>{{ v('mistral5.pending.kld') }} {{ v('mistral5.model.family') }}</span>
           <span class="fact-sub">mean KLD, lower is closer</span>
         </li>
       </ul>
@@ -41,14 +41,15 @@
       <header class="layer-head">
         <span class="depth">{{ v('layers.sunlit.label') }} · {{ v('layers.sunlit.name') }}</span>
         <h2>What it is</h2>
-        <p class="sub">One architecture, one toolchain, one model family, one machine. The engine is tuned for the card below and refuses any other compute capability.</p>
+        <p class="sub">{{ v('families.engine.model') }} inference for {{ v('families.engine.arches') }}: one toolchain, model families as adapters, and the reference card below. The build refuses any other compute capability.</p>
       </header>
 
       <div class="two-col">
         <div class="panel">
           <h3>The one machine</h3>
           <dl class="spec-list">
-            <div><dt>Card</dt><dd>{{ v('machine.gpu.name') }} {{ m.src('machine.gpu.name') }}</dd></div>
+            <div><dt>Target</dt><dd>{{ v('families.engine.arches') }} {{ m.src('families.engine.arches') }}</dd></div>
+            <div><dt>{{ v('families.engine.reference') }}</dt><dd>{{ v('machine.gpu.name') }} {{ m.src('machine.gpu.name') }}</dd></div>
             <div><dt>Memory</dt><dd>{{ m.num('machine.gpu.vram_mib') }}</dd></div>
             <div><dt>Power limit</dt><dd>{{ m.num('machine.gpu.power_w', 'W') }}</dd></div>
             <div><dt>Link</dt><dd>{{ v('machine.gpu.pcie') }} {{ m.src('machine.gpu.pcie') }}</dd></div>
@@ -69,6 +70,7 @@
             <li>A regression past the paired interval, or past run-to-run speed, fails the release.</li>
           </ol>
           <p class="small">The build refuses any compute capability except {{ v('machine.gpu.compute_cap') }}. On another Ada card it builds, and every number has to be measured again.</p>
+          <p class="small">{{ v('families.engine.note') }}</p>
         </div>
       </div>
 
@@ -106,7 +108,67 @@
           </ul>
           <a class="card-link" href="models/dense.html">The dense path</a>
         </article>
+        <article class="model-card">
+          <span class="kicker">{{ v('families.mistral5.state') }} · {{ v('families.mistral5.phase') }}</span>
+          <h3>{{ v('mistral5.model.name') }}</h3>
+          <p>{{ v('mistral5.status.card') }}</p>
+          <ul class="mini-list">
+            <li>{{ m.num('mistral5.facts.total') }} total, {{ m.num('mistral5.facts.active') }} active</li>
+            <li>{{ m.num('mistral5.facts.gdp_layers') }} Gated DeltaProduct mixers, {{ m.num('mistral5.facts.sparse_layers') }} sparse-MQA layers, {{ m.num('mistral5.facts.moe_layers') }} shortcut MoE layers</li>
+            <li>Mean KLD {{ v('mistral5.pending.kld') }}</li>
+          </ul>
+          <a class="card-link" href="models/mistral5.html">The {{ v('mistral5.model.family') }} page</a>
+        </article>
       </div>
+
+      <div class="split-head" id="families">
+        <h2>Model families</h2>
+        <p>{{ v('families.engine.note') }} {{ v('families.engine.model') }} inference targets {{ v('families.engine.arches') }}.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table family-table">
+          <thead><tr><th scope="col">Family</th><th scope="col">Models</th><th scope="col">Status</th><th scope="col">Notes</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">{{ v('families.supported.family') }}</th>
+              <td><a href="models/sparse.html">{{ v('machine.models.sparse.name') }}</a> · <a href="models/qwen4.html">{{ v('qwen4.facts.name') }}</a> · <a href="models/dense.html">{{ v('machine.models.dense.name') }}</a></td>
+              <td>{{ v('families.supported.state') }}</td>
+              <td>{{ v('families.supported.note') }}; {{ v('families.supported.path') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('mistral5.model.family') }}</th>
+              <td><a href="models/mistral5.html">{{ v('mistral5.model.name') }}</a> ({{ v('mistral5.model.codename') }})</td>
+              <td>{{ v('families.mistral5.state') }} · {{ v('families.mistral5.phase') }}</td>
+              <td>{{ v('mistral5.status.most_promising') }}; {{ v('families.mistral5.path') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('families.muse.family') }}</th>
+              <td>{{ v('families.muse.model') }}</td>
+              <td>{{ v('families.muse.state') }} · {{ v('families.muse.phase') }}</td>
+              <td>{{ v('families.muse.note') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('families.deepseek.family') }}</th>
+              <td>{{ v('families.deepseek.model') }}</td>
+              <td>{{ v('families.deepseek.state') }} · {{ v('families.deepseek.phase') }}</td>
+              <td>{{ v('families.deepseek.note') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('families.inkling.family') }}</th>
+              <td>{{ v('families.inkling.model') }}</td>
+              <td>{{ v('families.inkling.state') }} · {{ v('families.inkling.phase') }}</td>
+              <td>{{ v('families.inkling.note') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ v('families.nemotron.family') }}</th>
+              <td>{{ v('families.nemotron.model') }}</td>
+              <td>{{ v('families.nemotron.state') }} · {{ v('families.nemotron.phase') }}</td>
+              <td>{{ v('families.nemotron.note') }}.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Roadmap phases come from the multi-model plan: {{ v('families.mistral5.phase') }} is the next family on main after the current Qwen paths. A future family has no page until its engine work and gates land.</p>
 
       <p class="install-link">The install path, from checkout to a served model, is <a href="{{ v('machine.commands.serve_dense.text').href }}">in the README</a>. This site does not repeat it.</p>
     </div>

@@ -141,6 +141,8 @@ class SourceTests(unittest.TestCase):
     def test_each_source_form_maps_to_a_link(self):
         self.assertTrue(build.source_href("evals/2026-11-17/halocline-kv-kld/int8/bench.json#quality.kld_mean").endswith("/tree/main/evals/2026-11-17/halocline-kv-kld/int8"))
         self.assertTrue(build.source_href("README.md line 12").endswith("/blob/main/README.md#L12"))
+        self.assertTrue(build.source_href("branch:halo-mistral:branches/halo-mistral/README.md line 21").endswith("/blob/halo-mistral/branches/halo-mistral/README.md#L21"))
+        self.assertIsNone(build.source_href("commit:b8fee339:docs/mistral5-performance.md line 1712"))
         self.assertIsNone(build.source_href("computed: the two ABBA arms"))
         self.assertIsNone(build.source_href("plan: SITE_PLAN.md section 2"))
 
@@ -167,6 +169,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(extract.format_value(2459, "ms"), "2,459 ms")
         self.assertEqual(extract.format_value(0.00023, "pm"), "\u00b1 0.00023")
         self.assertEqual(extract.format_value([0.00074, 0.00113], "kld_ci"), "[+0.00074, +0.00113]")
+        self.assertEqual(extract.format_value(2.659, "gib3"), "2.659 GiB")
 
     def test_escape(self):
         self.assertEqual(build.esc('<script>alert("x")</script>'), "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;")
