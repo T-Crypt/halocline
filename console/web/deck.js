@@ -27,15 +27,18 @@
     order: null,
     colors: null,
   };
-  const TIER = ["SSD spill", "pinned DDR5", "VRAM prior", "VRAM adapted/loaned"];
+  const TIER = ["SSD spill", "Pinned DDR5", "VRAM prior", "VRAM adapted or loaned"];
+  const TIER_VAR = ["--water-ssd", "--water-ram", "--water-vram", "--water-foam"];
 
   function paintColors() {
     if (!D.colors) {
       D.colors = {
-        static: css("--accent"), head: css("--s4"), tail: css("--s3"), loan: css("--warn"),
-        guard: css("--s5"), squat: css("--bad"), free: "rgba(127,247,232,0.06)", grid: css("--grid"),
-        fg: css("--fg-2"), fg3: css("--fg-3"), good: css("--good"), warn: css("--warn"),
-        a2: css("--accent-2"), s6: css("--s6"), s5: css("--s5"), s4: css("--s4"), s3: css("--s3"),
+        static: css("--s3"), head: css("--s4"), tail: css("--s2"), loan: css("--water-loan"),
+        guard: css("--s5"), squat: css("--color-bad"), free: css("--color-rule"),
+        grid: css("--color-grid"), rule: css("--color-rule-2"), fg: css("--color-ink"), fg2: css("--color-ink-2"),
+        fg3: css("--color-muted"), good: css("--color-good"), warn: css("--color-warn"),
+        accent: css("--color-accent"), bad: css("--color-bad"), raised: css("--color-raised"),
+        panel2: css("--color-panel-2"), well: css("--color-well"),
       };
     }
     return D.colors;
@@ -87,13 +90,8 @@
 
   function leaseStateText(st) {
     const x = String(st || "").toLowerCase();
-    if (x === "active") return "HOT";
-    if (x === "draining" || x === "releasing") return "DRAINING";
-    if (x === "parking") return "PARKING";
-    if (x === "parked") return "PARKED";
-    if (x === "waiting") return "WAITING";
-    if (x === "stuck") return "STUCK";
-    return st ? x.toUpperCase() : "-";
+    if (!x) return "-";
+    return x.charAt(0).toUpperCase() + x.slice(1);
   }
 
   // ------------------------------------------------------------------------------------------------ A: VMM arena ribbon
@@ -123,7 +121,7 @@
         x += w;
         legendItems.push([color, label]);
       };
-      push(other, c.static, `weights + KV + workspace ${gib(other)}`);
+      push(other, c.static, `weights, KV and workspace ${gib(other)}`);
       push(squat, c.squat, `other programs ${mib(squat)}`);
       push(head, c.head, `fixed head slabs ${gib(head)}`);
       if (granule > loan) push(granule - loan, c.tail, `granule zone ${gib(granule - loan)}`);
@@ -132,9 +130,9 @@
       if (guard) legendItems.push([c.guard, `guard reserve ${mib(guard)}`]);
       const markers = [];
       const gi = 2 ** 30 / total;
-      for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: "rgba(127,247,232,0.18)" });
-      HC.ribbon(canvas, { width: 1024, height: 36, segments, markers, background: "#03121a" });
-      noteText = `arena ${gib(h.arena_mapped)} mapped / ${gib(h.arena_full)} full (${n0(h.slots_live)} of ${n0(h.slots_full)} slots) · elastic tail ${gib(h.arena_elastic)} · KV ${n0(h.kv_cells)}${h.kv_ceiling ? " / " + n0(h.kv_ceiling) + " cells" : ""} · RAM pinned ${gib(h.ram_pinned)} · SSD spill ${gib(h.ssd_spill_bytes)}`;
+      for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: c.rule, y0: 0.72, y1: 1 });
+      HC.ribbon(canvas, { width: 1024, height: 40, segments, markers, background: c.well });
+      noteText = `${gib(h.arena_mapped)} of ${gib(h.arena_full)} mapped, ${n0(h.slots_live)} of ${n0(h.slots_full)} slots, elastic tail ${gib(h.arena_elastic)}, KV ${n0(h.kv_cells)}${h.kv_ceiling ? " of " + n0(h.kv_ceiling) : ""} cells, pinned RAM ${gib(h.ram_pinned)}, SSD spill ${gib(h.ssd_spill_bytes)}`;
     } else {
       total = ll.vram_total || 0;
       const used = ll.vram_used || 0;
@@ -150,61 +148,104 @@
           x += w;
           legendItems.push([color, label]);
         };
-        push(rest, c.static, `weights + workspace ${gib(rest)}`);
+        push(rest, c.static, `weights and workspace ${gib(rest)}`);
         push(squat, c.squat, `other programs ${mib(squat)}`);
         push(exp, c.head, `expert cache ${gib(exp)}`);
         const markers = [];
         const gi = 2 ** 30 / total;
-        for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: "rgba(127,247,232,0.18)" });
-        HC.ribbon(canvas, { width: 1024, height: 36, segments, markers, background: "#03121a" });
+        for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: c.rule, y0: 0.72, y1: 1 });
+        HC.ribbon(canvas, { width: 1024, height: 40, segments, markers, background: c.well });
       } else {
-        HC.ribbon(canvas, { width: 1024, height: 36, segments: [], markers: [], background: "#03121a" });
+        HC.ribbon(canvas, { width: 1024, height: 40, segments: [], markers: [], background: c.well });
       }
-      noteText = "engine telemetry page not present · fixed head slabs, elastic tail, loan, KV cells and guard reserve show dashes";
+      noteText = total > 0
+        ? "Engine page absent. NVML VRAM and the expert cache only; slabs, loans, KV cells and the guard reserve show dashes."
+        : "No card reading and no engine page yet.";
     }
     if (legend) legend.innerHTML = legendItems.map(([col, label]) => `<span><i style="--c:${col}"></i>${esc(label)}</span>`).join("") +
       `<span><i style="--c:${c.free}"></i>free ${total ? gib(Math.max(0, total - (ll.vram_used || h.vram_used || 0))) : "-"}</span>`;
     if (note) note.textContent = noteText;
   }
 
-  // ------------------------------------------------------------------------------------------------ B: water column
-  function renderWater(s) {
-    const wrap = $("wc-img"), overlay = $("wc-overlay"), empty = $("wc-empty"), read = $("wc-read"), meta = $("wc-meta");
-    if (!wrap || !overlay) return;
+  // ------------------------------------------------------------------------------------------------ B: the Halocline column
+  function recordStats(s, h, t) {
+    const el = $("wc-stats");
+    if (!el) return;
+    let resident = 0, prior = 0, adapted = 0, pinned = 0, spill = 0;
+    const n = t.nLayers * t.nExperts;
+    for (let i = 0; i < n; i++) {
+      const cell = t.cells[i] || 0, tier = cell >> 6;
+      if (tier >= 2) { resident++; if (tier === 2) prior++; else adapted++; }
+      else if (tier === 1) pinned++;
+      else spill++;
+    }
+    const nMinus = n || 1;
+    const policy = ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-";
+    const stats = [
+      ["Resident in VRAM", `${pct(resident / nMinus)}`, `${n0(resident)} of ${n0(n)}`],
+      ["Prior and adapted", `${n0(prior)} / ${n0(adapted)}`, "prior / adapted experts"],
+      ["Pinned DDR5 zone", `${n0(pinned)}`, "experts in host RAM"],
+      ["SSD spill floor", `${n0(spill)}`, `${gib(h.ssd_spill_bytes)} exported`],
+      ["Prompt loan", h.loaned ? gib(h.loaned) : "0.00 GiB", "arena bytes on loan"],
+      ["KV cells", `${n0(h.kv_cells)}`, h.kv_ceiling ? `of ${n0(h.kv_ceiling)} ceiling` : "no ceiling exported"],
+      ["Draft window", h.spec_S ? `S ${h.spec_S}` : "-", h.spec_S ? `MTP ${h.spec_S_mtp || "-"}, ${policy}` : "not exported"],
+      ["Async swaps", `${n0(h.xq_swapped)}`, `noplace ${n0(h.xq_noplace)}, ${h.xq_saturated ? "saturated" : "no saturation"}`],
+    ];
+    const html = stats.map(([label, val, sub]) =>
+      `<div class="wc-stat"><span>${esc(label)}</span><b>${esc(val)}</b><span>${esc(sub)}</span></div>`).join("");
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  }
+
+  function renderColumn(s) {
+    const stage = $("wc-stage"), wrap = $("wc-img"), overlay = $("wc-overlay"), empty = $("wc-empty");
+    const read = $("wc-read"), meta = $("wc-meta"), stats = $("wc-stats"), cursor = $("wc-cursor");
+    if (!wrap || !overlay || !stage) return;
     const t = D.telem;
     if (!t) {
-      if (empty) { empty.hidden = false; empty.textContent = "No engine telemetry page for this model yet: /dev/shm/halo-telem-<port> is absent (Phase 2 exports it). The palette, lenses and structure are ready."; }
-      wrap.style.visibility = "hidden"; overlay.style.visibility = "hidden";
-      if (read) read.textContent = "hover: -";
-      if (meta) meta.textContent = "cells: - · L x E: -";
+      stage.classList.add("is-empty");
+      if (empty) empty.hidden = false;
+      if (stats) stats.innerHTML = "";
+      if (meta) meta.textContent = "No telemetry page for this model yet";
+      if (read) { read.textContent = "Nothing to inspect until the engine page appears"; read.dataset.tier = ""; }
+      if (cursor) cursor.classList.remove("on");
       D.order = null;
       return;
     }
+    stage.classList.remove("is-empty");
     if (empty) empty.hidden = true;
-    wrap.style.visibility = "visible"; overlay.style.visibility = "visible";
     const h = t.header;
     const res = HC.waterColumn(wrap, overlay, {
       cells: t.cells, prior: t.prior, nLayers: t.nLayers, nExperts: t.nExperts,
-      lens: D.lens, vramPerLayer: t.vramPerLayer, quota: null, swaps: h.xq_now || 0,
+      lens: D.lens, vramPerLayer: t.vramPerLayer, swaps: h.xq_now || 0, loaned: h.loaned || 0,
     });
     D.order = res.order;
-    if (meta) meta.textContent = `${t.nLayers} layers x ${t.nExperts} experts · lens ${D.lens === "strat" ? "water column" : D.lens === "canon" ? "canonical id" : "prior drift"} · xq: swapped ${n0(h.xq_swapped)} · noplace ${n0(h.xq_noplace)} · saturated ${h.xq_saturated ? "yes" : "no"} · in flight ${h.xq_stage ? "stage " + n0(h.xq_stage) : "no"}`;
+    recordStats(s, h, t);
+    const lensName = D.lens === "strat" ? "water column" : D.lens === "canon" ? "canonical id" : "prior drift";
+    if (meta) meta.textContent = `${t.nLayers} layers, ${t.nExperts} experts, lens ${lensName}. xq swapped ${n0(h.xq_swapped)}, noplace ${n0(h.xq_noplace)}, ${h.xq_saturated ? "saturated" : "not saturated"}, ${h.xq_stage ? "in flight at stage " + n0(h.xq_stage) : "no swap in flight"}`;
     for (const b of document.querySelectorAll("#lens-row button[data-lens]")) b.setAttribute("aria-pressed", String(b.dataset.lens === D.lens));
   }
 
-  function hoverWater(ev) {
-    const t = D.telem, wrap = $("wc-img"), read = $("wc-read");
-    if (!t || !wrap || !read) return;
-    const r = wrap.getBoundingClientRect();
+  function hoverColumn(ev) {
+    const t = D.telem, stage = $("wc-stage"), read = $("wc-read"), cursor = $("wc-cursor");
+    if (!t || !stage || !read) return;
+    const r = stage.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const x = Math.max(0, Math.min(0.9999, (ev.clientX - r.left) / r.width));
-    const y = Math.max(0, Math.min(0.9999, (ev.clientY - r.top) / r.height));
-    const l = Math.floor(x * t.nLayers), row = Math.floor(y * t.nExperts);
+    const px0 = 44, px1 = r.width - 12, py0 = 8, py1 = r.height - 20;
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    if (x < px0 || x > px1 || y < py0 || y > py1) { leaveColumn(); return; }
+    const l = Math.max(0, Math.min(t.nLayers - 1, Math.floor((x - px0) / (px1 - px0) * t.nLayers)));
+    const row = Math.max(0, Math.min(t.nExperts - 1, Math.floor((y - py0) / (py1 - py0) * t.nExperts)));
     const e = (D.lens === "strat" && D.order) ? D.order[l * t.nExperts + row] : row;
     const i = l * t.nExperts + e;
     const cell = t.cells[i] || 0, tier = cell >> 6, heat = cell & 63;
     const priorBit = t.prior && ((t.prior[i >> 3] >> (i & 7)) & 1) === 1;
-    read.textContent = `layer ${l} · expert ${e} · slot - · tier ${TIER[tier]} · heat ${heat}/63 · prior ${priorBit ? "yes" : "no"}`;
+    read.innerHTML = `<span>Layer ${l}</span><span>Expert ${e}</span><span class="tier"><i class="sw" style="--c:var(${TIER_VAR[tier]})"></i>${TIER[tier]}</span><span>Heat ${heat} of 63</span><span>Prior ${priorBit ? "yes" : "no"}</span>`;
+    if (cursor) { cursor.classList.add("on"); cursor.style.transform = `translateX(${Math.round(x)}px)`; }
+  }
+  function leaveColumn() {
+    const read = $("wc-read"), cursor = $("wc-cursor");
+    if (read) read.textContent = "Hover a cell to inspect it";
+    if (cursor) cursor.classList.remove("on");
   }
 
   // ------------------------------------------------------------------------------------------------ C: spine + progress
@@ -212,49 +253,55 @@
     const canvas = $("spine-canvas"), info = $("spine-info");
     if (!canvas || !info) return;
     const c = paintColors(), h = D.telem && D.telem.header;
-    const e = eng(s), ll = live(s);
     const ctx = canvas.getContext("2d");
-    const w = Math.max(320, Math.min(1200, Math.round(canvas.parentElement?.clientWidth || 640)));
-    const ht = 118;
-    if (canvas.width !== w || canvas.height !== ht) { canvas.width = w; canvas.height = ht; }
-    ctx.fillStyle = "#03121a"; ctx.fillRect(0, 0, w, ht);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(280, Math.round(canvas.parentElement?.clientWidth || 560));
+    const ht = 104;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, ht);
     const nL = h ? h.n_layers : 0, qi = h ? h.qsa_interval : 0;
     if (nL > 0) {
-      const pad = 6, bw = (w - pad * 2) / nL;
+      const pad = 12, top = 16, bh = 40, bw = (w - pad * 2) / nL;
       const detail = h.stage_detail;
       const cursor = (detail != null && detail >= 0 && detail < nL) ? detail : -1;
       for (let l = 0; l < nL; l++) {
         const qsa = qi > 0 && (l % qi === qi - 1);
-        const x = Math.round(pad + l * bw) + 0.5;
-        const bwid = Math.max(2, Math.round(bw - 2));
-        ctx.fillStyle = l === cursor ? c.warn : qsa ? c.a2 : c.s3;
-        ctx.fillRect(x, 20, bwid, 62);
-        if (qsa) { ctx.fillStyle = c.a2; ctx.fillRect(x, 84, bwid, 4); }
+        const x = Math.round(pad + l * bw) + 1, bwid = Math.max(2, Math.round(bw - 2));
+        ctx.fillStyle = l === cursor ? c.warn : qsa ? c.accent : c.raised;
+        ctx.beginPath();
+        ctx.roundRect(x, top, bwid, bh, 2);
+        ctx.fill();
       }
-      ctx.fillStyle = c.fg3; ctx.font = '10px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "top";
-      ctx.fillText("layer 0", pad, 92);
-      ctx.textAlign = "right"; ctx.fillText(`layer ${nL - 1}`, w - pad, 92); ctx.textAlign = "left";
-      ctx.fillStyle = c.fg; ctx.fillText(`QSA every ${qi} layers (${h.qsa_layers}) · GDN the rest`, pad, 4);
-      if (cursor >= 0) { ctx.fillStyle = c.warn; ctx.fillText(`cursor L${cursor}`, w - 90, 4); }
+      ctx.fillStyle = c.fg2; ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "middle";
+      ctx.textAlign = "left"; ctx.fillText("0", pad, top + bh + 14);
+      ctx.textAlign = "right"; ctx.fillText(String(nL - 1), w - pad, top + bh + 14);
+      ctx.textAlign = "left";
+      ctx.fillStyle = c.fg3;
+      const note = qi > 0 ? `QSA every ${qi} layers, ${h.qsa_layers} QSA layers, GDN the rest` : `${nL} layers`;
+      ctx.fillText(note, pad, 7);
+      if (cursor >= 0) { ctx.textAlign = "right"; ctx.fillStyle = c.warn; ctx.fillText(`Layer ${cursor}`, w - pad, 7); ctx.textAlign = "left"; }
     } else {
-      ctx.fillStyle = c.fg3; ctx.font = '12px "Geist", sans-serif'; ctx.textBaseline = "middle";
-      ctx.fillText("Layer spine waits for the engine telemetry page (Phase 2)", w / 2, ht / 2);
-      ctx.textAlign = "center"; ctx.fillText("", w / 2, ht / 2 + 16);
+      ctx.fillStyle = c.fg3; ctx.font = '12px "Geist", sans-serif'; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("Layer spine appears when the engine exports its page", w / 2, ht / 2);
       ctx.textAlign = "left";
     }
-    const stage = h ? h.stage : null;
+    const ll = live(s), e = eng(s);
     const rows = h ? [
-      ["stage", stage || "-"],
-      ["detail / layer", h.stage_detail >= 0 ? n0(h.stage_detail) : "-"],
-      ["prompt chunk", h.stage_chunk >= 0 ? "token " + n0(h.stage_chunk) : "-"],
-      ["beats / ticks", `${n0(h.stage_beats)} / ${n0(h.stage_ticks)}`],
-      ["stage age", h.stage_age_ms >= 0 ? secs(h.stage_age_ms / 1000) : "-"],
+      ["Stage", h.stage || "-"],
+      ["Detail layer", h.stage_detail >= 0 ? n0(h.stage_detail) : "-"],
+      ["Prompt chunk", h.stage_chunk >= 0 ? "token " + n0(h.stage_chunk) : "-"],
+      ["Beats, ticks", `${n0(h.stage_beats)}, ${n0(h.stage_ticks)}`],
+      ["Stage age", h.stage_age_ms >= 0 ? secs(h.stage_age_ms / 1000) : "-"],
     ] : [
-      ["stage", "waiting for engine telemetry page"],
-      ["load state", s.active ? `${ll.state || "-"}${e.expert_slots != null ? " · " + n0(e.expert_slots) + " slots" : ""}` : "no model on the card"],
-      ["k_mid_ada / QSA bypass / PLE / hc gates", "not exported (dash)"],
+      ["Stage", "Waiting for the engine telemetry page"],
+      ["Load state", s.active ? `${ll.state || "-"}${e.expert_slots != null ? ", " + n0(e.expert_slots) + " slots" : ""}` : "No model on the card"],
+      ["QSA bypass, k_mid_ada, PLE", "Not exported"],
     ];
-    info.innerHTML = `<dl class="deck-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" || String(v).startsWith("waiting") || String(v).startsWith("not exported") ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
+    const html = `<dl class="deck-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
+    if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
   }
 
   // ------------------------------------------------------------------------------------------------ D: verify funnel + roofline
@@ -267,53 +314,62 @@
     const policy = h ? ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-" : "-";
     const draftKind = e.drafter || (e.host_weight_bytes != null ? "-" : (e.spec ? "MTP" : "-"));
     const ctx = canvas.getContext("2d");
-    const w = Math.max(320, Math.min(1200, Math.round(canvas.parentElement?.clientWidth || 640)));
-    const ht = 126;
-    if (canvas.width !== w || canvas.height !== ht) { canvas.width = w; canvas.height = ht; }
-    ctx.fillStyle = "#03121a"; ctx.fillRect(0, 0, w, ht);
-    ctx.font = '10px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "top";
-    // left half: positions 1..S (per-position survival histogram is not exported yet: honest outlines + dashes)
-    const half = w / 2, pad = 10;
-    const n = Math.max(1, Math.min(S || 8, 8));
-    ctx.fillStyle = c.fg; ctx.fillText(`verify funnel · S=${S || "-"} · S_mtp=${Smtp || "-"}`, pad, 4);
-    const bw = (half - pad * 2) / n;
-    for (let i = 0; i < n; i++) {
-      const x = pad + i * bw + 2, y = 26, bh = 62;
-      ctx.strokeStyle = c.grid; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, bw - 6, bh);
-      ctx.fillStyle = c.fg3; ctx.fillText(`-`, x + (bw - 6) / 2 - 2, y + bh / 2 - 5);
-      ctx.fillStyle = c.fg2 || c.fg; ctx.fillText(`p${i + 1}`, x + 2, y + bh + 5);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(280, Math.round(canvas.parentElement?.clientWidth || 380));
+    const ht = 124;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
     }
-    ctx.fillStyle = c.fg3; ctx.fillText("per-position survival not exported (dash)", pad, 108);
-    // right half: measured window cost bars (draft policy) and PCIe live
-    const rx = half + pad;
-    ctx.fillStyle = c.fg; ctx.fillText("window cost (measured policy) · roofline", rx, 4);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, ht);
+    const pad = 12, half = (w - pad * 3) / 2;
+    const lx = pad, rx = pad * 2 + half;
+    ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "top";
+    // verify survival by position
+    ctx.fillStyle = c.fg2; ctx.fillText(`Verify S ${S || "-"}, MTP ${Smtp || "-"}`, lx, 4);
+    const n = Math.max(1, Math.min(S || 8, 8));
+    const bw = (half - 4) / n;
+    for (let i = 0; i < n; i++) {
+      const x = lx + i * bw + 2, y = 24, bh = 54;
+      ctx.strokeStyle = c.rule; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(x + 0.5, y + 0.5, Math.max(2, bw - 5), bh, 2); ctx.stroke();
+      ctx.fillStyle = c.fg3; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("-", x + (bw - 5) / 2, y + bh / 2);
+      ctx.textBaseline = "top"; ctx.fillText(`p${i + 1}`, x + (bw - 5) / 2, y + bh + 6);
+    }
+    ctx.textAlign = "left"; ctx.fillStyle = c.fg3; ctx.textBaseline = "top";
+    ctx.fillText("Per-position survival not exported", lx, ht - 13);
+    // window cost bars
+    ctx.fillStyle = c.fg2; ctx.fillText("Window cost, measured policy", rx, 4);
     const costs = (h && h.draft_cost_us) || [];
     let maxUs = 0;
     for (let t = 1; t <= Math.min(16, costs.length - 1); t++) if (costs[t] > maxUs) maxUs = costs[t];
-    const nw = Math.max(1, Math.min(16, (S || 8)));
-    const cw = (w - rx - pad) / nw;
+    const nw = Math.max(1, Math.min(16, S || 8));
+    const cw = half / nw;
     for (let t = 1; t <= nw; t++) {
       const us = costs[t] || 0;
-      const x = rx + (t - 1) * cw + 2, bh = maxUs > 0 ? Math.max(2, Math.round((us / maxUs) * 58)) : 0;
+      const x = rx + (t - 1) * cw + 2, bh = maxUs > 0 ? Math.max(2, Math.round((us / maxUs) * 50)) : 0;
       if (us > 0) {
-        ctx.fillStyle = c.a2;
-        ctx.fillRect(x, 84 - bh, Math.max(2, cw - 6), bh);
+        ctx.fillStyle = c.accent;
+        ctx.beginPath(); ctx.roundRect(x, 86 - bh, Math.max(2, cw - 6), bh, [2, 2, 0, 0]); ctx.fill();
       } else {
-        ctx.fillStyle = c.grid;
-        ctx.fillRect(x, 44, Math.max(2, cw - 6), 1);
+        ctx.fillStyle = c.rule;
+        ctx.fillRect(x, 85, Math.max(2, cw - 6), 1);
       }
-      ctx.fillStyle = c.fg3; ctx.fillText(`t${t}`, x, 90);
+      ctx.fillStyle = c.fg3; ctx.textAlign = "left"; ctx.fillText(`t${t}`, x, 92);
     }
     const lr = lastLive(s);
+    const costNow = costs[Math.min(S || 8, 16)] || 0;
     const rows = [
-      ["drafts last req", r && r.drafts_offered != null ? `${n0(r.drafts_accepted)} / ${n0(r.drafts_offered)} kept (${pct(r.drafts_accepted / r.drafts_offered)})` : "-"],
-      ["mean draft / window", slots(s).some((x) => x.draft_len != null) ? `${n1(Math.max(...slots(s).map((x) => x.draft_len || 0)))}` : "-"],
-      ["drafter / policy", `${draftKind || "-"} / ${policy}`],
-      ["VRAM bytes per window", "-", "engine does not export"],
-      ["PCIe host→card", lr.pcie_rx != null ? `${n1(lr.pcie_rx)} MB/s` : "-"],
-      ["DDR5 spill traffic", "-", "engine does not export"],
+      ["Drafts last request", r && r.drafts_offered != null ? `${n0(r.drafts_accepted)} of ${n0(r.drafts_offered)} kept, ${pct(r.drafts_accepted / r.drafts_offered)}` : "-"],
+      ["Mean draft, window", slots(s).some((x) => x.draft_len != null) ? `${n1(Math.max(...slots(s).map((x) => x.draft_len || 0)))}` : "-"],
+      ["Drafter, policy", `${draftKind || "-"}, ${policy}`],
+      ["Window cost at S", costNow > 0 ? `${n1(costNow / 1000)} ms` : "-"],
+      ["PCIe host to card", lr.pcie_rx != null ? `${n1(lr.pcie_rx)} MB/s` : "-"],
+      ["Not exported", "VRAM bytes per window, DDR5 spill traffic"],
     ];
-    info.innerHTML = `<dl class="deck-kv">${rows.map(([k, v, why]) => `<dt>${esc(k)}</dt><dd class="${v === "-" ? "dash" : ""}">${esc(v)}${why ? ` <span class="hint">(${esc(why)})</span>` : ""}</dd>`).join("")}</dl>`;
+    const html = `<dl class="deck-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" || String(v).startsWith("VRAM bytes") ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
+    if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
   }
 
   // ------------------------------------------------------------------------------------------------ E: KV and conversation tree
@@ -323,26 +379,27 @@
     const e = eng(s), m = (s && s.metrics) || {}, cv = m.conversation || {}, t = m.totals || {};
     const sl = slots(s);
     const active = sl.length
-      ? sl.map((x) => `<div class="row"><span>slot ${esc(x.id)}</span><span>${esc(x.state || "-")} · ${tok(x.ctx_used)}/${tok(x.n_ctx)}</span></div>`).join("")
-      : '<div class="row"><span>slots</span><span>-</span></div>';
+      ? sl.map((x) => `<div class="row"><span>Slot ${esc(x.id)}</span><span>${esc(x.state || "-")}, ${tok(x.ctx_used)} of ${tok(x.n_ctx)}</span></div>`).join("")
+      : '<div class="row"><span>Slots</span><span>-</span></div>';
     const parked = [
-      ["parked", cv.parked != null ? `${n0(cv.parked)} chats · ${gib(cv.bytes)}` : "-"],
-      ["evictions", cv.evictions != null ? n0(cv.evictions) : "-"],
-      ["last restore", cv.restored != null ? `${tok(cv.restored)} tokens${cv.restored_ms != null ? " · " + secs(cv.restored_ms / 1000) : ""}` : "-"],
-      ["cache budget", e.conversation_cache_mib != null ? `${e.conversation_cache_mib} MiB · ${e.conversation_cache_slots ?? "-"} slots` : "-"],
+      ["Parked", cv.parked != null ? `${n0(cv.parked)} chats, ${gib(cv.bytes)}` : "-"],
+      ["Evictions", cv.evictions != null ? n0(cv.evictions) : "-"],
+      ["Last restore", cv.restored != null ? `${tok(cv.restored)} tokens${cv.restored_ms != null ? ", " + secs(cv.restored_ms / 1000) : ""}` : "-"],
+      ["Cache budget", e.conversation_cache_mib != null ? `${e.conversation_cache_mib} MiB, ${e.conversation_cache_slots ?? "-"} slots` : "-"],
     ];
     const reuse = t.prompt ? t.reused / t.prompt : null;
     const kv = [
-      ["active KV", e.kv_resident != null ? `${n0(e.kv_resident)} cells resident` : "-"],
-      ["format / MTP", `${dash(e.kv)} / ${e.mtp_kv ? esc(e.mtp_kv) : "-"}`],
-      ["elastic ceiling", e.elastic_kv_ceiling != null ? `${n0(e.elastic_kv_ceiling)} cells` : "-"],
-      ["prefix reuse", reuse != null ? `${pct(reuse)} (${tok(t.reused)} of ${tok(t.prompt)})` : "-"],
+      ["Active KV", e.kv_resident != null ? `${n0(e.kv_resident)} cells resident` : "-"],
+      ["Format, MTP", `${dash(e.kv)} / ${e.mtp_kv ? esc(e.mtp_kv) : "-"}`],
+      ["Elastic ceiling", e.elastic_kv_ceiling != null ? `${n0(e.elastic_kv_ceiling)} cells` : "-"],
+      ["Prefix reuse", reuse != null ? `${pct(reuse)}, ${tok(t.reused)} of ${tok(t.prompt)}` : "-"],
       ["NVMe checkpoints", "-"],
     ];
-    el.innerHTML = `
-      <div class="kv-tier"><h4>Active slots</h4>${active}${sl.length ? "" : '<div class="hint">dash: engine reports no slots</div>'}</div>
-      <div class="kv-tier"><h4>Parked conversations (RAM)</h4>${parked.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${v === "-" ? "-" : v}</span></div>`).join("")}</div>
-      <div class="kv-tier"><h4>KV &amp; checkpoints</h4>${kv.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}<div class="hint">NVMe checkpoint status is not exported yet (dash)</div></div>`;
+    const html = `
+      <div class="kv-tier"><h4>Active slots</h4>${active}${sl.length ? "" : '<div class="hint">No slots reported</div>'}</div>
+      <div class="kv-tier"><h4>Parked conversations in RAM</h4>${parked.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${v === "-" ? "-" : v}</span></div>`).join("")}</div>
+      <div class="kv-tier"><h4>KV and checkpoints</h4>${kv.map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}<div class="hint">NVMe checkpoint status is not exported yet</div></div>`;
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   }
 
   // ------------------------------------------------------------------------------------------------ F: compact fleet blades
@@ -357,20 +414,20 @@
       staticB = Math.max(0, card.all_but_drafter.bytes - pleB - expB);
       expertsB = (on && e.expert_cache_mib != null) ? e.expert_cache_mib * 2 ** 20 : expB;
       kvB = total > 0 ? Math.max(0, total - staticB - expertsB) : null;
-      note = on && e.expert_cache_mib != null ? "static from card, VRAM experts live, rest = KV budget/free" : "from card bytes; rest = KV budget/free";
+      note = on && e.expert_cache_mib != null ? "static from card, VRAM experts live, rest is KV budget and free" : "from card bytes, rest is KV budget and free";
     } else if (on && total > 0) {
       const used = ll.vram_used || 0;
       expertsB = (e.expert_cache_mib || 0) * 2 ** 20;
       staticB = Math.max(0, used - expertsB);
       kvB = Math.max(0, total - staticB - expertsB);
-      note = "live VRAM split; no card.json";
+      note = "live VRAM split, no card";
     }
     if (total <= 0 || staticB == null) {
-      return `<div class="strat" title="no card.json and no live VRAM total: dash"><i style="width:100%;background:rgba(127,247,232,0.08)"></i></div>`;
+      return `<div class="strat" title="No card and no live VRAM total" aria-hidden="true"><i style="width:100%;background:var(--color-rule)"></i></div>`;
     }
     const seg = (b, col) => b > 0 ? `<i style="width:${Math.min(100, b / total * 100).toFixed(2)}%;background:${col}"></i>` : "";
-    const title = `static ${gib(staticB)} · VRAM experts ${gib(expertsB)} · KV budget/free ${gib(kvB)} of ${gib(total)} · ${note}`;
-    return `<div class="strat" title="${esc(title)}">${seg(staticB, c.static)}${seg(expertsB, c.s4)}${seg(kvB, c.s6)}</div>`;
+    const title = `Static ${gib(staticB)}, VRAM experts ${gib(expertsB)}, KV budget and free ${gib(kvB)} of ${gib(total)}. ${note}.`;
+    return `<div class="strat" title="${esc(title)}" role="img" aria-label="${esc(title)}">${seg(staticB, c.static)}${seg(expertsB, c.tail)}${seg(kvB, c.head)}</div>`;
   }
 
   function blade(m, s, idx) {
@@ -381,15 +438,17 @@
     const lease = m.lease || null;
     let pillHtml = "";
     if (pill) {
-      const extra = [pill.priority, pill.turn_s ? "turn " + secs(pill.turn_s) : null].filter(Boolean).join(" · ");
-      pillHtml = `<span class="pill lease" data-state="${esc(pill.state || "")}" title="${esc([pill.engine, pill.source, extra].filter(Boolean).join(" · "))}">${esc(leaseStateText(pill.state))}${extra ? " · " + esc(extra) : ""}</span>`;
+      const extra = [pill.priority, pill.turn_s ? "turn " + secs(pill.turn_s) : null].filter(Boolean).join(", ");
+      pillHtml = `<span class="pill lease" data-state="${esc(pill.state || "")}" title="${esc([pill.engine, pill.source, extra].filter(Boolean).join(", "))}">${esc(leaseStateText(pill.state))}${extra ? ", " + esc(extra) : ""}</span>`;
     } else if (lease) {
-      pillHtml = `<span class="pill lease" title="Berth status unavailable">LEASE -</span>`;
+      pillHtml = `<span class="pill lease" title="Berth status unavailable">Lease -</span>`;
     }
+    const sub = [sp.quant || "?", sp.params || "?", sp.context ? tok(sp.context) : "ctx ?", sp.kv || "?"].join(", ");
     return `<div class="blade ${s.active === m.name ? "on" : ""}" style="--c:${col}" data-blade="${esc(m.name)}">
-      <div class="bh"><span class="dot" data-s="${esc(m.state)}"></span><span class="bn">${esc(m.label || m.name)}</span>${pillHtml}</div>
-      <div class="bsub">${esc(sp.quant || "?")} · ${esc(sp.params || "?")} · ${sp.context ? tok(sp.context) : "ctx ?"} · ${esc(sp.kv || "?")}</div>
-      <div class="bnum"><span>bpw <b>${bpw != null ? n1(bpw) : "-"}</b></span><span>KLD <b>${kld != null ? n5(kld) : "-"}</b></span><span>${esc(m.state || "-")}</span></div>
+      <div class="bh"><span class="dot" data-s="${esc(m.state)}"></span><span class="bn">${esc(m.label || m.name)}</span></div>
+      <div class="bsub">${esc(sub)}</div>
+      <div class="bnum"><span>bpw <b>${bpw != null ? n1(bpw) : "-"}</b></span><span>KLD <b>${kld != null ? n5(kld) : "-"}</b></span><span class="st">${esc(m.state || "-")}</span></div>
+      ${pillHtml ? `<div class="state-line">${pillHtml}</div>` : ""}
       ${stratBar(m, s)}
     </div>`;
   }
@@ -397,7 +456,8 @@
   function renderBlades(s) {
     const el = $("deck-fleet");
     if (!el) return;
-    el.innerHTML = (s.models || []).map((m, i) => blade(m, s, i)).join("");
+    const html = (s.models || []).map((m, i) => blade(m, s, i)).join("");
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   }
 
   // used by app.js full fleet cards too
@@ -406,9 +466,9 @@
     const bpw = card && card.body ? card.body.bpw : null, kld = card ? card.kld : null;
     let pillHtml = "";
     if (pill) {
-      const extra = [pill.priority, pill.turn_s ? "turn " + secs(pill.turn_s) : null].filter(Boolean).join(" · ");
-      pillHtml = `<span class="pill lease" data-state="${esc(pill.state || "")}">${esc(leaseStateText(pill.state))}${extra ? " · " + esc(extra) : ""}</span>`;
-    } else if (m.lease) pillHtml = `<span class="pill lease">LEASE -</span>`;
+      const extra = [pill.priority, pill.turn_s ? "turn " + secs(pill.turn_s) : null].filter(Boolean).join(", ");
+      pillHtml = `<span class="pill lease" data-state="${esc(pill.state || "")}">${esc(leaseStateText(pill.state))}${extra ? ", " + esc(extra) : ""}</span>`;
+    } else if (m.lease) pillHtml = `<span class="pill lease">Lease -</span>`;
     return `<div class="bnum"><span>bpw <b>${bpw != null ? n1(bpw) : "-"}</b></span><span>KLD <b>${kld != null ? n5(kld) : "-"}</b></span>${pillHtml}</div>${stratBar(m, s)}`;
   }
 
@@ -416,10 +476,10 @@
   function render(s) {
     if (!s || document.hidden) return;
     D.lastState = s;
-    renderRibbon(s);
-    renderWater(s);
-    renderSpine(s);
+    renderColumn(s);
     renderFunnel(s);
+    renderRibbon(s);
+    renderSpine(s);
     renderKV(s);
     renderBlades(s);
   }
@@ -432,12 +492,13 @@
       D.lens = b.dataset.lens;
       if (D.lastState) render(D.lastState);
     });
-    const wrap = $("wc-img");
-    const stage = wrap && wrap.parentElement;
+    const stage = $("wc-stage");
     if (stage) {
-      stage.addEventListener("pointermove", hoverWater);
-      stage.addEventListener("pointerleave", () => { const r = $("wc-read"); if (r) r.textContent = "hover: -"; });
+      stage.addEventListener("pointermove", hoverColumn);
+      stage.addEventListener("pointerleave", leaveColumn);
+      stage.addEventListener("pointercancel", leaveColumn);
     }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && D.lastState) render(D.lastState); });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
   else bind();
