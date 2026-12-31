@@ -239,7 +239,7 @@
     "paths.mid.q6q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 333",
     "paths.mid.q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 333",
     "paths.tail.q6pairs": "src/models/qwen4exp/kernels/dec_moe.cuh line 895",
-    "word.sm": "README.md line 12"
+    "word.sm": "README.md line 7"
   },
   "_formats": {
     "arms.all.adds": "text",
