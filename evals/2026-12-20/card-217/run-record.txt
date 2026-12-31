@@ -1,0 +1,11 @@
+fabe167a7c1183ba4c02bbb11afc007a176288bf
+Greedy identity passed: 900 tokens, 3 requests. The ordinary greedy fixtures do not establish active PLE coverage across chunk boundaries. No speed claim.
+The base benchmark driver ran both engines. The command files identify each executable. See pins.json for hashes.
+The RTX 4090 used a 450 W limit. The service stayed inactive. NRestarts: 0. ActiveEnterTimestamp: Sun 2026-12-20 13:40:07 EST.
+Host records give Unix time and load averages. Each arm started a fresh engine.
+arm slots pcie_frac conv_ms/window conv_passes/s prefill_tokens/s
+A1 6411 0.55 20.5844 48.5806 2630.95
+B1 6411 0.55 20.652 48.4214 2603.18
+B2 6411 0.55 20.524 48.7235 2603.51
+A2 6411 0.55 20.5632 48.6306 2593.27
+QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7

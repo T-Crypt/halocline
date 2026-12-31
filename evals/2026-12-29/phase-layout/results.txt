@@ -1,0 +1,5 @@
+layout nvfp4: 512 cases, 0 failed, least headroom 0 B
+layout mixed: 512 cases, 0 failed, least headroom 0 B
+layout kquant: 512 cases, 0 failed, least headroom 0 B
+layout q2: 512 cases, 0 failed, least headroom 0 B
+layout fused_iq: 256 cases, 0 failed, least headroom 0 B

@@ -1,0 +1,9 @@
+{
+  "head": "fabe167a7c1183ba4c02bbb11afc007a176288bf",
+  "pins": {
+    "/home/sam/halo-review-796/evidence/owners/217/retained217/control/build/bin/halocline": "e1144ebc0491f93a9ccf1ce37296c6003aa1e94e0cbba831b966cb22b3166ea2",
+    "/home/sam/halo-review-796/evidence/owners/217/retained217/217/build/bin/halocline": "47e9f5579414670ee8fa88467e135ce72f5ed3d052c88eca0029582950240972",
+    "/home/sam/halo-review-796/evidence/owners/217/retained217/control/build/bin/halocline-bench": "a453b07ed391fcfd231b562470c593385715c6c5f24316ab249454d1a3c731d3",
+    "/home/sam/halo-review-796/sync796/217/data/profiles/qwen4exp-48x512.prof": "c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50"
+  }
+}
