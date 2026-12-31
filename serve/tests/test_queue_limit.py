@@ -95,10 +95,8 @@ class QueueLimit(unittest.TestCase):
         err = reply["error"]
         self.assertEqual((err["type"], err["code"]), ("rate_limit_error", QUEUE_FULL_CODE), path)
         self.assertIn("queue", err["message"], path)
-        if path == "/v1/responses":
-            self.assertEqual(set(err), {"message", "type", "param", "code"})
-        else:
-            self.assertEqual(set(err), {"message", "type", "code"})
+        self.assertEqual(set(err), {"message", "type", "param", "code"}, path)
+        self.assertIsNone(err["param"], path)
 
     # --- parallel path
     def test_parallel_slots_busy_accepts_limit_waiters_then_429(self):

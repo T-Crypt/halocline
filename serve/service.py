@@ -150,15 +150,25 @@ class Service:
     start_tries = None                                  # tries of a load other than the start-up's (None: the engine's)
 
     def model_entry(self) -> dict:
-        """This model's row in /v1/models."""
+        """This model's row in /v1/models and the card GET /v1/models/{id} returns."""
         value = "loading" if self.loading else "loaded" if self.loaded() else "unloaded"
-        return {"id": self.model, "object": "model", "created": int(self.started_at), "owned_by": "halo",
-                "status": {"value": value},
-                "asleep": getattr(self.engine, "asleep", False) is True,
-                "meta": {"n_ctx": self.engine.max_context},
-                "architecture": {"input_modalities": ["text", "image"] + (["video"] if self.video_on() else [])
-                                 if self.vision is not None else ["text"],
-                                 "output_modalities": ["text"]}}
+        entry = {"id": self.model, "object": "model", "created": int(self.started_at), "owned_by": "halo",
+                 "status": {"value": value},
+                 "asleep": getattr(self.engine, "asleep", False) is True,
+                 "meta": {"n_ctx": self.engine.max_context},
+                 "architecture": {"input_modalities": ["text", "image"] + (["video"] if self.video_on() else [])
+                                  if self.vision is not None else ["text"],
+                                  "output_modalities": ["text"]}}
+        # vLLM clients read max_model_len as the prompt plus output limit; before a load the context is unknown, so
+        # the field is left out rather than reported as 0
+        ctx = self.engine.max_context
+        if isinstance(ctx, int) and ctx > 0:
+            entry["max_model_len"] = ctx
+        # vLLM clients read root as the source of the weights: the engine's model path when it has one, else the alias
+        # the server serves under
+        path = getattr(self.engine, "model_path", None)
+        entry["root"] = path if isinstance(path, str) and path else self.model
+        return entry
 
     def served_names(self) -> list[str]:
         """The model names a request may use: the one /v1/models lists, and the model file's own name."""
