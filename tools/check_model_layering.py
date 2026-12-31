@@ -6,8 +6,9 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MODELS = ("qwen4exp", "qwen35")
-NAMES = re.compile(r"qwen4exp|deepseek41|Flash-Next|DeepSeek|Qwen3\.8|\b(248044|248045|248046|248056|248058|248059|248320)\b")
+MODELS = ("qwen4exp", "qwen35", "mistral5")
+NAMES = re.compile(r"qwen4exp|deepseek41|Flash-Next|DeepSeek|Qwen3\.8|mistral5|NemoChonk|Pixtral|Tekken|\[THINK\]|"
+                   r"\b(248044|248045|248046|248056|248058|248059|248320)\b")
 status = 0
 
 
@@ -76,7 +77,8 @@ for f in tracked:
 fail("shared code names a model or its token ids", hits)
 
 # A model's widths in shared code: what a name check cannot see. Each allowed file says why.
-WIDTHS = re.compile(r"\b(2560|10240|1382400|1,382,400)\b|\bFF = 640\b|\b48 ?[x*] ?512\b")
+WIDTHS = re.compile(r"\b(2560|10240|1382400|1,382,400|16896|786432|202752)\b|\bFF = 640\b|\b48 ?[x*] ?512\b|"
+                    r"\b28 ?[x*] ?512\b|\b786,432\b|\b202,752\b")
 WIDTH_OK = {
     "include/halo/program/options.hpp": "2560 MiB, a RAM floor",
     "src/program/cli/help.cpp": "2560 MiB, a RAM floor",
@@ -104,7 +106,7 @@ for f in py:
     if not f.endswith(".py") or f.startswith(("serve/models/", "serve/tests/")):
         continue
     for n, line in enumerate((ROOT / f).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-        if re.search(r"qwen4exp|deepseek41|\b24804[456]\b", line):
+        if re.search(r"qwen4exp|deepseek41|mistral5|NemoChonk|Pixtral|Tekken|\[THINK\]|\b24804[456]\b", line):
             hits.append(f"{f}:{n}: {line.strip()[:100]}")
 fail("the server names a model outside serve/models", hits)
 sys.exit(status)

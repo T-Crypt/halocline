@@ -1,14 +1,18 @@
-"""The reference byte-level BPE tokenizer, read back from the model's `tokenizer/` directory.
+"""The reference tokenizers: the GPT-2 byte-level BPE read from a Qwen pack's `tokenizer/` directory, and the
+Mistral Tekken v15 tokenizer (`TekkenTokenizer`) read from a checkpoint's `tekken.json` or pack section.
 
-The GGUF metadata carries the whole tokenizer (gpt2 model, tokens, merges, token types, `qwen35` pre-tokenizer,
+The GGUF metadata carries the whole GPT-2 tokenizer (gpt2 model, tokens, merges, token types, `qwen35` pre-tokenizer,
 chat template), so no weights are needed. Any byte maps to a printable character, so there is no UNK token, and
-`decode(encode(s)) == s` is the check that catches byte-offset, merge-order and pre-tokenizer mistakes.
+`decode(encode(s)) == s` is the check that catches byte-offset, merge-order and pre-tokenizer mistakes. For Tekken the
+mergeable ranks are over bytes, special token ids are their ranks 0..n_special-1 and regular ids are n_special + rank.
 """
 from __future__ import annotations
 
+import base64
 import json
 import pathlib
 import sys
+import unicodedata
 
 import regex
 
@@ -258,6 +262,504 @@ class Tokenizer:
 
     def decode(self, ids: list[int], errors: str = "replace") -> str:
         return b"".join(self.token_bytes(i) for i in ids).decode("utf-8", errors=errors)
+
+
+# ------------------------------------------------------------------ Mistral Tekken v15 (mistral-common 2.0.0rc1)
+# The `config.pattern` of a Mistral 5 Nano tekken.json v15. The text is split by this regex with tiktoken's Rust
+# regex engine (fancy-regex over regex 1.13.1, Unicode 16.0.0). The transcription below implements the same
+# leftmost-first alternatives and greedy quantifiers with Unicode 16 categories (Python 3.14's unicodedata matches
+# Unicode 16.0.0), so it also matches on code points added after Unicode 16 where the `regex` package's newer tables
+# would differ.
+MISTRAL_PATTERN = (
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+"
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*"
+    r"|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))"
+    r"|\p{N}{1,2}"
+    r"| ?[^\s\p{L}\p{N}]+[\r\n/]*"
+    r"|\s*[\r\n]+"
+    r"|\s+(?!\S)"
+    r"|\s+"
+)
+
+_MISTRAL_WS = frozenset(
+    [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B),
+     0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+)
+# category bits shared with the C++ flag table: N 0x02, L 0x04, M 0x10, whitespace 0x100, Ll 0x200, Lu 0x400, Lt 0x800
+_MISTRAL_U_BIT = 0x1000  # Lu, Lt, Lm, Lo, M
+_MISTRAL_V_BIT = 0x2000  # Ll, Lm, Lo, M
+_MISTRAL_CAT = {
+    "Lu": 0x04 | 0x400 | _MISTRAL_U_BIT, "Ll": 0x04 | 0x200 | _MISTRAL_V_BIT,
+    "Lt": 0x04 | 0x800 | _MISTRAL_U_BIT, "Lm": 0x04 | _MISTRAL_U_BIT | _MISTRAL_V_BIT,
+    "Lo": 0x04 | _MISTRAL_U_BIT | _MISTRAL_V_BIT,
+    "Mn": 0x10 | _MISTRAL_U_BIT | _MISTRAL_V_BIT, "Mc": 0x10 | _MISTRAL_U_BIT | _MISTRAL_V_BIT,
+    "Me": 0x10 | _MISTRAL_U_BIT | _MISTRAL_V_BIT,
+    "Nd": 0x02, "Nl": 0x02, "No": 0x02,
+}
+_MISTRAL_FLAG_CACHE: dict[int, int] = {}
+
+
+def _mistral_flags(cp: int) -> int:
+    if cp < 128:
+        return _ASCII_MISTRAL_FLAGS[cp]
+    f = _MISTRAL_FLAG_CACHE.get(cp)
+    if f is None:
+        f = (0x100 if cp in _MISTRAL_WS else 0) | _MISTRAL_CAT.get(unicodedata.category(chr(cp)), 0)
+        _MISTRAL_FLAG_CACHE[cp] = f
+    return f
+
+
+_ASCII_MISTRAL_FLAGS = tuple(
+    (0x100 if cp in _MISTRAL_WS else 0) | _MISTRAL_CAT.get(unicodedata.category(chr(cp)), 0)
+    for cp in range(128)
+)
+
+
+def mistral_split(text: str) -> list[str]:
+    """Split `text` by the Tekken v15 regex, piece for piece as tiktoken's encode_ordinary sees it."""
+    if not text:
+        return []
+    cps = [ord(ch) for ch in text]
+    fl = [_mistral_flags(cp) for cp in cps]
+    n = len(cps)
+    out: list[str] = []
+
+    def is_prefix(i: int) -> bool:
+        return cps[i] != 13 and cps[i] != 10 and not (fl[i] & (0x04 | 0x02))
+
+    def is_other(i: int) -> bool:
+        return not (fl[i] & (0x100 | 0x04 | 0x02))
+
+    def ustar_vplus(q: int) -> int | None:
+        k = q
+        while k < n and (fl[k] & _MISTRAL_U_BIT):
+            k += 1
+        if k < n and (fl[k] & _MISTRAL_V_BIT):
+            e = k
+            while e < n and (fl[e] & _MISTRAL_V_BIT):
+                e += 1
+            return e
+        j = k
+        while j > q:
+            j -= 1
+            if fl[j] & _MISTRAL_V_BIT:
+                return j + 1
+        return None
+
+    def uplus_vstar(q: int) -> int | None:
+        if q >= n or not (fl[q] & _MISTRAL_U_BIT):
+            return None
+        e = q
+        while e < n and (fl[e] & _MISTRAL_U_BIT):
+            e += 1
+        while e < n and (fl[e] & _MISTRAL_V_BIT):
+            e += 1
+        return e
+
+    pos = 0
+    while pos < n:
+        f = fl[pos]
+        cp = cps[pos]
+        end = None
+        if is_prefix(pos):
+            end = ustar_vplus(pos + 1)
+            if end is not None:
+                out.append(text[pos:end])
+                pos = end
+                continue
+        end = ustar_vplus(pos)
+        if end is not None:
+            out.append(text[pos:end])
+            pos = end
+            continue
+        if is_prefix(pos):
+            end = uplus_vstar(pos + 1)
+            if end is not None:
+                out.append(text[pos:end])
+                pos = end
+                continue
+        end = uplus_vstar(pos)
+        if end is not None:
+            out.append(text[pos:end])
+            pos = end
+            continue
+        if f & 0x02:
+            j = pos + 1
+            while j < n and (fl[j] & 0x02):
+                j += 1
+            rem = j - pos
+            take = 3 if rem % 3 == 0 else rem % 3
+            out.append(text[pos:pos + take])
+            pos += take
+            continue
+        q = pos + 1 if cp == 32 else pos
+        if q < n and is_other(q):
+            e = q + 1
+            while e < n and is_other(e):
+                e += 1
+            while e < n and cps[e] in (13, 10, 47):
+                e += 1
+            out.append(text[pos:e])
+            pos = e
+            continue
+        if f & 0x100:
+            ws = pos
+            last_rn = -1
+            while ws < n and (fl[ws] & 0x100):
+                if cps[ws] == 13 or cps[ws] == 10:
+                    last_rn = ws
+                ws += 1
+            if last_rn >= 0:
+                out.append(text[pos:last_rn + 1])
+                pos = last_rn + 1
+                continue
+            if ws == n or ws - pos > 1:
+                e = ws if ws == n else ws - 1
+                out.append(text[pos:e])
+                pos = e
+                continue
+            out.append(text[pos:ws])
+            pos = ws
+            continue
+        out.append(text[pos])
+        pos += 1
+    return out
+
+
+class TekkenTokenizer:
+    """Mistral Tekken v15 reference tokenizer, matching mistral-common 2.0.0rc1's Tekkenizer (tiktoken).
+
+    Loads a raw tekken.json (file, JSON text or dict) or a pack's tokenizer/tekken.json section. Special token ids
+    are their ranks 0..n_special-1; regular token ids are n_special + rank. `encode(text, parse_special=False)` is
+    tiktoken's encode_ordinary; with `parse_special=True` the special-token literals become their ids (the
+    engine's parse_special for chat templates). `decode()` follows mistral-common's `special_token_policy`
+    ("ignore" by default, "keep" prints the literals, "raise" rejects special ids).
+    """
+    PIECE_CACHE_MAX = 200_000
+    HEAP_MIN = 64
+
+    def __init__(self, source, *, pattern: str | None = None):
+        if isinstance(source, dict):
+            data = source
+        elif isinstance(source, (bytes, bytearray)):
+            data = json.loads(bytes(source).decode("utf-8"))
+        elif isinstance(source, str):
+            if source.lstrip().startswith("{"):
+                data = json.loads(source)
+            else:
+                data = json.loads(pathlib.Path(source).read_text(encoding="utf-8"))
+        elif isinstance(source, pathlib.Path):
+            data = json.loads(source.read_text(encoding="utf-8"))
+        else:
+            raise TypeError("TekkenTokenizer needs a tekken.json path, JSON text, bytes or dict")
+
+        config = data.get("config")
+        if not isinstance(config, dict):
+            raise ValueError("tekken.json: missing config")
+        self.version = config.get("version")
+        self.pattern = pattern if pattern is not None else config.get("pattern")
+        if not isinstance(self.pattern, str) or not self.pattern:
+            raise ValueError("tekken.json: missing config.pattern")
+        self._regex = None if self.pattern == MISTRAL_PATTERN else regex.compile(self.pattern)
+
+        vocab = data.get("vocab")
+        if not isinstance(vocab, list) or not vocab:
+            raise ValueError("tekken.json: missing or empty vocab")
+        specials = data.get("special_tokens") or []
+        n_special = config.get("default_num_special_tokens")
+        if n_special is None:
+            n_special = len(specials)
+        n_special = int(n_special)
+        if n_special < 0:
+            raise ValueError("tekken.json: negative default_num_special_tokens")
+        vocab_size = config.get("default_vocab_size")
+        if vocab_size is None:
+            vocab_size = n_special + len(vocab)
+        vocab_size = int(vocab_size)
+        if vocab_size < n_special or vocab_size - n_special > len(vocab):
+            raise ValueError("tekken.json: default_vocab_size does not match vocab and special token counts")
+        inner = vocab_size - n_special
+
+        rank_tokens: list[bytes] = []
+        for i in range(inner):
+            entry = vocab[i]
+            if not isinstance(entry, dict) or entry.get("rank") != i or not isinstance(entry.get("token_bytes"), str):
+                raise ValueError("tekken.json: vocab entry %d is malformed" % i)
+            try:
+                rank_tokens.append(base64.b64decode(entry["token_bytes"], validate=True))
+            except Exception as e:
+                raise ValueError("tekken.json: vocab entry %d has bad token_bytes: %s" % (i, e)) from e
+        for b in range(256):
+            if b >= inner or rank_tokens[b] != bytes([b]):
+                raise ValueError("tekken.json: byte tokens are not ranks 0..255")
+        self._rank_tokens = rank_tokens
+        self._rank_by_bytes = {b: r for r, b in enumerate(rank_tokens)}
+        if len(self._rank_by_bytes) != inner:
+            raise ValueError("tekken.json: duplicate token bytes")
+
+        special_str: list[str | None] = [None] * n_special
+        seen = [False] * n_special
+        for entry in specials:
+            if not isinstance(entry, dict):
+                raise ValueError("tekken.json: malformed special token entry")
+            rank = entry.get("rank")
+            s = entry.get("token_str")
+            if not isinstance(rank, int) or not (0 <= rank < n_special) or not isinstance(s, str) or seen[rank]:
+                raise ValueError("tekken.json: bad special token entry %r" % (entry,))
+            special_str[rank] = s
+            seen[rank] = True
+        for i in range(n_special):
+            if not seen[i]:
+                special_str[i] = "<SPECIAL_%d>" % i
+        self._special_str: list[str] = special_str  # type: ignore[assignment]
+        self._special_bytes = [s.encode("utf-8") for s in self._special_str]
+        self.special_tokens = {s: i for i, s in enumerate(self._special_str)}
+        if len(self.special_tokens) != n_special:
+            raise ValueError("tekken.json: duplicate special token strings")
+
+        self.n_special = n_special
+        self.n_words = vocab_size
+        self.vocab_size = vocab_size
+        self._special_re = self._literal_re(self._special_str)
+        self._piece_ids: dict[str, list[int]] = {}
+        self._bytes_cache: dict[int, bytes] = {}
+
+    @staticmethod
+    def _literal_re(literals: list[str]):
+        lits = [s for s in literals if s]
+        if not lits:
+            return None
+        return regex.compile("|".join(regex.escape(s) for s in sorted(lits, key=len, reverse=True)))
+
+    @classmethod
+    def from_json(cls, data) -> "TekkenTokenizer":
+        return cls(data)
+
+    @classmethod
+    def from_dict(cls, data) -> "TekkenTokenizer":
+        return cls(data)
+
+    @classmethod
+    def from_file(cls, path) -> "TekkenTokenizer":
+        p = pathlib.Path(path)
+        if p.is_dir():
+            for cand in (p / "tekken.json", p / "tokenizer" / "tekken.json"):
+                if cand.is_file():
+                    return cls(json.loads(cand.read_text(encoding="utf-8")))
+            raise FileNotFoundError("%s has no tekken.json" % p)
+        return cls(json.loads(p.read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_pack(cls, files) -> "TekkenTokenizer":
+        """From a pack's tokenizer sections ({"tekken.json": bytes} or {"tokenizer/tekken.json": bytes}) or a dir."""
+        if isinstance(files, dict):
+            for name in ("tekken.json", "tokenizer/tekken.json"):
+                if name in files:
+                    return cls(files[name])
+            raise ValueError("the pack has no tokenizer/tekken.json section")
+        return cls.from_file(files)
+
+    @property
+    def control_tokens(self) -> list[str]:
+        return list(self.special_tokens)
+
+    @property
+    def special_ids(self) -> set[int]:
+        return set(range(self.n_special))
+
+    @property
+    def num_special_tokens(self) -> int:
+        return self.n_special
+
+    def get_special_token(self, s: str) -> int:
+        try:
+            return self.special_tokens[s]
+        except KeyError:
+            raise ValueError("Unknown control token %r" % s) from None
+
+    @property
+    def bos_id(self) -> int:
+        return self.get_special_token("<s>")
+
+    @property
+    def eos_id(self) -> int:
+        return self.get_special_token("</s>")
+
+    @property
+    def pad_id(self) -> int:
+        return self.get_special_token("<pad>")
+
+    @property
+    def unk_id(self) -> int:
+        return self.get_special_token("<unk>")
+
+    def is_special(self, token) -> bool:
+        if isinstance(token, int):
+            return 0 <= token < self.n_special
+        if isinstance(token, str):
+            return token in self.special_tokens
+        raise TypeError("Expected int or str, got %s" % type(token).__name__)
+
+    def _split(self, text: str) -> list[str]:
+        if self._regex is None:
+            return mistral_split(text)
+        return self._regex.findall(text)
+
+    def _bpe(self, piece: bytes) -> list[int]:
+        ranks = self._rank_by_bytes
+        r = ranks.get(piece)
+        if r is not None:
+            return [r + self.n_special]
+        n = len(piece)
+        if n == 1:
+            raise KeyError("a byte has no token in the vocabulary")
+        n_special = self.n_special
+        if n <= self.HEAP_MIN:
+            parts = [piece[i:i + 1] for i in range(n)]
+            get = ranks.get
+            while len(parts) > 1:
+                best, best_rank = None, None
+                for i in range(len(parts) - 1):
+                    rr = get(parts[i] + parts[i + 1])
+                    if rr is not None and (best_rank is None or rr < best_rank):
+                        best, best_rank = i, rr
+                if best is None:
+                    break
+                parts[best:best + 2] = [parts[best] + parts[best + 1]]
+            return [ranks[p] + n_special for p in parts]
+
+        import heapq
+        parts = [piece[i:i + 1] for i in range(n)]
+        nxt = list(range(1, n)) + [-1]
+        prv = list(range(-1, n - 1))
+        heap = []
+        for i in range(n - 1):
+            rr = ranks.get(parts[i] + parts[i + 1])
+            if rr is not None:
+                heap.append((rr, i, parts[i], parts[i + 1]))
+        heapq.heapify(heap)
+        while heap:
+            _rr, i, left, right = heapq.heappop(heap)
+            j = nxt[i]
+            if parts[i] != left or j < 0 or parts[j] != right:
+                continue
+            parts[i] = left + right
+            parts[j] = None                              # type: ignore[call-overload]
+            k = nxt[j]
+            nxt[i] = k
+            if k >= 0:
+                prv[k] = i
+                r2 = ranks.get(parts[i] + parts[k])
+                if r2 is not None:
+                    heapq.heappush(heap, (r2, i, parts[i], parts[k]))
+            p = prv[i]
+            if p >= 0:
+                r2 = ranks.get(parts[p] + parts[i])
+                if r2 is not None:
+                    heapq.heappush(heap, (r2, p, parts[p], parts[i]))
+        return [ranks[p] + n_special for p in parts if p is not None]
+
+    def _encode_plain(self, text: str) -> list[int]:
+        out: list[int] = []
+        cache = self._piece_ids
+        for piece in self._split(text):
+            if not piece:
+                continue
+            got = cache.get(piece)
+            if got is None:
+                got = self._bpe(piece.encode("utf-8"))
+                if len(cache) < self.PIECE_CACHE_MAX:
+                    cache[piece] = got
+            out.extend(got)
+        return out
+
+    def _encode_matching(self, text: str, pat, plain=()) -> list[int]:
+        if pat is None:
+            return self._encode_plain(text)
+        out: list[int] = []
+        pos = 0
+        for m in pat.finditer(text):
+            if plain and any(a <= m.start() < b for a, b in plain):
+                continue
+            if m.start() > pos:
+                out.extend(self._encode_plain(text[pos:m.start()]))
+            out.append(self.special_tokens[m.group(0)])
+            pos = m.end()
+        if pos < len(text):
+            out.extend(self._encode_plain(text[pos:]))
+        return out
+
+    def encode(self, text: str, parse_special: bool = False, plain=()) -> list[int]:
+        """Tokenize `text`. `parse_special` turns the 1000 special-token literals into their ids; `plain`: (start,
+        end) character spans that stay ordinary text even where they spell a special literal."""
+        return self._encode_matching(text, self._special_re if parse_special else None, plain)
+
+    def token_bytes(self, i: int) -> bytes:
+        """The raw bytes of one token; a special token's bytes are its literal text."""
+        if not isinstance(i, int) or i < 0 or i >= self.n_words:
+            raise IndexError("token id %r is outside the vocabulary (%d)" % (i, self.n_words))
+        b = self._bytes_cache.get(i)
+        if b is None:
+            b = self._special_bytes[i] if i < self.n_special else self._rank_tokens[i - self.n_special]
+            self._bytes_cache[i] = b
+        return b
+
+    def id_to_piece(self, token_id: int) -> str:
+        if token_id < 0 or token_id >= self.n_words:
+            raise ValueError("Token ID must be in [0, %d), got %d" % (self.n_words, token_id))
+        if token_id < self.n_special:
+            return self._special_str[token_id]
+        return self._rank_tokens[token_id - self.n_special].decode("utf-8", errors="replace")
+
+    def id_to_byte_piece(self, token_id: int, special_token_policy: str = "ignore") -> bytes:
+        policy = getattr(special_token_policy, "value", special_token_policy)
+        if policy not in ("ignore", "keep", "raise"):
+            raise ValueError("Invalid `special_token_policy` %r" % (special_token_policy,))
+        if not 0 <= token_id < self.n_words:
+            raise ValueError("Token ID must be in [0, %d), got %d" % (self.n_words, token_id))
+        if token_id < self.n_special:
+            if policy == "keep":
+                return self._special_bytes[token_id]
+            if policy == "raise":
+                raise ValueError("%d is a special token" % token_id)
+            return b""
+        return self._rank_tokens[token_id - self.n_special]
+
+    def decode(self, ids: list[int], special_token_policy: str = "ignore", errors: str = "replace") -> str:
+        """Decode ids as mistral-common's Tekkenizer.decode: specials are ignored by default, kept with "keep"."""
+        policy = getattr(special_token_policy, "value", special_token_policy)
+        if policy not in ("ignore", "keep", "raise"):
+            raise ValueError("Invalid `special_token_policy` %r" % (special_token_policy,))
+        out: list[str] = []
+        i, n = 0, len(ids)
+        while i < n:
+            t = int(ids[i])
+            if t < 0:
+                raise ValueError("Token ID must be in [0, %d), got %d" % (self.n_words, t))
+            if t < self.n_special:
+                j = i + 1
+                while j < n and 0 <= int(ids[j]) < self.n_special:
+                    j += 1
+                if policy == "raise":
+                    raise ValueError("Decoding `tokens` that contain special tokens is not allowed")
+                if policy == "keep":
+                    out.extend(self._special_str[int(x)] for x in ids[i:j])
+                i = j
+                continue
+            if t >= self.n_words:
+                raise ValueError("Token ID must be in [0, %d), got %d" % (self.n_words, t))
+            j = i + 1
+            while j < n:
+                u = int(ids[j])
+                if u < self.n_special or u >= self.n_words:
+                    break
+                j += 1
+            raw = bytearray()
+            for x in ids[i:j]:
+                raw += self._rank_tokens[int(x) - self.n_special]
+            out.append(bytes(raw).decode("utf-8", errors=errors))
+            i = j
+        return "".join(out)
 
 
 # ------------------------------------------------------------------ the pack's tokenizer/ directory

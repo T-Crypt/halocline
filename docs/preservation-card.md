@@ -143,3 +143,9 @@ release's measurements in `evals/<date>/<name>/`.
 - No card exists yet: the recipe lane in `sources.json` is empty until the first recipe pack is published.
 - The server and console do not read cards; `halo_card.py` is the reader.
 - No base for a fine-tuned parent (Blackweave) is registered.
+
+2026-12-31: F8_E4M3 (GGUF type 44) is now a cardable weight type for MXFP8 packs. A block-32 MXFP8 `.weight` has a
+`I8` (type 24) `.qscale_weight` companion with one UE8M0 byte per 32 values; `halo_card.py` folds the scale tensor's
+bytes into the weight's bpw (33/32 = 1.03125 bytes per weight, 8.25 bpw) and lists only the `.weight` under `tensors`. An
+unpaired `I8` tensor, or a scale whose shape/bytes are not one byte per 32 weight values, is refused. NVFP4 and Q2_0
+stay excluded. The earlier exclusion of F8_E4M3 in the check list above is superseded for MXFP8 packs.

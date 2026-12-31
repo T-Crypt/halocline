@@ -19,6 +19,10 @@ Halocline runs the Qwen4 family only. Three models on two paths:
 | Guide | [Flash-Next](qwen38-flash-next.md) | [Qwen4-35B-A3B](qwen4-a3b.md) | [Qwen3.8-27B](qwen38-27b.md) |
 | Precision | [Flash-Next](../precision/qwen38-flash-next.md) | [on the guide](qwen4-a3b.md#quality-against-bf16) | [Qwen3.8-27B](../precision/qwen38-27b.md) |
 
+Mistral 5 Nano (`mistral5`, NemoChonk 5 Nano) is ported to main on `bp/m5-main` (in progress, 2026-12-31). It is
+built only with `mistral5` in `HALO_MODELS` (`-DHALO_MODELS="qwen4exp;qwen35;mistral5"`). See
+[Mistral 5 performance](../mistral5-performance.md) and the [QFN matrix](../mistral5-qfn-matrix.md).
+
 The dense path is the plan of record for Qwen4-27B. The ordered work, with accept criteria, is in
 [the roadmap](../roadmap.md).
 

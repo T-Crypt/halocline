@@ -45,10 +45,11 @@ BASES = ROOT / "data" / "packs" / "kld-bases.json"
 # by far less than this.
 LADDER_TOLERANCE = 0.02
 # Types a card may carry: the GGUF encodings the engine's kernels decode (src/kernels/cuda/iq_kernels.cu dq_dispatch,
-# src/prefill/mmq/instances/) plus the float forms. NVFP4, F8_E4M3 and Q2_0 are Halocline conversions, not GGUF
-# weights a recipe or Unsloth ships, so D1 rules them out of a carded pack.
-CARD_TYPES = {"F32", "F16", "BF16", "Q8_0", "Q6_K", "Q5_K", "Q5_1", "Q5_0", "Q4_K", "Q3_K", "Q2_K",
-              "IQ4_XS", "IQ4_NL", "IQ3_S", "IQ3_XXS", "IQ2_S", "IQ2_XS", "IQ2_XXS", "IQ1_M", "IQ1_S"}
+# src/prefill/mmq/instances/) plus the float forms and F8_E4M3 (type 44, MXFP8/FP8 codes: a block-32 `.weight` with an
+# I8 `.qscale_weight` UE8M0 companion counts the scale byte inside the weight's bpw; see tensor_rows). NVFP4 and Q2_0
+# are Halocline conversions, not GGUF weights a recipe or Unsloth ships, so D1 rules them out of a carded pack.
+CARD_TYPES = {"F32", "F16", "BF16", "F8_E4M3", "Q8_0", "Q6_K", "Q5_K", "Q5_1", "Q5_0", "Q4_K", "Q3_K",
+              "Q2_K", "IQ4_XS", "IQ4_NL", "IQ3_S", "IQ3_XXS", "IQ2_S", "IQ2_XS", "IQ2_XXS", "IQ1_M", "IQ1_S"}
 # The headline is `body`: the decoder's weights, the way EXL3 states bpw without the head. `head` (token embedding and
 # output) and `ple` (the per-layer n-gram table, read from storage) are their own lines; the drafter is not counted.
 BODY = ("attn", "ssm", "ffn", "experts", "shared", "router", "hc", "norm")
@@ -150,17 +151,44 @@ def expert_rows(pack: ModelFile, kv: dict) -> list[tuple[str, str, int, int]]:
 
 
 def tensor_rows(pack: ModelFile) -> tuple[dict, list[tuple[str, str, int, int]]]:
-    """(meta, [(name, type, elements, bytes)]) over every weight the pack's source GGUF holds."""
+    """(meta, [(name, type, elements, bytes)]) over every weight the pack's source GGUF holds.
+
+    An MXFP8 F8_E4M3 `.weight` (type 44) with an I8 `.qscale_weight` (type 24) companion gets the one UE8M0 byte per
+    32 values added to its bytes: 33/32 = 1.03125 bytes per weight, 8.25 bpw, and its parameters are not double counted."""
     meta = json.loads(pack.read("meta"))
+    tensors = meta.get("tensors", {})
+    qscales = {}
+    for name, t in tensors.items():
+        if t["type"] != "I8":
+            continue
+        if not name.endswith(".qscale_weight"):
+            raise CardError(f"{name}: I8 tensor is not a .qscale_weight block-32 scale")
+        qscales[name] = t
     rows = []
-    for name, t in meta.get("tensors", {}).items():
+    used = set()
+    for name, t in tensors.items():
+        if t["type"] == "I8":
+            continue
         n = elements(t["shape"])
         if t["type"] not in BLOCK_GEOMETRY:
             raise CardError(f"{name}: type {t['type']} has no block geometry")
         nb = type_bytes(t["type"], n)
         if nb != int(t["bytes"]):
             raise CardError(f"{name}: {t['bytes']} bytes in meta, {t['type']} x {t['shape']} gives {nb}")
+        if t["type"] == "F8_E4M3" and name.endswith(".weight"):
+            qname = name[:-len(".weight")] + ".qscale_weight"
+            q = qscales.get(qname)
+            if q is not None:
+                qn = elements(q["shape"])
+                if n % 32 or qn != n // 32 or int(q["bytes"]) != n // 32:
+                    raise CardError(f"{qname}: {q['shape']} / {q['bytes']} bytes is not one UE8M0 byte per 32 values "
+                                    f"of {name} ({n} values)")
+                nb += int(q["bytes"])
+                used.add(qname)
         rows.append((name, t["type"], n, nb))
+    unused = sorted(set(qscales) - used)
+    if unused:
+        raise CardError(f"{unused[0]}: qscale_weight tensor has no paired F8_E4M3 .weight")
     rows += expert_rows(pack, meta.get("gguf_kv", {}))
     return meta, rows
 
