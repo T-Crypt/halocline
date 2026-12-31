@@ -45,6 +45,14 @@ class ModelBusy(RuntimeError):
     """A model control was refused because requests are active or queued."""
 
 
+QUEUE_FULL_CODE = "queue_full"
+QUEUE_FULL_MESSAGE = "the waiting queue is full; try again shortly"
+
+
+class QueueFull(RuntimeError):
+    """The waiting queue has reached --queue-limit; the request is refused with a 429 before it waits."""
+
+
 class EngineSilent(EngineDied):
     """The engine was silent too long (or ignored a STOP) and the server ended it; the next request restarts it."""
 
