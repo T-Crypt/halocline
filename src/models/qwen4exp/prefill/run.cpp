@@ -11,6 +11,10 @@ using namespace detail;
 
 bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err) {
     err.clear();
+    if (!stage_covers(pos0, n)) {
+        err = "prefill: prompt exceeds the staged K/V prefix";
+        return false;
+    }
     Run run(*this, tokens, n, pos0, err);
     return run.execute();
 }

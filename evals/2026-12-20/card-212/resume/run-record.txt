@@ -1,0 +1,16 @@
+control source before evidence and comment edits: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+212 source before evidence and comment edits: 2f58f5ffaf9a09ee90ec358283285b510899aac4
+See ../pins.json for the engine hashes. The host logs include the shared calibration session and load averages.
+RTX 4090, 450 W. QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Each engine started cold and used 6,411 GPU slots without spill. The PCIe fraction was 0.55.
+The second request reused 24,577 tokens. Both replies matched by ordered token ID and finish reason within each format.
+INT8 stopped after 30 generated tokens on the second request.
+These are output checks. They do not resolve the variable PCIe fractions in the separate timing runs.
+GPU tests: 128 passed, including the four retained layout tests. Four skipped:
+  qwen35_checkpoint_round_trip
+  qwen35_mtp_cache_test
+  window_gemm_two_gpu
+  generate_prompt_test
+The layout executable SHA256 was 856e62c4ed10b10e19ea40fad676ea08af86a49c8147f5f7298dc163ff7e1483.
+The earlier local verify.sh exited 1. The failing step is unknown after log loss during a disk incident.
+The separate Python groups ran 287 tests with five skips. The long-context tests emitted file warnings.

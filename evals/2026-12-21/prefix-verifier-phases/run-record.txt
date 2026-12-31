@@ -1,0 +1,36 @@
+Lease 2110 ran B A A B. A is `c5f0b5d`, B is `46cf623`. The conversation preceded the independent prefill.
+Lease 2105 is excluded. The observer lost a terminating thread at readiness on the fourth launch. See trace212/.
+The corrected observer records disappearing threads separately. The main thread must remain present.
+
+All 957 conversation picks and per-window expert counts matched. Every arm stopped naturally after 38 fresh prompt tokens.
+All had 6,411 GPU slots, 821 RAM-backed lendable slots, 44,473 MiB resident and no spill.
+The PCIe probe reported 26.8 GB/s. See ../verify-windows/ for the short prompt path.
+
+The candidate repeat added 0.165411 ms/window in verification, including 0.141112 ms in the CPU pool.
+Both candidate runs ended every window on the larger L3 domain. At 617 matched positions, main-thread counters and CPU stayed unchanged.
+The gap there was 0.195746 ms/window. The control repeat added 0.183258 ms/window in verification and changed the dominant domain.
+Each repeat difference exceeded the 0.092860 ms/window difference between build means.
+Process reads and scheduling varied. A faster first candidate does not resolve the earlier slower first candidate.
+
+Use `python3 qwen.py ROOT OUT NAME` on each matching Release Ninja build. Both use the same diagnostic object.
+The probes add an S record after each timed W record. The original engine sources remain unchanged.
+S starts with the verifier pick, CPU, voluntary and involuntary switches, minor faults and major faults.
+Next come cumulative milliseconds since decode began: GPU-reach wait, layer host work, staging, planning, quantization, jobs and CPU execution.
+The final fields count CPU jobs, CPU entries, hits and reported PCIe experts. Compare picks and cumulative counts by position.
+
+Verify is the mean of W field six. Pool is per-layer host time. Pool-run is part of pool, not additional time.
+`decode/expert_dispatch.cpp:272-279` times the native CPU pool call. This is elapsed time, not CPU utilization.
+Wait measures the host waiting for a layer signal, not GPU idle time. Remainder subtracts wait and pool from verify.
+Staging can overlap these counters. Do not add it to the remainder.
+
+The process samples span request boundaries and include prompt work. Thread identity uses TID and start ticks.
+Hot threads ran for more than half that interval. Runqueue sums across threads are not wall time.
+The host has one NUMA node. See cpu-domains.txt for its two L3 domains. Each sampled thread had the launcher's full mask.
+Per-window CPU and switch observations cover the main thread only. Equal endpoints cannot exclude migrations between them.
+`bench_main.cpp:1024,1087,1110` seeds decode but uses a separate clock and PID for the final prefill nonce.
+Exclude that request and its reply. The probe overhead makes this a diagnostic, not a throughput gate.
+
+RTX 4090, sm_89, 450 W. Pack: QFN-UD-IQ4_XS-draft64.halo.
+The service stayed inactive. Each lease records the start timestamp, restart count and arm loads.
+Each job.json records the commands, pack identity and SHA-256 pins. See build/ for the compiler and link commands.
+Run `sh steps.sh` to replay the archived checks without a GPU. The archive SHA-256 is `5225a654a3e120d7262d01b9ec023bc5507e988d9484a7d570f9b6ace310ac41`.

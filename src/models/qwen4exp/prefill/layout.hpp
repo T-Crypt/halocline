@@ -80,8 +80,8 @@ inline WeightScratch take_weights(Alloc& o, size_t elems, const MmqPlan& mp, boo
 
 const MmqPlan& mmq_plan();
 float* grp_scales(uint8_t* grp_d);
-void take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
-                halo::kernels::KvHostPools& st, bool& ok);
+int64_t take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
+                   halo::kernels::KvHostPools& st, bool& ok, int64_t prefix_cells);
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table);
 uint64_t gdn_qkv_bytes(size_t T);
 uint64_t gdn_set_bytes(size_t T);

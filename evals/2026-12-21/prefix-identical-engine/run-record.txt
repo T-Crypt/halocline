@@ -1,0 +1,17 @@
+Conversation negative control. RTX 4090 at 450 W, driver 620.85.02. Release sm_89. Lease 2091.
+All four processes used candidate 2f58f5ffaf9a09ee90ec358283285b510899aac4 and benchmark c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3.
+QFN-UD-IQ4_XS-draft64.halo SHA256: d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7.
+Production stayed inactive. See A1.lease for load, timestamp and zero restarts. See job.json for commands and hashes.
+
+Extract raw.tar.gz into an empty directory. Run `python3 EVAL/checkq.py` there with an absolute EVAL path.
+For new measurements, use observe.py and bench.py from ../conversation-order. Use fresh output directories under exclusive GPU admission.
+Order: A1 B1 B2 A2. A and B mark positions, not different engines. Each launch used seed 7 and 6,411 expert slots without spill.
+All probes reported 26.8 GB/s and PCIe fraction 0.55. All conversation requests stopped at 957 windows after 38 prompt tokens without reuse.
+Each recorded 299,145 hits in 459,360 lookups. The logs give counts, not IDs. The later prefill request is outside this comparison.
+
+The outer launches averaged 11.71745 ms/window. The inner launches averaged 11.69900. The outer span was only 0.00590.
+Both inner launches beat both outer launches without a code change. The largest difference between any two launches was 0.02990 ms/window.
+The first inner launch exceeded the outer verifier midpoint at 130 of 957 positions. Compare ../verify-windows for the earlier two-build results.
+The engine recorded 12,077 and 12,087 major faults in the outer intervals versus 417 and 1 inside.
+These counters include prompt processing. They do not establish the cause of the timing differences.
+This run shows why a two-control range alone cannot establish an effect. It does not explain the larger increases or establish decode parity.
