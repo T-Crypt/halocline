@@ -17,8 +17,16 @@
 // A drafter with stated chances against a lookup proposal (choose_window):
 //  12. no proposal keeps the drafter's window; a long, reliable copy takes a wider window than confident drafts would;
 //  13. a short copy that keeps failing loses to confident drafts; windows past 8 rows stay within the cap.
+// Drawn drafts (window(..., drawn), 2026-12-18): whether draft j is in reads chance[0..j] only.
+//  14. at costs with a step at the second row, the best window over every size keeps draft 0 or not by chance[1]; the
+//      drawn rule does not;
+//  15. for random chances, fresh and measured policies: whether draft j is in does not change with chance[j+1..];
+//  16. argmax drafts (drawn off): the window is the best over every size, as before the drawn rule existed;
+//  17. against a lookup proposal: the lookup choice does not change with chance[1..], and a losing lookup leaves the
+//      drawn window.
 #include "halo/spec/draft_policy.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <random>
 
@@ -236,6 +244,73 @@ int main() {
         for (int i = 0; i < 200; ++i) p.observe(true, 6, 0, 4, 20.0 + 1.5 * 5);   // short matches: the first draft fails
         const float sure[7] = {0.99f, 0.99f, 0.99f, 0.99f, 0.99f, 0.99f, 0.99f};
         check(!p.choose_window(sure, 7, 5, 4).lookup, "drafter vs lookup: a failing short copy loses to sure drafts");
+    }
+    {
+        // costs with a step at the second row: 10, 15, 16, 17 ms
+        DraftPolicy p(4);
+        const double step[5] = {0.0, 10.0, 15.0, 16.0, 17.0};
+        for (int r = 0; r < 15; ++r)
+            for (int t = 1; t <= 4; ++t) p.observe(false, t, t - 1, 0, step[t]);
+        const float good_next[3] = {0.4f, 0.95f, 0.95f}, bad_next[3] = {0.4f, 0.1f, 0.1f};
+        std::printf("  step costs: best window %d / %d by chance[1]; drawn %d / %d\n", p.window(good_next, 3),
+                    p.window(bad_next, 3), p.window(good_next, 3, true), p.window(bad_next, 3, true));
+        check(p.window(good_next, 3) >= 2 && p.window(bad_next, 3) == 1,
+              "best window over every size: draft 0 is in or out by chance[1]");
+        check(p.window(good_next, 3, true) == p.window(bad_next, 3, true), "drawn: draft 0 does not read chance[1]");
+        // 16: drawn off is the best E/cost over every size (every size is measured here, so no probe)
+        std::mt19937 rng(16);
+        std::uniform_real_distribution<float> u(0.0f, 1.0f);
+        int same = 0;
+        for (int i = 0; i < 2000; ++i) {
+            float c[3];
+            for (float& x : c) x = u(rng);
+            double e = 1.0, all = 1.0, best = 1.0 / p.cost_ms(1);
+            int want = 1;
+            for (int t = 2; t <= 4; ++t) {
+                all *= p.chance_rate(c[t - 2]);
+                e += all;
+                if (e / p.cost_ms(t) > best) { best = e / p.cost_ms(t); want = t; }
+            }
+            same += p.window(c, 3) == want;
+        }
+        std::printf("  drawn off: %d of 2000 windows the best over every size\n", same);
+        check(same == 2000, "argmax drafts: the best window over every size, as before");
+    }
+    {
+        // 15 and 17: fresh (every size unmeasured: the probe) and measured policies
+        DraftPolicy fresh(8), measured(8);
+        run(measured, 0.8f, 0.7f, 300, ds_cost);
+        for (int i = 0; i < 40; ++i) measured.observe(true, 5, 2, 10, ds_cost(5));
+        std::mt19937 rng(15);
+        std::uniform_real_distribution<float> u(0.0f, 1.0f);
+        long tried = 0, moved = 0, lookups = 0, lookup_moved = 0, window_kept = 0, losses = 0;
+        for (const DraftPolicy* p : {&fresh, &measured})
+            for (int i = 0; i < 3000; ++i) {
+                float c[7];
+                for (float& x : c) x = 0.3f + 0.7f * u(rng);
+                const int T = p->window(c, 7, true);
+                for (int j = 0; j < 7; ++j) {
+                    float c2[7];
+                    std::copy(c, c + 7, c2);
+                    for (int k = j + 1; k < 7; ++k) c2[k] = u(rng);
+                    ++tried;
+                    moved += (p->window(c2, 7, true) >= j + 2) != (T >= j + 2);
+                }
+                const DraftPolicy::Pick pk = p->choose_window(c, 7, 6, 10, true);
+                lookups += pk.lookup;
+                if (!pk.lookup) { ++losses; window_kept += pk.t == T; }
+                float c3[7];
+                std::copy(c, c + 7, c3);
+                for (int k = 1; k < 7; ++k) c3[k] = u(rng);
+                lookup_moved += p->choose_window(c3, 7, 6, 10, true).lookup != pk.lookup;
+            }
+        std::printf("  drawn: %ld of %ld drafts moved by the chances after them; lookup taken %ld of 6000, moved by "
+                    "chance[1..] %ld times; %ld of %ld lost lookups keep the drawn window\n",
+                    moved, tried, lookups, lookup_moved, window_kept, losses);
+        check(moved == 0, "drawn: draft j is in or out by chance[0..j] only");
+        check(lookup_moved == 0, "drawn vs lookup: the lookup choice reads chance[0] only");
+        check(lookups > 0 && losses > 0, "drawn vs lookup: the lookup wins some and loses some");
+        check(window_kept == losses, "drawn vs lookup: a lost lookup leaves the drawn window");
     }
     std::printf(g_fail ? "FAIL\n" : "PASS\n");
     return g_fail ? 1 : 0;
