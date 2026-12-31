@@ -26,7 +26,9 @@ shortcut MoE layers (512 experts, top 10 plus 1 shared), 4 dense MLPs and a 3-st
 tokenizer with a 262,144-token vocabulary, one MTP layer (`--spec 4` default) and Pixtral vision (`--vision dynamic`).
 Its default `--kv` is `bf16` (`fp16` is an alias; `fp8` is opt-in and `int8` is refused) and its default `--trunk` is
 `bf16x` (`bf16`, `mxfp8` and `bf16x-lossless` are available). No 100-chunk KLD gate has run for Mistral 5 on `main`
-yet; the combined gate request is `gates/m5-v060.md`. See [Mistral 5 performance](../mistral5-performance.md) and the
+yet; the combined gate request is `gates/m5-v060.md`. The guide is [Mistral 5](mistral5.md), its precision page is
+[Mistral 5](../precision/mistral5.md), the historical measurements are in
+[Mistral 5 performance](../mistral5-performance.md) and the capability comparison is the
 [QFN matrix](../mistral5-qfn-matrix.md).
 
 The dense path is the plan of record for Qwen4-27B. The ordered work, with accept criteria, is in

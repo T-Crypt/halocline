@@ -53,6 +53,9 @@ Every score is against the original model in BF16:
 | Qwen3.8-27B | Unsloth's BF16 GGUF through `llama-perplexity` (llama.cpp `5676dfbe0`), wikitext-2, 100 chunks of 512, `-b 8192 -ub 8192` | 6.7437 (6.7411 on the scored rows) |
 | Qwen4-35B-A3B | Unsloth's BF16 GGUF through `llama-perplexity --kl-divergence-base`, wikitext-2, 100 chunks of 512 ([`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 7.5364 (7.5257 on the scored rows) |
 
+Mistral 5 Nano has no full BF16 base; its reference is the BF16-trunk and MXFP4-expert self-reference described in
+[Mistral 5 precision](mistral5.md).
+
 Each model has its own base because KLD is only comparable for the same model and tokenizer. The bases are published
 as the [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) dataset on Hugging Face (named
 for the code Halocline was forked from), with checksums: pass one to `halocline-bench --quality --kld-base FILE` to score a build or a self-converted pack. The
