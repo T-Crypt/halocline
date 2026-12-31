@@ -1,0 +1,5 @@
+{"before": {"time": 1797956510.057632, "load": [12.92138671875, 7.44482421875, 4.23388671875], "mem_available_gib": 58.516, "vm": {"pgscan_kswapd": 426545249, "pgscan_direct": 102633840, "pswpin": 14687407, "pswpout": 19775234, "pgmajfault": 20894651}, "gpu": "NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 834, 0x0000000000000001, 47.45", "compute_apps": ["/usr/bin/kwin_wayland"], "swap": "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority"}}
+gpu
+name, driver_version, power.limit [W]
+NVIDIA GeForce RTX 4090, 620.85.02, 450.00 W
+{"after": {"time": 1797956532.6097631, "load": [10.25, 7.24951171875, 4.25439453125], "mem_available_gib": 58.517, "vm": {"pgscan_kswapd": 426545249, "pgscan_direct": 102633840, "pswpin": 14687407, "pswpout": 19775234, "pgmajfault": 20894757}, "gpu": "NVIDIA GeForce RTX 4090, 620.85.02, 450.00, 834, 0x0000000000000400, 48.02", "compute_apps": ["/usr/bin/kwin_wayland"], "swap": "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority"}, "rc": 0}

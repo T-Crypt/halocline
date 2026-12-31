@@ -1,0 +1,13 @@
+PLE kv=0 T=1 src=1 disabled needed=304498944 used=304498944 cap=304498944 fits=1
+PLE kv=0 T=1 src=1 incomplete needed=304498944 used=304498944 cap=304498944 fits=1
+PLE kv=0 T=1 src=1 ready needed=304498944 used=304498944 cap=304498944 fits=1
+PLE kv=0 T=63 src=1 disabled needed=321415168 used=321415168 cap=321415168 fits=1
+PLE kv=0 T=63 src=1 incomplete needed=321415168 used=321415168 cap=321415168 fits=1
+PLE kv=0 T=63 src=1 ready needed=321415168 used=321415168 cap=321415168 fits=1
+PLE kv=1 T=1 src=1 disabled needed=308825344 used=308825344 cap=308825344 fits=1
+PLE kv=1 T=1 src=1 incomplete needed=308825344 used=308825344 cap=308825344 fits=1
+PLE kv=1 T=1 src=1 ready needed=308825344 used=308825344 cap=308825344 fits=1
+PLE kv=1 T=63 src=1 disabled needed=325741568 used=325741568 cap=325741568 fits=1
+PLE kv=1 T=63 src=1 incomplete needed=325741568 used=325741568 cap=325741568 fits=1
+PLE kv=1 T=63 src=1 ready needed=325741568 used=325741568 cap=325741568 fits=1
+layout fused_iq: 256 cases, 0 failed, least headroom 0 B

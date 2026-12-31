@@ -1,0 +1,7 @@
+Linux x86-64. Ryzen 9 7950X3D. RTX 4090 at 450 W. CPU affinity: 2-7,10-15.
+Release build, sm_89, WERROR=ON, CUDA 13.5.79, GCC 16.2.1.
+Contributor host, not the reference machine.
+LAYOUT bc275ba2eb2658110f102db5c1fbb6db25656449 tree a637ce607d3d83a747894e4da12ebc09952c5c52
+SHA-256 19b4e6311e97f9c641bcdae3674a50d914863227f5ca07fdbd29a52a5fb6b55a
+starts.jsonl records UTC, load, free memory, restarts and command arguments.
+SRC denotes source trees. PACKS denotes the model directory. OUT denotes a fresh result directory.

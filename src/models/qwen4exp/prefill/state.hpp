@@ -71,7 +71,7 @@ struct Prefill::Impl {
     // MMQ: the activations quantized per layer, H in FP32 and its group's quantized rows, the identity
     // row map, the group bounds, the group buffers of gathered experts
     void *Xq = nullptr, *Hq = nullptr;
-    float* H = nullptr;
+    float* H = nullptr;                      // null on shared MMQ layouts: use the group's output rows
     int32_t *ids_identity = nullptr, *bounds_dev = nullptr;
     WeightScratch weights{};
     std::vector<int32_t> bounds_host;
@@ -126,9 +126,11 @@ struct Prefill::Impl {
     float* ple_norm = nullptr;
     uint8_t* region = nullptr;               // the attention/MoE scratch region (idle while the PLE block runs)
     uint64_t region_bytes = 0;
+    uint64_t draft_budget = 0;               // batch selection only, not physical capacity
     PrefillStats* stats = nullptr;
-    // KV streaming: one layer's whole K/V, staged from the host copy per layer and chunk (identity layout)
+    // KV streaming: one layer's prefix in logical page order. The identity table covers the full context.
     halo::kernels::KvHostPools stage;
+    int64_t stage_cells = 0;
     int32_t* ident_table = nullptr;
     int device = -1;
     // the chunk's token ids on the device, for one batched embedding gather

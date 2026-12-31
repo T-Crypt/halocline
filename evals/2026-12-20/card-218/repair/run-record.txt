@@ -1,0 +1,41 @@
+RTX 4090, 450 W, driver 620.85.02. The service stayed inactive. The lease logs record start time, restarts and GPU state.
+Control: 93fa64f4fbb897049e1126c33fff22696a6f6ce6. Candidate: 6cca0fb977482a04a2698d5fda1497410962b2c6 plus this draft_kv.cpp.
+See model.json for the source, engine, fixture and profile hashes. See pack.json for the A3B pack and its SHA256.
+Each host record gives Unix time, load averages, initial link state and swap counters. Each command file gives the arguments.
+
+Build and tests
+Release sm_89 with both default models and WERROR: all 775 build steps completed. All 109 CPU tests passed with CUDA hidden.
+Run ctest --test-dir BUILD -L cpu -j16 with at least 4 GiB free in TMPDIR. Use a build directory directly under the checkout.
+CTest selected 130 GPU cases and one CPU fixture. Of these, 127 passed and four skipped.
+Two qwen35 tests lacked the 27B pack. generate_prompt_test lacked its pack. window_gemm_two_gpu needs two GPUs.
+The earlier tool run hid the GPU. The benchmark driver needs a visible GPU even to print a command.
+Under a lease, HALO_BIN and HALO_BENCH_BIN selected the strict build. All 12 tools.test_bench_flags cases passed.
+No CUDA source or kernel changed. The four structure checks passed. The edit changes C++ scratch allocation, not arithmetic.
+For the negative layout control, build the candidate prefill_layout_test.cpp with the base libraries and source include path.
+Run prefill_layout_test a3b. The control failed the grouped MMQ allocation check. The candidate passed all 449 cases.
+
+Draft regression
+The earlier draft218FinalA trace in the parent directory reached ordinary MTP prefill on the candidate only.
+Both generation paths can return the same tokens. The draft check therefore requires up_mix inside Prefill::draft_kv before output.
+It rejects the old candidate transcript. With the repair, both builds reached that caller with a 4,095-token prompt.
+All 31 output IDs and printed probability rows matched. Both accepted 20 of 24 drafts and stopped naturally.
+Both used 5,000 GPU slots at PCIe fraction 0.55 without spill. Prompt loans: 772 slots on main and 721 on the candidate.
+The trace checks entry to the batched projection, not the full sequence of partition sizes. Do not compare debugger timings.
+Greedy identity without the debugger: 900 tokens matched across three requests. See identity/.
+
+The model arms use qwen4exp-only builds. The candidate links the corrected object before the unmodified archives from the earlier build.
+See sparse.link.gz. The reproduction script builds the corrected source from scratch instead.
+Use steps.sh prepare offline. Run phases 0, 1, 2, draft, identity and cold under separate leases.
+From the work directory, run python3 /path/to/check.py suite draft cold.
+
+Cold comparison (RTX 4090, 450 W)
+The base benchmark driver ran both builds at 5,000 GPU slots, 8,125 MiB of expert cache and PCIe fraction 0.55 without spill.
+The arena changed from 9,769 to 9,686 MiB. Each process started at PCIe Gen1 x16 and borrowed the same slots as its draft run.
+Each conversation stopped at 1,160 tokens in 427 windows. Each accepted 733 of 1,076 drafts. Prefill used 16,676 tokens without reuse.
+arm  ms/window  passes/s  prefill_tokens/s
+A1   22.9208    43.6284   7556.64
+B1   22.9398    43.5923   7586.21
+B2   22.9344    43.6026   7627.85
+A2   22.9344    43.6026   7576.21
+The mean decode increase of 0.0095 ms/window is smaller than the control spread of 0.0136.
+B1 exceeded both controls. B2 matched A2. Both prefill rates exceeded the controls. This is not a speed claim.

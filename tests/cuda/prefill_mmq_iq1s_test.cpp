@@ -62,6 +62,9 @@ struct Result {
     double rel_rms = 0, worst_row = 0, us = 0, tops = 0;
 };
 
+// MMQ's Stream-K fixup reads a full tile of identity entries, matching the padded tables in the real layouts.
+constexpr int kIdentityExtra = 128;
+
 Result run_case(ggml_type t, int64_t w_rows, int64_t w_cols, const std::vector<int>& counts, std::mt19937& rng) {
     const int n = (int) counts.size();
     int64_t rows = 0, max_rows = 0;
@@ -77,12 +80,13 @@ Result run_case(ggml_type t, int64_t w_rows, int64_t w_cols, const std::vector<i
     std::normal_distribution<float> nd(0.f, 1.f);
     for (float& v : x) v = nd(rng);
 
-    Dev dw(w.size()), dx(x.size() * 4), dxq(mmq::q8_bytes(rows, w_cols)), dids((size_t) rows * 4),
-        db(bounds.size() * 4), dy((size_t) rows * (size_t) w_rows * 4);
+    Dev dw(w.size()), dx(x.size() * 4), dxq(mmq::q8_bytes(rows, w_cols)),
+        dids((size_t) (rows + kIdentityExtra) * 4), db(bounds.size() * 4),
+        dy((size_t) rows * (size_t) w_rows * 4);
     ck(cudaMemcpy(dw.p, w.data(), w.size(), cudaMemcpyHostToDevice), "w");
     ck(cudaMemcpy(dx.p, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "x");
     ck(cudaMemcpy(db.p, bounds.data(), bounds.size() * 4, cudaMemcpyHostToDevice), "bounds");
-    mmq::iota((int32_t*) dids.p, rows, nullptr);
+    mmq::iota((int32_t*) dids.p, rows + kIdentityExtra, nullptr);
     mmq::quantize((const float*) dx.p, nullptr, dxq.p, (int) t, w_cols, w_cols, rows, nullptr);
 
     mmq::Product pr;
@@ -154,15 +158,15 @@ bool mmq_checks(ggml_type t, int64_t w_rows, int64_t w_cols, std::mt19937& rng) 
     std::vector<float> x((size_t) rows * (size_t) w_cols);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (float& v : x) v = nd(rng);
-    Dev dw(w.size()), dx(x.size() * 4), dxq(mmq::q8_bytes(rows, w_cols)), dids((size_t) rows * 4), db(3 * 4),
-        dy((size_t) rows * (size_t) w_rows * 4);
+    Dev dw(w.size()), dx(x.size() * 4), dxq(mmq::q8_bytes(rows, w_cols)),
+        dids((size_t) (rows + kIdentityExtra) * 4), db(3 * 4), dy((size_t) rows * (size_t) w_rows * 4);
     ck(cudaMemcpy(dw.p, w.data(), w.size(), cudaMemcpyHostToDevice), "w");
     ck(cudaMemcpy(dx.p, x.data(), x.size() * 4, cudaMemcpyHostToDevice), "x");
-    mmq::iota((int32_t*) dids.p, rows, nullptr);
+    mmq::iota((int32_t*) dids.p, rows + kIdentityExtra, nullptr);
     mmq::Context ctx;
     auto launch = [&](const uint8_t* wp, int n, const std::vector<int32_t>& bounds, const std::vector<int32_t>& xrows, int32_t dst0) {
-        std::vector<int32_t> dst;
-        for (size_t i = 0; i < xrows.size(); ++i) dst.push_back(dst0 + (int32_t) i);
+        std::vector<int32_t> dst(xrows.size() + kIdentityExtra);
+        for (size_t i = 0; i < dst.size(); ++i) dst[i] = dst0 + (int32_t) i;
         Dev dxr(xrows.size() * 4), ddst(dst.size() * 4);
         ck(cudaMemcpy(dxr.p, xrows.data(), xrows.size() * 4, cudaMemcpyHostToDevice), "rows");
         ck(cudaMemcpy(ddst.p, dst.data(), dst.size() * 4, cudaMemcpyHostToDevice), "dst");

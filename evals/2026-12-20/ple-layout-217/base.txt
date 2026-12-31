@@ -1,0 +1,180 @@
+UpdateCTestConfiguration  from :/dev/shm/halo217-ple/control/build/DartConfiguration.tcl
+Test project /dev/shm/halo217-ple/control/build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 197
+    Start 197: prefill_layout_nvfp4
+
+197: Test command: /dev/shm/halo217-ple/control/build/prefill_layout_test "nvfp4"
+197: Working Directory: /dev/shm/halo217-ple/control/build
+197: Test timeout computed to be: 120
+197: PLE kv=0 T=1 src=0 disabled needed=364623360 used=356234752 cap=356234752 fits=1
+197: PLE kv=0 T=1 src=0 incomplete needed=364623360 used=356234752 cap=356234752 fits=1
+197: PLE kv=0 T=1 src=0 ready needed=364675072 used=356286464 cap=356286464 fits=1
+197: FAIL ready PLE changed workspace kv=0 T=1 src=0
+197: PLE kv=0 T=1 src=1 disabled needed=364623360 used=356234752 cap=356234752 fits=1
+197: PLE kv=0 T=1 src=1 incomplete needed=364623360 used=356234752 cap=356234752 fits=1
+197: PLE kv=0 T=1 src=1 ready needed=364675072 used=356286464 cap=356286464 fits=1
+197: FAIL ready PLE changed workspace kv=0 T=1 src=1
+197: PLE kv=0 T=63 src=0 disabled needed=382379776 used=373991168 cap=373991168 fits=1
+197: PLE kv=0 T=63 src=0 incomplete needed=382379776 used=373991168 cap=373991168 fits=1
+197: PLE kv=0 T=63 src=0 ready needed=383066368 used=374677760 cap=374677760 fits=1
+197: FAIL ready PLE changed workspace kv=0 T=63 src=0
+197: PLE kv=0 T=63 src=1 disabled needed=382379776 used=373991168 cap=373991168 fits=1
+197: PLE kv=0 T=63 src=1 incomplete needed=382379776 used=373991168 cap=373991168 fits=1
+197: PLE kv=0 T=63 src=1 ready needed=383066368 used=374677760 cap=374677760 fits=1
+197: FAIL ready PLE changed workspace kv=0 T=63 src=1
+197: PLE kv=1 T=1 src=0 disabled needed=368949760 used=360561152 cap=360561152 fits=1
+197: PLE kv=1 T=1 src=0 incomplete needed=368949760 used=360561152 cap=360561152 fits=1
+197: PLE kv=1 T=1 src=0 ready needed=369001472 used=360612864 cap=360612864 fits=1
+197: FAIL ready PLE changed workspace kv=1 T=1 src=0
+197: PLE kv=1 T=1 src=1 disabled needed=368949760 used=360561152 cap=360561152 fits=1
+197: PLE kv=1 T=1 src=1 incomplete needed=368949760 used=360561152 cap=360561152 fits=1
+197: PLE kv=1 T=1 src=1 ready needed=369001472 used=360612864 cap=360612864 fits=1
+197: FAIL ready PLE changed workspace kv=1 T=1 src=1
+197: PLE kv=1 T=63 src=0 disabled needed=386706176 used=378317568 cap=378317568 fits=1
+197: PLE kv=1 T=63 src=0 incomplete needed=386706176 used=378317568 cap=378317568 fits=1
+197: PLE kv=1 T=63 src=0 ready needed=387392768 used=379004160 cap=379004160 fits=1
+197: FAIL ready PLE changed workspace kv=1 T=63 src=0
+197: PLE kv=1 T=63 src=1 disabled needed=386706176 used=378317568 cap=378317568 fits=1
+197: PLE kv=1 T=63 src=1 incomplete needed=386706176 used=378317568 cap=378317568 fits=1
+197: PLE kv=1 T=63 src=1 ready needed=387392768 used=379004160 cap=379004160 fits=1
+197: FAIL ready PLE changed workspace kv=1 T=63 src=1
+1/4 Test #197: prefill_layout_nvfp4 .............***Failed    0.29 sec
+test 198
+    Start 198: prefill_layout_mixed
+
+198: Test command: /dev/shm/halo217-ple/control/build/prefill_layout_test "mixed"
+198: Working Directory: /dev/shm/halo217-ple/control/build
+198: Test timeout computed to be: 120
+198: PLE kv=0 T=1 src=0 disabled needed=379360768 used=370972160 cap=370972160 fits=1
+198: PLE kv=0 T=1 src=0 incomplete needed=379360768 used=370972160 cap=370972160 fits=1
+198: PLE kv=0 T=1 src=0 ready needed=379412480 used=371023872 cap=371023872 fits=1
+198: FAIL ready PLE changed workspace kv=0 T=1 src=0
+198: PLE kv=0 T=1 src=1 disabled needed=379360768 used=370972160 cap=370972160 fits=1
+198: PLE kv=0 T=1 src=1 incomplete needed=379360768 used=370972160 cap=370972160 fits=1
+198: PLE kv=0 T=1 src=1 ready needed=379412480 used=371023872 cap=371023872 fits=1
+198: FAIL ready PLE changed workspace kv=0 T=1 src=1
+198: PLE kv=0 T=63 src=0 disabled needed=397731072 used=389342464 cap=389342464 fits=1
+198: PLE kv=0 T=63 src=0 incomplete needed=397731072 used=389342464 cap=389342464 fits=1
+198: PLE kv=0 T=63 src=0 ready needed=398417664 used=390029056 cap=390029056 fits=1
+198: FAIL ready PLE changed workspace kv=0 T=63 src=0
+198: PLE kv=0 T=63 src=1 disabled needed=397731072 used=389342464 cap=389342464 fits=1
+198: PLE kv=0 T=63 src=1 incomplete needed=397731072 used=389342464 cap=389342464 fits=1
+198: PLE kv=0 T=63 src=1 ready needed=398417664 used=390029056 cap=390029056 fits=1
+198: FAIL ready PLE changed workspace kv=0 T=63 src=1
+198: PLE kv=1 T=1 src=0 disabled needed=383687168 used=375298560 cap=375298560 fits=1
+198: PLE kv=1 T=1 src=0 incomplete needed=383687168 used=375298560 cap=375298560 fits=1
+198: PLE kv=1 T=1 src=0 ready needed=383738880 used=375350272 cap=375350272 fits=1
+198: FAIL ready PLE changed workspace kv=1 T=1 src=0
+198: PLE kv=1 T=1 src=1 disabled needed=383687168 used=375298560 cap=375298560 fits=1
+198: PLE kv=1 T=1 src=1 incomplete needed=383687168 used=375298560 cap=375298560 fits=1
+198: PLE kv=1 T=1 src=1 ready needed=383738880 used=375350272 cap=375350272 fits=1
+198: FAIL ready PLE changed workspace kv=1 T=1 src=1
+198: PLE kv=1 T=63 src=0 disabled needed=402057472 used=393668864 cap=393668864 fits=1
+198: PLE kv=1 T=63 src=0 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
+198: PLE kv=1 T=63 src=0 ready needed=402744064 used=394355456 cap=394355456 fits=1
+198: FAIL ready PLE changed workspace kv=1 T=63 src=0
+198: PLE kv=1 T=63 src=1 disabled needed=402057472 used=393668864 cap=393668864 fits=1
+198: PLE kv=1 T=63 src=1 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
+198: PLE kv=1 T=63 src=1 ready needed=402744064 used=394355456 cap=394355456 fits=1
+198: FAIL ready PLE changed workspace kv=1 T=63 src=1
+2/4 Test #198: prefill_layout_mixed .............***Failed    0.26 sec
+test 199
+    Start 199: prefill_layout_kquant
+
+199: Test command: /dev/shm/halo217-ple/control/build/prefill_layout_test "kquant"
+199: Working Directory: /dev/shm/halo217-ple/control/build
+199: Test timeout computed to be: 120
+199: PLE kv=0 T=1 src=0 disabled needed=379360768 used=370972160 cap=370972160 fits=1
+199: PLE kv=0 T=1 src=0 incomplete needed=379360768 used=370972160 cap=370972160 fits=1
+199: PLE kv=0 T=1 src=0 ready needed=379412480 used=371023872 cap=371023872 fits=1
+199: FAIL ready PLE changed workspace kv=0 T=1 src=0
+199: PLE kv=0 T=1 src=1 disabled needed=379360768 used=370972160 cap=370972160 fits=1
+199: PLE kv=0 T=1 src=1 incomplete needed=379360768 used=370972160 cap=370972160 fits=1
+199: PLE kv=0 T=1 src=1 ready needed=379412480 used=371023872 cap=371023872 fits=1
+199: FAIL ready PLE changed workspace kv=0 T=1 src=1
+199: PLE kv=0 T=63 src=0 disabled needed=397731072 used=389342464 cap=389342464 fits=1
+199: PLE kv=0 T=63 src=0 incomplete needed=397731072 used=389342464 cap=389342464 fits=1
+199: PLE kv=0 T=63 src=0 ready needed=398417664 used=390029056 cap=390029056 fits=1
+199: FAIL ready PLE changed workspace kv=0 T=63 src=0
+199: PLE kv=0 T=63 src=1 disabled needed=397731072 used=389342464 cap=389342464 fits=1
+199: PLE kv=0 T=63 src=1 incomplete needed=397731072 used=389342464 cap=389342464 fits=1
+199: PLE kv=0 T=63 src=1 ready needed=398417664 used=390029056 cap=390029056 fits=1
+199: FAIL ready PLE changed workspace kv=0 T=63 src=1
+199: PLE kv=1 T=1 src=0 disabled needed=383687168 used=375298560 cap=375298560 fits=1
+199: PLE kv=1 T=1 src=0 incomplete needed=383687168 used=375298560 cap=375298560 fits=1
+199: PLE kv=1 T=1 src=0 ready needed=383738880 used=375350272 cap=375350272 fits=1
+199: FAIL ready PLE changed workspace kv=1 T=1 src=0
+199: PLE kv=1 T=1 src=1 disabled needed=383687168 used=375298560 cap=375298560 fits=1
+199: PLE kv=1 T=1 src=1 incomplete needed=383687168 used=375298560 cap=375298560 fits=1
+199: PLE kv=1 T=1 src=1 ready needed=383738880 used=375350272 cap=375350272 fits=1
+199: FAIL ready PLE changed workspace kv=1 T=1 src=1
+199: PLE kv=1 T=63 src=0 disabled needed=402057472 used=393668864 cap=393668864 fits=1
+199: PLE kv=1 T=63 src=0 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
+199: PLE kv=1 T=63 src=0 ready needed=402744064 used=394355456 cap=394355456 fits=1
+199: FAIL ready PLE changed workspace kv=1 T=63 src=0
+199: PLE kv=1 T=63 src=1 disabled needed=402057472 used=393668864 cap=393668864 fits=1
+199: PLE kv=1 T=63 src=1 incomplete needed=402057472 used=393668864 cap=393668864 fits=1
+199: PLE kv=1 T=63 src=1 ready needed=402744064 used=394355456 cap=394355456 fits=1
+199: FAIL ready PLE changed workspace kv=1 T=63 src=1
+3/4 Test #199: prefill_layout_kquant ............***Failed    0.25 sec
+test 200
+    Start 200: prefill_layout_q2
+
+200: Test command: /dev/shm/halo217-ple/control/build/prefill_layout_test "q2"
+200: Working Directory: /dev/shm/halo217-ple/control/build
+200: Test timeout computed to be: 120
+200: PLE kv=0 T=1 src=0 disabled needed=231890432 used=223501824 cap=223501824 fits=1
+200: PLE kv=0 T=1 src=0 incomplete needed=231890432 used=223501824 cap=223501824 fits=1
+200: PLE kv=0 T=1 src=0 ready needed=231942144 used=223553536 cap=223553536 fits=1
+200: FAIL ready PLE changed workspace kv=0 T=1 src=0
+200: PLE kv=0 T=1 src=1 disabled needed=231890432 used=223501824 cap=223501824 fits=1
+200: PLE kv=0 T=1 src=1 incomplete needed=231890432 used=223501824 cap=223501824 fits=1
+200: PLE kv=0 T=1 src=1 ready needed=231942144 used=223553536 cap=223553536 fits=1
+200: FAIL ready PLE changed workspace kv=0 T=1 src=1
+200: PLE kv=0 T=63 src=0 disabled needed=244114432 used=235725824 cap=235725824 fits=1
+200: PLE kv=0 T=63 src=0 incomplete needed=244114432 used=235725824 cap=235725824 fits=1
+200: PLE kv=0 T=63 src=0 ready needed=244801024 used=236412416 cap=236412416 fits=1
+200: FAIL ready PLE changed workspace kv=0 T=63 src=0
+200: PLE kv=0 T=63 src=1 disabled needed=244114432 used=235725824 cap=235725824 fits=1
+200: PLE kv=0 T=63 src=1 incomplete needed=244114432 used=235725824 cap=235725824 fits=1
+200: PLE kv=0 T=63 src=1 ready needed=244801024 used=236412416 cap=236412416 fits=1
+200: FAIL ready PLE changed workspace kv=0 T=63 src=1
+200: PLE kv=1 T=1 src=0 disabled needed=236216832 used=227828224 cap=227828224 fits=1
+200: PLE kv=1 T=1 src=0 incomplete needed=236216832 used=227828224 cap=227828224 fits=1
+200: PLE kv=1 T=1 src=0 ready needed=236268544 used=227879936 cap=227879936 fits=1
+200: FAIL ready PLE changed workspace kv=1 T=1 src=0
+200: PLE kv=1 T=1 src=1 disabled needed=236216832 used=227828224 cap=227828224 fits=1
+200: PLE kv=1 T=1 src=1 incomplete needed=236216832 used=227828224 cap=227828224 fits=1
+200: PLE kv=1 T=1 src=1 ready needed=236268544 used=227879936 cap=227879936 fits=1
+200: FAIL ready PLE changed workspace kv=1 T=1 src=1
+200: PLE kv=1 T=63 src=0 disabled needed=248440832 used=240052224 cap=240052224 fits=1
+200: PLE kv=1 T=63 src=0 incomplete needed=248440832 used=240052224 cap=240052224 fits=1
+200: PLE kv=1 T=63 src=0 ready needed=249127424 used=240738816 cap=240738816 fits=1
+200: FAIL ready PLE changed workspace kv=1 T=63 src=0
+200: PLE kv=1 T=63 src=1 disabled needed=248440832 used=240052224 cap=240052224 fits=1
+200: PLE kv=1 T=63 src=1 incomplete needed=248440832 used=240052224 cap=240052224 fits=1
+200: PLE kv=1 T=63 src=1 ready needed=249127424 used=240738816 cap=240738816 fits=1
+200: FAIL ready PLE changed workspace kv=1 T=63 src=1
+4/4 Test #200: prefill_layout_q2 ................***Failed    0.26 sec
+
+0% tests passed, 4 tests failed out of 4
+
+Label Time Summary:
+gpu    =   1.07 sec*proc (4 tests)
+
+Total Test time (real) =   1.07 sec
+
+The following tests FAILED:
+	197 - prefill_layout_nvfp4 (Failed)                     gpu
+	198 - prefill_layout_mixed (Failed)                     gpu
+	199 - prefill_layout_kquant (Failed)                    gpu
+	200 - prefill_layout_q2 (Failed)                        gpu
+Errors while running CTest
+Output from these tests are in: /dev/shm/halo217-ple/control/build/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

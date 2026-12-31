@@ -1,0 +1,3 @@
+e6f9948c523f85fa1cf768c64bf92cd5806c315e
+The short A3B run matched all 31 output IDs at a 4095-token prompt. The draft run also matched output IDs, but the candidate emitted `TRACE209 fallback` instead of completing draft K/V prefill. The draft budget can exceed the physical region. The trace does not identify which refusal fired. No speed claim.
+The launch logs omit the admission challenge. REF is the control. NEW is the candidate.

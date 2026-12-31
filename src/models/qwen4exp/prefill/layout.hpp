@@ -80,18 +80,19 @@ inline WeightScratch take_weights(Alloc& o, size_t elems, const MmqPlan& mp, boo
 
 const MmqPlan& mmq_plan();
 float* grp_scales(uint8_t* grp_d);
-void take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
-                halo::kernels::KvHostPools& st, bool& ok);
+int64_t take_stage(Alloc& o, const core::SessionState& ss, const halo::kernels::QsaShapes& s,
+                   halo::kernels::KvHostPools& st, bool& ok, int64_t prefix_cells);
 halo::kernels::QsaAttnPools pools_of(const halo::kernels::KvHostPools& h, const int32_t* table);
 uint64_t gdn_qkv_bytes(size_t T);
 uint64_t gdn_set_bytes(size_t T);
 uint64_t hc_set_bytes(size_t T);
 uint64_t qsa_set_bytes(size_t T, int64_t cap, int64_t max_blocks, int64_t sel_batch, int64_t attn_batch,
                        const halo::kernels::QsaShapes& s);
-uint64_t moe_set_bytes(size_t T, int64_t n_expert, bool fused);
 bool fused_layout(size_t T, bool src);
 /// An NVFP4 pack's prompt experts take the MMQ path (int8 tiles from the pack's NVFP4 blocks, mmq_nvfp4.cu) for every
 /// chunk size: the FP4 block-scaled tensor-core path (sm_120a only) was removed with the other Blackwell-only code.
 size_t group_rows_cap(size_t T);
+// The identity row table's length: Stream-K fixup reads a full tile of ids past the last row.
+size_t identity_entries(size_t T);
 
 }  // namespace halo::prefill::detail

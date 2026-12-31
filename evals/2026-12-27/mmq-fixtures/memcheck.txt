@@ -1,0 +1,10 @@
+========= COMPUTE-SANITIZER
+parity: 160 tokens, 40 experts, 40 with rows, max rows per expert 149
+  gate/up vs same-rounding reference: rms 1.572e-07  worst row 7.621e-07   (tol 1e-5, 1e-4)
+  MMQ vs same-rounding reference: rms 2.594e-05  worst row 2.874e-03   (tol 2e-4, 1e-2)
+  MMQ vs double reference:        rms 1.582e-02  worst row 5.066e-02   (tol rms 2.5e-2)
+  MMQ vs FP16 fallback:           rms 1.583e-02  worst row 5.053e-02   (tol rms 2e-2)
+  FP16 fallback vs double:        rms 5.144e-04  worst row 1.278e-03
+  grouped gather == per-expert gather (bitwise): yes; zero token exactly 0: yes
+parity: PASS
+========= ERROR SUMMARY: 0 errors

@@ -1,0 +1,18 @@
+The RTX 4090 ran at 450 W. See launch.txt for the engine hashes, load, driver and service state.
+The retained builds use the same sources as the layout check in ../../ple-layout-217/.
+A uses c5f0b5d325. B uses f334bfd71d. The later test commits changed no engine source.
+Pack: QFN-UD-IQ4_XS-draft64.halo. See ../run-record.txt for its digest.
+
+Run from the candidate checkout with an exclusive GPU lease. Use a new directory for each invocation.
+python3 evals/2026-12-20/card-217/boundary/run.py ENGINE PACK SIZE DEST
+For each SIZE below, run A and then B. Compare the ordered token IDs, finish reason and expert slots.
+
+Prompt tokens   A and B output IDs    Finish
+4095            20 248046             stop
+4097            248046                stop
+4159            3336 9504 248046      stop
+
+All six processes reported PLE on, 6411 GPU expert slots and no spill.
+The last pair reported different PCIe fractions (0.53 and 0.19). This is not a timing comparison.
+These short replies test prefill output at the requested 4096-token boundary, not sustained decode.
+The logs do not identify the internal PLE kernel or the exact partition of each prompt.

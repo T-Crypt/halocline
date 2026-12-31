@@ -1,0 +1,1 @@
+["/opt/cuda/bin/compute-sanitizer", "--tool", "memcheck", "--error-exitcode", "99", "/home/sam/halo-work/build/main/prefill_mmq_kq_test"]

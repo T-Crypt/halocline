@@ -1,0 +1,3 @@
+(1797799701.0201278, (16.025390625, 12.80029296875, 8.90625))
+name, driver_version, power.limit [W]
+NVIDIA GeForce RTX 4090, 620.85.02, 450.00 W

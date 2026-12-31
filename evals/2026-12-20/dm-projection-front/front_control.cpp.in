@@ -1,0 +1,196 @@
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+#include <sys/mman.h>
+
+@@DIMS@@
+namespace halo::core {
+@@GEOMETRY@@
+struct QsaState { int64_t max_cells = 300000, n_pages = 0; int kv_mode = 0; bool kv_q4 = false, kv_int8 = true; };
+struct SessionState { QsaState qsa_states[1]; int qsa_primary() const { return 0; } };
+}
+namespace halo {
+@@A3B@@
+namespace log { void error(const char*, const char*, ...) { std::abort(); } }
+}
+namespace halo::kernels {
+@@QSA@@
+constexpr int kStepCount = 4;
+constexpr int64_t kTopkMaxCells = 32768;
+Qwen4Shape selected = Qwen4Shape::FlashNext;
+Qwen4Shape active_shape() { return selected; }
+int ple_hc_dim() { return 4 * active_n_embd(); }
+void gdn_prompt_set_dims(int, int, int) {}
+uint64_t gdn_work_bytes(int64_t) { return 0; }
+uint64_t qsa_decode_attn_scratch_floats(int64_t, const QsaShapes&) { return 0; }
+uint64_t kv_q4_bytes_per_head(int) { std::abort(); }
+struct KvHostPools {
+    uint8_t *k_q4 = nullptr, *v_q4 = nullptr;
+    int8_t *k_q = nullptr, *v_q = nullptr;
+    uint16_t *k_scale = nullptr, *v_scale = nullptr, *k_pool = nullptr, *v_pool = nullptr;
+};
+struct QsaAttnPools : KvHostPools { const int32_t* page_table = nullptr; };
+namespace cpu {
+struct Format { int gu_type, d_type, up_type; };
+struct ExpertLayout { bool native = false; int64_t n_layers = 0, max_blob = 0; std::vector<Format> fmt; };
+const ExpertLayout& expert_layout() { static const ExpertLayout value{}; return value; }
+}
+}
+constexpr int cudaSuccess = 0;
+int cudaMalloc(void**, size_t) { std::abort(); }
+namespace halo::prefill {
+using kernels::gdn_work_bytes;
+namespace fused {
+bool enabled() { return false; }
+bool native_supported(int, int, int) { std::abort(); }
+size_t act_bytes(int64_t, int64_t) { std::abort(); }
+size_t group_bytes(int64_t, int) { std::abort(); }
+}
+namespace mmq {
+struct Context {};
+bool built() { return false; }
+bool fits(int, int64_t) { std::abort(); }
+size_t gu_slot_bytes(int, int, int64_t, int64_t) { std::abort(); }
+size_t matrix_bytes(int, int64_t, int64_t) { std::abort(); }
+size_t q8_bytes(int64_t, int64_t) { return 0; } // not allocated in the fallback plan
+}
+namespace detail {
+@@COMMON@@
+@@ALLOC@@
+}
+using namespace detail;
+struct Prefill {
+    struct Impl {
+        const core::ModelGeometry* g = nullptr;
+        core::SessionState* ss = nullptr;
+        void* src = nullptr;
+        int64_t T = 0;
+@@BUFFERS@@
+        uint16_t *dq_gu[DQ]{}, *dq_d[DQ]{};
+        uint8_t* stage_dev[RING_MAX]{};
+        int ring = 0, used_of[RING_MAX]{};
+        bool stage_live[RING_MAX]{};
+        float *ple_emb = nullptr, *ple_norm = nullptr;
+        uint8_t* region = nullptr;
+        uint64_t region_bytes = 0;
+        kernels::KvHostPools stage;
+    };
+    Impl* impl_;
+    bool carve(size_t, void*);
+};
+}
+@@PRODUCTION@@
+} // halo::prefill
+
+namespace {
+using namespace halo;
+using namespace halo::prefill;
+@@HEAD@@
+constexpr size_t limit = size_t{32} << 30;
+static_assert(sizeof(size_t) == 8 && sizeof(float) == 4 && sizeof(uint16_t) == 2);
+void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+size_t charge(size_t bytes) { return ((bytes + 255) / 256 + 1) * 256; }
+
+void run(uint8_t* arena, const char* shape, const core::ModelGeometry& geometry, size_t tokens, int edge) {
+    core::ModelGeometry model = geometry;
+    const size_t width = model.n_embd, picks = model.n_expert_used, ff = model.n_ff;
+    const size_t front = 4 * tokens * (picks - 1) * width;
+    if (edge != 0) {
+        check(tokens == 1 && head_arm, "boundary setup");
+        const size_t fixed = 2 * charge(4 * ff) + charge(2 * ff) + 256;
+        check(front > fixed && (front - fixed) % 256 == 0, "nonintegral boundary");
+        model.n_expert = static_cast<int64_t>((front - fixed) / 4 + (edge == 2 ? 1 : 0));
+    }
+    const size_t experts = model.n_expert;
+    const size_t logits = charge(4 * tokens * experts), gate = charge(4 * tokens * ff), hidden = charge(2 * tokens * ff);
+    const size_t packed = logits + 2 * gate + hidden;
+    check(edge == 0 ? packed < front : packed == front + (edge == 2 ? 256 : 0), "front setup");
+    detail::set_dims(model);
+    core::SessionState session{};
+    Prefill::Impl state{};
+    state.g = &model;
+    state.ss = &session;
+    Prefill caller{&state};
+    Alloc outer{};
+    outer.base = arena;
+    outer.cap = limit;
+    outer.owned = &state.owned;
+    check(mmq_plan().fallback && !mmq_plan().any && !fused_layout(tokens, false), "plan");
+    const bool accepted = caller.carve(tokens, &outer);
+    check(outer.used <= limit && state.owned.empty() && state.T == static_cast<int64_t>(tokens), "outer carve");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(arena), region = reinterpret_cast<uintptr_t>(state.region);
+    check(region >= begin && region - begin <= outer.used && state.region_bytes <= outer.used - (region - begin), "region");
+    const size_t moe = moe_set_bytes(tokens, model.n_expert, false);
+    check(moe <= state.region_bytes && state.emb == state.gated && reinterpret_cast<uintptr_t>(state.gated) == region, "region alias");
+    auto offset = [&](const void* p) -> size_t {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(p);
+        check(addr >= region && addr - region < moe && addr % 256 == 0, "pointer bounds");
+        return addr - region;
+    };
+    size_t cursor = 0;
+    auto item = [&](const void* ptr, size_t bytes) {
+        check(offset(ptr) == cursor && charge(bytes) <= moe - cursor, "MoE offset");
+        cursor += charge(bytes);
+    };
+    if (!head_arm) item(state.logits, 4 * tokens * experts);
+    for (const void* p : std::initializer_list<const void*>{state.w, state.ids, state.slot_dev, state.src_dev})
+        item(p, 4 * tokens * picks);
+    item(state.Xs, 2 * tokens * picks * width);
+    item(state.GU, 8 * tokens * picks * ff);
+    item(state.Hh, 2 * tokens * picks * ff);
+    const size_t dm = offset(state.Dm);
+    item(state.Dm, 4 * tokens * picks * width);
+    if (!head_arm) {
+        item(state.sgate, 4 * tokens * ff);
+        item(state.sup, 4 * tokens * ff);
+        item(state.sh_h, 2 * tokens * ff);
+    }
+    item(state.shared, 4 * tokens * width);
+    item(state.sg, 4 * tokens);
+    check(cursor == moe, "MoE byte count");
+    check((state.logits == state.Dm) == head_arm, "front equality");
+    if (head_arm) {
+        check(offset(state.sgate) == dm + logits && offset(state.sup) == dm + logits + gate, "gate/up offsets");
+        if (edge != 0) {
+            std::cerr << "boundary " << shape << " NE=" << experts << " front=" << front << " packed=" << packed
+                      << " accepted=" << accepted << " hidden_null=" << (state.sh_h == nullptr) << '\n';
+        }
+        if (edge == 2) {
+            check(!accepted && !state.sh_h && dm + packed <= dm + 4 * tokens * picks * width, "tail overflow accepted");
+            return;
+        }
+        check(offset(state.sh_h) == dm + logits + 2 * gate && packed <= front, "hidden bound");
+    }
+    check(accepted, "unexpected carve failure");
+    if (edge == 0) {
+        std::cout << (head_arm ? "head " : "base ") << shape << ' ' << tokens << ' ' << experts << ' ' << ff << ' '
+                  << width << ' ' << picks << ' ' << moe << ' ' << dm << ' ' << offset(state.logits) << ' '
+                  << offset(state.sgate) << ' ' << offset(state.sup) << ' ' << offset(state.sh_h) << ' '
+                  << offset(state.shared) << '\n';
+    }
+}
+
+template<class Shape> void sweep(uint8_t* arena, const char* name, const core::ModelGeometry& model) {
+    check(model.n_embd == Shape::N && model.n_expert_used == Shape::KT && model.n_ff == Shape::FF &&
+          model.n_expert == Shape::NE, "model widths");
+    for (int tokens : {@@CHUNKS@@}) run(arena, name, model, static_cast<size_t>(tokens), 0);
+    if (head_arm) {
+        run(arena, name, model, 1, 1);
+        run(arena, name, model, 1, 2);
+    }
+}
+}
+int main() {
+    void* storage = mmap(nullptr, limit, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    check(storage != MAP_FAILED, "reserve virtual arena");
+    auto* arena = static_cast<uint8_t*>(storage);
+    sweep<halo::kernels::qwen4exp_dims::FlashNext>(arena, "FlashNext", halo::core::ModelGeometry{});
+    halo::kernels::selected = halo::kernels::Qwen4Shape::A3B;
+    sweep<halo::kernels::qwen4exp_dims::A3B>(arena, "A3B", halo::a3b_geometry());
+    check(munmap(storage, limit) == 0, "release virtual arena");
+}

@@ -1,0 +1,18 @@
+Candidate: 0b0cb1e318d8691b2d8a0772ddd4c92bff888b02 (qwen4exp/split-prefill-phase-aliases)
+Reference: c5f0b5d3251d4f5c2d8e1525250738fc3aaeaca3
+Binaries: reference SHA-256 8f5b937c922769c3c16b5327cc1c641946e00f0822e5f33a1a5ea1488faf9e8e;
+candidate SHA-256 4af1d4cf086ea7327cf6134b4d8f08c9dce59263ed57b651679280689cc82167.
+RTX 4090, 450 W, CUDA 13.5 Release sm_89. Swap off; fixed expert placement with
+--expert-cache 5500 --resident-experts --resident-budget-gib 35 --adapt-swaps 0.
+Each engine was launched under a Berth calibrate-worker lease; host records are in run/host.txt.
+Fixtures: conv 38 tokens, struct 98 tokens, prose 66,634 tokens built from data/bench/prefill.ids and conv.ids.
+Flags: --gpu 0 --spec 7 --adapt-swaps 0 --expert-profile data/profiles/qwen4exp-48x512.prof
+--kv int8 --expert-cache 5500 --prefill 4096 --resident-experts --resident-budget-gib 35
+--max-context 262144 --kv-resident 20480 --tokens 300.
+The 66,634-token prompt is over 64K and the 20,480-cell streamed K/V is active; both engine logs report
+`KV streaming: 20480 of 262144 cells per QSA layer in VRAM, the K/V in 3.09 GiB of pinned RAM`.
+Both engines generated 900 tokens across 3 requests with identical SHA-256
+c420a34717921f4cefc282cf19414eb688a969cca77db71b6e7214b59f5fd698; GREEDY IDENTICAL.
+In the long prompt request, both engines read 469 file blocks / 1170.1 MB from the file tier
+(DONE file_blobs=469 file_mb=1170.1). Full transcripts are run/ref.err.gz, run/new.err.gz, run/ref.out,
+run/new.out; token arrays are in run/tokens.json. No speed claim.
