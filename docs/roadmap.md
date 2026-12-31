@@ -455,3 +455,56 @@ Then the order is P1 again: pack, load, KLD, speed, identity, task gate.
 D1-D4, the D6 round trip and D8 are done (2026-11-18). D5 and D7 have their NInfer runs; the switch bar is not met, so
 the next work is the lossless levers (S2, S3, Q1-Q4) and the gates still open in [`docs/testing.md`](testing.md). P0
 runs in parallel because it needs the card, not a converter. P2 can start now that both packs load. P3 waits on Qwen.
+
+## 2026-12-31: release 0.6.0, Mistral 5 on main, family plan
+
+**0.6.0 shipped scope** ([changelog](changelog/0.6.0.md)). The release adds the second family, the exact
+draft-sampling and prefill stacks, the sm_89 mid chain, the A3B MoE tail and the serve and console batches:
+
+- Mistral 5 Nano on `main`: adapter in `src/models/mistral5/` and `src/models/mistral5/mistral5.cmake` (39 CTest
+  entries, `CUDA::cublas` PRIVATE), the MXFP8 trunk converter (`--trunk mxfp8`, 2.498 GiB saved) and runtime path
+  (`mxfp8_proj`, opt-in), the `r6144t125` bounded prefill scheduler (`kPrefillRowCap` 6,144, `kDecodeSlicePermille`
+  125), the conversation store round trip and Tekken v15 tokenizer. Gate 1 SASS record:
+  [sass-m5-compare.txt](../gates/sass-m5-compare.txt) (107 objects identical, 0 differ, 0 gone, 41 new; 2,783
+  functions identical, 0 differ, 2,212 new).
+- Prefill workspace stack #211-#220: MMQ activation load guards and Stream-K fixup with identity tables (#211); mixed
+  images and PLE rows shared (#217); A3B MMQ H/Hq shared with Dm and GU (#218); FP32 mix in the Dm tail (#213); K/V
+  staging sized to the prompt prefix (#212) and staged inside the QSA region (#215); projections packed into the
+  front of Dm (#220).
+- Speculative sampling stack #162/#165/#170: exact speculative sampling on the sparse path (#162), dense draft window
+  law (#165) and drawn drafts (#170). Sparse unseeded sampled output changes with drafts on; seeded requests and
+  temperature 0 keep the old path.
+- sm_89 mid chain runs the mixed (Q6_K, Q6_K, Q8_0) triple (35 of 36 Flash-Next GDN layers). GPU gate passed:
+  bitwise parity on all three triples, greedy identity on QFN, QFNA, A3B6, A3BB and A3B8, QFN ABBA KLD +0.00000.
+  The log is not committed under `evals/`; the release gate repeats the identity check.
+- A3B MoE tail and glue at n_ff 512 including UD-IQ4_XS: `dm_ff_ok` admits Q4_K down at 512 and `DM_PAIRS` gains
+  (23, 12). SASS record: [dm-a3b-512](../gates/dm-a3b-512/) (172 identical, 0 differ, 0 gone, 5 new).
+- Serve batch #260-#274: `GET /v1/models/{id}`, `/tokenize`, `POST /v1/completions`, `stream_options.include_usage`
+  and typed errors, `--queue-limit`, reuse-ranked parked-conversation eviction, client configs, the opt-in live
+  contract suite and the concurrency/cancellation load gate; design notes #266-#274 under `docs/internal/`.
+- Console glass-box telemetry page and Halocline column UI: 32 KiB seqlock page at `/dev/shm/halo-telem-<port>`,
+  five-view Command Deck, 48 layer cores, three lenses, CPU canvas only.
+- Research site: Mistral 5 page, single-GPU Ada (sm_89) positioning, model-family roadmap and the 0.6.0 quality
+  reflection.
+- Dropped: the `few_mmq` dense tile (branch `bp/s2-mmvq`). Its GPU gate failed: `few_mmq_parity` segfaulted on the card
+  and the ABBA regressed 27B decode at 350 W (-30.5% conv, -56.2% struct, -7.2% prose), KLD +0.00000. The existing
+  MMVQ path stays; no `kMmvqMaxRows` change ships.
+
+**GPU gates.** The combined release gate [m5-v060.md](../gates/m5-v060.md) is pending on the reference card: Qwen
+regression against v0.5.5 (greedy identity, 100-chunk KLD, ABBA), Mistral 5 (GPU suite, serve smoke, greedy identity,
+KLD base generation and 100-chunk KLD, ABBA) and the console telemetry page. The spec stack sampling gates, the prefill
+stack gate and the A3B MoE gate are also pending; the console telemetry greedy checks passed and the closed ABBA arms
+were still running when 0.6.0 was cut. No Mistral 5 speed, greedy identity or 100-chunk KLD number is recorded on
+`main` yet. CPU checks on the integration build: 948/948 targets, ctest 143/145 (2 environment-only), serve 1,275,
+console 50 and site 44 tests OK.
+
+**0.6.1 pending levers:** the 2-bit head shortlist, dual-stream graph overlap, weighted per-layer `.prof`, GDP
+mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, DFlash2 drafter work, packed
+prompt reads (#251), the 27B drafter, the A3B-Halo-24GB recipe and imatrix, and the Mistral 5 KLD base with its
+100-chunk gate and the IQ3_S decision.
+
+**Family plan (maintainer, 2026-12-31).** Qwen4 and Mistral 5 are the current families on `main`. Mistral 5 is the new
+family in 0.6.0. Muse-Glimmer-1.5 (dense) comes later on the 27B dense line. DeepSeek and NVIDIA model families are
+deferred until they run reliably on our hardware; they are not planned for `main` soon. Uncensored and community
+fine-tunes of supported models run through the same architecture adapters from their packs, with no new family branch.
+This section supersedes the earlier P3/P4 and multi-model phase notes above where they disagree.

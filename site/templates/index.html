@@ -148,27 +148,16 @@
               <td>{{ v('families.muse.note') }}.</td>
             </tr>
             <tr>
-              <th scope="row">{{ v('families.deepseek.family') }}</th>
-              <td>{{ v('families.deepseek.model') }}</td>
-              <td>{{ v('families.deepseek.state') }} · {{ v('families.deepseek.phase') }}</td>
-              <td>{{ v('families.deepseek.note') }}.</td>
-            </tr>
-            <tr>
-              <th scope="row">{{ v('families.inkling.family') }}</th>
-              <td>{{ v('families.inkling.model') }}</td>
-              <td>{{ v('families.inkling.state') }} · {{ v('families.inkling.phase') }}</td>
-              <td>{{ v('families.inkling.note') }}.</td>
-            </tr>
-            <tr>
-              <th scope="row">{{ v('families.nemotron.family') }}</th>
-              <td>{{ v('families.nemotron.model') }}</td>
-              <td>{{ v('families.nemotron.state') }} · {{ v('families.nemotron.phase') }}</td>
-              <td>{{ v('families.nemotron.note') }}.</td>
+              <th scope="row">{{ v('families.deferred.family') }}</th>
+              <td>{{ v('families.deferred.model') }}</td>
+              <td>{{ v('families.deferred.state') }} · {{ v('families.deferred.phase') }}</td>
+              <td>{{ v('families.deferred.note') }}.</td>
             </tr>
           </tbody>
         </table>
       </div>
       <p class="note">{{ v('families.planned.after_note') }}</p>
+      <p class="note">{{ v('families.finetunes') }}</p>
 
       <p class="install-link">The install path, from checkout to a served model, is <a href="{{ v('machine.commands.serve_dense.text').href }}">in the README</a>. This site does not repeat it.</p>
     </div>

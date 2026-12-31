@@ -1708,14 +1708,14 @@ def build_mistral5() -> Dataset:
     ds.add("pack.experts_name", "MXFP4 experts", nemo(12))
     ds.add("pack.experts_detail", "trained as MXFP4", nemo(12))
     ds.add("pack.experts_status", "ship as MXFP4", nemo(12))
-    ds.add("pack.default", "native MXFP4 experts with the BF16 trunk", root(42))
+    ds.add("pack.default", "native MXFP4 experts with the BF16 trunk", line_with(root_readme, "native MXFP4 experts with the BF16 trunk"))
     ds.add("pack.q8_name", "UD-Q8_K_XL", gate(63))
     ds.add("pack.q8_role", "flagship, reference precision", "site: pack recommendation (reviews/iq3s-vs-q8-why.md, 2026-12-31; gates/m5-v060.md line 63)")
     ds.add("pack.q8_experts", "the exact MXFP4 blobs", gate(257))
     ds.add("pack.q8_trunk_count", "1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 B, 0.8% of tensor bytes)", gate(257))
     ds.add("pack.q8_bf16_share", "99.2%", "computed: 100% minus the 0.8% Q8_0 tensor bytes at gates/m5-v060.md (257)", "text")
     ds.add("pack.trunk_name", "MXFP8 trunk", br(194))
-    ds.add("pack.trunk_option", "MXFP4 experts with an MXFP8 block-32 trunk", "site: opt-in pack option (docs/mistral5-performance.md line 8; README.md line 42)")
+    ds.add("pack.trunk_option", "MXFP4 experts with an MXFP8 block-32 trunk", "site: opt-in pack option (docs/mistral5-performance.md line 8; README.md Models on main)")
     ds.add("pack.trunk_detail", "E4M3 block-32 with stored UE8M0 scales", plan(343))
     ds.add("pack.trunk_derived", "derived UE8M0 scales for the 32 GDP layers and the untied head", conv(1707))
     ds.add("pack.trunk_status", "at load; lossy", line_with("docs/configuration/index.md", "| `trunk` | engine"))
@@ -1801,10 +1801,9 @@ def build_mistral5() -> Dataset:
 
 def build_families() -> Dataset:
     """The model-family roadmap and the single-GPU Ada (sm_89) positioning. Supported rows come from the
-    repository docs; the roadmap phases come from the 2026-12-31 plan."""
+    repository docs; the 2026-12-31 family plan defers other families until they run reliably here."""
     ds = Dataset("families")
     phase = "plan: mistral5-main-blueprint.md Multi-model maturity phases"
-    wave = "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST"
     desc = "plan: repo-description-draft.md (2026-12-31)"
     label = "site: site navigation label"
 
@@ -1816,19 +1815,22 @@ def build_families() -> Dataset:
 
     ds.add("nav.supported", "Supported now", label)
     ds.add("nav.next", "Next", label)
-    ds.add("nav.planned", "Planned", label)
-    ds.add("nav.planned_title", "Planned families", label)
-    ds.add("nav.planned_note", "The roadmap past the next family", label)
+    ds.add("nav.planned", "Deferred", label)
+    ds.add("nav.planned_title", "Other families", label)
+    ds.add("nav.planned_note", "Deferred until they run reliably here", label)
 
     ds.add("supported.family", "Qwen4", line_with("docs/models/index.md", "Qwen4 family"))
     ds.add("supported.state", "supported today", "site: family status label")
     ds.add("supported.path", "sparse and dense paths", "site: family path label")
-    ds.add("supported.note", "three models", f"docs/models/index.md line 7")
+    ds.add("supported.note", "three models", "docs/models/index.md line 7")
 
-    ds.add("mistral5.state", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("mistral5.state", "supported today", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("mistral5.phase", "v0.6.0", phase)
     ds.add("mistral5.path", "new architecture adapter", desc)
     ds.add("mistral5.note", "second model family, on main in v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+
+    policy = "site: docs/roadmap.md 2026-12-31 family plan"
+    wave = "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST"
 
     ds.add("muse.family", "Muse-Glimmer-1.5", wave)
     ds.add("muse.model", "Muse-Glimmer-1.5 dense", wave)
@@ -1837,30 +1839,16 @@ def build_families() -> Dataset:
     ds.add("muse.path", "dense line", wave)
     ds.add("muse.note", "dense, planned to ride the 27B dense line later", wave)
 
-    ds.add("deepseek.family", "deepseek41", phase)
-    ds.add("deepseek.model", "DeepSeek-V4.1-Flash", line_with("README.md", "DeepSeek-V4.1-Flash"))
-    ds.add("deepseek.state", "planned", phase)
-    ds.add("deepseek.phase", "v0.7.0", phase)
-    ds.add("deepseek.path", "sparse indexing", phase)
-    ds.add("deepseek.note", "shares DSA/MLA sparse indexing and tiers the VMM expert cache", "plan: mistral5-main-blueprint.md Phase 3 (v0.7.0)")
+    ds.add("deferred.family", "Other families", policy)
+    ds.add("deferred.model", "DeepSeek and NVIDIA models", policy)
+    ds.add("deferred.state", "deferred", policy)
+    ds.add("deferred.phase", "no version planned", policy)
+    ds.add("deferred.note", "not planned for main soon; they join when they run reliably on our hardware", policy)
 
-    ds.add("inkling.family", "inkling2", phase)
-    ds.add("inkling.model", "Inkling 2 Mini", line_with("README.md", "Inkling 2 Mini"))
-    ds.add("inkling.state", "planned", phase)
-    ds.add("inkling.phase", "v0.8.0", phase)
-    ds.add("inkling.path", "new adapter", phase)
-    ds.add("inkling.note", "planned architecture adapter", "plan: mistral5-main-blueprint.md Phase 4 (v0.8.0)")
-
-    ds.add("nemotron.family", "nemotron", phase)
-    ds.add("nemotron.model", "Nemotron-Cascade 30B-A3B", line_with("README.md", "Nemotron-Cascade 30B-A3B"))
-    ds.add("nemotron.state", "planned", phase)
-    ds.add("nemotron.phase", "v0.8.0", phase)
-    ds.add("nemotron.path", "new adapter", phase)
-    ds.add("nemotron.note", "planned architecture adapter", "plan: mistral5-main-blueprint.md Phase 4 (v0.8.0)")
-
-    ds.add("overview", "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.", "site: docs/models/index.md line 7 and README.md line 32 (release 0.6.0)")
-    ds.add("planned.summary", "More families planned", phase)
-    ds.add("planned.after_note", "Roadmap: Qwen4 supported today; Mistral 5 on main in v0.6.0; Muse-Glimmer-1.5 dense later on the 27B dense line; deepseek41 in v0.7.0; inkling2 and nemotron in v0.8.0. A future family has no page until its engine work and gates land.", "site: roadmap order from docs/models/index.md, release 0.6.0 and the 2026-12-31 family plan")
+    ds.add("finetunes", "Uncensored and community fine-tunes of supported models run through the same architecture adapters from their packs, with no new family branch.", policy)
+    ds.add("overview", "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.", "site: docs/models/index.md line 7 and README.md Models on main (release 0.6.0)")
+    ds.add("planned.summary", "Muse-Glimmer-1.5 dense later", policy)
+    ds.add("planned.after_note", "Roadmap: Qwen4 and Mistral 5 on main today; Muse-Glimmer-1.5 dense later on the 27B dense line; DeepSeek and NVIDIA model families deferred until they run reliably on our hardware. A future family has no page until its engine work and gates land.", policy)
     return ds
 
 

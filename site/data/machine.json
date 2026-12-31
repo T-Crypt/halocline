@@ -29,9 +29,9 @@
         "name": "Qwen3.8-Flash-Next",
         "arch": "Qwen3.8-Flash-Next (qwen4_exp)",
         "role": "the sparse path",
+        "weights_bytes": 93672359738,
         "params_b": 125,
-        "active_b": 6,
-        "weights_bytes": 93672359738
+        "active_b": 6
       },
       "dense": {
         "name": "Qwen3.8-27B",
@@ -47,24 +47,24 @@
     },
     "commands": {
       "build": {
-        "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
-        "line": 86
+        "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
+        "line": 84
       },
       "test": {
-        "text": "ctest --test-dir build -L cpu -j 16\nctest --test-dir build -L gpu -j 1\n.venv/bin/python -m unittest discover -s serve/tests -t .",
-        "line": 99
+        "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
+        "line": 84
       },
       "convert": {
-        "text": ".venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \\\n    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo\n.venv/bin/python tools/convert/gguf_qwen35.py verify Qwen3.8-27B-UD-Q4_K_XL-vision.halo \\\n    Qwen3.8-27B-UD-Q4_K_XL.gguf --mmproj mmproj-BF16.gguf",
-        "line": 114
+        "text": ".venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \\\n    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo",
+        "line": 93
       },
       "serve_dense": {
         "text": "build/bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \\\n    --spec 8 --long-context --vision dynamic",
-        "line": 137
+        "line": 107
       },
       "quality": {
         "text": "build/bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL-vision.halo --quality 100 \\\n    --kld-base qwen38-27b-bf16-base.kld -- --kv int8",
-        "line": 127
+        "line": 100
       }
     },
     "platforms": {
@@ -108,20 +108,20 @@
     }
   },
   "_sources": {
-    "commands.build.line": "README.md line 86",
-    "commands.build.text": "README.md line 86",
-    "commands.convert.line": "README.md line 114",
-    "commands.convert.text": "README.md line 114",
-    "commands.quality.line": "README.md line 127",
-    "commands.quality.text": "README.md line 127",
-    "commands.serve_dense.line": "README.md line 137",
-    "commands.serve_dense.text": "README.md line 137",
-    "commands.test.line": "README.md line 99",
-    "commands.test.text": "README.md line 99",
-    "credits.basalt_author": "README.md line 244",
-    "credits.infernix_author": "README.md line 246",
-    "credits.strata_author": "README.md line 243",
-    "formats.bf16": "README.md line 166",
+    "commands.build.line": "README.md line 84",
+    "commands.build.text": "README.md line 84",
+    "commands.convert.line": "README.md line 93",
+    "commands.convert.text": "README.md line 93",
+    "commands.quality.line": "README.md line 100",
+    "commands.quality.text": "README.md line 100",
+    "commands.serve_dense.line": "README.md line 107",
+    "commands.serve_dense.text": "README.md line 107",
+    "commands.test.line": "README.md line 84",
+    "commands.test.text": "README.md line 84",
+    "credits.basalt_author": "README.md line 136",
+    "credits.infernix_author": "README.md line 136",
+    "credits.strata_author": "README.md line 136",
+    "formats.bf16": "README.md line 29",
     "formats.q8_0": "evals/2026-11-17/halocline-dense-load/README.md line 23",
     "gates.build.result": "docs/testing.md line 10",
     "gates.cpu.result": "docs/testing.md line 12",
@@ -141,23 +141,23 @@
     "labels.p99": "docs/precision/quality.md line 25",
     "models.dense.arch": "docs/internal/SPECS.md line 42",
     "models.dense.name": "docs/internal/SPECS.md line 42",
-    "models.dense.served_context": "README.md line 40",
-    "models.dense.served_kv": "README.md line 40",
+    "models.dense.served_context": "README.md line 39",
+    "models.dense.served_kv": "README.md line 39",
     "models.dense.target": "README.md line 39",
-    "models.sparse.active_b": "README.md line 34",
+    "models.sparse.active_b": "README.md line 37",
     "models.sparse.arch": "docs/internal/SPECS.md line 41",
     "models.sparse.name": "docs/internal/SPECS.md line 41",
-    "models.sparse.params_b": "README.md line 34",
+    "models.sparse.params_b": "README.md line 37",
     "models.sparse.role": "docs/internal/SPECS.md line 41",
-    "models.sparse.weights_bytes": "README.md line 36",
+    "models.sparse.weights_bytes": "README.md line 37",
     "platforms.wsl.cuda": "docs/platforms.md line 10",
     "platforms.wsl.distro": "docs/platforms.md line 29",
     "platforms.wsl.mnt": "docs/platforms.md line 32",
     "platforms.wsl.name": "docs/platforms.md line 29",
     "platforms.wsl.status": "docs/windows.md line 1",
     "platforms.wsl.vram_floor_mib": "docs/platforms.md line 31",
-    "project.licence": "README.md line 12",
-    "project.status": "README.md line 12",
+    "project.licence": "README.md line 10",
+    "project.status": "README.md line 10",
     "software.cmake": "docs/internal/SPECS.md line 32",
     "software.cuda": "docs/internal/SPECS.md line 30",
     "software.driver": "docs/internal/SPECS.md line 29",

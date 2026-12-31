@@ -215,17 +215,24 @@ class DataFileTests(unittest.TestCase):
         self.assertIn("basalt-quality-v2", data["quality"]["external_name"])
 
     def test_family_roadmap(self):
-        data = extract.build_families().as_json()["values"]
+        raw = extract.build_families().as_json()
+        data = raw["values"]
         self.assertEqual(data["supported"]["family"], "Qwen4")
         self.assertEqual(data["supported"]["state"], "supported today")
-        self.assertEqual(data["mistral5"]["state"], "on main")
+        self.assertEqual(data["mistral5"]["state"], "supported today")
         self.assertEqual(data["mistral5"]["phase"], "v0.6.0")
-        self.assertEqual(data["deepseek"]["phase"], "v0.7.0")
-        self.assertEqual(data["inkling"]["phase"], "v0.8.0")
-        self.assertEqual(data["nemotron"]["phase"], "v0.8.0")
+        self.assertEqual(data["deferred"]["state"], "deferred")
+        self.assertEqual(data["deferred"]["phase"], "no version planned")
+        self.assertIn("DeepSeek", data["deferred"]["model"])
+        self.assertNotIn("deepseek", data)
+        self.assertNotIn("inkling", data)
+        self.assertNotIn("nemotron", data)
+        self.assertNotIn("v0.7.0", str(raw))
+        self.assertNotIn("v0.8.0", str(raw))
         self.assertIn("27B", data["muse"]["note"])
         self.assertIn("Mistral 5 Nano", data["overview"])
-        self.assertIn("v0.8.0", data["planned"]["after_note"])
+        self.assertIn("fine-tunes", data["finetunes"])
+        self.assertIn("deferred", data["planned"]["after_note"])
 
 
 if __name__ == "__main__":
