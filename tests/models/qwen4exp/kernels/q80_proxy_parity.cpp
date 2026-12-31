@@ -14,6 +14,7 @@
 #include "halo/models/qwen4exp/kernels/q80_vhead.hpp"
 #include "halo/kernels/sampler.hpp"
 #include "halo/kernels/head_rows.hpp"
+#include "proxy_list_check.hpp"
 #include "halo/models/qwen4exp/kernels/verify_kernels.hpp"
 
 #include <cuda_fp16.h>
@@ -234,6 +235,9 @@ int main(int argc, char** argv) {
         ck(cudaMemset(pb, 0, pbytes), "pb0");
         k::q80_proxy_pack(wp, 0, nsub, pb, nsub, s, d_map, n_in);
         std::vector<float> a((size_t) nsub);
+        ProxyListBufs lb;
+        ProxyListCheck lc_map, lc_copy;
+        if (!lb.alloc()) { std::printf("list buffers\n"); return 1; }
         int miss_map = 0, miss_copy = 0, miss_cpu = 0, ties = 0;
         double max_rel = 0, sum_rel = 0, sum_bias = 0;
         int n_rel = 0;
@@ -261,6 +265,16 @@ int main(int argc, char** argv) {
             ck(cudaStreamSynchronize(s), "sync");
             ck(cudaMemcpy(a.data(), y0, a.size() * 4, cudaMemcpyDeviceToHost), "a");
             ck(cudaMemcpy(hxq.data(), xq, hxq.size(), cudaMemcpyDeviceToHost), "xq");
+            for (int v = 0; v < 2; ++v) {   // drawn drafts: the list kernel on the same inputs, by map and from the copy
+                int id0 = 0;
+                float p0 = 0;
+                ck(cudaMemcpy(&id0, d_id + v, 4, cudaMemcpyDeviceToHost), "id0");
+                ck(cudaMemcpy(&p0, d_p + v, 4, cudaMemcpyDeviceToHost), "p0");
+                if (!k::q80_proxy_list(v == 0 ? pb : pa, v == 0 ? wp : wgp, xq, nsub, nsub, d_map, lb.id, lb.p, lb.rows,
+                                       lb.ex, lb.n, scratch, s, v == 0, n_in)) { std::printf("list refused\n"); fail = 1; break; }
+                ck(cudaStreamSynchronize(s), "sync");
+                (v == 0 ? lc_map : lc_copy).compare(lb, id0, p0, map, a);
+            }
             int best = -1;
             for (int i = 0; i < nsub; ++i)
                 if (map[(size_t) i] >= 0 && (best < 0 || a[(size_t) i] > a[(size_t) best])) best = i;
@@ -303,6 +317,10 @@ int main(int argc, char** argv) {
                     trials, nsub, miss_map, miss_copy % 1000, miss_copy >= 1000 ? "NO" : "yes", miss_cpu, ties,
                     sum_rel / std::max(1, n_rel), sum_bias / std::max(1, n_rel), max_rel);
         if (miss_map > trials / 100 || miss_copy >= 1000 || max_rel > 0.5) fail = 1;
+        lc_map.report("q80 proxy by map");
+        lc_copy.report("q80 proxy copy");
+        if (!lc_map.ok() || !lc_copy.ok()) fail = 1;
+        lb.release();
         // 4. cold microbench at this shape: the two-stage argmax against the streamed head + mask + top-prob
         void* flush = nullptr;
         ck(cudaMalloc(&flush, 512u << 20), "flush");

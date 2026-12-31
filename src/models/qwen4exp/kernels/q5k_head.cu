@@ -503,6 +503,46 @@ __global__ void __launch_bounds__(512) q5k_proxy_final_kernel(const Q5KBlock* __
     px::pick(f, n, n_tiles, map, part, out_id, out_prob);
 }
 
+// q5k_proxy_final_kernel for drawn drafts: the same pick and probability, and the rescored rows with their exact
+// scores to `list_rows` / `list_ex` (`*list_n` of them).
+__global__ void __launch_bounds__(512) q5k_proxy_list_kernel(const Q5KBlock* __restrict__ w,
+                                                             const Q81Block* __restrict__ x, int n_tiles,
+                                                             const int32_t* __restrict__ map,
+                                                             const float2* __restrict__ cand,
+                                                             const float2* __restrict__ part, int* __restrict__ out_id,
+                                                             float* __restrict__ out_prob, int32_t* __restrict__ list_rows,
+                                                             float* __restrict__ list_ex, int32_t* __restrict__ list_n) {
+    __shared__ __align__(16) int4 xe[80 * XS];
+    __shared__ px::Final f;
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    pdl_wait();
+    if (tid == 0) f.cnt = 0;
+    for (int i = tid; i < 80 * 4; i += blockDim.x) {
+        const int b = i / 4, pos = i % 4;
+        const Q81Block* blk = x + b;
+        const int* q8 = reinterpret_cast<const int*>(blk->qs) + pos;
+        const int u0 = __ldg(q8), u1 = __ldg(q8 + 4);
+        const unsigned dsb = __ldg(reinterpret_cast<const unsigned*>(&blk->ds));
+        const float d8 = __low2float(*reinterpret_cast<const half2*>(&dsb));
+        xe[xslot(b) + pos] = make_int4(u0, u1, DP4A(0x01010101, u0, DP4A(0x01010101, u1, 0)), __float_as_int(d8));
+    }
+    const int n = px::collect(f, n_tiles, map, cand, out_id, out_prob);
+    if (n == 0) {
+        if (tid == 0) *list_n = 0;
+        return;
+    }
+    const XCol xc[1] = {XCol{xe}};
+    for (int c = warp; c < n; c += 16) {
+        float y = 0.0f;
+        q5k_row_dev<1, 10>(w + (size_t) f.list[c] * 10, xc, &y, 1, 10, 0, lane);
+        if (lane == 0) f.ex[c] = y;
+    }
+    __syncthreads();
+    px::write_list(f, n, list_rows, list_ex, list_n);
+    if (warp != 0) return;
+    px::pick(f, n, n_tiles, map, part, out_id, out_prob);
+}
+
 }  // namespace
 
 size_t q5k_proxy_bytes(int64_t n_cap) { return px::bytes(n_cap); }
@@ -537,6 +577,30 @@ bool q5k_proxy_top1(const void* proxy, const void* q5k_rows, const void* x_q8_1,
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         halo::log::error("halo", "q5k_proxy_top1: %s", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
+
+bool q5k_proxy_list(const void* proxy, const void* q5k_rows, const void* x_q8_1, int n_rows, int64_t n_cap,
+                    const int32_t* map, int* out_id, float* out_prob, int32_t* list_rows, float* list_ex,
+                    int32_t* list_n, void* scratch, void* stream) {
+    if (n_rows <= 0 || n_rows > n_cap || !proxy || !q5k_rows || !x_q8_1 || !map || !out_id || !out_prob ||
+        !list_rows || !list_ex || !list_n || !scratch)
+        return false;
+    const int tiles = (int) px::tiles(n_rows);
+    const uint4* wq = (const uint4*) proxy;
+    const uint32_t* sc = (const uint32_t*) px::scales(const_cast<void*>(proxy), n_cap);
+    float2* cand = (float2*) scratch;
+    float2* part = cand + (size_t) px::tiles(n_cap) * px::kPer;
+    launch_pdl(px::score_kernel<>, dim3((unsigned) tiles), dim3(128), 0, (cudaStream_t) stream, wq, sc,
+               (const px::X81*) x_q8_1, n_rows, map, cand, part);
+    launch_pdl(q5k_proxy_list_kernel, dim3(1), dim3(512), 0, (cudaStream_t) stream, (const Q5KBlock*) q5k_rows,
+               (const Q81Block*) x_q8_1, tiles, map, (const float2*) cand, (const float2*) part, out_id, out_prob,
+               list_rows, list_ex, list_n);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        halo::log::error("halo", "q5k_proxy_list: %s", cudaGetErrorString(e));
         std::exit(1);
     }
     return true;

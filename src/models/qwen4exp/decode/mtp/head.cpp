@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "halo/models/qwen4exp/decode/mtp_vocab.hpp"
 #include "halo/models/qwen4exp/kernels/q80_vhead.hpp"
 
 namespace halo::core {
@@ -96,11 +97,10 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
     if (!draft_vocab_.empty() && !layout.count) { err = "mtp: invalid draft vocabulary file"; return false; }
     const int64_t n_raw = layout.count, n_base = layout.base;
     const int32_t* ids = (const int32_t*) layout.raw.data();
-    for (int64_t i = 0; i < n_raw; ++i)
-        if (ids[i] < 0 || ids[i] >= n_vocab_) {
-            err = "mtp: the draft vocabulary holds a token id outside the vocabulary";
-            return false;
-        }
+    if (const std::string verr = draft_vocab_error(ids, n_raw, n_vocab_); !verr.empty()) {
+        err = verr;
+        return false;
+    }
     if (cudaMalloc((void**) &head_logits_, layout.logits) != cudaSuccess) {
         err = "mtp: the draft logits do not fit";
         return false;
