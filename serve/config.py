@@ -19,6 +19,7 @@ from serve.util.console import tagged
 MIN_SLOT_CONTEXT = 256          # the least context a slot is given when --max-context is shared
 CONFIG_VERSION = 2                          # the config file's "version"; a file without one is this format's first
 PARALLEL_MAX = 8                            # the engine's batch slots
+QUEUE_LIMIT_DEFAULT = 16                    # requests waiting for a turn or a slot; awaits a measured burst
 CONFIG_PATHS = ("model", "tokenizer", "image-dir")       # relative to the config file
 # a model entry's own, and what it may also inherit from the top-level "engine"; other server options are the server's
 ENTRY_OPTIONS = frozenset({"model", "alias"})
@@ -482,6 +483,17 @@ def parallel_count(text: str) -> int:
     return n
 
 
+def queue_count(text: str) -> int:
+    """argparse type: the waiting queue limit, a whole number >= 1 (0 is refused: there is no unlimited setting)."""
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number >= 1, not {text!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number >= 1, not {n}")
+    return n
+
+
 def budget_count(text: str) -> int:
     """argparse type: a token count, a whole number >= 0 (0: none)."""
     try:
@@ -533,6 +545,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--slot-full-context", action="store_true",
                     help="with --parallel, give every slot the whole --max-context instead of an equal part: N slots "
                          "cost N times the KV cache")
+    ap.add_argument("--queue-limit", type=queue_count, default=QUEUE_LIMIT_DEFAULT, metavar="N",
+                    help="the most generation requests that may wait for a turn or a free slot; a further one gets "
+                         f"HTTP 429 with code queue_full (default {QUEUE_LIMIT_DEFAULT}, 0 refused; the default awaits "
+                         "a measured burst)")
     ap.add_argument("--config", metavar="FILE",
                     help="a JSON file {\"server\": {...}, \"engine\": {...}, \"models\": [{\"model\": FILE, ...}]}: settings "
                          "named without the dashes. \"server\" holds what the server shares, \"engine\" what applies to "
