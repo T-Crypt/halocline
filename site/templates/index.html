@@ -9,7 +9,7 @@
       <p class="eyebrow">{{ v('families.engine.headline') }}</p>
       <h1>halocline</h1>
       <p class="tagline">The engine that hides nothing.</p>
-      <p class="lede">A research record of one {{ v('families.engine.model') }} inference engine for {{ v('families.engine.arches') }}: the model families it runs, the numbers it measured, the runs behind them, and the questions still open. Scroll to descend. The gauge reads context depth.</p>
+      <p class="lede">A research record of a {{ v('families.engine.model') }} inference engine for {{ v('families.engine.arches') }}: the model families it runs, the numbers it measured, the runs behind them, and the questions still open. Scroll to descend. The gauge reads context depth.</p>
       <ul class="facts">
         <li>
           <span class="fact-label">Single GPU</span>
@@ -46,7 +46,7 @@
 
       <div class="two-col">
         <div class="panel">
-          <h3>The one machine</h3>
+          <h3>The reference machine</h3>
           <dl class="spec-list">
             <div><dt>Target</dt><dd>{{ v('families.engine.arches') }} {{ m.src('families.engine.arches') }}</dd></div>
             <div><dt>{{ v('families.engine.reference') }}</dt><dd>{{ v('machine.gpu.name') }} {{ m.src('machine.gpu.name') }}</dd></div>
@@ -123,7 +123,7 @@
 
       <div class="split-head" id="families">
         <h2>Model families</h2>
-        <p>{{ v('families.engine.note') }} {{ v('families.engine.model') }} inference targets {{ v('families.engine.arches') }}.</p>
+        <p>{{ v('families.overview') }} {{ v('families.engine.note') }} {{ v('families.engine.model') }} inference targets {{ v('families.engine.arches') }}.</p>
       </div>
       <div class="table-wrap">
         <table class="data-table family-table">
@@ -139,7 +139,7 @@
               <th scope="row">{{ v('mistral5.model.family') }}</th>
               <td><a href="models/mistral5.html">{{ v('mistral5.model.name') }}</a> ({{ v('mistral5.model.codename') }})</td>
               <td>{{ v('families.mistral5.state') }} · {{ v('families.mistral5.phase') }}</td>
-              <td>{{ v('mistral5.status.most_promising') }}; {{ v('families.mistral5.path') }}.</td>
+              <td>{{ v('families.mistral5.note') }}; {{ v('families.mistral5.path') }}.</td>
             </tr>
             <tr>
               <th scope="row">{{ v('families.muse.family') }}</th>

@@ -1623,6 +1623,11 @@ def build_mistral5() -> Dataset:
     fp8_doc = "docs/internal/research/halo-mistral-2026-12/FP8-CACHE.md"
     nemo_doc = "docs/internal/research/halo-mistral-2026-12/NEMOCHONK-4090.md"
     perf_doc = "docs/mistral5-performance.md"
+    qfn_doc = "docs/mistral5-qfn-matrix.md"
+    gate_doc = "gates/m5-v060.md"
+    change_doc = "docs/changelog/0.6.0.md"
+    models_doc = "docs/models/index.md"
+    root_readme = "README.md"
 
     def br(line):
         return f"{readme_doc} line {line}"
@@ -1642,6 +1647,21 @@ def build_mistral5() -> Dataset:
     def conv(line):
         return f"commit:b8fee339:docs/mistral5-performance.md line {line}"
 
+    def qfn(line):
+        return f"{qfn_doc} line {line}"
+
+    def gate(line):
+        return f"{gate_doc} line {line}"
+
+    def change(line):
+        return f"{change_doc} line {line}"
+
+    def models(line):
+        return f"{models_doc} line {line}"
+
+    def root(line):
+        return f"{root_readme} line {line}"
+
     # identity and status
     ds.add("model.family", "Mistral 5", br(6))
     ds.add("model.name", "Mistral 5 Nano Preview", br(13))
@@ -1652,9 +1672,9 @@ def build_mistral5() -> Dataset:
     ds.add("model.license", "Mistral 5 Ecosystem Open-Weight License", br(29))
     ds.add("status.phase", "v0.6.0", "plan: mistral5-main-blueprint.md Multi-model maturity phases (Phase 1 v0.6.0: mistral5)")
     ds.add("status.on_main", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
-    ds.add("status.phase_note", "Mistral 5 Nano joins main in v0.6.0; its GPU gates (greedy identity, KLD, ABBA) are in gates/m5-v060.md and have not run yet.", "site: release state v0.6.0 and gates/m5-v060.md")
+    ds.add("status.phase_note", "Mistral 5 Nano is on main in v0.6.0; its GPU gates (greedy identity, 100-chunk KLD, ABBA) are in gates/m5-v060.md and have not run yet.", "site: release state v0.6.0 and gates/m5-v060.md")
     ds.add("status.tagline", "The second model family, on main in v0.6.0.", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
-    ds.add("status.nav_note", "v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("status.nav_note", "on main from v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("status.card", "A new architecture adapter on the single-GPU Ada path: 95.2B total, 6.7B active.", "plan: mistral5-main-blueprint.md objective")
     ds.add("status.most_promising", "the second model family", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
 
@@ -1688,13 +1708,25 @@ def build_mistral5() -> Dataset:
     ds.add("pack.experts_name", "MXFP4 experts", nemo(12))
     ds.add("pack.experts_detail", "trained as MXFP4", nemo(12))
     ds.add("pack.experts_status", "ship as MXFP4", nemo(12))
+    ds.add("pack.default", "native MXFP4 experts with the BF16 trunk", root(42))
+    ds.add("pack.q8_name", "UD-Q8_K_XL", gate(63))
+    ds.add("pack.q8_role", "flagship, reference precision", "site: pack recommendation (reviews/iq3s-vs-q8-why.md, 2026-12-31; gates/m5-v060.md line 63)")
+    ds.add("pack.q8_experts", "the exact MXFP4 blobs", gate(257))
+    ds.add("pack.q8_trunk_count", "1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 B, 0.8% of tensor bytes)", gate(257))
+    ds.add("pack.q8_bf16_share", "99.2%", "computed: 100% minus the 0.8% Q8_0 tensor bytes at gates/m5-v060.md (257)", "text")
     ds.add("pack.trunk_name", "MXFP8 trunk", br(194))
+    ds.add("pack.trunk_option", "MXFP4 experts with an MXFP8 block-32 trunk", "site: opt-in pack option (docs/mistral5-performance.md line 8; README.md line 42)")
     ds.add("pack.trunk_detail", "E4M3 block-32 with stored UE8M0 scales", plan(343))
     ds.add("pack.trunk_derived", "derived UE8M0 scales for the 32 GDP layers and the untied head", conv(1707))
     ds.add("pack.trunk_status", "at load; lossy", line_with("docs/configuration/index.md", "| `trunk` | engine"))
     ds.add("pack.iq3s_name", "IQ3_S pack", perf(52))
     ds.add("pack.iq3s_detail", "source-quantized trunk and per-layer IQ experts", perf(52))
-    ds.add("pack.iq3s_role", "optional low-RAM, pending KLD gate", "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST (IQ3_S as a low-RAM option)")
+    ds.add("pack.iq3s_mix", "per-layer mixed IQ2/IQ3 target blobs", qfn(22))
+    ds.add("pack.iq3s_low", "some layers at 2 bits", "site: IQ3_S per-layer mixed IQ2/IQ3 blobs (docs/mistral5-qfn-matrix.md line 22; reviews/iq3s-vs-q8-why.md section 5)")
+    ds.add("pack.iq3s_role", "optional; if it is kept as a low-RAM option it also needs a 100-chunk KLD run", gate(339))
+    ds.add("pack.iq3s_kld", "no Halocline KLD run exists", "site: no Halocline KLD run on IQ3_S (gates/m5-v060.md B5; reviews/iq3s-vs-q8-why.md)")
+    ds.add("pack.iq3s_2bit_note", "Requantizing them to about 2.7 bits is a real loss, and nobody has published its KLD.", nemo(87))
+    ds.add("pack.iq3s_keep_rule", "keep only if KLD <= about 0.005 and top-1 >= 97%, drop above about 0.02 or below 95%", gate(340))
     ds.add("pack.converter_commit", "b8fee339", conv(1704))
     ds.add("pack.scope", "the 32 GDP layers and the untied output head", conv(1707))
     ds.add("pack.values", 2768240640, conv(1712), "int")
@@ -1719,6 +1751,28 @@ def build_mistral5() -> Dataset:
     ds.add("kv.indexer_bytes", 132, fp8(12), "bytes")
     ds.add("kv.status", "BF16 default", fp8(3))
 
+    # quality screens recorded on the research branch; no 100-chunk gate on main yet
+    ds.add("quality.chunks", 20, perf(8), "int")
+    ds.add("quality.gate_chunks", 100, gate(254), "int")
+    ds.add("quality.hardware", "RTX 4090", perf(1))
+    ds.add("quality.basis", "frozen BF16 self-reference", perf(960))
+    ds.add("quality.note", "historical local development observations, not reproducible repository evidence or acceptance claims", perf(3))
+    ds.add("quality.mxfp8_name", "MXFP8 trunk", perf(8))
+    ds.add("quality.mxfp8_kld", 0.00372, perf(8), "kld")
+    ds.add("quality.mxfp8_top1", 97.27, perf(8), "pct")
+    ds.add("quality.fp8kv_name", "FP8 KV", perf(842))
+    ds.add("quality.fp8kv_experts", "MXFP4 experts, not IQ3_S", perf(842))
+    ds.add("quality.fp8kv_kld", 0.00140, perf(842), "kld")
+    ds.add("quality.fp8kv_se", 0.00022, perf(842), "kld")
+    ds.add("quality.fp8kv_top1", 98.65, perf(842), "pct")
+    ds.add("quality.not_gate", "not the 100-chunk gate", change(121))
+    ds.add("quality.gate_pending", "No 100-chunk KLD gate has run", models(28))
+    ds.add("quality.base_kind", "BF16-trunk + MXFP4-expert control", gate(258))
+    ds.add("quality.external_name", "jesdga/basalt-quality-v2", gate(342))
+    ds.add("quality.external_status", "No scorer for it exists on rel/0.6.0", gate(344))
+    ds.add("quality.external_rule", "do not invent a score", gate(345))
+    ds.add("quality.external_model_note", "do not call it an external BF16 model", gate(259))
+
     # sentinels: no Mistral 5 GPU numbers exist yet
     sentinel = "site: sentinel (no Mistral 5 GPU gate, benchmark or KLD run exists on main)"
     ds.add("pending.not_measured", "not yet measured", sentinel)
@@ -1727,7 +1781,7 @@ def build_mistral5() -> Dataset:
     ds.add("pending.kld", "not yet measured", sentinel)
     ds.add("pending.bpw", "not yet measured", sentinel)
     ds.add("pending.runtime", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
-    ds.add("pending.note", "Mistral 5 Nano is on main from v0.6.0, but no Mistral 5 GPU gate, benchmark or KLD run has landed. Every speed, KLD and full-pack bits-per-weight cell on this page is a sentinel until gates/m5-v060.md runs.", "site: pending sentinel note for the Mistral 5 page")
+    ds.add("pending.note", "Mistral 5 Nano is on main from v0.6.0. Its GPU gates (greedy identity, 100-chunk KLD, ABBA) are in gates/m5-v060.md and have not run. Every speed, KLD and full-pack bits-per-weight cell in this table is a sentinel; the branch screens in the quality section are not the gate.", "site: pending sentinel note for the Mistral 5 page")
     ds.add("pending.speed_note", "Decode and prefill wait on the v0.6.0 GPU gates in gates/m5-v060.md; no benchmark has run on the 0.6.0 engine.", "site: pending note for Mistral 5 speed")
     ds.add("pending.kld_note", "no external BF16 KLD base exists for this model", br(214))
     ds.add("pending.bpw_note", "Whole-pack bits per weight waits on the v0.6.0 GPU gate; the converter table shows only the verified derived MXFP8 set.", "site: pending note for Mistral 5 pack bpw")
@@ -1738,7 +1792,8 @@ def build_mistral5() -> Dataset:
     ds.add("sources.plan", plan_doc, "site: Mistral 5 doc path on main")
     ds.add("sources.fp8", fp8_doc, "site: Mistral 5 doc path on main")
     ds.add("sources.performance", perf_doc, "site: Mistral 5 doc path on main")
-    ds.add("sources.qfn_matrix", "docs/mistral5-qfn-matrix.md", "site: Mistral 5 doc path on main")
+    ds.add("sources.qfn_matrix", qfn_doc, "site: Mistral 5 doc path on main")
+    ds.add("sources.gates", gate_doc, "site: Mistral 5 gate request path")
     ds.add("sources.converter_commit", "b8fee339", conv(1704))
     ds.add("sources.port_note", "The Mistral 5 research docs are ported to main under docs/internal/research/halo-mistral-2026-12/, with docs/mistral5-performance.md and docs/mistral5-qfn-matrix.md beside the model guides.", "site: ported Mistral 5 docs on main")
     return ds
@@ -1757,7 +1812,7 @@ def build_families() -> Dataset:
     ds.add("engine.arches", "NVIDIA Ada (sm_89) cards", desc)
     ds.add("engine.note", "Model families run as architecture adapters in one binary.", desc)
     ds.add("engine.reference", "Reference card", desc)
-    ds.add("engine.headline", "One engine, one Ada card, several model families", "site: site positioning headline")
+    ds.add("engine.headline", "One engine, single-GPU Ada, several model families", "site: site positioning headline")
 
     ds.add("nav.supported", "Supported now", label)
     ds.add("nav.next", "Next", label)
@@ -1766,14 +1821,14 @@ def build_families() -> Dataset:
     ds.add("nav.planned_note", "The roadmap past the next family", label)
 
     ds.add("supported.family", "Qwen4", line_with("docs/models/index.md", "Qwen4 family"))
-    ds.add("supported.state", "supported now", phase)
+    ds.add("supported.state", "supported today", "site: family status label")
     ds.add("supported.path", "sparse and dense paths", "site: family path label")
-    ds.add("supported.note", "Four models on main", line_with("README.md", "Four models run on `main`"))
+    ds.add("supported.note", "three models", f"docs/models/index.md line 7")
 
-    ds.add("mistral5.state", "supported now", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("mistral5.state", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("mistral5.phase", "v0.6.0", phase)
     ds.add("mistral5.path", "new architecture adapter", desc)
-    ds.add("mistral5.note", "the second model family, on main in v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("mistral5.note", "second model family, on main in v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
 
     ds.add("muse.family", "Muse-Glimmer-1.5", wave)
     ds.add("muse.model", "Muse-Glimmer-1.5 dense", wave)
@@ -1803,8 +1858,9 @@ def build_families() -> Dataset:
     ds.add("nemotron.path", "new adapter", phase)
     ds.add("nemotron.note", "planned architecture adapter", "plan: mistral5-main-blueprint.md Phase 4 (v0.8.0)")
 
+    ds.add("overview", "Four models across two families run on main: Qwen3.8-Flash-Next, Qwen4-35B-A3B and Qwen3.8-27B in the Qwen4 family, and Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview) in Mistral 5.", "site: docs/models/index.md line 7 and README.md line 32 (release 0.6.0)")
     ds.add("planned.summary", "More families planned", phase)
-    ds.add("planned.after_note", "Mistral 5 landed on main in v0.6.0. A future family has no page until its engine work and gates land.", "site: release note for the family roadmap")
+    ds.add("planned.after_note", "Roadmap: Qwen4 supported today; Mistral 5 on main in v0.6.0; Muse-Glimmer-1.5 dense later on the 27B dense line; deepseek41 in v0.7.0; inkling2 and nemotron in v0.8.0. A future family has no page until its engine work and gates land.", "site: roadmap order from docs/models/index.md, release 0.6.0 and the 2026-12-31 family plan")
     return ds
 
 

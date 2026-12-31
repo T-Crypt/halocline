@@ -196,14 +196,36 @@ class DataFileTests(unittest.TestCase):
         self.assertEqual(data["kv"]["target_bytes"], 528)
         self.assertEqual(data["kv"]["indexer_bytes"], 132)
 
+    def test_mistral5_packs_and_quality_screens(self):
+        data = extract.build_mistral5().as_json()["values"]
+        self.assertEqual(data["pack"]["default"], "native MXFP4 experts with the BF16 trunk")
+        self.assertEqual(data["pack"]["q8_name"], "UD-Q8_K_XL")
+        self.assertEqual(data["pack"]["q8_experts"], "the exact MXFP4 blobs")
+        self.assertEqual(data["pack"]["q8_bf16_share"], "99.2%")
+        self.assertEqual(data["pack"]["iq3s_keep_rule"].split()[0], "keep")
+        self.assertEqual(data["quality"]["chunks"], 20)
+        self.assertEqual(data["quality"]["gate_chunks"], 100)
+        self.assertEqual(data["quality"]["hardware"], "RTX 4090")
+        self.assertAlmostEqual(data["quality"]["mxfp8_kld"], 0.00372, places=5)
+        self.assertAlmostEqual(data["quality"]["mxfp8_top1"], 97.27, places=2)
+        self.assertAlmostEqual(data["quality"]["fp8kv_kld"], 0.00140, places=5)
+        self.assertAlmostEqual(data["quality"]["fp8kv_se"], 0.00022, places=5)
+        self.assertAlmostEqual(data["quality"]["fp8kv_top1"], 98.65, places=2)
+        self.assertEqual(data["quality"]["gate_pending"], "No 100-chunk KLD gate has run")
+        self.assertIn("basalt-quality-v2", data["quality"]["external_name"])
+
     def test_family_roadmap(self):
         data = extract.build_families().as_json()["values"]
         self.assertEqual(data["supported"]["family"], "Qwen4")
+        self.assertEqual(data["supported"]["state"], "supported today")
+        self.assertEqual(data["mistral5"]["state"], "on main")
         self.assertEqual(data["mistral5"]["phase"], "v0.6.0")
         self.assertEqual(data["deepseek"]["phase"], "v0.7.0")
         self.assertEqual(data["inkling"]["phase"], "v0.8.0")
         self.assertEqual(data["nemotron"]["phase"], "v0.8.0")
         self.assertIn("27B", data["muse"]["note"])
+        self.assertIn("Mistral 5 Nano", data["overview"])
+        self.assertIn("v0.8.0", data["planned"]["after_note"])
 
 
 if __name__ == "__main__":
