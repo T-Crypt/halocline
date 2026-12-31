@@ -918,7 +918,12 @@ class Mistral5Parser:
             if not progressed:
                 return out
 
-    def finish(self) -> list[Event]:
+    def finish(self, capped: bool = False) -> list[Event]:
+        if capped and self.state == "call":
+            self._reset_call()
+            self.state, self.lead = "content", False
+            self.buf = ""
+            return []
         out = self.feed("", final=True)
         if self.state == "reasoning":
             if self.buf:

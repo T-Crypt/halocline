@@ -107,6 +107,10 @@ match the quality gate's to its last printed digit
 
 ## Thinking
 
+- **Mistral 5:** the v15 template has only low, high and max effort. A request that turns thinking off
+  (`enable_thinking: false`, an effort of `none`, or `reasoning_budget: 0`) renders `reasoning_effort: "low"` and ends
+  the prompt with an empty `[THINK][/THINK]` block. Assistant turns without thinking in that request's history
+  get the same empty block.
 - **Budget:** `answer-room` keeps output tokens for the close and the answer by limiting the thinking to the cap minus the reserve. A smaller
   budget (the request's, else the entry's `reasoning-budget-tokens`) still wins. Reserved space does not guarantee a complete answer.
   - `auto` (the default): the reserve is `min(max(512, cap // 4), cap // 2)`. An 8,192-token cap allows 6,144 thinking tokens and keeps
@@ -172,6 +176,25 @@ while video is on) that this model takes video parts now (image input on, a mode
   over and over), the server closes the thinking the same way (`thinking-loop-lines`, the window; `0` turns it off). An
   earlier assistant turn sent back with such a loop in its `reasoning_content` is cut where the loop starts and marked
   `[repeated lines removed]`, so the loop is not read again on every later turn of a tool chain.
+
+## Mistral 5 tool calls
+
+The JSON grammar permits an end token after each complete call, including after up to 16 spaces, tabs or newlines.
+Object alternatives inherit shared properties and required fields. A branch can exclude a field with `false`.
+
+The server stops the reply on any of these conditions, even with `--no-grammar`:
+
+- More than 32,768 generated tool tokens or 128 calls in one reply.
+- Eight consecutive calls with the same name and arguments.
+- A repeating sequence of up to 64 tokens across a 1,024-token argument window, checked every 512 tokens.
+- 256 consecutive whitespace tokens between calls or after the last call.
+
+These limits can reject intentional repetition or large batches. They do not limit reasoning or ordinary answers.
+Split large requests into smaller batches. A lower request token limit still applies.
+The server reports `length` for Chat Completions, `max_tokens` for Messages and `incomplete` for Responses.
+These limits do not indicate an engine error. Do not execute tool calls from an incomplete reply.
+All three APIs wait for a complete Mistral call before sending its arguments and token log probabilities.
+This can delay the first tool event. Check the slot for progress while the call is in progress.
 
 ## The model file's defaults
 

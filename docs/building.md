@@ -41,17 +41,19 @@ in one `.tar.gz`, with a `.sha256` beside it and the commit and toolchain in `li
 
 ## Building only some models
 
-`-DHALO_MODELS=<ids>` is a semicolon list of architecture ids; the default builds both. A model left out is not compiled
+`-DHALO_MODELS=<ids>` is a semicolon list of architecture ids; the default builds all three (qwen4exp, qwen35, mistral5). A model left out is not compiled
 at all: its C++ and CUDA sources, its kernels and its tests are skipped.
 
 | Model | Id |
 |---|---|
 | Qwen3.8-Flash-Next | `qwen4exp` |
 | Qwen3.8-27B | `qwen35` |
+| Mistral 5 Nano | `mistral5` |
 
 ```sh
 cmake -S . -B build -DHALO_MODELS=qwen4exp     # Flash-Next only
 cmake -S . -B build -DHALO_MODELS=qwen35       # the 27B only
+cmake -S . -B build -DHALO_MODELS=mistral5     # Mistral 5 Nano only
 ```
 
 An unknown id or an empty list stops the configure and names the valid ids. A pack of a model the build left out fails at

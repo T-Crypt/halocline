@@ -12,6 +12,24 @@ sys.path.insert(0, str(ROOT))
 
 from serve.models import dialect_for  # noqa: E402
 from serve.models.mistral5 import Mistral5, Mistral5Parser  # noqa: E402
+from serve.util.text import ByteTokenizer  # noqa: E402
+
+
+class Toks(ByteTokenizer):
+    SPECIALS = ByteTokenizer.SPECIALS + ["[THINK]", "[/THINK]", "[TOOL_CALLS]", "[ARGS]", "</s>"]
+
+    def token_bytes(self, token):
+        return self.SPECIALS[token - 256].encode() if token >= 256 else bytes([token])
+
+
+def service(script):
+    from serve.engine.mock import MockEngine
+    from serve.service import Service
+    tok = Toks()
+    dialect = Mistral5()
+    engine = MockEngine(tok, script + "</s>", max_context=100000, batch=2)
+    return Service(engine, tok, dialect.template(), dialect=dialect)
+
 
 SCHEMA = [{"name": "add", "parameters": {"type": "object", "properties": {
     "a": {"type": "integer"}, "b": {"type": "integer"}}}}]
@@ -144,7 +162,6 @@ class Calls(unittest.TestCase):
 class OpenAIStreamContract(unittest.TestCase):
     def chunks(self, text):
         from serve.api.openai import openai_chunks
-        from serve.tests.test_tool_generation import service
         import threading
         return list(openai_chunks(service(text), {}, [1], True, SCHEMA, 1024, threading.Event()))
 
