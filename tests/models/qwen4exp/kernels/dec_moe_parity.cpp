@@ -2,7 +2,8 @@
 //
 //     build/dec_moe_parity <shard1.gguf> [layer,layer,...] [--bench]
 //     build/dec_moe_parity --nvfp4 [--bench]     (synthetic NVFP4 experts with their scale tail, no GGUF)
-//     build/dec_moe_parity --a3b [--bench]       (synthetic Q8_0 and Q6_K-down experts at the Qwen4-35B-A3B geometry, no GGUF)
+//     build/dec_moe_parity --a3b [--bench]       (synthetic Q8_0 / Q4_K / Q5_K / Q6_K-down experts at the Qwen4-35B-A3B
+//                                                 geometry, no GGUF)
 //     build/dec_moe_parity --kq [--bench]        (synthetic Q4_K / Q5_K / Q6_K gate/up with Q5_1 / Q8_0 down, and
 //                                                 IQ2_XXS / IQ2_S / IQ3_XXS / IQ4_XS gate/up with Q5_0 down, no GGUF)
 //
@@ -13,9 +14,13 @@
 //   staged      the share of CPU misses copied from host RAM into staging: the route's, the ring's, the
 //               glue's and the stage kernel's kinds vs a CPU reference of the split, the staged lists and bytes, and the
 //               tail against the same window with those experts resident in VRAM
+//   double ref  the grouped rows and the combine (top-8 plus the shared expert) against ggml's dequantizer and double
+//               accumulation at the A3B geometry (2048/512)
+//   width       a token's grouped and combined rows bitwise equal at every window width 1..8 and every position
 // All bitwise.  --bench adds: the VRAM share's grouped call (us, GB/s of expert bytes), the combine's launches, and the
 // staged share's copy (us, GB/s over the link).
 #include "halo/artifact/gguf_reader.hpp"
+#include "halo/ggml/ggml.h"
 #include "halo/models/qwen4exp/kernels/dec_moe.hpp"
 #include "halo/kernels/elementwise.hpp"
 #include "halo/kernels/iq_kernels.hpp"
@@ -197,6 +202,299 @@ double time_us(cudaStream_t s, int iters, const std::function<void()>& f) {
     return best;
 }
 
+double half_at(const uint8_t* p) {
+    uint16_t h;
+    std::memcpy(&h, p, 2);
+    return (double) ggml_fp16_to_fp32(*(const ggml_fp16_t*) &h);
+}
+
+// ---- the double CPU reference at the A3B geometry: ggml's dequantizers (`to_float`) give each weight in fp32, the
+// dots accumulate in double.  The gate/up rows compare over the q8_1 activations the route kernel wrote (dequantized
+// to double); the down rows over the SwiGLU rows in the grouped call's scratch (its q8_1 blocks, dequantized), so both
+// compare the kernel's arithmetic alone; the combine compares the routed down rows times the router weights plus the
+// shared expert's gated row (top-8 plus one shared).
+void check_double_ref(const K::NativeExpertLayout& L, const std::vector<uint8_t>& blobs, uint8_t* d_blob, int nx,
+                      int64_t H, int64_t FF, int64_t NE, int KK, const std::vector<float>& x, cudaStream_t s, int layer) {
+    const int T = 3, n = T * KK;
+    constexpr size_t Q81 = 36;
+    std::mt19937 rng(77 + layer);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    std::vector<int32_t> ids((size_t) n);
+    for (int t = 0; t < T; ++t)
+        for (int j = 0; j < KK; ++j) ids[(size_t) (t * KK + j)] = (int32_t) ((t * 11 + j * 5) % nx);   // distinct per token
+    std::vector<float> w((size_t) n), sh((size_t) T * H), shg((size_t) T);
+    for (auto& v : w) v = std::fabs(nd(rng)) * 0.1f;
+    for (auto& v : sh) v = nd(rng);
+    for (auto& v : shg) v = 1.0f / (1.0f + std::exp(-nd(rng)));
+    std::vector<int32_t> res((size_t) NE);
+    for (int64_t e = 0; e < NE; ++e) res[(size_t) e] = (int32_t) (e % nx);
+
+    int32_t* d_ids = dmal<int32_t>((size_t) n);
+    float* d_w = dmal<float>((size_t) n);
+    float* d_sh = dmal<float>((size_t) T * H);
+    float* d_shg = dmal<float>((size_t) T);
+    float* d_x = dmal<float>((size_t) T * H);
+    uint8_t* d_xq = dmal<uint8_t>((size_t) T * (H / 32) * Q81);
+    int32_t* d_res = dmal<int32_t>((size_t) NE);
+    K::DmPlan* d_plan = dmal<K::DmPlan>(1);
+    unsigned int* d_ctr = dmal<unsigned int>(4);
+    K::DmRing* d_ring = dmal<K::DmRing>(1);
+    float* d_xm = dmal<float>((size_t) T * H);
+    uint8_t* d_xqm = dmal<uint8_t>((size_t) T * (H / 32) * Q81);
+    uint32_t* h_words = hmap<uint32_t>(64);
+    float* d_parts = dmal<float>((size_t) K::kDmCap * H);
+    float* d_bo = dmal<float>((size_t) T * H);
+    void* d_scr = dmal<uint8_t>(K::native_expert_scratch_bytes(K::kDmCap, (int) FF));
+    ck(cudaMemcpy(d_ids, ids.data(), (size_t) n * 4, cudaMemcpyHostToDevice), "ref ids");
+    ck(cudaMemcpy(d_w, w.data(), (size_t) n * 4, cudaMemcpyHostToDevice), "ref w");
+    ck(cudaMemcpy(d_sh, sh.data(), (size_t) T * H * 4, cudaMemcpyHostToDevice), "ref sh");
+    ck(cudaMemcpy(d_shg, shg.data(), (size_t) T * 4, cudaMemcpyHostToDevice), "ref shg");
+    ck(cudaMemcpy(d_x, x.data(), (size_t) T * H * 4, cudaMemcpyHostToDevice), "ref x");
+    ck(cudaMemcpy(d_res, res.data(), (size_t) NE * 4, cudaMemcpyHostToDevice), "ref res");
+    ck(cudaMemsetAsync(d_ctr, 0, 16, s), "ref ctr");
+    K::DmRouteArgs ra;
+    ra.ids = d_ids; ra.x = d_x; ra.n_tok = T; ra.k = KK; ra.n_embd = (int) H; ra.n_expert = (int) NE;
+    ra.layer = layer; ra.res0 = d_res; ra.cache_base = d_blob; ra.blob = (long long) L.bytes;
+    ra.plan = d_plan; ra.xq = d_xq; ra.ring_m = d_ring; ra.x_m = d_xm; ra.xq_m = d_xqm;
+    ra.host_seq_m = h_words; ra.ring = 1; ra.ctr = d_ctr;
+    K::dec_moe_route(ra, s);
+    ck(cudaStreamSynchronize(s), "ref route");
+    K::DmPlan P;
+    ck(cudaMemcpy(&P, d_plan, sizeof P, cudaMemcpyDeviceToHost), "ref plan");
+    if (P.counts[1] != n || P.counts[2] != 0) {
+        std::printf("  double ref: route plan %d entries, %d cpu (expected %d, 0)  FAIL\n", P.counts[1], P.counts[2], n);
+        ++g_fail;
+    }
+    K::native_expert_grouped(L, d_plan->ptr, d_plan->start, d_plan->counts, d_plan->dst, d_plan->tok, n, n, d_xq,
+                             d_scr, d_parts, s);
+    ck(cudaStreamSynchronize(s), "ref grouped");
+    K::dec_moe_combine(d_parts, d_parts, d_plan, d_w, d_sh, d_bo, H, KK, T, nullptr, 1, s, false, nullptr, nullptr,
+                       d_shg);
+    ck(cudaStreamSynchronize(s), "ref combine");
+    const size_t fa = (((size_t) n * FF * 4) + 255) & ~(size_t) 255;
+    const size_t hq_bytes = (size_t) n * (FF / 32) * Q81;
+    std::vector<uint8_t> scr((size_t) 3 * fa + hq_bytes), xqh((size_t) T * (H / 32) * Q81);
+    std::vector<float> parts((size_t) n * H), bo((size_t) T * H);
+    ck(cudaMemcpy(scr.data(), d_scr, scr.size(), cudaMemcpyDeviceToHost), "ref scr");
+    ck(cudaMemcpy(xqh.data(), d_xq, xqh.size(), cudaMemcpyDeviceToHost), "ref xq");
+    ck(cudaMemcpy(parts.data(), d_parts, parts.size() * 4, cudaMemcpyDeviceToHost), "ref parts");
+    ck(cudaMemcpy(bo.data(), d_bo, bo.size() * 4, cudaMemcpyDeviceToHost), "ref bo");
+    std::vector<double> xd((size_t) T * H);
+    for (int t = 0; t < T; ++t)
+        for (int64_t b = 0; b < H / 32; ++b) {
+            const uint8_t* p = xqh.data() + ((size_t) t * (H / 32) + b) * Q81;
+            const double d = half_at(p);
+            for (int i = 0; i < 32; ++i) xd[(size_t) t * H + b * 32 + i] = (double) (int8_t) p[4 + i] * d;
+        }
+    const auto* tg = ggml_get_type_traits((ggml_type) L.gu_type);
+    const auto* tu = ggml_get_type_traits((ggml_type) L.up_type);
+    const auto* td = ggml_get_type_traits((ggml_type) L.d_type);
+    if (!tg || !tu || !td || !tg->to_float || !tu->to_float || !td->to_float) {
+        std::printf("  double ref: no ggml dequantizer for this layer's types  FAIL\n");
+        ++g_fail;
+    } else {
+        double gu_d = 0, gu_r = 0, gu_m = 0, dn_d = 0, dn_r = 0, dn_m = 0, cb_d = 0, cb_r = 0, cb_m = 0;
+        std::vector<double> ref_down((size_t) n * H), hq((size_t) FF);
+        std::vector<float> dq((size_t) std::max(H, FF));
+        std::vector<int> done((size_t) nx, 0);
+        for (int e0 = 0; e0 < n; ++e0) {
+            const int slot = ids[(size_t) e0] % nx;
+            if (done[(size_t) slot]) continue;
+            done[(size_t) slot] = 1;
+            const uint8_t* blob = blobs.data() + (size_t) slot * L.bytes;
+            std::vector<double> G((size_t) FF * H), U((size_t) FF * H), D((size_t) H * FF);
+            for (int64_t r = 0; r < FF; ++r) {
+                tg->to_float(blob + (size_t) r * L.gu_row, dq.data(), H);
+                for (int64_t i = 0; i < H; ++i) G[(size_t) r * H + i] = dq[(size_t) i];
+                tu->to_float(blob + L.up_off + (size_t) r * L.up_row, dq.data(), H);
+                for (int64_t i = 0; i < H; ++i) U[(size_t) r * H + i] = dq[(size_t) i];
+            }
+            for (int64_t c = 0; c < H; ++c) {
+                td->to_float(blob + L.down_off + (size_t) c * L.d_row, dq.data(), FF);
+                for (int64_t r = 0; r < FF; ++r) D[(size_t) c * FF + r] = dq[(size_t) r];
+            }
+            for (int e = 0; e < n; ++e) {
+                if (ids[(size_t) e] % nx != slot) continue;
+                const int t = P.tok[e];
+                const double* xr = xd.data() + (size_t) t * H;
+                for (int64_t r = 0; r < FF; ++r) {
+                    double g = 0, u = 0;
+                    const double* gr = G.data() + (size_t) r * H;
+                    const double* ur = U.data() + (size_t) r * H;
+                    for (int64_t i = 0; i < H; ++i) { g += gr[i] * xr[i]; u += ur[i] * xr[i]; }
+                    const float gg = ((const float*) scr.data())[(size_t) e * FF + r];
+                    const float uu = ((const float*) (scr.data() + fa))[(size_t) e * FF + r];
+                    gu_d += std::fabs((double) gg - g) + std::fabs((double) uu - u);
+                    gu_r += std::fabs(g) + std::fabs(u);
+                    gu_m = std::max(gu_m, std::max(std::fabs((double) gg - g), std::fabs((double) uu - u)));
+                }
+                const uint8_t* hqb = scr.data() + 3 * fa;
+                for (int64_t b = 0; b < FF / 32; ++b)
+                    for (int i = 0; i < 32; ++i) {
+                        const uint8_t* p = hqb + ((size_t) e * (FF / 32) + b) * Q81;
+                        hq[(size_t) b * 32 + i] = (double) (int8_t) p[4 + i] * half_at(p);
+                    }
+                const int route_row = P.dst[e];
+                for (int64_t c = 0; c < H; ++c) {
+                    double o = 0;
+                    const double* dr = D.data() + (size_t) c * FF;
+                    for (int64_t r = 0; r < FF; ++r) o += dr[r] * hq[(size_t) r];
+                    ref_down[(size_t) route_row * H + c] = o;
+                    const double got = parts[(size_t) route_row * H + c];
+                    dn_d += std::fabs(got - o);
+                    dn_r += std::fabs(o);
+                    dn_m = std::max(dn_m, std::fabs(got - o));
+                }
+            }
+        }
+        for (int t = 0; t < T; ++t)
+            for (int64_t c = 0; c < H; ++c) {
+                double o = (double) sh[(size_t) t * H + c] * shg[(size_t) t];
+                for (int j = 0; j < KK; ++j)
+                    o += (double) w[(size_t) t * KK + j] * ref_down[(size_t) (t * KK + j) * H + c];
+                const double got = bo[(size_t) t * H + c];
+                cb_d += std::fabs(got - o);
+                cb_r += std::fabs(o);
+                cb_m = std::max(cb_m, std::fabs(got - o));
+            }
+        const double gu_rel = gu_d / (gu_r + 1e-30), dn_rel = dn_d / (dn_r + 1e-30), cb_rel = cb_d / (cb_r + 1e-30);
+        const bool ok = gu_rel < 2e-4 && dn_rel < 2e-4 && cb_rel < 2e-4 && std::isfinite(gu_m) && std::isfinite(dn_m) &&
+                        std::isfinite(cb_m);
+        std::printf("  double ref (A3B geometry, top-%d + shared): gate/up rel %.2e max %.2e | down rel %.2e max %.2e | "
+                    "combine rel %.2e max %.2e  %s\n", KK, gu_rel, gu_m, dn_rel, dn_m, cb_rel, cb_m,
+                    ok ? "within 2e-4" : "FAIL");
+        if (!ok) ++g_fail;
+    }
+    for (void* p : {(void*) d_ids, (void*) d_w, (void*) d_sh, (void*) d_shg, (void*) d_x, (void*) d_xq, (void*) d_res,
+                    (void*) d_plan, (void*) d_ctr, (void*) d_ring, (void*) d_xm, (void*) d_xqm, (void*) d_parts,
+                    (void*) d_bo, (void*) d_scr})
+        cudaFree(p);
+    cudaFreeHost(h_words);
+}
+
+// ---- window-width invariance: a fixed token's grouped rows and combined row (top-8 + the shared expert), on the
+// ungrouped path and on the glue path, bitwise equal at every window width 1..8 and every position in the window.
+void check_width_invariance(const K::NativeExpertLayout& L, uint8_t* d_blob, int nx, int64_t H, int64_t FF, int64_t NE,
+                            int KK, const std::vector<float>& xbase, cudaStream_t s, int layer) {
+    constexpr int NTT = 8;
+    constexpr size_t Q81 = 36;
+    int32_t* d_ids = dmal<int32_t>(K::kDmCap);
+    float* d_w = dmal<float>(K::kDmCap);
+    float* d_x = dmal<float>((size_t) NTT * H);
+    uint8_t* d_xq = dmal<uint8_t>((size_t) NTT * (H / 32) * Q81);
+    int32_t* d_res = dmal<int32_t>((size_t) NE);
+    K::DmPlan* d_plan = dmal<K::DmPlan>(1);
+    unsigned int* d_ctr = dmal<unsigned int>(4);
+    K::DmRing* d_ring = dmal<K::DmRing>(1);
+    float* d_xm = dmal<float>((size_t) NTT * H);
+    uint8_t* d_xqm = dmal<uint8_t>((size_t) NTT * (H / 32) * Q81);
+    uint32_t* h_words = hmap<uint32_t>(64);
+    float* d_parts = dmal<float>((size_t) K::kDmCap * H);
+    float* d_bo = dmal<float>((size_t) NTT * H);
+    float* d_sh = dmal<float>((size_t) NTT * H);
+    float* d_shg = dmal<float>(NTT);
+    unsigned long long* d_ptab = dmal<unsigned long long>((size_t) NE);
+    void* d_scr = dmal<uint8_t>(K::native_expert_scratch_bytes(K::kDmCap, (int) FF));
+    std::vector<int32_t> res((size_t) NE);
+    for (int64_t e = 0; e < NE; ++e) res[(size_t) e] = (int32_t) (e % nx);
+    std::vector<unsigned long long> ptab((size_t) NE);
+    for (int64_t e = 0; e < NE; ++e) ptab[(size_t) e] = (unsigned long long) (d_blob + (size_t) (e % nx) * L.bytes);
+    ck(cudaMemcpy(d_res, res.data(), (size_t) NE * 4, cudaMemcpyHostToDevice), "inv res");
+    ck(cudaMemcpy(d_ptab, ptab.data(), (size_t) NE * 8, cudaMemcpyHostToDevice), "inv ptab");
+    std::vector<int32_t> ids0((size_t) KK);
+    std::vector<float> w0((size_t) KK), sh0(xbase.begin(), xbase.begin() + (size_t) H);
+    for (int j = 0; j < KK; ++j) {
+        ids0[(size_t) j] = (int32_t) ((j * 5) % nx);
+        w0[(size_t) j] = 0.05f + 0.01f * (float) j;
+    }
+    const float g0 = 0.5f;
+    std::vector<float> base_tail((size_t) KK * H), base_glue((size_t) KK * H), base_comb((size_t) H), base_gcomb((size_t) H);
+    bool have = false;
+    size_t bad = 0, cases = 0;
+    std::vector<float> hrow((size_t) H), hc((size_t) H);
+    std::vector<int32_t> idsT;
+    std::vector<float> wT, xT, shT, shgT;
+    for (int T = 1; T <= NTT; ++T) {
+        for (int pos = 0; pos < T; ++pos) {
+            idsT.assign((size_t) T * KK, 0);
+            wT.assign((size_t) T * KK, 0.f);
+            xT.assign((size_t) T * H, 0.f);
+            shT.assign((size_t) T * H, 0.f);
+            shgT.assign((size_t) T, 0.f);
+            for (int t = 0; t < T; ++t) {
+                const bool is_p = t == pos;
+                for (int j = 0; j < KK; ++j) {
+                    idsT[(size_t) t * KK + j] = is_p ? ids0[(size_t) j] : (int32_t) ((t * 11 + j * 5 + 3) % nx);
+                    wT[(size_t) t * KK + j] = is_p ? w0[(size_t) j] : 0.04f + 0.007f * (float) (j + t);
+                }
+                const float* xr = is_p ? xbase.data() : xbase.data() + (size_t) ((t + 1) % MT) * H;
+                const float* sr = is_p ? sh0.data() : xbase.data() + (size_t) ((t + 2) % MT) * H;
+                std::memcpy(&xT[(size_t) t * H], xr, (size_t) H * 4);
+                std::memcpy(&shT[(size_t) t * H], sr, (size_t) H * 4);
+                shgT[(size_t) t] = is_p ? g0 : 0.2f + 0.03f * (float) t;
+            }
+            ck(cudaMemcpy(d_ids, idsT.data(), (size_t) T * KK * 4, cudaMemcpyHostToDevice), "inv ids");
+            ck(cudaMemcpy(d_w, wT.data(), (size_t) T * KK * 4, cudaMemcpyHostToDevice), "inv w");
+            ck(cudaMemcpy(d_x, xT.data(), (size_t) T * H * 4, cudaMemcpyHostToDevice), "inv x");
+            ck(cudaMemcpy(d_sh, shT.data(), (size_t) T * H * 4, cudaMemcpyHostToDevice), "inv sh");
+            ck(cudaMemcpy(d_shg, shgT.data(), (size_t) T * 4, cudaMemcpyHostToDevice), "inv shg");
+            const int n = T * KK;
+            K::DmRouteArgs ra;
+            ra.ids = d_ids; ra.x = d_x; ra.n_tok = T; ra.k = KK; ra.n_embd = (int) H; ra.n_expert = (int) NE;
+            ra.layer = layer; ra.res0 = d_res; ra.cache_base = d_blob; ra.blob = (long long) L.bytes;
+            ra.plan = d_plan; ra.xq = d_xq; ra.ring_m = d_ring; ra.x_m = d_xm; ra.xq_m = d_xqm;
+            ra.host_seq_m = h_words; ra.ring = 1; ra.ctr = d_ctr;
+            ck(cudaMemsetAsync(d_plan, 0, sizeof(K::DmPlan), s), "inv memset");
+            ck(cudaMemsetAsync(d_ctr, 0, 16, s), "inv ctr");
+            K::dec_moe_route(ra, s);
+            ck(cudaStreamSynchronize(s), "inv route");
+            K::native_expert_grouped(L, d_plan->ptr, d_plan->start, d_plan->counts, d_plan->dst, d_plan->tok, n, n,
+                                     d_xq, d_scr, d_parts, s);
+            K::dec_moe_combine(d_parts, d_parts, d_plan, d_w, d_sh, d_bo, H, KK, T, nullptr, 1, s, false, nullptr,
+                               nullptr, d_shg);
+            ck(cudaStreamSynchronize(s), "inv tail");
+            for (int j = 0; j < KK; ++j) {
+                ck(cudaMemcpy(hrow.data(), d_parts + (size_t) (pos * KK + j) * H, (size_t) H * 4,
+                              cudaMemcpyDeviceToHost), "inv row");
+                if (!have) std::memcpy(&base_tail[(size_t) j * H], hrow.data(), (size_t) H * 4);
+                else bad += std::memcmp(&base_tail[(size_t) j * H], hrow.data(), (size_t) H * 4) != 0;
+            }
+            ck(cudaMemcpy(hc.data(), d_bo + (size_t) pos * H, (size_t) H * 4, cudaMemcpyDeviceToHost), "inv comb");
+            if (!have) std::memcpy(base_comb.data(), hc.data(), (size_t) H * 4);
+            else bad += std::memcmp(base_comb.data(), hc.data(), (size_t) H * 4) != 0;
+            {   // the glue's gate/up + SwiGLU + down launches and the combine over their rows
+                ck(cudaMemsetAsync(d_plan, 0, sizeof(K::DmPlan), s), "inv memset");
+                K::DmGlueArgs ga;
+                ga.ids = d_ids; ga.ptab = d_ptab; ga.n_tok = T; ga.k = KK; ga.n_expert = (int) NE; ga.plan = d_plan;
+                ga.xq = d_xq;
+                K::dec_moe_glue(L, ga, d_scr, d_parts, n, s);
+                K::dec_moe_combine(d_parts, d_parts, d_plan, d_w, d_sh, d_bo, H, KK, T, nullptr, 1, s, false, nullptr,
+                                   nullptr, d_shg);
+                ck(cudaStreamSynchronize(s), "inv glue");
+                for (int j = 0; j < KK; ++j) {
+                    ck(cudaMemcpy(hrow.data(), d_parts + (size_t) (pos * KK + j) * H, (size_t) H * 4,
+                                  cudaMemcpyDeviceToHost), "inv grow");
+                    if (!have) std::memcpy(&base_glue[(size_t) j * H], hrow.data(), (size_t) H * 4);
+                    else bad += std::memcmp(&base_glue[(size_t) j * H], hrow.data(), (size_t) H * 4) != 0;
+                }
+                ck(cudaMemcpy(hc.data(), d_bo + (size_t) pos * H, (size_t) H * 4, cudaMemcpyDeviceToHost), "inv gcomb");
+                if (!have) std::memcpy(base_gcomb.data(), hc.data(), (size_t) H * 4);
+                else bad += std::memcmp(base_gcomb.data(), hc.data(), (size_t) H * 4) != 0;
+            }
+            if (!have) have = true;
+            ++cases;
+        }
+    }
+    std::printf("  width invariance (T 1..8, every position; tail and glue rows + combine): %s (%zu differences over %zu "
+                "windows)\n", bad ? "FAIL" : "bitwise equal", bad, cases);
+    if (bad || cases != (size_t) (NTT * (NTT + 1) / 2)) ++g_fail;
+    for (void* p : {(void*) d_ids, (void*) d_w, (void*) d_x, (void*) d_xq, (void*) d_res, (void*) d_plan,
+                    (void*) d_ctr, (void*) d_ring, (void*) d_xm, (void*) d_xqm, (void*) d_parts, (void*) d_bo,
+                    (void*) d_sh, (void*) d_shg, (void*) d_ptab, (void*) d_scr})
+        cudaFree(p);
+    cudaFreeHost(h_words);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -231,7 +529,8 @@ int main(int argc, char** argv) {
     std::vector<int> auto_layers;
     if (nvfp4) { fmt[0] = {40, 40}; auto_layers.push_back(0); layers.clear(); }
     if (a3b) {
-        // the tail's only format at n_ff != 640 (dm_ff_ok); the other pairs must report NOT COVERED at this width
+        // the tail's formats at n_ff != 640 (dm_ff_ok): Q8_0, Q4_K and Q6_K downs; the K = 40 / Q2_0 downs keep the
+        // 640 stride and must report NOT COVERED at this width
         for (const auto& p : std::vector<std::pair<int, int>>{{12, 7}, {12, 8}, {13, 8}, {14, 8}, {23, 6}, {23, 8}, {23, 12}})
             std::printf("a3b geometry: gate/up %d, down %d: %s\n", p.first, p.second,
                         K::dec_moe_formats_ok(p.first, p.second, H, FF) ? "covered" : "not covered");
@@ -239,24 +538,43 @@ int main(int argc, char** argv) {
             std::printf("FAIL: a K = 40 down format is covered at n_ff %lld\n", (long long) FF);
             ++g_fail;
         }
-        for (const auto& p : std::vector<std::pair<int, int>>{{8, 8}, {12, 14}, {13, 14}, {14, 14}})
+        // the packs' pairs at the A3B width: UD-Q8_K_XL (Q8_0/Q8_0), the K-quant tiers (Q4_K / Q5_K gate/up with a
+        // Q6_K down) and UD-IQ4_XS (IQ4_XS gate/up with a Q4_K down)
+        for (const auto& p : std::vector<std::pair<int, int>>{{8, 8}, {12, 14}, {13, 14}, {14, 14}, {23, 12}}) {
             if (!K::dec_moe_formats_ok(p.first, p.second, H, FF)) {
                 std::printf("FAIL: gate/up %d, down %d is not covered at the A3B width\n", p.first, p.second);
                 ++g_fail;
             }
-        // the refusals: a width with a partial 32-block, an n_embd the K tiles do not divide, and a glue
-        // layout whose down format ends in a partial quant block (Q6_K at n_ff 640: 2.5 blocks)
+            if (!K::dec_moe_glue_ok(K::native_expert_layout(p.first, p.second, H, FF))) {
+                std::printf("FAIL: gate/up %d, down %d is not covered by the glue at the A3B width\n", p.first, p.second);
+                ++g_fail;
+            }
+        }
+        // the refusals: a width with a partial block, an n_embd the K tiles do not divide, a glue layout whose down
+        // format ends in a partial quant block (Q6_K at n_ff 640: 2.5 blocks), a partial Q4_K block at this width, and
+        // the mixed gate/up layer (Flash-Next's UD-IQ1_S, only at 2560/640)
         if (K::dec_moe_formats_ok(14, 14, H, 513) || K::dec_moe_formats_ok(14, 14, 2049, FF) ||
-            K::dec_moe_glue_ok(K::native_expert_layout(14, 14, 2560, 640))) {
-            std::printf("FAIL: an invalid Q6_K/Q6_K expert geometry was accepted\n");
+            K::dec_moe_formats_ok(23, 12, H, 513) || K::dec_moe_glue_ok(K::native_expert_layout(23, 12, H, 513)) ||
+            K::dec_moe_glue_ok(K::native_expert_layout(14, 14, 2560, 640)) ||
+            K::dec_moe_formats_ok(22, 42, H, FF, 16) || K::dec_moe_glue_ok(K::native_expert_layout(22, 42, H, FF, 0.0f, 16))) {
+            std::printf("FAIL: an invalid A3B expert geometry or a mixed A3B layer was accepted\n");
+            ++g_fail;
+        }
+        // Flash-Next's width (2560/640) coverage is unchanged: the gu2 pairs and the mixed layer stay covered, and
+        // Q6_K down with its partial block stays refused by the glue
+        if (!K::dec_moe_formats_ok(16, 20, 2560, 640) || !K::dec_moe_formats_ok(23, 6, 2560, 640) ||
+            !K::dec_moe_formats_ok(22, 42, 2560, 640, 16) ||
+            !K::dec_moe_glue_ok(K::native_expert_layout(16, 20, 2560, 640)) ||
+            !K::dec_moe_glue_ok(K::native_expert_layout(22, 42, 2560, 640, 0.0f, 16))) {
+            std::printf("FAIL: a Flash-Next format pair lost its coverage\n");
             ++g_fail;
         }
         if (coverage_only) {
             std::printf("dec_moe_parity: %s\n", g_fail ? "FAILED" : "A3B coverage and invalid-shape refusals passed");
             return g_fail ? 1 : 0;
         }
-        fmt[0] = {8, 8}; fmt[1] = {12, 14}; fmt[2] = {13, 14}; fmt[3] = {14, 14};
-        auto_layers = {0, 1, 2, 3};
+        fmt[0] = {8, 8}; fmt[1] = {12, 14}; fmt[2] = {13, 14}; fmt[3] = {14, 14}; fmt[4] = {23, 12};
+        auto_layers = {0, 1, 2, 3, 4};
     } else if (kq) {
         fmt[0] = {12, 7}; fmt[1] = {12, 8}; fmt[2] = {13, 8}; fmt[3] = {8, 8}; fmt[4] = {14, 8};
         fmt[5] = {16, 6}; fmt[6] = {22, 6}; fmt[7] = {18, 6}; fmt[8] = {23, 6};
@@ -1047,6 +1365,10 @@ int main(int argc, char** argv) {
                             T, P.counts[0], P.counts[1], gb / 1e3, r0, ug, gb / ug, uf, gb / uf, ut, gb / ut, u2, gb / u2, u4, gb / u4);
                 cudaFree(big);
             }
+        }
+        if (H == 2048 && FF == 512 && KK == 8) {   // the Qwen4-35B-A3B geometry
+            check_double_ref(L, blobs, dv[0].blob, NX, H, FF, NE, KK, x, s0, l);
+            check_width_invariance(L, dv[0].blob, NX, H, FF, NE, KK, x, s0, l);
         }
 
         for (int d = 0; d < (two ? 2 : 1); ++d) {

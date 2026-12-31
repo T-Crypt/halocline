@@ -61,6 +61,26 @@ void dec_moe_stage(const DmRouteArgs& a, uint8_t* staging, int64_t stride, int64
     check("dec_moe_stage");
 }
 
+// The expert widths the decode MoE tail and the grouped glue run at.  n_ff == 640 (Qwen3.8-Flash-Next) for every
+// format.  Other widths up to 640 (Qwen4-35B-A3B: 512) only with a Q8_0, Q4_K or Q6_K down: its rows run
+// dm_down_item's generic branch (8 rows an item, row_dot_multi over n_ff / qk blocks, entries n_ff / 32 q8_1 blocks
+// apart), which is native_down_multi_kernel's generic path at any width, so the rows stay bit for bit; the K = 40 and
+// TD == 42 sub-warp dots exist only at 640.  hq holds kDmMaxEnt * 20 blocks: n_ff <= 640.
+static bool dm_ff_ok(int d_type, int64_t n_ff) {
+    if (n_ff == 640) return true;
+    if (d_type != 8 && d_type != 12 && d_type != 14) return false;
+    const int qk = d_type == 8 ? 32 : 256;   // Q8_0's block is 32 values, Q4_K's and Q6_K's 256
+    return n_ff > 0 && n_ff <= 640 && n_ff % qk == 0;
+}
+
+// Whether dec_moe_glue runs a layer's gate/up rows through dm_glue_gu1_kernel (a block row per 8 rows, row_dot_multi):
+// Q4_K, Q5_K, Q6_K, Q8_0 and NVFP4 have no gu2 row pairs, and IQ4_XS uses gu2::pair_gu only where its 80-call row
+// fits (n_embd 2560 or 5120, not n_embd 2048's 64 calls).
+static bool dm_glue_gu1(const NativeExpertLayout& L) {
+    return L.gu_type == 40 || L.gu_type == 13 || L.gu_type == 14 || L.gu_type == 8 || L.gu_type == 12 ||
+           (L.gu_type == 23 && !gu2_usable(L));
+}
+
 bool dec_moe_glue_ok(const NativeExpertLayout& L) {
     bool tg = L.gu_type == 16 || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22 ||
               L.gu_type == 23 || L.gu_type == 42;
@@ -80,9 +100,9 @@ bool dec_moe_glue_ok(const NativeExpertLayout& L) {
 #undef DM_OK
         default: break;
     }
-    const bool t1 = L.gu_type == 40 || L.gu_type == 13 || L.gu_type == 14;   // gate/up without gu2 row pairs: dm_glue_gu1_kernel
-    return (tg || t1) && td && (t1 || gu2_usable(L)) && L.n_ff == 640 && native_grouped_gu2() >= 2 && !iq_old_kernels() && !native_grouped_v1() &&
-           native_expert_phase() == 0;
+    const bool t1 = L.up_type == L.gu_type && dm_glue_gu1(L);
+    return (tg || t1) && td && (t1 || gu2_usable(L)) && dm_ff_ok(L.d_type, L.n_ff) && native_grouped_gu2() >= 2 &&
+           !iq_old_kernels() && !native_grouped_v1() && native_expert_phase() == 0;
 }
 
 void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scratch, float* out, int cap, void* stream) {
@@ -99,7 +119,7 @@ void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scr
     float* up = (float*) ((uint8_t*) scratch + fa);
     block_q8_1* hq = (block_q8_1*) ((uint8_t*) scratch + 3 * fa);
     const int gy = g_dec_gy > 0 ? std::min(cap, g_dec_gy) : cap;
-    const int ir = (L.gu_type == 40 || L.gu_type == 13 || L.gu_type == 14) ? GU_ROWS : GU2_ROWS;   // rows an item: dm_glue_gu1_kernel's, dm_glue_gu_kernel's
+    const int ir = (L.up_type == L.gu_type && dm_glue_gu1(L)) ? GU_ROWS : GU2_ROWS;   // rows an item: dm_glue_gu1_kernel's, dm_glue_gu_kernel's
     const int items = (int) ((2 * L.n_ff + ir - 1) / ir) * cap;
     auto go = [&](auto kernel, int resident) {
         const int nb = std::max(1, std::min(items, resident)) + (a.ring_on ? 1 : 0);
@@ -115,14 +135,19 @@ void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scr
     } else
     switch (L.gu_type) {
         case 40: go(dm_glue_gu1_kernel<40>, dm_glue1_blocks<40>()); break;
+        case 12: go(dm_glue_gu1_kernel<12>, dm_glue1_blocks<12>()); break;
         case 13: go(dm_glue_gu1_kernel<13>, dm_glue1_blocks<13>()); break;
         case 14: go(dm_glue_gu1_kernel<14>, dm_glue1_blocks<14>()); break;
+        case 8: go(dm_glue_gu1_kernel<8>, dm_glue1_blocks<8>()); break;
+        case 23:
+            if (gu2_usable(L)) go(dm_glue_gu_kernel<23>, dm_glue_blocks<23>());
+            else go(dm_glue_gu1_kernel<23>, dm_glue1_blocks<23>());
+            break;
         case 16: go(dm_glue_gu_kernel<16>, dm_glue_blocks<16>()); break;
         case 17: go(dm_glue_gu_kernel<17>, dm_glue_blocks<17>()); break;
         case 18: go(dm_glue_gu_kernel<18>, dm_glue_blocks<18>()); break;
         case 21: go(dm_glue_gu_kernel<21>, dm_glue_blocks<21>()); break;
         case 22: go(dm_glue_gu_kernel<22>, dm_glue_blocks<22>()); break;
-        case 23: go(dm_glue_gu_kernel<23>, dm_glue_blocks<23>()); break;
         case 42: go(dm_glue_gu_kernel<42>, dm_glue_blocks<42>()); break;
         default: halo::log::error("halo", "dec_moe_glue: gate/up %d", L.gu_type); std::exit(1);
     }
@@ -198,15 +223,6 @@ std::string dec_moe_stats_text(const unsigned long long* w, double windows) {
     }
     s += "\n";
     return s;
-}
-
-// The expert widths the tail runs at.  n_ff == 640 (Qwen3.8-Flash-Next) for every format.  Other widths (Qwen4-35B-A3B:
-// 512) only with a Q8_0 or Q6_K down: its rows run dm_down_item's generic branch (8 rows an item, row_dot_multi over n_ff / 32
-// blocks), which is native_down_multi_kernel's generic path at any width, so the rows stay bit for bit; the K = 40 and
-// TD == 42 sub-warp dots exist only at 640.  hq holds kDmMaxEnt * 20 blocks: n_ff <= 640.
-static bool dm_ff_ok(int d_type, int64_t n_ff) {
-    if (n_ff == 640) return true;
-    return (d_type == 8 || d_type == 14) && n_ff % 32 == 0 && n_ff > 0 && n_ff <= 640;
 }
 
 bool dec_moe_formats_ok(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, int up_type) {

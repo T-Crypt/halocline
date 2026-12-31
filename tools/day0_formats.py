@@ -6,7 +6,8 @@ groups the tensors by the role the qwen4exp engine gives them, and checks each r
 tables parsed from this checkout's own sources, so the answer is the build's and cannot drift from it:
 
   routed experts   gate/up in DM_GU_FMTS, down in DM_D_FMTS, the (gate/up, down) pair in DM_PAIRS (dec_moe.cuh);
-                   the grouped glue also needs n_ff == 640 (dec_moe_host.cuh), reported as a shape note
+                   the grouped glue's full-width kernels are built for n_ff == 640 and other widths need the generic
+                   down formats (dec_moe_host.cuh dm_ff_ok), reported as a shape note
   dense projections and the shared expert
                    native_dense_supported: native_mmvq_supported (native_mmvq.cu) or BF16 (type 30)
   hyper-connections  Q8_0 (8-bit copy, value for value) or BF16 up matrices (kept BF16); others are cast to 8 bits
@@ -65,7 +66,8 @@ def tables() -> dict:
     emb = re.search(r"bool embed_type_supported\(int t\) noexcept \{ return ([^;]*);", iq).group(1)
     embed = {int(x) for x in re.findall(r"t == (\d+)", emb)} | ({16, 17, 18, 19, 20, 21, 22, 23, 29} if "is_iq" in emb else set())
     embed.add(8)   # the native Q8_0 embedding (core/native_embed)
-    glue_ff = re.search(r"L\.n_ff == (\d+)", _src("src/models/qwen4exp/kernels/dec_moe_host.cuh"))
+    host = _src("src/models/qwen4exp/kernels/dec_moe_host.cuh")
+    glue_ff = re.search(r"static bool dm_ff_ok\(int d_type, int64_t n_ff\) \{\s*if \(n_ff == (\d+)\) return true;", host)
     return {"gu": gu, "down": down, "pairs": pairs, "dense": dense, "embed": embed, "head": {8, 13, 14},
             "hc": {8, 30}, "glue_n_ff": int(glue_ff.group(1)) if glue_ff else None}
 
@@ -252,8 +254,8 @@ def check(paths: list[str]) -> dict:
         notes.append(f"blocks {mtp_from}..{blocks - 1} are the MTP drafter ({dict(sorted((tname(t), n) for t, n in roles['mtp'].items()))}); "
                      "checked by the drafter's loader, not the tables above")
     if n_ff and tb["glue_n_ff"] and n_ff != tb["glue_n_ff"]:
-        notes.append(f"expert n_ff {n_ff}: the grouped MoE glue is pinned to n_ff == {tb['glue_n_ff']} "
-                     "(dec_moe_host.cuh), this shape takes the device-planned tail without the glue")
+        notes.append(f"expert n_ff {n_ff}: the grouped MoE glue's full-width kernels are built for n_ff == {tb['glue_n_ff']} "
+                     "(dec_moe_host.cuh dm_ff_ok); this width runs the Q8_0, Q4_K and Q6_K down types' generic branch")
     geo = {k.split(".", 1)[1]: v for k, v in kv.items() if k.startswith(arch + ".") and not isinstance(v, list)}
     return {"files": paths, "architecture": arch, "geometry": geo,
             "roles": {r: {tname(t): n for t, n in sorted(c.items())} for r, c in sorted(roles.items()) if c},

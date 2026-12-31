@@ -178,3 +178,19 @@ Numbers are single runs on the RTX 4090, not tuned results. The commands, raw ou
   tail for Q4_K down, a shipped `qwen4exp-40x256` expert profile, the KLD and greedy gates against llama.cpp,
   vision, and a learned rather than hand-written placement (the 10,000-slot profile is layer-major; the engine's
   `--expert-profile-save` is the way to rank by routing).
+
+## 2026-12-31: the device-planned tail covers UD-IQ4_XS (Q4_K down) at n_ff 512
+
+On main `9017090a` `dm_ff_ok` allowed only a Q8_0 or Q6_K down at widths other than 640 and `DM_PAIRS` had no IQ4_XS /
+Q4_K pair, so the Unsloth UD-IQ4_XS pack (types 23/23/12) ran the host plan and the CPU/MMVQ path. `dm_ff_ok` now admits
+a Q4_K down at other widths when `n_ff` is a multiple of its 256-value block, and `DM_PAIRS` carries `(23, 12)`. The
+verify window of that pack now runs the device-planned tail: `dec_moe_route` builds the plan and the q8_1 rows on
+the device, the VRAM share runs `native_expert_grouped`, and `dec_moe_combine` sums the tiered rows.
+
+The grouped glue accepts n_ff 512 and the A3B packs' gate/up formats: Q8_0, Q4_K, Q5_K, Q6_K and NVFP4 through
+`dm_glue_gu1_kernel`, and IQ4_XS through that kernel where the gu2 pair kernel's 80-call row does not fit (n_embd 2048
+has 64 calls a row). On Ada the engine still keeps the glue off (`glue_on = false` in `record_layer.cpp`: the sm_89 hc
+read writes no q8_1 rows), so the live verify window is route, `native_expert_grouped` and `dec_moe_combine`; the glue
+runs in `dec_moe_parity` and `native_grouped_parity --glue`. Mixed gate/up layers stay 2560/640-only (only
+Flash-Next UD-IQ1_S has one). `dec_moe_parity --a3b` runs the new `(23, 12)` layer, a double CPU reference at
+2048/512 with top-8 plus the shared expert, and the window-width check at T 1..8.

@@ -14,8 +14,9 @@ class Day0Formats(unittest.TestCase):
         self.assertIn(14, tb["gu"])            # Q6_K gate/up (UD-Q6_K_XL experts)
         self.assertIn(8, tb["down"])           # Q8_0 down
         self.assertIn((14, 14), tb["pairs"])   # Q6_K / Q6_K
+        self.assertIn((23, 12), tb["pairs"])   # IQ4_XS / Q4_K (UD-IQ4_XS)
         self.assertIn(8, tb["dense"])
-        self.assertTrue(tb["glue_n_ff"])
+        self.assertEqual(tb["glue_n_ff"], 640)
 
     def test_roles(self):
         self.assertEqual(d.role("blk.3.ffn_gate_exps.weight"), "experts.gate")

@@ -185,3 +185,11 @@ encoding (two floats scale and min log-prob plus padded uint16 log-probs) costs 
 row at that vocabulary (12,664,524,000 bytes, 11.8 GiB, for 25,500 rows) with quantization error. Comparing two
 existing rows files needs both to carry the distribution; computing the cross-KLD during the new run still stores the
 old distribution. Not implemented here.
+
+## A3B UD-IQ4_XS on the device-planned tail (2026-12-31)
+
+The routed experts of UD-IQ4_XS are IQ4_XS gate/up with a Q4_K down (types 23/23/12). They now pass
+`dec_moe_formats_ok` at n_ff 512 and run the device-planned MoE tail on the verify path. The GPU rows are the same
+`native_expert_grouped` kernels as before; the change moves the plan and tiers onto the device (`dec_moe_route`) and
+keeps the row arithmetic bitwise (`dec_moe_parity --a3b`, layer `(23, 12)`). No KLD number changes; the published
+0.06587 mean KLD / 89.72% top-1 stands.
