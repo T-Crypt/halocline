@@ -204,10 +204,13 @@ def build_model(a, cfg: dict, logs, known) -> Service:
     if files is None:                                   # the mock engine: a directory, or the byte tokenizer without one
         tdir = Path(a.tokenizer)
         files = {n: (tdir / n).read_bytes() for n in modelfile.TOKENIZER_SECTIONS if (tdir / n).exists()}
-    if not a.mock_engine and "vocab.json" not in files:
-        fail(f"tokenizer missing: {a.tokenizer}/vocab.json")
+    if not a.mock_engine and "tekken.json" not in files and "vocab.json" not in files:
+        fail(f"tokenizer missing: {a.tokenizer}/tekken.json or {a.tokenizer}/vocab.json")
     tok = ByteTokenizer()
-    if "vocab.json" in files:
+    if "tekken.json" in files:
+        import tokenizer as ST
+        tok = ST.TekkenTokenizer.from_pack(files)
+    elif "vocab.json" in files:
         import tokenizer as ST
         vocab = json.loads(files["vocab.json"].decode("utf-8"))
         tokens = [None] * len(vocab)

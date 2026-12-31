@@ -297,8 +297,8 @@ endif()
 # Defined in cmake/platform.cmake, included above with `warnings`.
 
 # ---- core (GPU runtime) ---------------------------------------------
-add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
-                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp)
+add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/ram_load.cpp src/core/vmm.cpp src/core/elastic_arena.cpp src/core/graph.cpp src/core/weights.cpp src/core/direct_upload.cpp
+                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/staged_copy.cpp src/core/pcie_probe.cpp)
 target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
 # cudaEventQuery: the .cu sources get cudart through the CUDA language rules, a .cpp does not, and the
@@ -390,6 +390,9 @@ target_include_directories(tiers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(tiers PUBLIC core kernels kernels_cpu ${_gpu_runtime_target})
 if(HALO_MODEL_QWEN4EXP)
 include(src/models/qwen4exp/qwen4exp.cmake)
+endif()
+if(HALO_MODEL_MISTRAL5)
+include(src/models/mistral5/mistral5.cmake)
 endif()
 if(BUILD_TESTING)
   if(HALO_MODEL_QWEN4EXP)
@@ -581,13 +584,17 @@ target_link_libraries(grammar PRIVATE warnings)
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp
-            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp)
+            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp
+            src/program/tokenizer/pretok_mistral.cpp src/program/tokenizer/tekken.cpp
+            src/program/tokenizer/tk_unicode_flags.cpp)
 target_include_directories(tokenizer PUBLIC include PRIVATE src/program/tokenizer)
 target_link_libraries(tokenizer PRIVATE warnings)
 if(BUILD_TESTING)
   # built from the tokenizer sources with the standard library range checks on, so an out-of-range index aborts the test
   add_executable(tokenizer_test tests/program/tokenizer_test.cpp src/program/tokenizer/bpe.cpp
-                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/unicode_flags.cpp)
+                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/pretok_mistral.cpp
+                 src/program/tokenizer/tekken.cpp src/program/tokenizer/unicode_flags.cpp
+                 src/program/tokenizer/tk_unicode_flags.cpp)
   target_include_directories(tokenizer_test PRIVATE include src src/program/tokenizer)
   target_compile_definitions(tokenizer_test PRIVATE _GLIBCXX_ASSERTIONS)
   target_link_libraries(tokenizer_test PRIVATE warnings)

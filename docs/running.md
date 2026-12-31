@@ -22,6 +22,26 @@ A prompt is read on its own thread beside the decoding slots. A waiting request 
 read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
 reserved slot.
 
+Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or more active slots it skips MTP
+drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
+at the non-drafting rate and output is unchanged.
+
+On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
+Each slot keeps its own position, cache and checkpoints. Mistral5 uses the planned prompt block, capped at 16,384 rows per pass.
+On Mistral5, scheduled prompt reads drain before decode windows. Decoding slots wait until all scheduled reads finish.
+See [prefill-first scheduling](mistral5-performance.md#prefill-first-scheduling).
+Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
+Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
+The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
+Check `prefill_done` and `generated` in `/slots` for progress. A slot in `prefill` is not waiting for admission.
+After the last prompt block, `waiting` means the slot awaits its first output token.
+The first decode window consumes the last prompt token.
+
+Solo cache continuations, media, control vectors and layer-major evaluation keep their inline paths.
+`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode.
+An inline text read can yield at a chunk boundary to a prompt at most half its size.
+This requires prompt caching and a free slot. Each read can yield twice.
+
 2026-12-29: `--queue-limit N` (default 16) caps the requests waiting for a turn or a free slot on this path and the
 single-stream path. One more generation request gets HTTP 429 with `error.code` `queue_full`. The default awaits a
 measured burst.
@@ -34,6 +54,10 @@ there. The session is the first of these headers that is set, then the request b
 the least recently used. When the session's slot is busy, the request takes that normal pick and the session's slot becomes the new
 one. Claude Code sends one `x-claude-code-session-id` for a session and its parallel subagents, so their overlapping requests spread
 over slots.
+
+For text, a slot can reuse different token IDs that encode the same bytes through a complete token boundary.
+If the last reply changes, the engine also checks resident turn checkpoints.
+The retained tokens must leave room for the answer.
 
 ## The console log
 
@@ -131,6 +155,8 @@ free RAM with 8 GiB to spare. `--idle-unload` ends the process instead.
 Halocline refuses settings that would leave the machine without memory, and never shrinks what you asked for:
 
 - `--vram-reserve-mib` below the floor is refused: 128 MiB on Linux, 256 MiB on WSL2, where the driver pages GPU memory.
+  The serve `VRAM [mib]` command applies the same floor and keeps at least 128 expert slots; `WAKE` refills the
+  placements the shrink removed.
 - `--ram-reserve-mib` (default 2048) is the RAM left free for the rest of the system. The engine allocates its host buffers
   first, or holds their RAM when it page-locks them later; the expert tiers then take the free RAM less the reserve and less
   the driver's tracking of the pages they pin (`RAM floor ...` in the start log). The plan leaves 2 GiB beside the reserve

@@ -120,7 +120,7 @@ Flow QfnRequest::read_to(int64_t to) {
     runtime_.pp_part_ckpt = -1;
     if (sp_ok && win && !ov_window()) { std::printf("ERR %s\n", runtime_.err.c_str()); return Flow::error; }
     if (!sp_ok) {
-        if (yielded_at < 0 && (batch_fatal || !(runtime_.stop_req.load() || runtime_.stdin_lost.load() || runtime_.ram_stop.load()))) {
+        if (yielded_at < 0 && (batch_fatal || !(runtime_.stopped() || runtime_.ram_stop.load()))) {
             halo::log::error("halo serve", "%s", runtime_.err.c_str());
             std::printf("ERR %s\n", runtime_.err.c_str());
             // a CUDA fault (an illegal address) poisons the context for the whole process, and unwinding

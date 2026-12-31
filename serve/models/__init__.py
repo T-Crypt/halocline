@@ -13,11 +13,14 @@ class Dialect:
     nothink_lead = ""                       # text between a no-thinking prompt and a forced call's opening
     image_pad = "<|image_pad|>"             # the prompt token that stands for one row of an image's embeddings
     image_start = "<|vision_start|>"        # the token an image's pad run follows ("" : every pad is an image row)
+    image_break = ""                        # the token between an image's grid rows, when its grid is expanded
+    image_end = ""                          # the token after an image's last grid row
     video_pad = ""                          # the prompt token for one row of a video group ("": the model reads no video)
     video_marker = ""                       # what the template writes for a video, replaced by video_text
     in_engine_vision = False                # the image encoder always lives in the engine (only --vision dynamic)
     effort_turn = ""                        # a trailing turn that states the reasoning effort ("{}" for its text)
     marked_controls: tuple[str, ...] = ()   # control tokens the reply parser reads by id, as the Detokenizer's marks
+    stream_tool_args = True                 # argument deltas stream while a call is written (False: one final call)
     # what the model's template does with a conversation, as llama.cpp's /props `chat_template_caps` names it
     caps = {"supports_tool_calls": False, "supports_parallel_tool_calls": False, "supports_reasoning_effort": False,
             "supports_system_role": False, "supports_preserve_reasoning": False}
@@ -67,4 +70,7 @@ def dialect_for(arch: str | None) -> Dialect:
     if arch in ("qwen4exp", "qwen35", None):
         from serve.models.qwen import Qwen
         return Qwen()
+    if arch == "mistral5":
+        from serve.models.mistral5 import Mistral5
+        return Mistral5()
     raise ValueError(f"no dialect for architecture {arch!r}")

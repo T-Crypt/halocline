@@ -3,6 +3,7 @@
 #include "tool_form_fixture.hpp"
 #include "halo/program/grammar/grammar.hpp"
 #include "halo/program/grammar/schema.hpp"
+#include "halo/models/mistral5/mistral_forms.hpp"
 
 #include <cstdio>
 #include <string>
@@ -441,6 +442,107 @@ static void test_boolean_schemas() {
           err.find("false") != std::string::npos);
 }
 
+static void test_mistral_tools() {
+    ToolForm saved = tool_form();
+    set_tool_form(halo::models::mistral5::mistral5_tool_form());
+    std::string err;
+    std::string gbnf = tool_call_gbnf(kTools, ToolGrammarOptions{}, err);
+    CHECK(!gbnf.empty());
+    auto g = Grammar::parse(gbnf, err);
+    if (!g) std::printf("%s\n%s\n", err.c_str(), gbnf.c_str());
+    CHECK(g);
+    if (!g) {
+        set_tool_form(saved);
+        return;
+    }
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true})"));
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"days":-3,"unit":"c"})"));
+    CHECK(ok(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"tags":["a","b"]})"));
+    CHECK(ok(g, R"([TOOL_CALLS]ping[ARGS]{})"));
+    CHECK(ok(g, R"([TOOL_CALLS]set_flag[ARGS]{"on":false,"note":"hi there"})"));
+    CHECK(ok(g, R"([TOOL_CALLS]ping[ARGS]{}[TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true})"));
+    CHECK(ok(g, "[TOOL_CALLS]ping[ARGS]{}\n[TOOL_CALLS]ping[ARGS]{}"));
+    GrammarState gap(g);
+    CHECK(gap.accept("[TOOL_CALLS]ping[ARGS]{}"));
+    CHECK(gap.accept("\n\t ") && gap.allows_end());
+    CHECK(!gap.allows(std::string(128, '\n')));
+    CHECK(gap.accept("[TOOL_CALLS]ping[ARGS]{}") && gap.allows_end());
+
+    const auto edits = grammar_from_request(R"({"kind":"tools","tools":[{"name":"edit","parameters":{
+        "type":"object","properties":{"path":{"$ref":"#/$defs/text"},"old":{"type":"string"},
+        "new":{"type":"string"},"batch":{"type":"array","items":{"type":"string"},"minItems":1}},
+        "required":["path"],"$defs":{"text":{"type":"string","minLength":1}},
+        "oneOf":[{"required":["old","new"],"properties":{"batch":false}},
+                 {"required":["batch"],"properties":{"old":false,"new":false}}]}}]})", err);
+    const std::string edit = "[TOOL_CALLS]edit[ARGS]";
+    CHECK(edits.grammar && err.empty());
+    if (edits.grammar) {
+        CHECK(ok(edits.grammar, edit + R"({"path":"/a","old":"x","new":""})"));
+        CHECK(ok(edits.grammar, edit + R"({"path":"/a","batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + "{}"));
+        CHECK(!ok(edits.grammar, edit + R"({"batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","old":"x"})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","old":"x","new":"y","batch":["x"]})"));
+        CHECK(!ok(edits.grammar, edit + R"({"path":"/a","batch":[]})"));
+    }
+    auto choice = build(R"({"type":"object","properties":{"a":{"type":"string"},"b":{"type":"integer"}},
+        "oneOf":[{"required":["a"]},{"required":["b"]}]})");
+    CHECK(choice && ok(choice, R"({"a":"x"})") && ok(choice, R"({"b":1})"));
+    CHECK(choice && !ok(choice, "{}") && !ok(choice, R"({"a":1})") && !ok(choice, R"({"a":"x","b":1})"));
+    auto either = build(R"({"properties":{"a":{"type":"string"},"b":{"type":"integer"}},
+        "anyOf":[{"required":["a"]},{"required":["b"]}]})");
+    CHECK(either && ok(either, R"({"a":"x","b":1})") && !ok(either, R"({"b":"x"})"));
+    auto closed = build(R"({"type":"object","properties":{"action":{"type":"string"},"id":{"type":"integer"}},
+        "required":["action"],"additionalProperties":false,"oneOf":[
+        {"properties":{"action":{"const":"list"}},"additionalProperties":false},
+        {"properties":{"action":{"const":"get"}},"required":["id"]}]})");
+    CHECK(closed && ok(closed, R"({"action":"list"})") && ok(closed, R"({"action":"get","id":3})"));
+    CHECK(closed && !ok(closed, R"({"action":"list","id":3})") && !ok(closed, R"({"action":"get"})"));
+    auto impossible = build(R"({"properties":{"a":{"type":"string"}},"required":["a"],
+        "anyOf":[{"properties":{"a":false}},{"properties":{"a":{"type":"integer"}}},{"properties":{"a":{"minLength":1}}}]})");
+    CHECK(impossible && ok(impossible, R"({"a":"x"})") && !ok(impossible, R"({"a":""})") && !ok(impossible, R"({"a":1})"));
+    auto shared = build(R"({"type":"object","required":["path"],"oneOf":[
+        {"properties":{"path":{"type":"string"},"x":{"type":"boolean"}},"required":["x"]},
+        {"properties":{"path":{"type":"string"},"y":{"type":"integer"}},"required":["y"]}]})");
+    CHECK(shared && ok(shared, R"({"path":"/a","x":true})") && !ok(shared, R"({"y":1})"));
+    // Tool names, required properties and declared types are enforced.
+    CHECK(!pre(g, "[TOOL_CALLS]get_wether"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":"true"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"unit":"k"})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]get_weather[ARGS]{"city":"Paris","metric":true,"extra":1})"));
+    CHECK(!pre(g, R"([TOOL_CALLS]ping[ARGS]{"x":1})"));
+    // References resolve inside the selected function's parameters schema.
+    auto refs = Grammar::parse(
+        tool_call_gbnf(
+            R"([{"name":"w","parameters":{"type":"object","properties":{"p":{"$ref":"#/$defs/s"}},"required":["p"],"$defs":{"s":{"type":"string"}}}}])",
+            ToolGrammarOptions{},
+            err),
+        err);
+    CHECK(refs && ok(refs, R"([TOOL_CALLS]w[ARGS]{"p":"x"})") && !pre(refs, R"([TOOL_CALLS]w[ARGS]{"p":1})"));
+    // The strict answer schema can share the root with Mistral calls.
+    ToolGrammarOptions combined;
+    combined.answer_schema = R"({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]})";
+    auto both = Grammar::parse(tool_call_gbnf(kTools, combined, err), err);
+    CHECK(both && ok(both, R"({"answer":"ok"})") && ok(both, R"([TOOL_CALLS]ping[ARGS]{})"));
+    // One call only when multiple_calls is false.
+    ToolGrammarOptions one;
+    one.multiple_calls = false;
+    auto g1 = Grammar::parse(tool_call_gbnf(kTools, one, err), err);
+    CHECK(g1 && ok(g1, R"([TOOL_CALLS]ping[ARGS]{})") &&
+          !pre(g1, R"([TOOL_CALLS]ping[ARGS]{}[TOOL_CALLS])"));
+    // Text and reasoning stay free until [TOOL_CALLS] starts the grammar.
+    Triggers tr;
+    tr.words = {tool_form().trigger};
+    GrammarState s(g, tr);
+    CHECK(!s.active());
+    CHECK(s.accept("I will check the weather. [TOOL"));
+    CHECK(!s.active());
+    CHECK(s.accept("_CALLS]ping[ARGS]{}"));
+    CHECK(s.active() && s.accepting());
+    set_tool_form(saved);
+}
+
 // Schemas whose grammar would double with every level, or grow with a power of the alternatives, are refused at once
 // with one line for the client; what a schema of a few levels writes is untouched.
 static bool too_large(const std::string& schema) {
@@ -453,6 +555,13 @@ static bool tool_too_large(const std::string& params) {
     std::string err;
     const std::string g = tool_call_gbnf(R"([{"type":"function","function":{"name":"f","parameters":)" + params + "}}]", {}, err);
     return g.empty() && err.find("too large") != std::string::npos && err.find('\n') == std::string::npos;
+}
+
+static std::string nested_any_of(int depth) {   // properties beside an anyOf are repeated in each alternative
+    std::string s = R"({"type":"string"})";
+    for (int i = 0; i < depth; ++i)
+        s = R"({"type":"object","properties":{"a":)" + s + R"(},"anyOf":[{"required":["a"]},{"required":[]}]})";
+    return s;
 }
 
 static std::string nested_all_of(int depth) {   // two references to one object, whose property has two references ...
@@ -472,13 +581,34 @@ static std::string self_union(int alternatives) {   // a union of references to 
 }
 
 static void test_schema_growth() {
+    auto g = build(nested_any_of(3));
+    CHECK(g && ok(g, R"({"a":{"a":{"a":"x"}}})") && ok(g, "{}") && !ok(g, R"({"b":1})"));
+    CHECK(build(nested_any_of(10)) != nullptr);
     CHECK(build(nested_all_of(3)) != nullptr);
-    // sizes the unlimited converter still finishes, then ones it would not
-    const bool all = too_large(nested_all_of(19)), self = tool_too_large(self_union(5));
+    // depths the unlimited converter still finishes, then ones it would not
+    const bool any = too_large(nested_any_of(14)), all = too_large(nested_all_of(19)), self = tool_too_large(self_union(5));
+    CHECK(any && tool_too_large(R"({"type":"object","properties":{"p":)" + nested_any_of(14) + "}}"));
     CHECK(all);
     CHECK(self);
+    if (any) CHECK(too_large(nested_any_of(60)));
     if (all) CHECK(too_large(nested_all_of(60)));
     if (self) CHECK(tool_too_large(self_union(100)));
+    // one long text repeated in many alternatives: the copies count, not only the nodes
+    std::string many = R"({"type":"object","properties":{"a":{"type":"string","description":")" + std::string(200000, 'x') +
+                       R"("}},"anyOf":[{"required":["a"]})";
+    for (int i = 0; i < 3000; ++i) many += R"(,{"required":["a"]})";
+    CHECK(too_large(many + "]}"));
+    {   // the Mistral form converts the whole parameters schema, and a request's tools share one limit
+        const ToolForm saved = tool_form();
+        set_tool_form(halo::models::mistral5::mistral5_tool_form());
+        CHECK(tool_too_large(nested_any_of(14)));
+        std::string tools, err;
+        for (int i = 0; i < 40; ++i)
+            tools += std::string(i ? "," : "") + R"({"type":"function","function":{"name":"f)" + std::to_string(i) +
+                     R"(","parameters":)" + nested_any_of(10) + "}}";
+        CHECK(tool_call_gbnf("[" + tools + "]", {}, err).empty() && err.find("too large") != std::string::npos);
+        set_tool_form(saved);
+    }
 }
 
 int main() {
@@ -496,6 +626,7 @@ int main() {
     test_control_escapes();
     test_multibyte_text_end();
     test_boolean_schemas();
+    test_mistral_tools();
     if (g_fail) { std::printf("grammar_schema_test: %d failures\n", g_fail); return 1; }
     std::printf("grammar_schema_test: ok\n");
     return 0;

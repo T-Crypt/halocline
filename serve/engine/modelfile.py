@@ -60,12 +60,14 @@ def sampling_defaults(meta: dict) -> dict:
     return {field: _short(kv[key]) for key, field in GGUF_SAMPLING.items() if kv.get(key) is not None}
 
 
-TOKENIZER_SECTIONS = ("vocab.json", "merges.txt", "token_type.json", "tokenizer.json", "chat_template.jinja")
+TOKENIZER_SECTIONS = ("tekken.json", "vocab.json", "merges.txt", "token_type.json", "tokenizer.json",
+                      "chat_template.jinja")
 
 
 def tokenizer_files(mf: ModelFile) -> dict[str, bytes]:
-    """The `tokenizer/*` sections the server reads, by file name (those a pack lacks are absent)."""
-    if "tokenizer/vocab.json" not in mf.sections:
+    """The `tokenizer/*` sections the server reads, by file name (those a pack lacks are absent). A GPT-2 pack has
+    vocab.json/merges.txt/token_type.json; a Tekken pack has tekken.json (a raw tekken.json copy)."""
+    if "tokenizer/tekken.json" not in mf.sections and "tokenizer/vocab.json" not in mf.sections:
         raise ValueError(f"{mf.path}: no tokenizer sections")
     return {n: mf.read("tokenizer/" + n) for n in TOKENIZER_SECTIONS if "tokenizer/" + n in mf.sections}
 

@@ -131,17 +131,117 @@ class Builder {
         return node;
     }
 
-    SchemaPtr build_alternatives(SchemaNode::Kind kind, const JsonValue& alts, const std::string& path) {
+    // A required-only oneOf selects one of the shared fields, not a union of unconstrained values.
+    static std::unordered_set<std::string> exclusive_fields(const JsonValue& alts) {
+        std::unordered_set<std::string> fields;
+        for (const auto& alt : alts.items) {
+            const auto* req = alt.get("required");
+            if (alt.members.size() != 1 || !req || req->items.size() != 1 || !req->items[0].is(Type::String)) return {};
+            fields.insert(req->items[0].s);
+        }
+        return fields;
+    }
+
+    JsonValue variant_property(const JsonValue& base, const JsonValue& local) {
+        if (local.is_true() || is_never(base)) return base;
+        if (base.is_true() || !local.is(Type::Object)) return local;
+        JsonValue result = base;
+        for (const auto& [key, value] : local.members) {
+            const auto* old = base.get(key);
+            if (key == "type" && old && old->is(Type::String) && value.is(Type::String) && old->s != value.s) {
+                if (old->s == "integer" && value.s == "number") continue;
+                if (old->s != "number" || value.s != "integer") {
+                    JsonValue forbidden;
+                    forbidden.type = Type::Bool;
+                    return forbidden;
+                }
+            }
+            result.set(key, value);
+        }
+        return result;
+    }
+
+    SchemaPtr object_variant(const JsonValue& parent, const JsonValue& alt,
+                             const std::unordered_set<std::string>& exclusive, const std::string& path) {
+        budget_.built();
+        if (!alt.is_true() && !alt.is(Type::Object)) fail(path, "expected an object schema");
+        if (const auto* type = alt.get("type"); type && type->is(Type::String) && type->s != "object") return nullptr;
+        const auto* common = parent.get("properties");
+        const auto* local = alt.get("properties");
+        const auto* outer_extra = parent.get("additionalProperties");
+        const auto* inner_extra = alt.get("additionalProperties");
+        const bool closed = outer_extra && is_never(*outer_extra);
+        JsonValue forbidden;
+        forbidden.type = Type::Bool;
+        JsonValue properties;
+        properties.type = Type::Object;
+        if (common) properties = *common;
+        const bool local_closed = inner_extra && is_never(*inner_extra);
+        if (local_closed) {
+            for (auto& [name, value] : properties.members)
+                if (!local || !local->contains(name)) value = forbidden;
+        }
+        if (local) {
+            if (!local->is(Type::Object)) fail(path, "properties must be an object");
+            for (const auto& [name, value] : local->members) {
+                const auto* inherited = properties.get(name);
+                if (!inherited && closed) continue;
+                properties.set(name, inherited ? variant_property(*inherited, value) : value);
+            }
+        }
+        if (!exclusive.empty()) {
+            const auto& selected = alt.get("required")->items[0].s;
+            for (const auto& field : exclusive) if (field != selected) properties.set(field, forbidden);
+        }
+        JsonValue required;
+        required.type = Type::Array;
+        for (const auto* source : {parent.get("required"), alt.get("required")}) {
+            if (!source) continue;
+            for (const auto& key : source->items) {
+                const auto* prop = properties.get(key.s);
+                if (prop && is_never(*prop)) return nullptr;
+                if (!prop) {
+                    if (closed || local_closed) return nullptr;
+                    JsonValue any;
+                    any.type = Type::Object;
+                    properties.set(key.s, std::move(any));
+                }
+                required.items.push_back(key);
+            }
+        }
+        JsonValue result;
+        result.type = Type::Object;
+        result.set("properties", std::move(properties));
+        result.set("required", std::move(required));
+        if (const auto* extra = closed || !inner_extra ? outer_extra : inner_extra) result.set("additionalProperties", *extra);
+        return build_object(result, path);
+    }
+
+    SchemaPtr build_alternatives(SchemaNode::Kind kind, const JsonValue& alts, const std::string& path,
+                                 const JsonValue* parent = nullptr) {
         if (alts.type != Type::Array) fail(path, "must be an array of schemas");
         if (alts.items.empty()) fail(path, "must not be empty");
         auto node = std::make_unique<SchemaNode>();
         node->kind = kind;
+        std::unordered_set<std::string> exclusive;
+        if (parent && parent->contains("oneOf")) exclusive = exclusive_fields(alts);
+        const auto* repeated = parent ? parent->get("properties") : nullptr;
+        const size_t repeated_bytes = repeated ? copy_bytes(*repeated) : 0;
         size_t i = 0;
         for (const auto& alt : alts.items) {
             const std::string alt_path = path + "/" + std::to_string(i++);
             // an alternative that is `false` never matches; for allOf it makes the whole schema unsatisfiable
             if (kind == SchemaNode::AnyOf && is_never(alt)) continue;
-            node->children.push_back(build_node(alt, alt_path));
+            if (parent) {
+                budget_.copied(repeated_bytes);
+                const auto* ref = alt.get("$ref");
+                if (ref && ref->s.compare(0, 2, "#/") != 0) fail(alt_path, "expected a local reference");
+                const auto& branch = ref ? resolve_ref(ref->s, alt_path) : alt;
+                auto variant = object_variant(*parent, branch, exclusive, alt_path);
+                if (variant) node->children.push_back(std::move(variant));
+            } else {
+                node->children.push_back(build_node(alt, alt_path));
+            }
         }
         if (node->children.empty()) fail(path, "every alternative is the schema false, no value is valid");
         return node;
@@ -276,7 +376,10 @@ class Builder {
         if (const JsonValue* ref = schema.get("$ref")) return build_ref(*ref, path);
         if (schema.contains("oneOf") || schema.contains("anyOf")) {
             const std::string key = schema.contains("oneOf") ? "oneOf" : "anyOf";
-            return build_alternatives(SchemaNode::AnyOf, *schema.get(key), path + "/" + key);
+            const auto* props = schema.get("properties");
+            const auto* required = schema.get("required");
+            const bool shared = (props && !props->members.empty()) || (required && !required->items.empty());
+            return build_alternatives(SchemaNode::AnyOf, *schema.get(key), path + "/" + key, shared ? &schema : nullptr);
         }
 
         JsonValue type;

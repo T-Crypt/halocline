@@ -1,7 +1,7 @@
 #pragma once
 
 #include "halo/models/qwen4exp/shared_names.hpp"
-#include "halo/models/qwen4exp/pcie_probe.hpp"
+#include "halo/core/pcie_probe.hpp"
 #include "dependencies.hpp"
 
 namespace halo::models::qwen4exp::generate {
@@ -30,7 +30,6 @@ int fatal_start_error(const std::string& text);
 std::string vram_free_note();
 bool for_each_index_name(const halo::core::FileRange& index, const std::function<void(const std::string&)>& f);
 int argmax(const std::vector<float>& v);
-double probe_pcie_h2d_gbps(std::string* samples = nullptr);
 
 
 // The resident RAM mode and the adaptive tier.  A swap copies `in` (held in RAM) into the slot of `out` (held only

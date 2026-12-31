@@ -1,8 +1,16 @@
 // include/halo/program/tokenizer.hpp - the byte-level BPE tokenizer the engine runs on request text.
 //
-// Tables load from the pack's tokenizer files (vocab.json, merges.txt, token_type.json). encode() splits the text at
-// special-token literals, pre-tokenizes the plain spans with the qwen35 rules, and merges each piece by lowest rank
-// first. The ids equal tools/tokenizer.py's. Nothing here knows a GPU or an OS. One thread encodes at a time.
+// Two table layouts load from the pack's tokenizer files:
+//   * GPT-2 BPE: tokenizer/vocab.json, tokenizer/merges.txt, tokenizer/token_type.json (Qwen and the other gpt2
+//     packs). The pre-tokenizer is named in tokenizer/tokenizer.json ("qwen35" or "joyai-llm").
+//   * Tekken v15: tokenizer/tekken.json, a raw copy of the checkpoint's tekken.json (vocab entries with base64
+//     token_bytes and contiguous rank, special_tokens with rank and token_str, config.default_num_special_tokens).
+//     Special token ids are their ranks 0..n_special-1; regular token ids are n_special + rank; the byte tokens are
+//     ranks 0..255. load_tekken() reads that section; set pretokenize to pretok_mistral (the pack's tokenizer.json
+//     records "model": "tekken" and "pre": "mistral"). See load_tekken() below.
+//
+// encode() splits the text at special-token literals, pre-tokenizes the plain spans, and merges each piece by lowest
+// rank first. The ids equal tools/tokenizer.py's. Nothing here knows a GPU or an OS. One thread encodes at a time.
 #pragma once
 
 #include <cstddef>
@@ -10,6 +18,12 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace halo::program::tokenizer {
+/// The Tekken v15 pre-tokenizer (the Mistral 5 Nano pattern in tekken.json config.pattern): `ends` gets where each
+/// piece of the text ends, in UTF-8 byte offsets.
+void pretok_mistral(const char* text, size_t size, std::vector<size_t>& ends);
+}  // namespace halo::program::tokenizer
 
 namespace halo::program {
 
@@ -28,8 +42,14 @@ public:
     void set_pretokenize(PreTokenize fn) { pretokenize_ = fn; }
 
     bool load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json, std::string& err);
+    /// Loads a Mistral Tekken v15 tokenizer from the raw text of tokenizer/tekken.json. Regular tokens are the
+    /// mergeable ranks over bytes (rank 0..255 are the single bytes; id = n_special + rank); special_tokens are the
+    /// literals of ids 0..n_special-1 and match only when encode()'s parse_special is set. Sets the tables for
+    /// pretok_mistral; call set_pretokenize(pretok_mistral) before encode(). False with `err` on malformed input.
+    bool load_tekken(std::string_view tekken_json, std::string& err);
     bool loaded() const { return !raw_.empty(); }
     size_t vocab_size() const { return raw_.size(); }
+    size_t n_special() const { return n_special_; }
 
     /// Tokenizes UTF-8 `text` into `out`. Type-4 literals always become their token, type-3 ones only with
     /// `parse_special`; a literal that starts inside a `plain` span is text. False with `err` if a piece cannot be built
@@ -62,8 +82,14 @@ private:
         uint64_t hash = 0;
         uint32_t key_off = 0, key_len = 0, ids_off = 0, ids_len = 0;   // key_len 0: empty slot
     };
+    struct DirectEntry {
+        uint64_t hash = 0;
+        uint32_t id = ~0u;      // ~0u: empty slot
+    };
 
+    void reset_tables();
     int32_t find_merge(int32_t left, int32_t right, uint32_t& rank) const;
+    int32_t find_direct(const char* p, size_t n) const;
     bool merge_piece(const uint8_t* p, size_t n, std::vector<int32_t>& out, std::string& err);
     bool encode_plain(std::string_view text, std::vector<int32_t>& out, std::string& err);
     void memo_grow();
@@ -73,6 +99,9 @@ private:
     int32_t byte_id_[256];                  // byte -> its single-byte token, or -1
     std::vector<Merge> merges_;             // open addressing, power-of-two size
     uint64_t merge_mask_ = 0;
+    std::vector<DirectEntry> direct_;       // token bytes -> id, Tekken fast path (empty in GPT-2 mode)
+    uint64_t direct_mask_ = 0;
+    size_t n_special_ = 0;                  // Tekken special tokens at ids 0..n_special_-1
     LiteralSet always_, all_;               // type 4 only, and types 3 and 4
 
     std::vector<MemoEntry> memo_;

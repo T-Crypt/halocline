@@ -8,11 +8,13 @@
 #include <cmath>
 #include <cstdio>
 
-#include "halo/models/qwen4exp/pcie_probe.hpp"
+#include "halo/core/pcie_probe.hpp"
 
-using halo::models::qwen4exp::pcie_frac_for_gbps;
-using halo::models::qwen4exp::pcie_link_at_maximum;
-using halo::models::qwen4exp::pcie_link_speed_gt;
+using halo::core::pcie_frac_for_gbps;
+using halo::core::pcie_link_at_maximum;
+using halo::core::pcie_link_speed_gt;
+using halo::core::pcie_num_for_frac;
+using halo::core::pcie_share_misses;
 
 static int fail(const char* what) {
     std::printf("pcie_probe_test: FAILED %s\n", what);
@@ -61,6 +63,12 @@ int main() {
     double best = bursts[0];
     for (const double b : bursts) best = b > best ? b : best;
     if (pcie_frac_for_gbps(best, kBase) != kBase) return fail("the driven train gives the native share");
+    if (pcie_num_for_frac(-1.0) != 0 || pcie_num_for_frac(0.0) != 0 ||
+        pcie_num_for_frac(kBase) != 141 || pcie_num_for_frac(1.0) != 256)
+        return fail("the share converts to 0..256 units with saturation");
+    if (pcie_share_misses(0, 141) != 0 || pcie_share_misses(10, 0) != 0 ||
+        pcie_share_misses(10, 141) != 5 || pcie_share_misses(100, 256) != 100)
+        return fail("the distinct-miss share uses the QFN floor rule");
 
     std::printf("pcie_probe_test: parked links keep driving, a trained one stops the drive, "
                 "and the share follows the figure (24 bursts of one cold start)\n");

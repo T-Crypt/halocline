@@ -1,6 +1,7 @@
 // src/program/serve/batch_plan.hpp - how a round's windows share a batch's rows (header-only, no GPU).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -11,6 +12,11 @@ namespace halo::program::serve {
 /// takes its share (the first cap % n one more), so one pass serves them all; with more slots each may take the cap.
 inline int batch_share(int i, int n, int cap) {
     return n <= cap ? cap / n + (i < cap % n ? 1 : 0) : cap;
+}
+
+/// Draft rows a slot may request beside its one base row for the next round.
+inline int batch_draft_allowance(int i, int n, int cap) {
+    return std::max(0, batch_share(i, n, cap) - 1);
 }
 
 /// The windows of `rows` packed into groups of at most `cap` rows, first fit in slot order: each group starts at the

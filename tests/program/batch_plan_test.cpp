@@ -32,6 +32,7 @@ bool sound(const std::vector<int>& rows, const Groups& g, int cap) {
 
 int main() {
     using halo::program::serve::batch_groups;
+    using halo::program::serve::batch_draft_allowance;
     using halo::program::serve::batch_share;
 
     check(batch_share(0, 1, 16) == 16, "one slot takes the whole cap");
@@ -46,6 +47,11 @@ int main() {
     }
     check(whole, "with no more slots than rows the shares add up to the cap, so one pass serves all");
     check(batch_share(0, 20, 16) == 16 && batch_share(19, 20, 16) == 16, "more slots than rows: each may take the cap");
+    check(batch_draft_allowance(0, 4, 8) == 1 && batch_draft_allowance(3, 4, 8) == 1,
+          "four slots in eight rows draft one row each");
+    check(batch_draft_allowance(0, 1, 8) == 7, "one slot may request the whole draft cap");
+    check(batch_draft_allowance(2, 3, 8) == 1, "three slots: the smaller share drafts one row");
+    check(batch_draft_allowance(0, 8, 8) == 0, "a full batch of single-row windows drafts nothing");
 
     check(batch_groups({8, 8}, 16) == Groups{{0, 1}}, "two halves run as one batch");
     check(batch_groups({6, 5, 5}, 16) == Groups{{0, 1, 2}}, "three shares run as one batch");

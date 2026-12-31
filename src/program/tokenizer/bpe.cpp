@@ -68,15 +68,25 @@ inline size_t pair_slot(uint64_t key, uint64_t mask) { return (size_t) (((key * 
 
 }  // namespace
 
-bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json,
-                     std::string& err) {
+void Tokenizer::reset_tables() {
     raw_.clear();
     merges_.clear();
+    merge_mask_ = 0;
+    direct_.clear();
+    direct_mask_ = 0;
+    n_special_ = 0;
     memo_.clear();
     memo_used_ = 0;
     memo_keys_.clear();
     memo_ids_.clear();
+    always_ = LiteralSet();
+    all_ = LiteralSet();
     std::fill(byte_id_, byte_id_ + 256, -1);
+}
+
+bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json,
+                     std::string& err) {
+    reset_tables();
     (void) tokenizer::cpt_flag_table();   // built here, not on the first request
 
     std::vector<int8_t> types;
@@ -202,6 +212,18 @@ void Tokenizer::build_literals(LiteralSet& set, const std::vector<Literal>& all)
     if (set.distinct_first != 1) set.single_first = -1;
 }
 
+int32_t Tokenizer::find_direct(const char* p, size_t n) const {
+    if (direct_.empty()) return -1;
+    const uint64_t h = hash_bytes(p, n);
+    size_t s = (size_t) ((h ^ (h >> 32)) & direct_mask_);
+    for (;;) {
+        const DirectEntry& e = direct_[s];
+        if (e.id == ~0u) return -1;
+        if (e.hash == h && raw_[e.id].size() == n && std::memcmp(raw_[e.id].data(), p, n) == 0) return (int32_t) e.id;
+        s = (s + 1) & direct_mask_;
+    }
+}
+
 int32_t Tokenizer::find_merge(int32_t left, int32_t right, uint32_t& rank) const {
     const uint64_t key = pair_key(left, right);
     size_t s = pair_slot(key, merge_mask_);
@@ -214,6 +236,13 @@ int32_t Tokenizer::find_merge(int32_t left, int32_t right, uint32_t& rank) const
 }
 
 bool Tokenizer::merge_piece(const uint8_t* p, size_t n, std::vector<int32_t>& out, std::string& err) {
+    if (!direct_.empty()) {   // Tekken: a piece that is a token of its own needs no merges
+        const int32_t id = find_direct((const char*) p, n);
+        if (id >= 0) {
+            out.push_back(id);
+            return true;
+        }
+    }
     sym_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         const int32_t id = byte_id_[p[i]];

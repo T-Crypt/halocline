@@ -16,6 +16,7 @@ std::optional<MappedFile> MappedFile::open_ro(const std::string& path, std::stri
         if (err) *err = why + " " + path;
         return std::nullopt;
     };
+    if (opt.shared && opt.private_write) return fail("cannot share a private writable view of");
     const int fd = open_fd_utf8(path);
     if (fd < 0) return fail("cannot open");
     struct stat st{};
@@ -29,7 +30,8 @@ std::optional<MappedFile> MappedFile::open_ro(const std::string& path, std::stri
         return fail("cannot map a range past the end of");
     }
     const uint64_t len = opt.bytes != 0 ? opt.bytes : fsize - opt.offset;
-    void* p = mmap(nullptr, (size_t) len, PROT_READ, opt.shared ? MAP_SHARED : MAP_PRIVATE, fd, (off_t) opt.offset);
+    const int prot = opt.private_write ? PROT_READ | PROT_WRITE : PROT_READ;
+    void* p = mmap(nullptr, (size_t) len, prot, opt.shared ? MAP_SHARED : MAP_PRIVATE, fd, (off_t) opt.offset);
     close_fd(fd);   // the mapping holds the file; the descriptor is not needed
     if (p == MAP_FAILED) return fail("cannot map");
     MappedFile m;
@@ -52,6 +54,10 @@ void MappedFile::prefetch(uint64_t off, uint64_t len) const {
     if (data_ == nullptr || off >= size_) return;
     const uint64_t start = off & ~(uint64_t) 4095;
     madvise((uint8_t*) data_ + start, (size_t) (off + len - start), MADV_WILLNEED);
+}
+
+bool MappedFile::populate_read() const {
+    return region_ != nullptr && madvise(region_, (size_t) region_bytes_, MADV_POPULATE_READ) == 0;
 }
 
 // Only the pages wholly inside the range: a page shared with a neighbour the CPU may still read stays. MADV_DONTNEED

@@ -13,6 +13,8 @@
 // Marks a function that uses AVX2, FMA and F16C intrinsics in a translation unit built without those flags. MSVC
 // accepts the intrinsics in any function and needs no marking.
 #define HALO_TARGET_AVX2_FMA_F16C __attribute__((target("avx2,fma,f16c")))
+#define HALO_TARGET_AVX512 __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq")))
+#define HALO_TARGET_AVX512_BF16 __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq,avx512bf16")))
 
 namespace halo::platform {
 
@@ -50,9 +52,18 @@ inline float f16_round(float x) {
     return (float) (_Float16) x;
 }
 
+inline bool cpu_has_avx512_f_bw_vl_dq() {
+    return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+           __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512dq");
+}
+
+inline bool cpu_has_avx512_bf16_extension() {
+    return __builtin_cpu_supports("avx512bf16");
+}
+
 /// Whether this CPU, and the OS saving its AVX-512 state, can run AVX512_BF16 with AVX512BW.
 inline bool cpu_has_avx512_bf16() {
-    return __builtin_cpu_supports("avx512bf16") && __builtin_cpu_supports("avx512bw");
+    return cpu_has_avx512_bf16_extension() && __builtin_cpu_supports("avx512bw");
 }
 
 }  // namespace halo::platform

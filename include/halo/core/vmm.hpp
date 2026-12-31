@@ -26,7 +26,16 @@ void release_range(uint8_t* va, uint64_t bytes);
 /// Backs `[va, va + bytes)` with a new physical allocation on the current device, readable and writable by it.
 /// Returns the handle (0 on failure: nothing is left mapped).
 unsigned long long map(uint8_t* va, uint64_t bytes);
+/// Result of releasing one mapping: `unmapped` says whether the address range lost its backing; `released` says
+/// whether the physical allocation handle was freed.
+struct UnmapResult {
+    bool unmapped = false;
+    bool released = false;
+    bool ok() const { return unmapped && released; }
+};
 /// Unmaps what `map` mapped there and frees its physical memory.  The caller has made sure no work reads it.
-bool unmap(uint8_t* va, uint64_t bytes, unsigned long long handle);
+/// A failed unmap leaves the mapping and handle untouched; a successful unmap whose handle release fails returns
+/// `unmapped = true, released = false` so callers still drop their backing state.
+UnmapResult unmap(uint8_t* va, uint64_t bytes, unsigned long long handle);
 
 }  // namespace halo::core::vmm

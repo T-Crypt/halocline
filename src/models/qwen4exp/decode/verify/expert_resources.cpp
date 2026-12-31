@@ -4,7 +4,7 @@
 #include "halo/models/qwen4exp/decode/verify.hpp"
 #include "halo/core/diag.hpp"
 #include "halo/models/qwen4exp/decode/native_head.hpp"
-#include "halo/models/qwen4exp/decode/stage_rates.hpp"
+#include "halo/core/expert_stage.hpp"
 #include "halo/core/on_device.hpp"
 #include "halo/platform/compiler.hpp"
 #include "halo/kernels/iq_kernels.hpp"
@@ -120,10 +120,10 @@ bool Verifier::dm_init(std::string& err) {
     for (int64_t l = 1; stage && l < g.n_layers; ++l) stage = lay.fmt[(size_t) l].bytes == lay.fmt[0].bytes;
     const double pool_gbps = stage_pool_gbps_ > 0.0 ? stage_pool_gbps_ : 45.0;
     const double link_gbps = stage_link_gbps_ > 0.0 ? stage_link_gbps_ : 18.0;
-    if (stage_rates_set_ && stage_link_gbps_ < halo::models::qwen4exp::kStageMinLinkGbps) {
+    if (stage_rates_set_ && stage_link_gbps_ < halo::core::kStageMinLinkGbps) {
         stage = false;
         halo::log::warn("halo verify", "the staged share is off: the PCIe probe reads %.1f GB/s (below %.0f GB/s)",
-                        stage_link_gbps_, halo::models::qwen4exp::kStageMinLinkGbps);
+                        stage_link_gbps_, halo::core::kStageMinLinkGbps);
     }
     const int64_t blob = (int64_t) lay.fmt[0].bytes, stride = dec_moe_stage_stride(blob);
     const int stage_slots =
@@ -134,7 +134,7 @@ bool Verifier::dm_init(std::string& err) {
         // link leaves every count at zero and the CPU pool takes the layer.
         std::vector<int32_t> kt((size_t) kDmCap + 1, 0);
         for (int m = 1; m <= kDmCap; ++m)
-            kt[(size_t) m] = halo::models::qwen4exp::staged_experts_for(m, pool_gbps, link_gbps, blob, stage_slots);
+            kt[(size_t) m] = halo::core::staged_experts_for(m, pool_gbps, link_gbps, blob, stage_slots);
         halo::log::info("halo verify", "the staged share: pool %.1f GB/s, link %.1f GB/s%s",
                         pool_gbps, link_gbps, stage_rates_set_ ? "" : " (default)");
         int st_least = 0, st_greatest = 0;   // the copy's blocks go first as the FFN read's leave the SMs

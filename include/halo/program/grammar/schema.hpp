@@ -6,11 +6,12 @@
 // too: uniqueItems, number bounds, a pattern that is not anchored or has no grammar form (any string is accepted);
 // what it refuses (a  outside the document) is refused.
 //
-// tool_call_gbnf writes the tool-call text the server parses:
+// tool_call_gbnf writes the tool-call text the server parses. Named-block arguments (Qwen) write:
 //   <tool_call>\n<function=NAME>\n<parameter=P>\nVALUE\n</parameter>\n</function>\n</tool_call>
 // where VALUE follows the declared type: raw text for strings (anything but a closing </parameter>), JSON otherwise.
 // The required parameters come in any order, each once (up to max_permute of them), then the optional ones in any order,
-// repeatable: the construction of llama.cpp's Qwen3-Coder parser.
+// repeatable: the construction of llama.cpp's Qwen3-Coder parser. JSON-object arguments (Mistral) write
+// `[TOOL_CALLS]NAME[ARGS]<JSON>` with the selected tool's parameters schema as the JSON value.
 #pragma once
 
 #include "halo/program/grammar/tool_form.hpp"
@@ -42,7 +43,7 @@ struct RequestGrammar {
 };
 
 /// Builds the grammar from the request's "grammar" JSON object:
-///   {"kind":"tools","tools":[<OpenAI tool objects>],"tool_choice":<as received>}   lazy, trigger "<tool_call>"
+///   {"kind":"tools","tools":[<OpenAI tool objects>],"tool_choice":<as received>}   lazy, trigger tool_form().trigger
 ///   {"kind":"json_schema","schema":{...}}                                          from the first answer token
 ///   {"kind":"json_object"}                                                         any JSON object
 /// A json_schema or json_object request may carry "tools" too: from the first answer token, either tool calls or the

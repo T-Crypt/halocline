@@ -18,7 +18,8 @@ namespace halo::platform {
 struct MapOptions {
     uint64_t offset = 0;   ///< first byte of the file to expose; on Linux it has to be a multiple of the page size
     uint64_t bytes = 0;    ///< bytes to expose; 0 is everything from `offset` to the end of the file
-    bool shared = false;   ///< Linux: MAP_SHARED instead of MAP_PRIVATE (read-only either way); no effect on Windows
+    bool shared = false;   ///< Linux: MAP_SHARED instead of MAP_PRIVATE
+    bool private_write = false;  ///< Permit device registration that needs writable pages. Never write the file.
 };
 
 class MappedFile {
@@ -48,6 +49,9 @@ public:
     /// Asks the OS to start bringing the whole pages covering [off, off + len) of the view into memory. A hint.
     /// Windows asks nothing here; see `advise_willneed` in memory.hpp for the ranged prefetch it does have.
     void prefetch(uint64_t off, uint64_t len) const;
+
+    /// Fault the view into memory before device registration. Return false if the OS refused the request.
+    bool populate_read() const;
 
     /// Takes the whole pages inside [off, off + len) out of this process, which are re-read from the file when
     /// touched again. Returns the bytes released: 0 when the OS refused, and always 0 on Windows, whose view has

@@ -5,6 +5,11 @@
 
 namespace halo::program::grammar {
 
+enum class ToolArguments {
+    NamedBlocks,   ///< one named block per parameter, as Qwen writes them
+    JsonObject,    ///< one JSON object following the selected function's parameters schema
+};
+
 struct ToolForm {
     std::string call_open, call_close;
     std::string fn_open, fn_mid, fn_close;            ///< fn_open NAME fn_mid PARAMETERS fn_close
@@ -12,6 +17,7 @@ struct ToolForm {
     std::string text_end;                             ///< what ends a parameter's free text
     bool calls_share_block = false;                   ///< several calls in one call_open .. call_close, joined by a newline
     std::string trigger;                              ///< the text that starts a call: the lazy trigger
+    ToolArguments arguments = ToolArguments::NamedBlocks;  ///< how the arguments after fn_mid are written
 };
 
 /// The running model's form; a tool grammar is refused until a model set it.

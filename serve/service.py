@@ -1106,7 +1106,7 @@ class Service:
         if force and kwargs.get("enable_thinking", True) is False:
             ids = ids + self.tok.encode(self.dialect.nothink_lead + force, parse_special=True)
         if images:
-            ids = self._expand_images(ids, [r for r in results if isinstance(r, int)])
+            ids = self._expand_images(ids, [r for r in results if isinstance(r, int) or hasattr(r, "nx")])
         return self._fit(ids, kwargs, max_new)
 
     def _encode_media(self, media, images, videos, image_access) -> list:
@@ -1143,6 +1143,10 @@ class Service:
                     self.ensure_loaded()
                 try:
                     if not videos:
+                        if getattr(self.dialect, "image_break", "") and getattr(self.dialect, "image_end", "") \
+                                and hasattr(self.vision, "encode_detailed"):
+                            self.embeddings.path, results = self.vision.encode_detailed(datas)
+                            return results
                         self.embeddings.path, counts = self.vision.encode(datas)
                         return counts
                     jobs = [(item["type"], data, None if item["type"] == "image" else
@@ -1202,17 +1206,30 @@ class Service:
         self._video_reserve = (frames, room)
         return room
 
-    def _expand_images(self, ids: list[int], counts: list[int]) -> list[int]:
-        """Each image's pad expanded to one per image token; a pad not after <|vision_start|> is message text."""
+    def _expand_images(self, ids: list[int], counts: list) -> list[int]:
+        """Each image's pad expanded to one per image token; a pad not after <|vision_start|> is message text.
+        A dialect with image_break/image_end expands one marker into the nx x ny grid: each row of nx pads
+        followed by [IMG_BREAK], the last row by [IMG_END]."""
         pad = self.tok.encode(self.dialect.image_pad, parse_special=True)[0]
         start = self.tok.encode(self.dialect.image_start, parse_special=True)[0] if self.dialect.image_start else None
         literal = self.tok.encode(self.dialect.image_pad, parse_special=False)
+        brk = self.tok.encode(self.dialect.image_break, parse_special=True)[0] \
+            if getattr(self.dialect, "image_break", "") else -1
+        end = self.tok.encode(self.dialect.image_end, parse_special=True)[0] \
+            if getattr(self.dialect, "image_end", "") else -1
         out, k = [], 0
         for j, t in enumerate(ids):
             if t == pad and (start is None or (j > 0 and ids[j - 1] == start)):
                 if k == len(counts):                    # more markers than images
                     _refuse_images("the prompt and its images do not match")
-                out += [pad] * counts[k]
+                item = counts[k]
+                nx, ny = getattr(item, "nx", 0), getattr(item, "ny", 0)
+                if brk >= 0 and end >= 0 and nx > 0 and ny > 0 and nx * ny == getattr(item, "n", nx * ny):
+                    for row in range(ny):
+                        out += [pad] * nx
+                        out.append(end if row == ny - 1 else brk)
+                else:
+                    out += [pad] * (item.n if hasattr(item, "n") else int(item))
                 k += 1
             elif t == pad:
                 out += literal
@@ -1366,7 +1383,9 @@ class Service:
         if self.sampling_defaults:     # the request's own fields win
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**self.sampling_defaults, **req_values}
-        parser = self.dialect.parser(thinking, tools, stream_tools=True)
+        parser = self.dialect.parser(thinking, tools, stream_tools=self.dialect.stream_tool_args)
+        check_tool = getattr(parser, "tool_limit_hit", None)
+        tool_limited = False
         detok, n, finish = Detokenizer(self.tok, self.marks), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
@@ -1568,7 +1587,13 @@ class Service:
                                 tail = (tail + piece)[-2:]
                                 state0 = parser.state
                                 evs = cut(parser.feed(piece))
-                                if lines is not None and state0 == "reasoning" and parser.state == "reasoning" and piece:
+                                state = parser.state
+                                if check_tool and (state == "call" or state0 == "call" or (state == "content" and not evs)):
+                                    if check_tool(t, piece, state0 == "call", evs):
+                                        tool_limited = True
+                                        finish = "length"
+                                        break
+                                if lines is not None and state0 == "reasoning" and state == "reasoning" and piece:
                                     line_hit = lines.feed(piece) or line_hit
                                 if lp_channels is not None:
                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
@@ -1828,9 +1853,11 @@ class Service:
             last_evs = cut(parser.finish(capped=True))  # a call the cap cut is dropped, not sent as text
         else:
             last_evs = cut(parser.finish())
+        if tool_limited:
+            last_evs = []                               # a tool limit stopped the reply: do not publish a partial call
         if lp_channels is not None:
-            if stops is not None and stops.hit is not None:
-                lp_channels.pending.clear()             # the stop string's tokens: not in the answer
+            if tool_limited or (stops is not None and stops.hit is not None):
+                lp_channels.pending.clear()             # the stop string's or limit's tokens: not in the answer
             for item in lp_channels.finish(last_evs):
                 yield "logprobs", item
         for ev in last_evs:

@@ -154,6 +154,35 @@ struct CommonOptions {
     /// the checkpoint goes in front of that turn instead, so it holds the conversation and not the effort text.
     /// -1 = off (the checkpoint at the last <|im_start|>).
     int64_t tail_role_token = -1;
+    /// Fields the model adapters with their own expert flags parse and use (the sparse path carries its own
+    /// same-named fields; shared code leaves these at their defaults).
+    bool mmap_experts = false;
+    bool resident_cpu_experts = false;
+    bool resident_pin = false;
+    bool resident_soft = false;
+    uint64_t resident_headroom = 8ull << 30;
+    bool no_pool = false;
+    bool no_capture = false;
+    int64_t prefill_chunk = 0;
+    bool prefill_auto = false;
+    bool prefill_given = false;
+    int64_t prefill_auto_max = 8192;
+    bool prefill_auto_fit = false;
+    double prefill_cpu_share = 0.6;
+    bool prefill_cpu_share_given = false;
+    int64_t short_read = 64;
+    int64_t prompt_cache_every = 16384;
+    std::string expert_profile_save;
+    double expert_profile_save_min = 10.0;
+    std::vector<std::pair<std::string, float>> cvec_files;
+    int cvec_first = -1, cvec_last = -1;
+    int cvec_mode = 1;
+    int cvec_single = -1;
+    bool mtp_window_given = false;
+    int mtp_max_t = 0;
+    std::string vision_weights = "resident";
+    bool vram_elastic = false;
+    int64_t vram_segment_mib = 512;
     /// A flag on in this start that changes the model's output: the flag as typed and the warning line that says how.
     struct LossyFlag {
         std::string flag, effect;

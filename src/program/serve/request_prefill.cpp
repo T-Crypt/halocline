@@ -68,13 +68,24 @@ Flow Request::read_prompt() {
         // at a picture's edge
         if (end > std::max(resume, root_at) && end < last) media_at = end;
     }
+    // A merged user message or a temporary hint can rewrite the tokens just before
+    // the turn end. Keep one short read of text recoverable within the checkpoint budget.
+    tail_at = -1;
+    const int64_t span = short_read_limit();
+    if (turn_checkpoint_at_last_token() && turn_at == n - 1 && !geni && !ppl && runtime_.req_imgs.empty() &&
+        runtime_.o.prompt_cache >= 3 && span > 0 && turn_at - span > std::max(read_from, root_at))
+        tail_at = turn_at - span;
+    runtime_.pp_next_check = runtime_.o.prompt_cache_every > 0
+                                 ? resume + runtime_.o.prompt_cache_every
+                                 : 0;
+    if (batch_prefill()) return queue_prompt();
     limit_parts();
     at = read_from;
     // the last window of the last windowed part carries the last prompt token too: the first generated
     // token is sampled from it, and the draft layer takes its rows like any accepted window
     fold_p0 = n - 1;
     prompt_parts_begin();
-    for (const int64_t to : {root_at, media_at, turn_at, n - 1}) {
+    for (const int64_t to : {root_at, media_at, tail_at, turn_at, n - 1}) {
         if (to <= at) continue;
         const Flow flow = read_to(to);
         if (flow == Flow::quit) break;   // stopped while reading: the rest of the request runs, and ends as cancelled

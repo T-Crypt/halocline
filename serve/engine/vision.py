@@ -81,6 +81,13 @@ def flag_refused(engine_bin: str, path: str, group: list[str]) -> bool:
     return f"unknown argument: {group[0]}" in run.stderr
 
 
+class ImageTokens(NamedTuple):
+    """An encoded image: embedding rows `n` and its merged token grid `nx` x `ny`."""
+    n: int
+    nx: int
+    ny: int
+
+
 class VideoRows(NamedTuple):
     """An encoded video: `groups` records of `rows` rows each, and each group's time in seconds."""
     groups: int
@@ -122,6 +129,7 @@ class Vision:
         self.cache_bytes = 0
         self.pinned: dict[str, int] = {}                # image -> requests using it
         self.videos: dict[str, VideoRows] = {}          # a cached video's groups, beside its cache entry
+        self.grids: dict[str, tuple[int, int]] = {}     # a cached image's (nx, ny) grid
 
     def _start(self):
         args, log, env = self.spawn
@@ -352,6 +360,33 @@ class Vision:
                         del self.pinned[k]
                 self._evict()
 
+    def encode_detailed(self, images: list[bytes]) -> tuple[Path, list[ImageTokens]]:
+        """As encode, with each image's embedding rows and merged token grid."""
+        pins = []
+        try:
+            encoded = self._encode_pinned(images, pins)
+            combined = self.dir / f"req-{uuid.uuid4().hex[:12]}.sve"
+            try:
+                with open(combined, "wb") as f:
+                    for path, _, _ in encoded:
+                        f.write(path.read_bytes())
+            except BaseException:
+                combined.unlink(missing_ok=True)
+                raise
+            out = []
+            for data, (_, n, _) in zip(images, encoded):
+                key = self._image_key(data)
+                nx, ny = (getattr(self, "grids", {}) or {}).get(key, (0, 0))
+                out.append(ImageTokens(n, nx, ny))
+            return combined, out
+        finally:
+            with self.lock:
+                for k in pins:
+                    self.pinned[k] -= 1
+                    if not self.pinned[k]:
+                        del self.pinned[k]
+                self._evict()
+
     def encode_media(self, jobs: list) -> tuple[Path, list]:
         """Encode a request's images and videos, (kind, bytes, video options) in prompt order, into one embeddings
         file; return it and per item an image's token count or a video's VideoRows."""
@@ -445,7 +480,11 @@ class Vision:
                 raise ValueError("the image could not be read: " + (line[4:] if line.startswith("ERR") else
                                                                      "the vision encoder stopped"))
             os.replace(part, out)                                      # published whole: a reader never sees half of it
-            return self._remember(key, out, int(line.split()[1]))
+            words = line.split()
+            n = int(words[1])
+            nx = int(words[2]) if len(words) > 2 else 0
+            ny = int(words[3]) if len(words) > 3 else 0
+            return self._remember(key, out, n, nx, ny)
 
     def _enc(self, img: Path, out: Path) -> str:
         """One ENC round trip with the sidecar: its `OK <n> ...` or `ERR ...` line."""
@@ -457,9 +496,12 @@ class Vision:
             self.stopped = True                         # alive() is False, so the next request starts it again
             raise ValueError(str(e)) from None
 
-    def _remember(self, key: str, out: Path, n: int) -> tuple[Path, int, int]:
+    def _remember(self, key: str, out: Path, n: int, nx: int = 0, ny: int = 0) -> tuple[Path, int, int]:
         size = out.stat().st_size
         self.cache[key] = (out, n, size)
+        if not hasattr(self, "grids"):
+            self.grids = {}
+        self.grids[key] = (nx, ny)
         self.cache_bytes += size
         self._evict()
         return self.cache[key]
@@ -472,6 +514,7 @@ class Vision:
             path.unlink(missing_ok=True)
             self.cache_bytes -= size
             self.videos.pop(k, None)
+            self.grids.pop(k, None)
 
     def close(self, final: bool = False):
         """Stop the encoder.  `final` (the server is stopping) also removes the scratch directory; a plain close
@@ -502,6 +545,7 @@ class EngineVision(Vision):
         self.cache_bytes = 0
         self.pinned: dict[str, int] = {}
         self.videos: dict[str, VideoRows] = {}
+        self.grids: dict[str, tuple[int, int]] = {}
 
     def attach(self, engine) -> None:
         self.engine = engine
@@ -569,10 +613,13 @@ class EngineVision(Vision):
                 if jobs:
                     lines = self.engine.encode_images(jobs)
                     for k, (_, part), line in zip(todo, jobs, lines):
-                        n = int(line.split()[1])              # an ERR line raises here, as it did before
+                        words = line.split()                  # an ERR line raises here, as it did before
+                        n = int(words[1])
+                        nx = int(words[2]) if len(words) > 2 else 0
+                        ny = int(words[3]) if len(words) > 3 else 0
                         out = self.dir / f"{k}.sve"
                         os.replace(part, out)                 # published whole: a reader never sees half of it
-                        self._remember(k, out, n)
+                        self._remember(k, out, n, nx, ny)
             finally:
                 for img, part in jobs:
                     _unlink_quietly(img)

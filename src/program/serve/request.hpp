@@ -113,11 +113,10 @@ protected:
     struct DoneCounts { int64_t hits = 0, lookups = 0, ram_blobs = 0, file_blobs = 0; double file_mb = 0; int64_t offloaded = 0; };
     int64_t yielded_at{};
     int yielded_slot{};
-    int64_t turn_at{};
+    int64_t turn_at{}, tail_at = -1;
     int64_t root_at{};
     int64_t media_at{};
-    /// Whether the read stops at `to` with a conversation checkpoint: the root, the end of the last picture, the turn.
-    bool part_checkpoint(int64_t to) const { return to == turn_at || to == root_at || to == media_at; }
+    bool part_checkpoint(int64_t to) const { return to == turn_at || to == tail_at || to == root_at || to == media_at; }
     int64_t at{};
     int64_t fold_p0{};
     double prompt_ms{};
@@ -131,6 +130,11 @@ protected:
     /// `ppl=K`: opens chunk K of the gate's base, with at most `most_rows` scored per window.
     Flow begin_quality_gate(const std::string& base, const std::string& out, int most_rows);
     Flow read_prompt();
+    virtual bool batch_prefill() const { return false; }
+    virtual int64_t short_read_limit() const { return 0; }
+    Flow queue_prompt();
+    void start_slot(BSlot& sl);
+    bool leave_view();
     virtual Flow decode() = 0;
     Flow complete();
     template <class B> Flow decode_loop(B& b);

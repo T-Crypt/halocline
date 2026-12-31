@@ -25,7 +25,17 @@ def tensor(type_name, shape):
     return {"type": type_name, "type_id": 0, "shape": shape, "bytes": hc.type_bytes(type_name, n), "offset": 0}
 
 
-def write_pack(path, expert_types=("IQ3_XXS", "IQ3_XXS", "IQ4_XS"), attn="Q6_K", meta_extra=None):
+def mxfp8_tensors(rows=N_EMBD, cols=64):
+    n = rows * cols
+    return {
+        "blk.1.attn_k.weight": {"type": "F8_E4M3", "type_id": 44, "shape": [rows, cols], "bytes": n, "offset": 0},
+        "blk.1.attn_k.qscale_weight": {"type": "I8", "type_id": 24, "shape": [cols // 32, rows],
+                                      "bytes": n // 32, "offset": 0},
+    }
+
+
+def write_pack(path, expert_types=("IQ3_XXS", "IQ3_XXS", "IQ4_XS"), attn="Q6_K", meta_extra=None,
+               extra_tensors=None):
     tensors = {
         "token_embd.weight": tensor("Q8_0", [N_EMBD, 1024]),
         "output.weight": tensor("Q6_K", [N_EMBD, 1024]),
@@ -44,6 +54,7 @@ def write_pack(path, expert_types=("IQ3_XXS", "IQ3_XXS", "IQ4_XS"), attn="Q6_K",
         "blk.0.ffn_up_shexp.weight": tensor("Q8_0", [N_EMBD, N_FF]),
         "blk.1.hc_attn_down.weight": tensor("BF16", [N_EMBD, 64]),
     }
+    tensors.update(extra_tensors or {})
     kv = {"general.architecture": "qwen4exp", "qwen4exp.embedding_length": N_EMBD,
           "qwen4exp.expert_feed_forward_length": N_FF}
     meta = {"format": "halo", "version": 2, "name": "test pack", "gguf_kv": kv, "tensors": tensors,
@@ -88,6 +99,33 @@ class Bpw(unittest.TestCase):
         body = sum(c[k]["bytes"] for k in hc.BODY if k in c) * 8 / sum(c[k]["params"] for k in hc.BODY if k in c)
         self.assertAlmostEqual(b["body"]["bpw"], body, places=4)
         self.assertEqual(b["tensors"]["blk.1.ffn_down_exps.weight"], "IQ4_XS")
+
+    def test_mxfp8_weight_counts_scale_bytes(self):
+        pack = write_pack(self.dir / "m.halo", extra_tensors=mxfp8_tensors())
+        b = hc.bpw(pack)
+        self.assertEqual(b["tensors"]["blk.1.attn_k.weight"], "F8_E4M3")
+        self.assertNotIn("blk.1.attn_k.qscale_weight", b["tensors"])
+        params = N_EMBD * 64
+        self.assertEqual(b["components"]["attn"]["types"]["F8_E4M3"], params)
+        self.assertEqual(b["components"]["attn"]["params"], 2 * N_EMBD * 512 + params)
+        # two Q6_K tensors plus F8_E4M3 codes and their I8 UE8M0 scales (one byte per 32 values)
+        want_bytes = 2 * hc.type_bytes("Q6_K", N_EMBD * 512) + params + params // 32
+        self.assertEqual(b["components"]["attn"]["bytes"], want_bytes)
+        self.assertEqual(b["components"]["attn"]["bpw"], round(8 * want_bytes / (2 * N_EMBD * 512 + params), 4))
+
+    def test_unpaired_i8_scale_is_refused(self):
+        extra = {"blk.1.attn_k.qscale_weight": mxfp8_tensors()["blk.1.attn_k.qscale_weight"]}
+        pack = write_pack(self.dir / "bad.halo", extra_tensors=extra)
+        with self.assertRaisesRegex(hc.CardError, "no paired F8_E4M3"):
+            hc.bpw(pack)
+
+    def test_mxfp8_bad_scale_shape_is_refused(self):
+        extra = mxfp8_tensors()
+        extra["blk.1.attn_k.qscale_weight"]["shape"] = [N_EMBD, 1]
+        extra["blk.1.attn_k.qscale_weight"]["bytes"] = N_EMBD
+        pack = write_pack(self.dir / "bad2.halo", extra_tensors=extra)
+        with self.assertRaisesRegex(hc.CardError, "one UE8M0 byte per 32"):
+            hc.bpw(pack)
 
     def test_drafter_sections_listed_not_counted(self):
         b = hc.bpw(self.pack)
@@ -158,6 +196,10 @@ class Check(unittest.TestCase):
         self.assertEqual(real["recipe"]["org"], "ttindall")
         bad = hc.check(pack, self.card(pack, repo="Phrourios/anything"), real, self.bases)
         self.assertTrue(any("ttindall org" in b for b in bad))
+
+    def test_mxfp8_pack_cards(self):
+        pack = write_pack(self.dir / "m.halo", extra_tensors=mxfp8_tensors())
+        self.assertEqual(hc.check(pack, self.card(pack), SOURCES, self.bases), [])
 
     def test_requantized_pack_fails_d1(self):
         pack = write_pack(self.dir / "p.halo", meta_extra={"dense_requant": {"to": "Q6_K"}})
