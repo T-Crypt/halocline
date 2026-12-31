@@ -550,5 +550,117 @@ int main() {
         check(conversation_disk_plan(none, 10).keep.empty() && conversation_disk_plan(none, 10).live_cut == 0,
               "an empty checkpoint chain has an empty disk plan");
     }
+    {   // cold entries still leave in park order, even when a larger one was parked later
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache cache(one * 16, 2);
+        check(cache.put(image({1, 2, 3})), "park cold A");
+        SavedConversation large = image({9, 8, 7, 6, 5, 4, 3, 2});
+        check(cache.put(std::move(large)), "park cold large B");
+        check(cache.put(image({5, 6, 7})), "park cold C");
+        check(cache.evictions() == 1 && cache.best(a, {}, true).tokens == 0,
+              "the oldest cold entry leaves first");
+        check(cache.best(std::vector<int64_t>{9, 8, 7, 6, 5, 4, 3, 2, 1}, {}, true).tokens == 8,
+              "the larger newer cold entry stays");
+        check(cache.best(std::vector<int64_t>{5, 6, 7, 4}, {}, true).tokens == 3,
+              "the newest cold entry stays");
+    }
+    for (uint32_t hits = 1; hits <= 2; ++hits) {   // a restored entry outranks a cold one of the same size
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache cache(one * 8, 2);
+        check(cache.put(image({1, 2, 3})), "park A to restore");
+        for (uint32_t i = 0; i < hits; ++i) {
+            const auto m = cache.best(a, {}, true);
+            check(m.tokens == 3, "match A for restore");
+            SavedConversation s = cache.take(m.index);
+            check(s.restores == i + 1, "take counts the restore");
+            check(cache.put(std::move(s)), "park A again");
+        }
+        check(cache.put(image({9, 8, 7})), "park cold B after restored A");
+        check(cache.put(image({5, 6, 7})), "park cold C to force eviction");
+        check(cache.size() == 2 && cache.evictions() == 1, "one eviction when C arrives");
+        check(cache.best(a, {}, true).tokens == 3, "restored A survives a newer cold entry");
+        check(cache.best(b, {}, true).tokens == 0, "cold B leaves before restored A");
+    }
+    {   // a hot small entry beats a cold large one: any restored entry outranks a cold entry
+        const size_t small = image({1, 2, 3}).bytes();
+        ConversationCache cache(small * 32, 2);
+        check(cache.put(image({1, 2, 3})), "park small A");
+        const auto m = cache.best(a, {}, true);
+        SavedConversation hot = cache.take(m.index);
+        check(cache.put(std::move(hot)), "park hot small A");
+        SavedConversation large = image({9, 8, 7, 6, 5, 4, 3, 2});
+        large.live.state_a.resize(512, 9);
+        check(cache.put(std::move(large)), "park cold large B");
+        check(cache.put(image({5, 6, 7})), "park cold C to force eviction");
+        check(cache.best(a, {}, true).tokens == 3, "hot small A survives cold large B");
+        check(cache.best(std::vector<int64_t>{9, 8, 7, 6, 5, 4, 3, 2, 1}, {}, true).tokens == 0,
+              "cold large B leaves despite its size");
+    }
+    {   // more restores rank higher at the same size and saved tokens
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache cache(one * 8, 2);
+        auto restore = [&](std::initializer_list<int32_t> ids, int times) {
+            std::vector<int64_t> prompt;
+            for (int32_t id : ids) prompt.push_back(id);
+            std::vector<int64_t> longer = prompt;
+            longer.push_back(99);
+            check(cache.put(image(ids)), "park for restore count");
+            for (int i = 0; i < times; ++i) {
+                const auto m = cache.best(longer, {}, true);
+                check(m.tokens == (int64_t) prompt.size(), "match for restore count");
+                SavedConversation s = cache.take(m.index);
+                check(cache.put(std::move(s)), "park restored conversation");
+            }
+        };
+        restore({1, 2, 3}, 2);
+        restore({9, 8, 7}, 1);
+        check(cache.put(image({5, 6, 7})), "park cold C to force eviction");
+        check(cache.best(a, {}, true).tokens == 3, "the twice-restored entry stays");
+        check(cache.best(b, {}, true).tokens == 0, "the once-restored entry leaves");
+    }
+    {   // equal priority evicts the entry parked longest ago
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache cache(one * 8, 2);
+        auto restore_once = [&](std::initializer_list<int32_t> ids, std::vector<int64_t> prompt) {
+            check(cache.put(image(ids)), "park for tie test");
+            const auto m = cache.best(prompt, {}, true);
+            check(m.tokens == 3, "match for tie test");
+            SavedConversation s = cache.take(m.index);
+            check(cache.put(std::move(s)), "park restored for tie test");
+        };
+        restore_once({1, 2, 3}, {1, 2, 3, 4});
+        restore_once({9, 8, 7}, {9, 8, 7, 6});
+        check(cache.put(image({5, 6, 7})), "park cold C to force a tie eviction");
+        check(cache.best(std::vector<int64_t>{1, 2, 3, 4}, {}, true).tokens == 0,
+              "older entry leaves on a priority tie");
+        check(cache.best(std::vector<int64_t>{9, 8, 7, 6}, {}, true).tokens == 3,
+              "newer entry stays on a priority tie");
+    }
+    {   // a fresh image of the continued conversation inherits the restore count
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache cache(one * 8, 2);
+        check(cache.put(image({1, 2, 3})), "park A before continuation");
+        const auto m = cache.best(a, {}, true);
+        check(cache.take(m.index).restores == 1, "restore counts once");
+        SavedConversation next = image({1, 2, 3, 4});
+        check(cache.put(std::move(next)), "park the continued conversation");
+        const auto m2 = cache.best(std::vector<int64_t>{1, 2, 3, 4, 5}, {}, true);
+        check(m2.tokens == 4, "match the continued conversation");
+        check(cache.take(m2.index).restores == 2, "the continued conversation counts both restores");
+    }
+    {   // slot entries still leave in park order, with or without restores
+        ConversationCache cache(1 << 20, 4);
+        cache.put_slot(image({1, 2, 3}), 2);
+        const auto m = cache.best(a, {}, true);
+        check(m.tokens == 3, "match slot S1");
+        SavedConversation s1 = cache.take(m.index);
+        check(s1.restores == 1 && s1.from_slot, "a slot restore counts");
+        cache.put_slot(std::move(s1), 2);
+        cache.put_slot(image({9, 8, 7}), 2);
+        cache.put_slot(image({5, 6, 7}), 2);
+        check(cache.slot_size() == 2, "slot cap holds two");
+        check(cache.best(a, {}, true).tokens == 0, "restored older slot entry still leaves first");
+        check(cache.best(b, {}, true).tokens == 3, "newer slot entry stays");
+    }
     std::printf("conversation_cache_test: %d checks passed\n", checks);
 }

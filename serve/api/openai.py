@@ -15,6 +15,10 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     model = svc.model
 
     want_lp = req.get(LOGPROBS_KEY) is not None
+    # OpenAI's stream_options.include_usage: every chunk carries `usage: null`, then a final chunk with no choices
+    # and the total usage comes before [DONE]. Off or absent keeps today's shape: usage on the finish chunk.
+    opts = req.get("stream_options") if isinstance(req.get("stream_options"), dict) else {}
+    include_usage = bool(req.get("stream")) and bool(opts.get("include_usage"))
     # tokens' logprobs not yet sent with a chunk: the answer's (OpenAI's `content`), and Halocline's own
     # `reasoning_content` and `tool_calls` (per call index), each riding the next chunk
     lps: list[dict] = []
@@ -28,8 +32,11 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
             lps.clear()
             lps_reasoning.clear()
             lps_tools.clear()
-        return {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
-                "choices": [choice]}
+        out = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+               "choices": [choice]}
+        if include_usage:
+            out["usage"] = None
+        return out
 
     yield chunk({"role": "assistant", "content": ""})
     calls = 0
@@ -73,16 +80,25 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
             whole = calls and streamed.keys() <= finished
             finish = "tool_calls" if whole and x["finish"] == "stop" else {"cancel": "stop"}.get(x["finish"], x["finish"])
             last = chunk({}, finish)
-            last["usage"] = {"prompt_tokens": len(ids), "completion_tokens": x["completion_tokens"],
-                             "total_tokens": len(ids) + x["completion_tokens"],
-                             # prompt tokens served from the conversation cache
-                             "prompt_tokens_details": {"cached_tokens": min(x.get("reused") or 0, len(ids))},
-                             "completion_tokens_details": {"reasoning_tokens": x.get("reasoning_tokens", 0)}}
+            usage = {"prompt_tokens": len(ids), "completion_tokens": x["completion_tokens"],
+                     "total_tokens": len(ids) + x["completion_tokens"],
+                     # prompt tokens served from the conversation cache
+                     "prompt_tokens_details": {"cached_tokens": min(x.get("reused") or 0, len(ids))},
+                     "completion_tokens_details": {"reasoning_tokens": x.get("reasoning_tokens", 0)}}
             if x.get("thinking_closed"):
-                last["usage"]["thinking_closed"] = x["thinking_closed"]     # the server wrote the thinking's close
-            if x.get("timings"):
-                last["timings"] = x["timings"]          # llama.cpp's field: the speed its clients show
+                usage["thinking_closed"] = x["thinking_closed"]     # the server wrote the thinking's close
+            if not include_usage:
+                last["usage"] = usage
+                if x.get("timings"):
+                    last["timings"] = x["timings"]      # llama.cpp's field: the speed its clients show
+                yield last
+                continue
             yield last
+            final = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+                     "choices": [], "usage": usage}
+            if x.get("timings"):
+                final["timings"] = x["timings"]          # llama.cpp's field: the speed its clients show
+            yield final
 
 
 def _is_json(text: str) -> bool:
@@ -103,8 +119,12 @@ def openai_collect(chunks) -> dict:
     lps = None                                     # the tokens' logprobs, when the request asked
     lps_reasoning: list[dict] = []
     lps_tools: dict[int, list[dict]] = {}
+    usage_only = None                              # stream_options.include_usage's final choices: [] chunk
     for c in chunks:
         if c is None:                              # a heartbeat
+            continue
+        if not c["choices"]:
+            usage_only = c
             continue
         ch = c["choices"][0]
         if "logprobs" in ch:
@@ -164,10 +184,11 @@ def openai_collect(chunks) -> dict:
         return {"id": "", "object": "chat.completion", "created": 0, "model": "",
                 "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+    tail = usage_only or last
     out = {"id": last["id"], "object": "chat.completion", "created": last["created"], "model": last["model"],
            "choices": [{"index": 0, "message": msg, "finish_reason": finish,
                         **({"logprobs": logprobs_part(lps, lps_reasoning, lps_tools)} if lps is not None else {})}],
-           "usage": last["usage"]}
-    if last.get("timings"):
-        out["timings"] = last["timings"]
+           "usage": tail["usage"]}
+    if tail.get("timings"):
+        out["timings"] = tail["timings"]
     return out
