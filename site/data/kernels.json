@@ -112,13 +112,14 @@
     "paths": {
       "mid": {
         "q8": "8, 8, 8",
-        "q6": "14, 14, 14"
+        "q6": "14, 14, 14",
+        "q6q8": "14, 14, 8"
       },
       "glue": {
         "ff": 640
       },
       "tail": {
-        "q6pairs": "X(12, 14) X(13, 14) X(14, 14)"
+        "q6pairs": "X(12, 14) X(13, 14) X(14, 14) X(23, 12)"
       },
       "dense_tc": {
         "mma": "m16n8k32.row.col.s32.s8.s8.s32"
@@ -233,9 +234,10 @@
     "parity.r6.test": "evals/2026-12-05/a3b-e0-kernels/README.md line 39",
     "paths.bf16_tc.mma": "src/kernels/cuda/bf16_proj.cu line 58",
     "paths.dense_tc.mma": "src/models/qwen4exp/kernels/dense_tc.cu line 64",
-    "paths.glue.ff": "src/models/qwen4exp/kernels/dec_moe_host.cuh line 84",
-    "paths.mid.q6": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 326",
-    "paths.mid.q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 325",
+    "paths.glue.ff": "src/models/qwen4exp/kernels/dec_moe_host.cuh line 73",
+    "paths.mid.q6": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 333",
+    "paths.mid.q6q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 333",
+    "paths.mid.q8": "src/models/qwen4exp/kernels/mid_chain_ada.cu line 333",
     "paths.tail.q6pairs": "src/models/qwen4exp/kernels/dec_moe.cuh line 895",
     "word.sm": "README.md line 12"
   },
@@ -329,6 +331,7 @@
     "paths.dense_tc.mma": "text",
     "paths.glue.ff": "int",
     "paths.mid.q6": "text",
+    "paths.mid.q6q8": "text",
     "paths.mid.q8": "text",
     "paths.tail.q6pairs": "text",
     "word.sm": "text"

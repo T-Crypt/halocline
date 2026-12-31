@@ -1452,16 +1452,19 @@ def build_kernels() -> Dataset:
     ds.add("hc.smem", int(text), src, "bytes")
     # which shapes and types each fused kernel takes, read from the lines that decide it
     mid = "src/models/qwen4exp/kernels/mid_chain_ada.cu"
-    ds.add("paths.mid.q8", text_at(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>", r"<(8, 8, 8),")[0],
-           line_with(mid, "k_mid_ada<8, 8, 8, kAbNJA3B>"))
-    ds.add("paths.mid.q6", text_at(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>", r"<(14, 14, 14),")[0],
-           line_with(mid, "k_mid_ada<14, 14, 14, kAbNJA3B>"))
+    ds.add("paths.mid.q8", text_at(mid, "ada_inst<8, 8, 8, kAbNJA3B>()", r"<(8, 8, 8),")[0],
+           line_with(mid, "ada_inst<8, 8, 8, kAbNJA3B>()"))
+    ds.add("paths.mid.q6", text_at(mid, "ada_inst<14, 14, 14, kAbNJA3B>()", r"<(14, 14, 14),")[0],
+           line_with(mid, "ada_inst<14, 14, 14, kAbNJA3B>()"))
+    ds.add("paths.mid.q6q8", text_at(mid, "ada_inst<14, 14, 8, kAbNJA3B>()", r"<(14, 14, 8),?")[0],
+           line_with(mid, "ada_inst<14, 14, 8, kAbNJA3B>()"))
     glue = "src/models/qwen4exp/kernels/dec_moe_host.cuh"
-    ds.add("paths.glue.ff", int(text_at(glue, "L.n_ff == 640 && native_grouped_gu2", r"L\.n_ff == (\d+)")[0]),
-           line_with(glue, "L.n_ff == 640 && native_grouped_gu2"), "int")
+    ds.add("paths.glue.ff", int(text_at(glue, "n_ff <= 640 && n_ff % qk == 0", r"n_ff <= (\d+)")[0]),
+           line_with(glue, "n_ff <= 640 && n_ff % qk == 0"), "int")
     tail = "src/models/qwen4exp/kernels/dec_moe.cuh"
-    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14)", r"(X\(12, 14\) X\(13, 14\) X\(14, 14\))")[0],
-           line_with(tail, "X(12, 14) X(13, 14) X(14, 14)"))
+    ds.add("paths.tail.q6pairs", text_at(tail, "X(12, 14) X(13, 14) X(14, 14) X(23, 12)",
+                                        r"(X\(12, 14\) X\(13, 14\) X\(14, 14\) X\(23, 12\))")[0],
+           line_with(tail, "X(12, 14) X(13, 14) X(14, 14) X(23, 12)"))
     dtc = "src/models/qwen4exp/kernels/dense_tc.cu"
     ds.add("paths.dense_tc.mma", text_at(dtc, "mma.sync.aligned.m16n8k32", r"mma\.sync\.aligned\.(m16n8k32\.row\.col\.s32\.s8\.s8\.s32)")[0],
            line_with(dtc, "mma.sync.aligned.m16n8k32"))

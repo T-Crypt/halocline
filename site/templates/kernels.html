@@ -67,8 +67,8 @@
         <table class="data-table">
           <thead><tr><th scope="col">Kernel</th><th scope="col">Takes</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Fused mid-layer chain (GDN layers)</th><td>projection type ids {{ m.num('kernels.paths.mid.q8') }} or {{ m.num('kernels.paths.mid.q6') }} (all eight-bit or all six-bit K-quant); any other mix runs the unfused sequence</td></tr>
-            <tr><th scope="row">Grouped expert glue</th><td>expert width {{ m.num('kernels.paths.glue.ff') }} only; other widths run the device-planned tail without it</td></tr>
+            <tr><th scope="row">Fused mid-layer chain (GDN layers)</th><td>projection type ids {{ m.num('kernels.paths.mid.q8') }} or {{ m.num('kernels.paths.mid.q6') }} (all eight-bit or all six-bit K-quant), or the mixed {{ m.num('kernels.paths.mid.q6q8') }} (six-bit K-quant with an eight-bit out projection); any other mix runs the unfused sequence</td></tr>
+            <tr><th scope="row">Grouped expert glue</th><td>expert widths up to {{ m.num('kernels.paths.glue.ff') }} when the down projection is eight-bit, Q-four-K or Q-six-K (every format at the full width); other widths run the device-planned tail without it</td></tr>
             <tr><th scope="row">Expert tail, six-bit down projection</th><td>gate/up and down pairs {{ m.num('kernels.paths.tail.q6pairs') }}</td></tr>
             <tr><th scope="row">Dense tensor-core projection</th><td>integer tensor cores, {{ m.num('kernels.paths.dense_tc.mma') }}</td></tr>
             <tr><th scope="row">The {{ v('machine.formats.bf16') }} tensor-core option</th><td>{{ m.num('kernels.paths.bf16_tc.mma') }}, after rounding the activations</td></tr>
