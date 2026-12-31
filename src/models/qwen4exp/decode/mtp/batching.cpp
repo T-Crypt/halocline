@@ -18,18 +18,8 @@ const float* MtpDrafter::keep_rows(const float* R_rows, int rows, std::string& e
 bool MtpDrafter::draft_seq(int id, const float* R_rows, int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts,
                            std::string& err, float* probs, int* n_drafts) {
     if (!flush(id, err) || !use_store(id, err)) return false;
-    const OnDevice on_device(device_);
-    const size_t bytes = (size_t) T * (size_t) (g_->hc * g_->n_embd) * sizeof(float);
-    if (R_rows != window_R_) {   // through a copy: the rows may overlap the ones the graphs read
-        if (rstage_ == nullptr) { err = "mtp: no row staging"; return false; }
-        if (cudaMemcpyAsync(rstage_, R_rows, bytes, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
-            cudaMemcpyAsync((void*) window_R_, rstage_, bytes, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess) {
-            err = "mtp: staging the window rows failed";
-            return false;
-        }
-    }
     // no draw state: a batch slot's drafts stay argmax picks (its window compares them with its own draws)
-    return draft_rows(T, tokens, p, a, drafts, err, probs, n_drafts);
+    return draft_from(R_rows, T, tokens, p, a, drafts, err, probs, n_drafts);
 }
 
 bool MtpDrafter::flush(int id, std::string& err) {
