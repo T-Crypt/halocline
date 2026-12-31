@@ -285,6 +285,9 @@ public:
 
     void fill_load_request(const program::CommonOptions& common, model::LoadRequest& req) const override {
         const Options& o = static_cast<const Options&>(common);
+        req.vision = o.vision;
+        req.vision_in_engine = o.vision_in_engine;
+        req.vision_weights = o.vision_weights;
         req.mtp_window = o.mtp_window;
         req.adapt_every = o.adapt_every;
         req.adapt_swaps = o.adapt_swaps;

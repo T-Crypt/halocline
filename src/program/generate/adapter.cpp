@@ -337,6 +337,8 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         lreq.max_context = o.max_context;
         lreq.sessions = std::max(o.batch, 1);
         lreq.vision = o.vision;
+        lreq.vision_in_engine = o.vision_in_engine;
+        lreq.vision_weights = o.vision_weights;
         lreq.expert_profile = o.expert_profile;
         const std::string key = profile_key(model_file.meta());
         {   // what the engine ships for this pack must be there; --expert-profile stands in for the main one
@@ -354,11 +356,26 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         }
         lreq.expert_cache = o.expert_cache;
         lreq.resident_budget = o.resident_budget;
+        lreq.mmap_experts = o.mmap_experts;
+        lreq.resident_cpu_experts = o.resident_cpu_experts;
+        lreq.resident_pin = o.resident_pin;
+        lreq.resident_soft = o.resident_soft;
+        lreq.resident_headroom = o.resident_headroom;
+        lreq.no_pool = o.no_pool;
+        lreq.prefill_given = o.prefill_given;
+        lreq.prefill_chunk = o.prefill_chunk;
+        lreq.prefill_auto = o.prefill_auto;
+        lreq.prefill_auto_max = o.prefill_auto_max;
+        lreq.prefill_auto_fit = o.prefill_auto_fit;
+        lreq.prefill_cpu_share = o.prefill_cpu_share;
+        lreq.prefill_cpu_share_given = o.prefill_cpu_share_given;
         lreq.pool_workers = o.pool_workers;
         lreq.pool_affinity = o.pool_affinity;
         lreq.pool_affinity_given = o.pool_affinity_given;
         lreq.prompt_skip = !o.no_prompt_skip;
         lreq.vram_reserve_mib = o.vram_reserve_given ? o.vram_reserve_mib : 0;
+        lreq.vram_elastic = o.vram_elastic;
+        lreq.vram_segment_mib = o.vram_segment_mib;
         lreq.spec = o.spec;
         lreq.draft = o.spec >= 2 && o.spec_oracle.empty();
         lreq.drafter_device = o.drafter_device;
@@ -371,6 +388,7 @@ int run_session_model(halo::program::CommonOptions& o, const halo::model::ModelA
         lreq.mtp_kv = o.mtp_kv;
         lreq.mtp_window = o.mtp_window;
         lreq.draft_vocab = o.draft_vocab;
+        adapter->fill_load_request(o, lreq);
         const halo::model::Result r = adapter->load(lreq, loaded);
         if (!r.ok() || !loaded) return fatal_start_error(r.message);
         std::vector<int64_t> stop;

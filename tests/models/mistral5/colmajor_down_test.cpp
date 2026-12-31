@@ -42,6 +42,10 @@ double rel_l2(const std::vector<float>& a, const std::vector<float>& b) {
 }
 
 bool test_cpu(const std::vector<uint8_t>& raw) {
+    if (!cpu_expert_usable()) {
+        std::printf("skip: column-major CPU expert pool needs AVX-512\n");
+        return true;
+    }
     std::mt19937 rng(12345);
     std::uniform_real_distribution<float> dist(-0.05f, 0.05f);
     for (int n : {1, 3, 8}) {

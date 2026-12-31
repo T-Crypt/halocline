@@ -151,10 +151,23 @@ void run_case(Fixture& f, const std::vector<uint8_t>& blobs, const std::vector<i
     }
 
     const auto t0 = steady_clock::now();
+    bool doorbell_timeout = false;
     while (*(volatile uint32_t*) &f.mb_h->ready < 1) {
-        check(steady_clock::now() - t0 < seconds(10), "plan doorbell");
-        if (failures) return;
+        if (steady_clock::now() - t0 >= seconds(10)) {
+            check(false, "plan doorbell");
+            doorbell_timeout = true;
+            break;
+        }
         std::this_thread::yield();
+    }
+    if (doorbell_timeout) {
+        // release a queued wait kernel so the stream can finish instead of spinning forever
+        *(volatile uint32_t*) &f.mb_h->ack = 1;
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        cudaDeviceSynchronize();
+        if (graph_exec != nullptr) cudaGraphExecDestroy(graph_exec);
+        if (cap_stream != nullptr) cudaStreamDestroy(cap_stream);
+        return;
     }
     int n_cpu = f.mb_h->n_cpu;
     int n_groups = f.mb_h->n_cpu_groups;
@@ -925,24 +938,34 @@ int main() {
                      cudaMemcpyHostToDevice) == cudaSuccess,
           "slot pointer upload");
 
-    // T=1 mixed resident/miss.
-    {
-        std::vector<int32_t> ids = {1, 3, 0, 5, 7, 2, 4, 1, 6, 0};
-        run_case(f, blobs, table, ids, 1, rng);
-    }
-    // T=4 with repeated experts across rows and in-row misses.
-    {
-        std::vector<int32_t> ids(40);
-        for (int r = 0; r < 4; ++r)
-            for (int s = 0; s < kTopk; ++s) ids[(size_t) (r * kTopk + s)] = (int32_t) ((r * 3 + s * 5) % kExperts);
-        run_case(f, blobs, table, ids, 4, rng);
-    }
-    // T=8, all entries CPU (empty residency table).
-    {
-        std::vector<int32_t> empty((size_t) kExperts, -1);
-        std::vector<int32_t> ids(80);
-        for (size_t i = 0; i < ids.size(); ++i) ids[i] = (int32_t) (i % kExperts);
-        run_case(f, blobs, empty, ids, 8, rng);
+    const bool cpu_pool = cpu_expert_usable();
+    if (!cpu_pool)
+        std::printf("skip: CPU expert pool needs AVX-512; mixed CPU mailbox parity cases skipped\n");
+    if (cpu_pool) {
+        // T=1 mixed resident/miss.
+        {
+            std::vector<int32_t> ids = {1, 3, 0, 5, 7, 2, 4, 1, 6, 0};
+            run_case(f, blobs, table, ids, 1, rng);
+        }
+        // T=4 with repeated experts across rows and in-row misses.
+        {
+            std::vector<int32_t> ids(40);
+            for (int r = 0; r < 4; ++r)
+                for (int s = 0; s < kTopk; ++s) ids[(size_t) (r * kTopk + s)] = (int32_t) ((r * 3 + s * 5) % kExperts);
+            run_case(f, blobs, table, ids, 4, rng);
+        }
+        // T=8, all entries CPU (empty residency table).
+        {
+            std::vector<int32_t> empty((size_t) kExperts, -1);
+            std::vector<int32_t> ids(80);
+            for (size_t i = 0; i < ids.size(); ++i) ids[i] = (int32_t) (i % kExperts);
+            run_case(f, blobs, empty, ids, 8, rng);
+        }
+        // Captured device-tail sequence: plan, grouped residents, mapped mailbox/wait and combine in one graph.
+        {
+            std::vector<int32_t> ids = {1, 0, 3, 2, 5, 4, 7, 6, 1, 3};
+            run_case(f, blobs, table, ids, 1, rng, true);
+        }
     }
     // T=8, all entries resident (zero CPU groups; the wait kernel must not spin).
     {
@@ -952,11 +975,6 @@ int main() {
         std::vector<int32_t> ids(80);
         for (size_t i = 0; i < ids.size(); ++i) ids[i] = pool[i % kSlots];
         run_case(f, blobs, resident, ids, 8, rng);
-    }
-    // Captured device-tail sequence: plan, grouped residents, mapped mailbox/wait and combine in one graph.
-    {
-        std::vector<int32_t> ids = {1, 0, 3, 2, 5, 4, 7, 6, 1, 3};
-        run_case(f, blobs, table, ids, 1, rng, true);
     }
     // Fast single-term BF16 prefill expert kernel: close to the exact three-term path and deterministic.
     {
