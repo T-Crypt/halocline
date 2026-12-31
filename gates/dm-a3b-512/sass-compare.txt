@@ -1,0 +1,8 @@
+# dec_moe.cu.o: base 9017090a vs bp/a3b-moe, cuobjdump -sass per-function hashes
+# 172 functions old, 177 new; 0 differ, 0 gone, 5 added
+added: _ZN4halo7kernels43_ANON_14dm_vram_kernelILi23ELi12EEEvPKNS0_6DmPlanEPK10block_q8_1NS0_18NativeExpertLayoutEPfSA_SA_Pj
+added: _ZN4halo7kernels43_ANON_18dm_glue_gu1_kernelILi12EEEvNS0_10DmGlueArgsENS0_18NativeExpertLayoutEPfS5_P10block_q8_1
+added: _ZN4halo7kernels43_ANON_18dm_glue_gu1_kernelILi23EEEvNS0_10DmGlueArgsENS0_18NativeExpertLayoutEPfS5_P10block_q8_1
+added: _ZN4halo7kernels43_ANON_18dm_glue_gu1_kernelILi8EEEvNS0_10DmGlueArgsENS0_18NativeExpertLayoutEPfS5_P10block_q8_1
+added: _ZN4halo7kernels43_ANON_18dm_vram_tma_kernelILi23ELi12EEEvPKNS0_6DmPlanEPK10block_q8_1NS0_18NativeExpertLayoutEPfSA_SA_Pj
+172 identical, 0 differ, 0 gone, 5 new
