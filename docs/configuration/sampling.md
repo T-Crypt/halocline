@@ -37,6 +37,14 @@ budget at the level it names (up to 2048 low, up to 8192 medium, else high). Whe
 `reasoning-effort` (unset: the template's default). For the token
 cap, `reasoning_budget_tokens` wins over `thinking_budget_tokens`, then `reasoning_budget`, then `thinking.budget_tokens`.
 
+2026-12-29: `POST /tokenize` also takes the vLLM and Hyperflare shape. Send exactly one of `prompt` (raw text),
+`messages` (a Chat Completions array) or `content` (the llama.cpp form above). The reply has `tokens`, `count` and
+`max_model_len` (the served context); `return_token_strs: true` adds `token_strs`, one vocabulary string per token. The
+`content` form keeps its `parse_special` option. `messages` uses the same encoder as
+`/v1/chat/completions/count_tokens`, so it honours `tools`, `tool_choice`, `response_format`, `reasoning_effort`,
+`reasoning_budget` and `chat_template_kwargs`, and gives exactly the token ids a chat request submits. Media in
+`messages` is priced as on the count routes: `count` adds `media_reserve` and the media is not read or encoded.
+
 ## Logprobs
 
 A request can ask for each generated token's log probability and the likeliest tokens at its place. The engine computes them

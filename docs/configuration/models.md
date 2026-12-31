@@ -48,3 +48,8 @@ response sends keep-alive comments every 10 s while it waits. A failed start loa
 
 `POST /v1/load` loads the model ahead of a request, and `POST /v1/unload` ends its engine; the next request loads it
 again. Conversations on disk survive an unload when `conversation-cache-disk-mib` is on.
+
+2026-12-29: `GET /v1/models/{id}` returns the same model card that `/v1/models` lists, for the served name or the
+model file's name (a slash in the id is allowed). An unknown id is a 404 with `error.code` `model_not_found`. The card
+carries two vLLM fields: `max_model_len`, the served context (equal to `meta.n_ctx`), present only when the context is
+known, and `root`, the engine's model path when it has one, else the served alias.
