@@ -1,0 +1,16 @@
+212 source before evidence and comment edits: 2f58f5ffaf9a09ee90ec358283285b510899aac4
+215 source before evidence and comment edits: 25d78e71d9bc380461770bb833c9d3dfc37e8322
+See ../pins.json for the engine hashes. The host logs include the shared calibration session and load averages.
+RTX 4090, 450 W. QFN-UD-IQ4_XS-draft64.halo SHA256 d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Each engine started cold and used 6,411 GPU slots without spill. The PCIe fraction was 0.55.
+The second request reused 24,577 tokens. Both replies matched by ordered token ID and finish reason within each format.
+INT8 stopped after 30 generated tokens on the second request.
+FP16 and Q4_0 reached the 32-token limit. The reference was #212, not main.
+These are output checks. They do not resolve the variable PCIe fractions in the separate timing runs.
+GPU tests: 128 passed, including the four retained layout tests. Four skipped:
+  qwen35_checkpoint_round_trip
+  qwen35_mtp_cache_test
+  window_gemm_two_gpu
+  generate_prompt_test
+The layout executable SHA256 was 1f3ef31f56b1d28d4695fc1e1506d39aff6874c5bb2d3c5620938ecbe6c6dc04.
+All 12 bench flag tests passed. The GPU total includes the three focused K/V parity tests in parity.xml.gz.

@@ -1,0 +1,11 @@
+{
+  "/home/sam/halo-review-796/sync796/215/build/dec_moe_parity": "d934ba16a200ae4e97f6d30c55e0cbb1cfdc0c5484a9956ec3fd31be51a016e1",
+  "/home/sam/halo-review-796/sync796/215/build/fp4_dense_tma_test": "96e04bf83b1fceebdbb6b32c50d6a2b46e278b18302d1f763c3e11a627bb6dfb",
+  "/home/sam/halo-review-796/sync796/215/build/iq1s_parity": "6391846d5cd2ef88027e946c12947d4a83b92d2c171937216dd64c2eea2bdb5c",
+  "/home/sam/halo-review-796/sync796/215/build/native_expert_parity": "fe764436eed99dc873d7664aa87c8bd2dec614ce04da5f66349945200b5911d4",
+  "/home/sam/halo-review-796/sync796/215/build/prefill_hc_up_mix_test": "1aa4c367d45968ecb1edb2006307a634372a16628ccee9297001e571c27b1c0d",
+  "/home/sam/halo-review-796/sync796/215/build/prefill_mmq_iq1s_test": "921f1925ce1b0c8b4ef200baca04ad6c3f681cae10adabc35ea59a6efffa8c2f",
+  "/home/sam/halo-review-796/sync796/215/build/prefill_mmq_kq_test": "2558bf028a7f821fb3577d037981d38702a236ee21f0435361b7b8584b317dbb",
+  "/home/sam/halo-review-796/sync796/215/build/prefill_mmq_nvfp4_test": "6b3bb7a3a11b87f8c532e2880dd7829e5f00336913560eec836c17a56c351a35",
+  "/home/sam/halo-review-796/sync796/215/build/silu_parity": "4b988dd6b93605ac1ef9daf488ba67d3dd2a45d0b87d9c24844337c8b0522d7a"
+}
