@@ -139,6 +139,7 @@ add_library(model_qwen4exp STATIC src/models/qwen4exp/adapter.cpp src/models/qwe
   src/models/qwen4exp/serve/tiers.cpp
   src/models/qwen4exp/serve/verify.cpp
   src/models/qwen4exp/serve/vision.cpp
+  src/models/qwen4exp/serve/telemetry.cpp
   src/models/qwen4exp/measure/gpu_modes.cpp
   src/models/qwen4exp/measure/dump_set.cpp
   src/models/qwen4exp/cli/options.cpp
@@ -238,6 +239,10 @@ if(BUILD_TESTING)
     target_compile_definitions(gguf_split_test PRIVATE HALO_TEST_16X256_CHAIN=1)
   endif()
   halo_cpu_test(NAME gguf_split_test COMMAND gguf_split_test)
+  # the glass-box telemetry page: layout, cell encoding, seqlock round trip, viewer gate, shm map (no engine, no GPU)
+  add_executable(telemetry_shm_test tests/core/telemetry_shm_test.cpp)
+  target_link_libraries(telemetry_shm_test PRIVATE artifact)
+  halo_cpu_test(NAME telemetry_shm_test COMMAND telemetry_shm_test)
   # the adapter registry: lookup by architecture, geometry from metadata, the DeepSeek skeleton (synthetic)
   add_executable(adapter_registry_test tests/model/adapter_registry_test.cpp)
   target_include_directories(adapter_registry_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})

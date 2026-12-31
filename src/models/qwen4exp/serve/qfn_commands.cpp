@@ -165,6 +165,7 @@ int QfnRuntime::init_after_input() {
 }
 
 void QfnRuntime::at_exit() {
+    telem_close();
     for (const std::string& r : ver.route_report()) halo::log::info("halo serve", "%s", r.c_str());
     save_profile("exit");   // QUIT, or the server closed stdin
 }

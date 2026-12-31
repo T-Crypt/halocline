@@ -221,6 +221,7 @@ def build_model(a, cfg: dict, logs, known) -> Service:
     if not a.mock_engine:
         vision = None
         env = child_env(cfg)
+        env["HALO_TELEM_PORT"] = str(a.port)   # /dev/shm/halo-telem-PORT for the console's glass-box page
         sampling_defaults = {**sampling_defaults_from_config(cfg), **a.sampling_launch}
         if a.lazy:
             drop_sidecar_vision(cfg)
