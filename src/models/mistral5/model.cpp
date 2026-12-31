@@ -18,14 +18,16 @@
 #include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/cpu/cpu_quota.hpp"
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/models/mistral5/iq_native_m5.hpp"
 #include "halo/kernels/native_mmvq.hpp"
-#include "halo/kernels/cvec.hpp"
-#include "halo/kernels/cvec_loader.hpp"
+#include "halo/models/mistral5/cvec_m5.hpp"
+#include "halo/models/mistral5/cvec_loader_m5.hpp"
 #include "halo/kernels/elementwise.hpp"
-#include "halo/kernels/expert_fetch.hpp"
+#include "halo/models/mistral5/expert_fetch_m5.hpp"
 #include "halo/kernels/head_rows.hpp"
 #include "halo/kernels/logprobs.hpp"
 #include "halo/kernels/sampler.hpp"
+#include "halo/models/mistral5/sampler_m5.hpp"
 #include "halo/log.hpp"
 #include "halo/models/mistral5/bf16x.hpp"
 #include "halo/models/mistral5/kernels.hpp"
@@ -40,7 +42,7 @@
 #include "halo/program/auto_plan.hpp"
 #include "halo/program/host_rates.hpp"
 #include "halo/program/probe_rates.hpp"
-#include "halo/prefill/moe_mmq.hpp"
+#include "halo/models/mistral5/prefill_m5.hpp"
 #include "halo/ggml/ggml.h"
 #include "draft_vocab.hpp"
 #include "expert_group.hpp"
@@ -82,9 +84,10 @@
 
 namespace halo::models::mistral5 {
 namespace hk = ::halo::kernels;
+namespace m5k = ::halo::mistral5::kernels;
 namespace f8 = fp8;
 namespace hkv = halo::models::mistral5::host_kv;
-namespace mmq = ::halo::prefill::mmq;
+namespace mmq = ::halo::mistral5::mmq;
 using model::Result;
 namespace {
 
@@ -2396,7 +2399,7 @@ std::shared_ptr<Model> build_model(const std::string& path, const model::LoadReq
                     return nullptr;
                 }
                 m->native_layers[i] = {false, (int) w1_type, (int) w2_type, w1_bytes, w2_bytes, w1_bytes + w2_bytes};
-                m->target_plan_supported &= halo::kernels::iq_native_device_plan_supported((int) w1_type, (int) w2_type);
+                m->target_plan_supported &= m5k::iq_native_device_plan_supported((int) w1_type, (int) w2_type);
                 if (i < (size_t) m->expert_layers) {
                     layer_bytes[i] = w1_bytes + w2_bytes;
                     max_blob = std::max(max_blob, layer_bytes[i]);
@@ -3556,7 +3559,7 @@ public:
             return false;
         wide_init(input_rows_, kH, total, streams_, stream_);
         pend();
-        const bool steer = halo::kernels::cvec().loaded();
+        const bool steer = m5k::cvec().loaded();
         const size_t wide_q8_bytes = (size_t) total * (size_t) (kH / 32) * kQ8_1BlockBytes;
         const bool fuse_wide_q8 = total <= 8 && native_act_ != nullptr && wide_q8_bytes <= native_act_bytes_;
         auto mark_wide_q8 = [&](const float* dst) {
@@ -3836,7 +3839,7 @@ public:
                 }
             }
             if (steer)
-                halo::kernels::cvec_apply_bf16(streams_, (int64_t) li, total, kH, kHouse, 3 * kH, stream_);
+                m5k::cvec_apply_bf16(streams_, (int64_t) li, total, kH, kHouse, 3 * kH, stream_);
         }
         if (need_logits || need_hidden) {
             pbegin(kProfWide, kProfBucketHead);
@@ -4030,7 +4033,7 @@ public:
         if (draft_ && !mtp_graph_poisoned_ && mtp_graphs_small_[3] == nullptr && mtp_graph_eligible(3, 1))
             (void) capture_mtp_graph(3, 1, true);
         if (draft_ && !profile_ && !graph_poisoned_ && max_window() >= 2 && !prefill_mapped_ &&
-            streams_ == decode_rows_.streams && !halo::kernels::cvec().loaded() && kv_streamed() &&
+            streams_ == decode_rows_.streams && !m5k::cvec().loaded() && kv_streamed() &&
             ensure_dev_moe_slot_ptrs()) {
             const int32_t dummy_tokens[kMaxWindow] = {};
             const int max_t = std::min(4, max_window());
@@ -5139,7 +5142,7 @@ public:
         const uint64_t batch_logits_gen = m_->logits_generation.load(std::memory_order_acquire);
         const hk::SamplerParams* sampling[kMaxRows];
         for (int oi = 0; oi < n; ++oi) sampling[oi] = &segs[oi].s->last_sampling_;
-        const bool sampled = rows == n && hk::sample_independent_rows(logits_, rows, kVocab, sampling, pick_dev_, stream_);
+        const bool sampled = rows == n && m5k::sample_independent_rows(logits_, rows, kVocab, sampling, pick_dev_, stream_);
         for (int oi = 0; oi < n; ++oi) {
             BatchSeg& sg = segs[(size_t) oi];
             Session& s = *sg.s;
@@ -6931,10 +6934,10 @@ private:
     bool proj_batch(const uint16_t* const* w, float* const* y, const int* n_out, int n_proj, const float* x,
                     int n_in, int n_tok) {
         if (n_proj <= 0) return true;
-        if (n_tok <= 8 && n_proj <= hk::kMmvqBatchMax) {
-            bool done[hk::kMmvqBatchMax] = {};
+        if (n_tok <= 8 && n_proj <= m5k::kMmvqBatchMax) {
+            bool done[m5k::kMmvqBatchMax] = {};
             if (!hk::bf16_tc_on()) {
-                hk::MmvqBatchDesc desc[hk::kMmvqBatchMax];
+                m5k::MmvqBatchDesc desc[m5k::kMmvqBatchMax];
                 int n_native = 0;
                 for (int i = 0; i < n_proj; ++i) {
                     const NativeWeight* l = m_->native_weight(w[i]);
@@ -6946,7 +6949,7 @@ private:
                     ++n_native;
                 }
                 if (n_native > 0 && ensure_native_act(x, n_in, n_tok, stream_) &&
-                    hk::iq_mmvq_batch(native_act_, n_in, n_tok, desc, n_native, stream_)) {
+                    m5k::iq_mmvq_batch(native_act_, n_in, n_tok, desc, n_native, stream_)) {
                     for (int i = 0; i < n_proj; ++i)
                         if (m_->native_weight(w[i]) != nullptr) done[i] = true;
                 }
@@ -6992,7 +6995,7 @@ private:
             if (n_tok <= 8 && (n_out & 31) == 0) {
                 const size_t need = (size_t) n_tok * (size_t) (n_out / 32) * kQ8_1BlockBytes;
                 if (need <= native_act_bytes_) {
-                    hk::iq_clamped_relu2_quant(y, n_tok * n_out, y, native_act_, st);
+                    m5k::iq_clamped_relu2_quant(y, n_tok * n_out, y, native_act_, st);
                     mark_native_q8(y, n_out, n_tok);
                     return;
                 }
@@ -7047,7 +7050,7 @@ private:
             }
         if (any_native) {
             if (rows <= 8) {
-                hk::MmvqBatchDesc desc[6];
+                m5k::MmvqBatchDesc desc[6];
                 int n_native = 0;
                 for (int i = 0; i < 6; ++i) {
                     const NativeWeight* l = m_->native_weight(raw.weights[i]);
@@ -7059,7 +7062,7 @@ private:
                     ++n_native;
                 }
                 if (n_native > 0 && ensure_native_act(x, kH, rows, stream_) &&
-                    hk::iq_mmvq_batch(native_act_, kH, rows, desc, n_native, stream_)) {
+                    m5k::iq_mmvq_batch(native_act_, kH, rows, desc, n_native, stream_)) {
                     kernels::BF16BatchDesc bdesc[6];
                     int n_bf16 = 0;
                     bool batch_ok = rows >= 1;
@@ -7177,11 +7180,11 @@ private:
                                 cudaMemcpyHostToDevice, (cudaStream_t) stream) != cudaSuccess)
                 return false;
             halo::kernels::quantize_q8_1_rows(x_rows, max_row + 1, kMoeLatent, xq, stream);
-            halo::kernels::iq_native_single_w1_grouped(
+            m5k::iq_native_single_w1_grouped(
                 f.w1_type, (size_t) halo::kernels::iq_row_bytes(f.w1_type, kMoeLatent), group_blob_dev_ + start,
                 rows_dev, grouped_entries, max_row + 1, xq, group_h_, stream);
-            halo::kernels::iq_native_act_quant_grouped(group_h_, grouped_entries, hq, stream);
-            halo::kernels::iq_native_single_w2_grouped(
+            m5k::iq_native_act_quant_grouped(group_h_, grouped_entries, hq, stream);
+            m5k::iq_native_single_w2_grouped(
                 f.w2_type, (size_t) halo::kernels::iq_row_bytes(f.w2_type, kMoeHidden), (size_t) f.w1_bytes,
                 group_blob_dev_ + start, grouped_entries, hq, partials + (size_t) start * kMoeLatent, stream);
             if (grouped_entries == count) return true;
@@ -7254,10 +7257,10 @@ private:
                     continue;
                 }
                 if (!flush_pending()) return false;
-                halo::kernels::quantize_q8_1_rows_indexed(x_rows, rows_dev + i, n, kMoeLatent, nat_xq_, stream);
+                m5k::quantize_q8_1_rows_indexed(x_rows, rows_dev + i, n, kMoeLatent, nat_xq_, stream);
                 halo::kernels::iq_mmvq(f.w1_type, reinterpret_cast<const void*>(expert_ptr), nat_xq_, nat_h_,
                                        kMoeLatent, kMoeHidden, n, stream);
-                halo::kernels::iq_clamped_relu2_quant(nat_h_, n * kMoeHidden, nat_hact_, nat_hq_, stream);
+                m5k::iq_clamped_relu2_quant(nat_h_, n * kMoeHidden, nat_hact_, nat_hq_, stream);
                 halo::kernels::iq_mmvq(f.w2_type,
                                        reinterpret_cast<const void*>(expert_ptr + f.w1_bytes), nat_hq_,
                                        partials + (size_t) (start + i) * kMoeLatent,
@@ -7407,13 +7410,13 @@ private:
             const int max_entries = T * kTopK;
             const NativeExpertFormat& f = m_->native_layers[(size_t) layer];
             halo::kernels::quantize_q8_1_rows(x_in, T, kMoeLatent, nat_xq_, moe_stream_);
-            if (!halo::kernels::iq_native_single_w1_grouped_dev(
+            if (!m5k::iq_native_single_w1_grouped_dev(
                     f.w1_type, (size_t) halo::kernels::iq_row_bytes(f.w1_type, kMoeLatent), plan->vram_blobs,
                     plan->vram_start, plan->vram_count, plan->vram_rows, &plan->n_vram_tasks, max_entries, nat_xq_,
                     group_h_, max_entries, moe_stream_) ||
-                !halo::kernels::iq_native_act_quant_grouped_dev(group_h_, &plan->n_vram, max_entries, nat_hq_,
+                !m5k::iq_native_act_quant_grouped_dev(group_h_, &plan->n_vram, max_entries, nat_hq_,
                                                                moe_stream_) ||
-                !halo::kernels::iq_native_single_w2_grouped_dev(
+                !m5k::iq_native_single_w2_grouped_dev(
                     f.w2_type, (size_t) halo::kernels::iq_row_bytes(f.w2_type, kMoeHidden), (size_t) f.w1_bytes,
                     plan->vram_blobs, plan->vram_start, plan->vram_count, &plan->n_vram_tasks, max_entries, nat_hq_,
                     expert_partials_, max_entries, moe_stream_) ||
@@ -8088,7 +8091,7 @@ private:
                     cudaSuccess ||
                 cudaMemcpyAsync(dn, hn, sizeof(int32_t), cudaMemcpyHostToDevice, work) != cudaSuccess)
                 return false;
-            hk::fetch_blobs(dsrc, dn, expert_blobs_, (int64_t) m_->expert_slot_bytes_, core::kPcieStageBlobs, work);
+            m5k::fetch_blobs(dsrc, dn, expert_blobs_, (int64_t) m_->expert_slot_bytes_, core::kPcieStageBlobs, work);
             if (cudaEventRecord(sh.pcie_events[(size_t) slot], work) != cudaSuccess) return false;
             sh.pcie_used[(size_t) slot] = 1;
         }
@@ -8658,7 +8661,7 @@ private:
         } else {
             if (!proj(d.shared_w1, mtp_normed_ffn_, mtp_a_, kH, kMoeHidden, 1)) return false;
             if (mtp_q8) {
-                hk::iq_clamped_relu2_quant(mtp_a_, kMoeHidden, mtp_b_, native_act_, stream_);
+                m5k::iq_clamped_relu2_quant(mtp_a_, kMoeHidden, mtp_b_, native_act_, stream_);
                 mark_mtp_q8(mtp_b_, kMoeHidden);
             } else {
                 clamped_relu2(mtp_a_, kMoeHidden, mtp_b_, stream_);
@@ -8962,7 +8965,7 @@ private:
             return false;
         if (pos < 1 || pos > 2147480000LL) return false;
         if (T > score_batch_ || score_batch_ < kMaxWindow) return false;
-        if (halo::kernels::cvec().loaded()) return false;
+        if (m5k::cvec().loaded()) return false;
         (void) need_hidden;
         (void) save_state_rows;
         if (!dev_tail_target_eligible(T)) return false;
@@ -9062,7 +9065,7 @@ private:
             wide_init(input_rows_, kH, T, streams_, stream_);
         }
         pend();
-        const bool steer = halo::kernels::cvec().loaded();
+        const bool steer = m5k::cvec().loaded();
         const bool fused_wide = !layer_mode;
         const size_t wide_q8_bytes = (size_t) T * (size_t) (kH / 32) * kQ8_1BlockBytes;
         const bool fuse_wide_q8 = T <= 8 && native_act_ != nullptr && wide_q8_bytes <= native_act_bytes_;
@@ -9700,7 +9703,7 @@ private:
                 }
             }
             if (steer)
-                halo::kernels::cvec_apply_bf16(streams_, (int64_t) li, T, kH, kHouse, 3 * kH, stream_);
+                m5k::cvec_apply_bf16(streams_, (int64_t) li, T, kH, kHouse, 3 * kH, stream_);
         }
         if ((layer_end < 0 || layer_end >= (int) m.layers.size()) && (need_logits || need_hidden)) {
             pbegin(kProfWide, kProfBucketHead);
@@ -10120,7 +10123,7 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
                         req.vision_weights == "on-demand" ? "reread from the pack per image" : "page-locked host image");
     }
     if (!req.cvec_files.empty()) {
-        halo::kernels::ControlVectorSpec spec;
+        m5k::ControlVectorSpec spec;
         spec.files = req.cvec_files;
         spec.first = req.cvec_first;
         spec.last = req.cvec_last;
@@ -10128,7 +10131,7 @@ std::shared_ptr<Model> load_model(const std::string& path, const model::LoadRequ
         spec.single = req.cvec_single;
         spec.arch = "mistral5";
         std::string summary, ce;
-        if (!halo::kernels::load_control_vectors(spec, kBlocks, kH, kHouse, summary, ce)) {
+        if (!m5k::load_control_vectors(spec, kBlocks, kH, kHouse, summary, ce)) {
             err = "mistral5: control vector: " + ce;
             return nullptr;
         }

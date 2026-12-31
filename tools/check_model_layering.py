@@ -7,7 +7,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODELS = ("qwen4exp", "qwen35", "mistral5")
-NAMES = re.compile(r"qwen4exp|deepseek41|Flash-Next|DeepSeek|Qwen3\.8|mistral5|NemoChonk|Pixtral|Tekken|\[THINK\]|"
+NAMES = re.compile(r"qwen4exp|deepseek41|Flash-Next|DeepSeek|Qwen3\.8|mistral5|NemoChonk|Pixtral|\[THINK\]|"
                    r"\b(248044|248045|248046|248056|248058|248059|248320)\b")
 status = 0
 

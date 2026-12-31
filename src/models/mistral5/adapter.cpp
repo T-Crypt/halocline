@@ -7,7 +7,7 @@
 #include "halo/log.hpp"
 #include "halo/model/flags.hpp"
 #include "halo/models/mistral5/options.hpp"
-#include "halo/program/mistral_forms.hpp"
+#include "halo/models/mistral5/mistral_forms.hpp"
 #include "halo/program/options.hpp"
 #include "halo/program/tokenizer.hpp"
 #include "model.hpp"
@@ -83,7 +83,7 @@ public:
 
     std::optional<int> finish_flags(program::CommonOptions& common) const override {
         Options& o = static_cast<Options&>(common);
-        if (const auto code = program::validate_common_options(o, program::common_vram_floor_mib())) return code;
+        if (const auto code = validate_common_options(o, common_vram_floor_mib())) return code;
         if (o.resident_budget_given) {
             o.mmap_experts = o.resident_cpu_experts = o.resident_pin = true;
             o.resident_headroom = 0;
@@ -166,8 +166,8 @@ public:
 
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& common, int& code) const override {
         Options& o = static_cast<Options&>(common);
-        if (program::parse_common_flag(a, args, o, code)) {
-        } else if (program::parse_expert_flag(a, args, o, code)) {
+        if (parse_common_flag(a, args, o, code)) {
+        } else if (parse_expert_flag(a, args, o, code)) {
         } else if (a == "--draft-window") {
             const std::string text = args.next("--draft-window");
             char* end = nullptr;
@@ -319,7 +319,7 @@ public:
         return {{"</s>"}, "", "[IMG]", "", "", "[THINK]", "[/THINK]"};
     }
 
-    program::grammar::ToolForm tool_form() const override { return program::mistral5_tool_form(); }
+    program::grammar::ToolForm tool_form() const override { return mistral5_tool_form(); }
 
 private:
     static constexpr int kDefaultSpec = 4;

@@ -12,7 +12,7 @@
 #include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/bf16_gemv.hpp"
 #include "halo/kernels/quantize_act.hpp"
-#include "halo/prefill/moe_mmq.hpp"
+#include "halo/models/mistral5/prefill_m5.hpp"
 #include "halo/ggml/ggml.h"
 
 #include <cuda_runtime.h>
@@ -84,7 +84,7 @@ int main() {
             x16[i] = halo::kernels::bf16_from_f32(dist(gen) * 6.f);
             xf[i] = halo::kernels::f32_from_bf16(x16[i]);
         }
-        const size_t qbytes = halo::prefill::mmq::q8_bytes(rows, cols);
+        const size_t qbytes = halo::mistral5::mmq::q8_bytes(rows, cols);
         uint16_t* dx = nullptr;
         float* dxf = nullptr;
         uint8_t *dq0 = nullptr, *dq1 = nullptr;
@@ -95,8 +95,8 @@ int main() {
         cudaMemcpy(dxf, xf.data(), xf.size() * 4, cudaMemcpyHostToDevice);
         cudaMemset(dq0, 0, qbytes);
         cudaMemset(dq1, 0, qbytes);
-        halo::prefill::mmq::quantize_bf16(dx, dq0, cols, rows, nullptr);
-        halo::prefill::mmq::quantize_exact(dxf, dq1, cols, rows, nullptr);
+        halo::mistral5::mmq::quantize_bf16(dx, dq0, cols, rows, nullptr);
+        halo::mistral5::mmq::quantize_exact(dxf, dq1, cols, rows, nullptr);
         check(cudaDeviceSynchronize() == cudaSuccess, "BF16 MMQ activation quantizer sync");
         std::vector<uint8_t> q0(qbytes), q1(qbytes);
         cudaMemcpy(q0.data(), dq0, qbytes, cudaMemcpyDeviceToHost);
@@ -122,7 +122,7 @@ int main() {
         std::normal_distribution<float> nd(0.f, 1.f);
         auto run = [&](ggml_type t, const Shape& sh) {
             const int64_t rows = sh.rows, cols = sh.cols, ld = sh.ld;
-            const size_t nq = halo::prefill::mmq::q8_bytes(rows, cols);
+            const size_t nq = halo::mistral5::mmq::q8_bytes(rows, cols);
             std::vector<float> x((size_t) rows * (size_t) ld);
             for (int64_t r = 0; r < rows; ++r)
                 for (int64_t c = 0; c < ld; ++c) {
@@ -146,11 +146,11 @@ int main() {
             cudaMemcpy(dh, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
             cudaMemset(dq_ref, 0x5a, nq);
             cudaMemset(dq_fused, 0x5a, nq);
-            bool ok = halo::prefill::mmq::q8_1_layout((int) t) == 0;
+            bool ok = halo::mistral5::mmq::q8_1_layout((int) t) == 0;
             if (ok) {
                 clamped_relu2(dh, (int) (rows * ld), dh, nullptr);
-                halo::prefill::mmq::quantize(dh, nullptr, dq_ref, (int) t, cols, ld, rows, nullptr);
-                ok = halo::prefill::mmq::clamped_relu2_quantize(dx, dq_fused, (int) t, cols, ld, rows, nullptr);
+                halo::mistral5::mmq::quantize(dh, nullptr, dq_ref, (int) t, cols, ld, rows, nullptr);
+                ok = halo::mistral5::mmq::clamped_relu2_quantize(dx, dq_fused, (int) t, cols, ld, rows, nullptr);
             }
             check(cudaDeviceSynchronize() == cudaSuccess, "fused clamped_relu2 quantize sync");
             std::vector<uint8_t> q_ref(nq), q_fused(nq);
@@ -168,18 +168,18 @@ int main() {
             cudaFree(dx); cudaFree(dh); cudaFree(dq_ref); cudaFree(dq_fused);
         };
         for (ggml_type t : d4_types) {
-            check(halo::prefill::mmq::q8_1_layout((int) t) == 0, "D4 test type reports layout 0");
+            check(halo::mistral5::mmq::q8_1_layout((int) t) == 0, "D4 test type reports layout 0");
             run(t, shapes[0]);
         }
         for (const Shape& sh : shapes) run(GGML_TYPE_Q8_0, sh);
         for (ggml_type t : other_types) {
-            if (halo::prefill::mmq::supported((int) t))
-                check(halo::prefill::mmq::q8_1_layout((int) t) != 0, "non-D4 test type reports a non-D4 layout");
-            const size_t nq = halo::prefill::mmq::q8_bytes(3, 132);
+            if (halo::mistral5::mmq::supported((int) t))
+                check(halo::mistral5::mmq::q8_1_layout((int) t) != 0, "non-D4 test type reports a non-D4 layout");
+            const size_t nq = halo::mistral5::mmq::q8_bytes(3, 132);
             uint8_t* dq = nullptr;
             check(cudaMalloc(&dq, nq) == cudaSuccess, "non-D4 refusal allocation");
             cudaMemset(dq, 0x5a, nq);
-            const bool handled = halo::prefill::mmq::clamped_relu2_quantize(nullptr, dq, (int) t, 132, 132, 3, nullptr);
+            const bool handled = halo::mistral5::mmq::clamped_relu2_quantize(nullptr, dq, (int) t, 132, 132, 3, nullptr);
             cudaDeviceSynchronize();
             std::vector<uint8_t> q(nq);
             cudaMemcpy(q.data(), dq, nq, cudaMemcpyDeviceToHost);
@@ -223,7 +223,7 @@ int main() {
         cudaFree(dblocks); cudaFree(dbf); cudaFree(dq0); cudaFree(dq1);
     }
 
-    if (halo::prefill::mmq::fits(GGML_TYPE_Q8_0, 256)) {
+    if (halo::mistral5::mmq::fits(GGML_TYPE_Q8_0, 256)) {
         constexpr int rows = 1024, n_in = 768, n_out = 256;
         auto gen = rng;
         std::vector<uint16_t> w((size_t) n_out * n_in), x16((size_t) rows * n_in);
@@ -237,7 +237,7 @@ int main() {
             xf[i] = halo::kernels::f32_from_bf16(x16[i]);
         }
         const size_t wbytes = (size_t) n_in / 32 * n_out * 34;
-        const size_t xbytes = halo::prefill::mmq::q8_bytes(rows, n_in);
+        const size_t xbytes = halo::mistral5::mmq::q8_bytes(rows, n_in);
         uint16_t *dw = nullptr, *dx = nullptr;
         uint8_t *dq8 = nullptr, *dxq = nullptr;
         float* dy = nullptr;
@@ -248,10 +248,10 @@ int main() {
         cudaMemcpy(dw, w.data(), w.size() * 2, cudaMemcpyHostToDevice);
         cudaMemcpy(dx, x16.data(), x16.size() * 2, cudaMemcpyHostToDevice);
         bf16_to_q8_0(dw, (int64_t) n_in * n_out, dq8, nullptr);
-        halo::prefill::mmq::quantize_bf16(dx, dxq, n_in, rows, nullptr);
-        halo::prefill::mmq::load(GGML_TYPE_Q8_0, n_out);
-        halo::prefill::mmq::Context ctx;
-        halo::prefill::mmq::Product p;
+        halo::mistral5::mmq::quantize_bf16(dx, dxq, n_in, rows, nullptr);
+        halo::mistral5::mmq::load(GGML_TYPE_Q8_0, n_out);
+        halo::mistral5::mmq::Context ctx;
+        halo::mistral5::mmq::Product p;
         p.w = dq8;
         p.type = GGML_TYPE_Q8_0;
         p.w_rows = n_out;

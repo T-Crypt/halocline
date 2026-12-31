@@ -41,6 +41,8 @@ class ConversationStore {
 public:
     /// Cells behind one pooled row of a K/V layer's index (before open).
     void set_row_cells(int64_t cells) { row_cells_ = cells; }
+    /// Bytes of the volume every write leaves free, set before `open`.
+    void set_space_floor(uint64_t bytes) { space_floor_ = bytes; }
     struct Match {
         size_t index = 0;
         int64_t tokens = 0;
@@ -115,6 +117,7 @@ private:
     std::vector<std::unique_ptr<ConversationStoreBuffer>> read_bufs_;   ///< the loads' aligned read buffers, kept
     std::thread thread_;
     int64_t row_cells_ = 1;
+    uint64_t space_floor_ = 4ull << 30;
 };
 
 /// The 64-bit hash the store's identity and file checks use (XXH64's rounds).

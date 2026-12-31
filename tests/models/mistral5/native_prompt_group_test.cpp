@@ -1,6 +1,6 @@
 // tests/models/mistral5/native_prompt_group_test.cpp - native prompt expert parity.
-#include "halo/kernels/iq_kernels.hpp"
-#include "halo/prefill/moe_mmq.hpp"
+#include "halo/models/mistral5/iq_native_m5.hpp"
+#include "halo/models/mistral5/prefill_m5.hpp"
 #include "require_gpu.hpp"
 
 #include <cuda_runtime.h>
@@ -16,8 +16,8 @@
 #include <type_traits>
 #include <vector>
 
-namespace k = halo::kernels;
-namespace mmq = halo::prefill::mmq;
+namespace k = halo::mistral5::kernels;
+namespace mmq = halo::mistral5::mmq;
 
 namespace {
 void check(bool ok, const char* what) {

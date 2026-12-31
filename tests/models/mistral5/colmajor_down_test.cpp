@@ -1,6 +1,6 @@
 // tests/models/mistral5/colmajor_down_test.cpp - column-major W_down parity for CPU, prompt and verify W2 kernels.
 #include "halo/models/mistral5/kernels.hpp"
-#include "halo/kernels/cpu/iq_avx512.hpp"
+#include "halo/models/mistral5/iq_avx512_m5.hpp"
 #include "models/mistral5/cpu_expert.hpp"
 #include "require_gpu.hpp"
 
@@ -239,12 +239,12 @@ bool test_native_pool() {
                 ap[t] = xq.data() + (size_t) t * kCpuNativeXqBytes;
                 wp[t] = wrow.data() + (size_t) t * kHidden;
             }
-            halo::kernels::cpu::iq512_rows(up, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
+            halo::mistral5::cpu::iq512_rows(up, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
             for (int t = 0; t < nt; ++t) {
                 for (int r = 0; r < kHidden; r += 256) {
                     float* blk = wrow.data() + (size_t) t * kHidden + r;
-                    halo::kernels::cpu::activate_clamped_relu2_avx512(blk, blk, 256);
-                    halo::kernels::cpu::quantize_q8_K_avx512(
+                    halo::mistral5::cpu::activate_clamped_relu2_avx512(blk, blk, 256);
+                    halo::mistral5::cpu::quantize_q8_K_avx512(
                         blk, hq_ref.data() + (size_t) t * kCpuNativeHqBytes + (size_t) (r / 256) * 292, 256);
                 }
             }
@@ -255,7 +255,7 @@ bool test_native_pool() {
                 hq_ptr[t] = hq_ref.data() + (size_t) t * kCpuNativeHqBytes;
                 op[t] = out_ref.data() + (size_t) t * kLatent;
             }
-            halo::kernels::cpu::iq512_rows(down, blob.data() + w1_bytes, w2_rb, kHidden, hq_ptr, nt, op, 0,
+            halo::mistral5::cpu::iq512_rows(down, blob.data() + w1_bytes, w2_rb, kHidden, hq_ptr, nt, op, 0,
                                            kLatent);
 
             std::vector<uint8_t> hq((size_t) nt * kCpuNativeHqBytes);

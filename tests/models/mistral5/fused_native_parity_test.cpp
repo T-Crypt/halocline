@@ -3,6 +3,7 @@
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/models/mistral5/iq_native_m5.hpp"
 #include "halo/kernels/native_mmvq.hpp"
 
 #include <cuda_runtime.h>
@@ -376,7 +377,7 @@ int main() {
         CK(cudaMalloc((void**) &dqout, blocks * 36));
         k::clamped_relu2(din, N, doref, nullptr);
         halo::kernels::quantize_q8_1_rows(doref, 1, N, dqref, nullptr);
-        halo::kernels::iq_clamped_relu2_quant(din, N, dout, dqout, nullptr);
+        ::halo::mistral5::kernels::iq_clamped_relu2_quant(din, N, dout, dqout, nullptr);
         std::vector<float> oref(N), oout(N);
         std::vector<uint8_t> qr(blocks * 36), qo(blocks * 36);
         CK(cudaMemcpy(oref.data(), doref, oref.size() * sizeof(float), cudaMemcpyDeviceToHost));
@@ -445,12 +446,12 @@ int main() {
         }
         bool good = alloc_ok;
         for (int T = 1; T <= max_T && good; ++T) {
-            halo::kernels::MmvqBatchDesc desc[n_m];
+            ::halo::mistral5::kernels::MmvqBatchDesc desc[n_m];
             for (int i = 0; i < n_m; ++i) {
                 halo::kernels::iq_mmvq(types[i], dw[i], dxq, dyr[i], n_in, outs[i], T, nullptr);
                 desc[i] = {dw[i], dyo[i], types[i], outs[i]};
             }
-            good = halo::kernels::iq_mmvq_batch(dxq, n_in, T, desc, n_m, nullptr);
+            good = ::halo::mistral5::kernels::iq_mmvq_batch(dxq, n_in, T, desc, n_m, nullptr);
             if (!good) {
                 std::printf("  iq_mmvq_batch refused T=%d\n", T);
                 break;

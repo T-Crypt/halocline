@@ -80,9 +80,73 @@ int main() {
         check(cache.retained_bytes() == retained && cache.size() == 1 && cache.evictions() == 0,
               "optional reuse admission does not evict or release anything");
         check(!cache.can_fit(SIZE_MAX) && !cache.can_fit(1,SIZE_MAX),"non-mutating reservation rejects overflow");
-        check(cache.make_room(parked), "reservation can discard optional active buffers");
-        check(cache.retained_bytes() == 0 && cache.size() == 1 && cache.evictions() == 0,
-              "pressure drops retained storage before evicting parked conversations");
+        check(cache.make_room(parked), "reservation evicts the oldest parked entry before dropping retained buffers");
+        check(cache.retained_bytes() == retained && cache.size() == 0 && cache.evictions() == 1,
+              "pressure keeps retained storage while a parked entry can make the room");
+        const size_t total = retained + parked;
+        check(cache.make_room(total - 1), "reservation with no parked entry left drops retained storage");
+        check(cache.retained_bytes() == 0 && cache.size() == 0 && cache.evictions() == 1,
+              "retained storage is dropped only after the parked entries are gone");
+    }
+    {   // budgeted bytes keep a rejected retain candidate from discarding valid retention, and restore_reuse returns it
+        int owner = 0, other = 1;
+        auto one_layer = [](size_t n) {
+            ConversationKv layer;
+            layer.k.resize(n, 1);
+            std::vector<ConversationKv> v;
+            v.push_back(std::move(layer));
+            return v;
+        };
+        ConversationCache cache(1024, 2);
+        cache.retain(one_layer(64), 16, &owner);
+        const size_t held = cache.retained_bytes();
+        check(held > 0 && cache.bytes() == held, "retained bytes are counted in the cache's bytes");
+        cache.retain(one_layer(1 << 20), 32, &owner);
+        check(cache.retained_bytes() == held && cache.bytes() == held,
+              "an over-budget retain candidate leaves the valid retention and its accounting untouched");
+        auto saved = cache.take_reuse(&owner);
+        check(saved.kv.size() == 1 && saved.unchanged_tokens == 16 && cache.retained_bytes() == 0 && cache.bytes() == 0,
+              "taking retained buffers releases their budget accounting");
+        cache.restore_reuse(std::move(saved), &owner);
+        check(cache.retained_bytes() == held && cache.bytes() == held,
+              "restoring retained buffers restores their budget accounting");
+        check(cache.take_reuse(&other).kv.empty() && cache.retained_bytes() == 0,
+              "restored buffers keep their owner association");
+        cache.retain(one_layer(64), 16, &owner);
+        const size_t keep_room = cache.bytes();
+        ConversationKvReuse empty;
+        cache.restore_reuse(std::move(empty), &other);
+        check(cache.take_reuse(&owner).unchanged_tokens == 16 && cache.bytes() == keep_room - held,
+              "an empty restore does not clear valid retained buffers");
+    }
+    {
+        // a reserved cache evicts every budgeted entry before dropping its retained buffers
+        auto one_layer = [] {
+            ConversationKv layer;
+            layer.k.resize(64);
+            std::vector<ConversationKv> v;
+            v.push_back(std::move(layer));
+            return v;
+        };
+        const size_t one = image({1, 2, 3}).bytes();
+        std::vector<ConversationKv> first = one_layer();
+        const size_t layer_bytes = first.capacity() * sizeof(ConversationKv) + first[0].bytes();
+        ConversationCache cache(one * 2 + layer_bytes, 4);
+        check(cache.put(image({1, 2, 3})) && cache.put(image({9, 8, 7})), "park two entries beside retention");
+        cache.retain(std::move(first), 16);
+        const size_t held = cache.retained_bytes();
+        check(held == layer_bytes && cache.bytes() == one * 2 + held, "entries and retained bytes are both counted");
+        check(cache.make_room(one), "room for one entry");
+        check(cache.size() == 1 && cache.retained_bytes() == held && cache.evictions() == 1,
+              "the oldest parked entry leaves before retained buffers");
+        check(cache.make_room(one + 1), "room for another entry");
+        check(cache.size() == 0 && cache.retained_bytes() == held && cache.evictions() == 2,
+              "every parked entry leaves before retained buffers");
+        const size_t total = cache.bytes();
+        check(cache.make_room(total), "room over the remaining retained bytes");
+        check(cache.retained_bytes() == 0 && cache.size() == 0 && cache.evictions() == 2,
+              "retained buffers are dropped only once no parked entry can leave");
+        check(!cache.make_room(one * 2 + 4097), "oversized reservation rejected without evicting or dropping");
     }
     {   // clear gives back everything the cache holds
         auto one_layer = [] { ConversationKv layer; layer.k.resize(64); std::vector<ConversationKv> v; v.push_back(std::move(layer)); return v; };
@@ -414,6 +478,77 @@ int main() {
             std::vector<int32_t> exact = fill(len, 1);
             check(conversation_prefix(c, exact, {}) == 0, "a prompt as long as the key cannot consume its last token");
         }
+    }
+    {   // disk checkpoint filtering: the root and last three turn ends, metadata and state bytes preserved
+        auto cp = [](size_t n, ConversationCheckpoint::Source source, uint8_t salt, uint64_t used) {
+            ConversationCheckpoint c;
+            c.source = source;
+            c.ids.resize(n);
+            for (size_t i = 0; i < n; ++i) c.ids[i] = (int32_t) (i + salt);
+            c.imgs.push_back({(int64_t) (n / 2), (uint64_t) salt});
+            c.state_a.resize(32 + salt, salt);
+            c.state_b.resize(16 + salt, (uint8_t) (salt + 1));
+            c.state_c.resize(8 + salt, (uint8_t) (salt + 2));
+            c.state_d.resize(4 + salt, (uint8_t) (salt + 3));
+            c.state_e.resize(2 + salt, (uint8_t) (salt + 4));
+            c.used = used;
+            return c;
+        };
+        using S = ConversationCheckpoint::Source;
+        std::vector<ConversationCheckpoint> chain;
+        chain.push_back(cp(100, S::kRoot, 1, 11));
+        chain.push_back(cp(300, S::kPeriodic, 2, 12));
+        chain.push_back(cp(400, S::kTurnEnd, 3, 13));
+        chain.push_back(cp(500, S::kTurnEnd, 4, 14));
+        chain.push_back(cp(600, S::kTurnEnd, 5, 15));
+        chain.push_back(cp(700, S::kTurnEnd, 6, 16));
+        const ConversationDiskPlan plan = conversation_disk_plan(chain, 1000);
+        check(plan.keep == std::vector<size_t>({0, 3, 4, 5}),
+              "disk plan keeps the root and the three deepest turn ends in order");
+        check(plan.live_cut == 700, "disk plan cuts a live tail within the slack of the deepest kept checkpoint");
+        auto copied = conversation_copy_checkpoints(chain, plan.keep);
+        check(copied.size() == 4 && conversation_checkpoint_bytes(copied) == plan.bytes,
+              "disk plan bytes match the filtered checkpoint vector");
+        for (size_t i = 0; i < copied.size(); ++i) {
+            const ConversationCheckpoint& src = chain[plan.keep[i]];
+            check(copied[i].ids == src.ids && copied[i].imgs == src.imgs && copied[i].source == src.source &&
+                  copied[i].used == src.used && copied[i].state_a == src.state_a && copied[i].state_b == src.state_b &&
+                  copied[i].state_c == src.state_c && copied[i].state_d == src.state_d && copied[i].state_e == src.state_e,
+                  "filtered checkpoint copies preserve ids, images, source, used and state bytes");
+        }
+        const uint8_t before = copied[0].state_a[0];
+        chain[0].state_a[0] ^= 0x5a;
+        check(copied[0].state_a[0] == before, "filtered checkpoint copies own independent state bytes");
+        chain[0].state_a[0] ^= 0x5a;
+        std::vector<ConversationCheckpoint> filtered = chain;
+        const uint8_t* state_ptr = filtered[0].state_a.data();
+        const ConversationCheckpoint expected = filtered[0];
+        conversation_keep_disk_checkpoints(filtered);
+        check(filtered.size() == 4 && conversation_checkpoint_bytes(filtered) == plan.bytes,
+              "disk filtering leaves the kept chain and its byte accounting");
+        check(filtered[0].state_a.data() == state_ptr, "disk filtering moves kept state bytes without copying them");
+        check(filtered[0].ids == expected.ids && filtered[0].imgs == expected.imgs &&
+              filtered[0].source == expected.source && filtered[0].used == expected.used &&
+              filtered[0].state_a == expected.state_a && filtered[0].state_b == expected.state_b &&
+              filtered[0].state_c == expected.state_c && filtered[0].state_d == expected.state_d &&
+              filtered[0].state_e == expected.state_e,
+              "disk filtering preserves every kept field and state byte");
+        // a periodic state past the last turn end is dropped, not used for the live cut
+        auto with_periodic = chain;
+        with_periodic.push_back(cp(900, S::kPeriodic, 7, 17));
+        const ConversationDiskPlan periodic = conversation_disk_plan(with_periodic, 1000);
+        check(periodic.keep == plan.keep && periodic.live_cut == 700,
+              "a dropped periodic checkpoint neither survives nor shortens the live cut");
+        check(conversation_disk_live_cut(700, 700) == 0, "a live end at the checkpoint is kept as live");
+        check(conversation_disk_live_cut(700, 700 + (size_t) kConversationDiskLiveSlack) == 700,
+              "the slack boundary cuts the live tail");
+        check(conversation_disk_live_cut(700, 700 + (size_t) kConversationDiskLiveSlack + 1) == 0,
+              "one token past the slack keeps the live tail");
+        check(conversation_disk_live_cut(1, 2) == 0 && conversation_disk_live_cut(0, 10) == 0,
+              "short checkpoints do not cut the live tail");
+        const std::vector<ConversationCheckpoint> none;
+        check(conversation_disk_plan(none, 10).keep.empty() && conversation_disk_plan(none, 10).live_cut == 0,
+              "an empty checkpoint chain has an empty disk plan");
     }
     std::printf("conversation_cache_test: %d checks passed\n", checks);
 }

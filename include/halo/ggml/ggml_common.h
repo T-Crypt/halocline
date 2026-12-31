@@ -394,7 +394,7 @@ static_assert(sizeof(block_iq4_xs) == sizeof(ggml_half) + sizeof(uint16_t) + QK_
 #elif defined(GGML_COMMON_IMPL_CPP)
 #include <cstdint>
 
-#define GGML_TABLE_BEGIN(type, name, size) static const type name[size] = {
+#define GGML_TABLE_BEGIN(type, name, size) static constexpr type name[size] = {
 #define GGML_TABLE_END() };
 
 #define GGML_COMMON_IMPL

@@ -11,6 +11,12 @@
 #include <string_view>
 #include <vector>
 
+namespace halo::program::tokenizer {
+/// The Tekken v15 pre-tokenizer (the Mistral 5 Nano pattern in tekken.json config.pattern): `ends` gets where each
+/// piece of the text ends, in UTF-8 byte offsets.
+void pretok_mistral(const char* text, size_t size, std::vector<size_t>& ends);
+}  // namespace halo::program::tokenizer
+
 namespace halo::program {
 
 class Tokenizer {

@@ -1,11 +1,11 @@
 // tests/models/qwen4exp/stage_rates_test.cpp - the batch window's staged-share count from the measured rates.
-#include "halo/models/qwen4exp/decode/stage_rates.hpp"
+#include "halo/core/expert_stage.hpp"
 
 #include <cstdint>
 #include <cstdio>
 
-using halo::models::qwen4exp::kStageMinLinkGbps;
-using halo::models::qwen4exp::staged_experts_for;
+using halo::core::kStageMinLinkGbps;
+using halo::core::staged_experts_for;
 
 int main() {
     constexpr int64_t blob = 2720104;   // the reference machine's mean missed expert

@@ -1,21 +1,41 @@
 # Mistral 5 targets: the model library and its CPU and GPU tests. Included from CMakeLists.txt only under
 # HALO_MODEL_MISTRAL5. cuBLAS is a PRIVATE link dependency: it stays out of the compile usage of every
 # consumer, and only a build that includes Mistral 5 links it through model_mistral5.
+#
+# Mistral 5's private copy of llama.cpp's MMQ under namespace halo::mistral5::mmq. It shares mmq_host.cu and
+# quantize.cu (global host symbols) with the shared mmq library, and leaves the shared mmq objects untouched.
+set(_m5_mmq_types q2_0 iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs q8_0 q5_0 q5_1 q2_k q3_k q4_k q5_k q6_k nvfp4)
+add_library(mmq_m5 STATIC src/models/mistral5/prefill/moe_mmq_group.cu)
+foreach(_t IN LISTS _m5_mmq_types)
+  target_sources(mmq_m5 PRIVATE src/models/mistral5/prefill/instances/mmq_m5_${_t}.cu)
+endforeach()
+target_include_directories(mmq_m5 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(mmq_m5 PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda -use_fast_math>)
+target_link_libraries(mmq_m5 PUBLIC ggml_quants ${_gpu_runtime_target})
+# mmq_host.cu and quantize.cu stay in the shared mmq library; mmq_m5 reuses its global host symbols
+target_link_libraries(mmq_m5 PUBLIC mmq)
+
 add_library(model_mistral5 STATIC src/models/mistral5/adapter.cpp src/models/mistral5/model.cpp
   src/models/mistral5/bf16x.cpp
   src/models/mistral5/cpu_expert.cpp
+  src/models/mistral5/cpu/iq_avx512_m5.cpp
+  src/models/mistral5/cvec_loader_m5.cpp
   src/models/mistral5/vision.cpp src/models/mistral5/vision_cuda.cu
   src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/mxfp4.cu src/models/mistral5/kernels/mxfp8.cu
   src/models/mistral5/kernels/bf16x.cu
   src/models/mistral5/kernels/mxfp4_group.cu src/models/mistral5/kernels/mxfp4_prefill.cu src/models/mistral5/kernels/proj_rows.cu
   src/models/mistral5/kernels/indexer.cu src/models/mistral5/kernels/indexer_tc.cu src/models/mistral5/kernels/router.cu src/models/mistral5/kernels/fp8_cache.cu
   src/models/mistral5/kernels/kv_gather.cu src/models/mistral5/kernels/gdp_tc.cu
-  src/models/mistral5/kernels/q8_prefill.cu)
+  src/models/mistral5/kernels/q8_prefill.cu
+  src/models/mistral5/kernels/iq_native.cu src/models/mistral5/kernels/sampler_rows.cu
+  src/models/mistral5/kernels/expert_fetch_m5.cu src/models/mistral5/kernels/cvec_m5.cu)
 target_include_directories(model_mistral5 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
 target_link_libraries(model_mistral5 PUBLIC model tokenizer kernels vision_core platform tiers engine_session mmq Threads::Threads ${_gpu_runtime_target})
 # cuBLAS is used only by Mistral 5 (model.cpp handles and the vision encoder), so it is PRIVATE: no consumer takes
 # its usage requirements, and a build without mistral5 carries no cuBLAS link from this model.
-target_link_libraries(model_mistral5 PRIVATE ${_gpu_blas_target})
+target_link_libraries(model_mistral5 PRIVATE mmq_m5 ${_gpu_blas_target})
+# the Mistral 5 copy of the AVX-512 i-quant rows uses the same ISA flags as the shared file
+set_source_files_properties(src/models/mistral5/cpu/iq_avx512_m5.cpp PROPERTIES COMPILE_OPTIONS "${_isa_avx512_flags};-mbmi2")
 if(BUILD_TESTING)
   add_executable(mistral5_vision_decode_test tests/models/mistral5/vision_decode_test.cpp)
   target_include_directories(mistral5_vision_decode_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -74,7 +94,7 @@ if(BUILD_TESTING)
   set_tests_properties(mistral5_conversation_store_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 180)
   add_executable(mistral5_cvec_bf16_parity tests/models/mistral5/cvec_bf16_parity.cpp)
   target_include_directories(mistral5_cvec_bf16_parity PRIVATE ${_gpu_include_directories})
-  target_link_libraries(mistral5_cvec_bf16_parity PRIVATE kernels ${_gpu_runtime_target})
+  target_link_libraries(mistral5_cvec_bf16_parity PRIVATE model_mistral5 ${_gpu_runtime_target})
   halo_gpu_test(NAME mistral5_cvec_bf16_parity COMMAND mistral5_cvec_bf16_parity)
   set_tests_properties(mistral5_cvec_bf16_parity PROPERTIES TIMEOUT 60)
   add_executable(mistral5_draft_restore_test tests/models/mistral5/draft_restore_test.cpp)

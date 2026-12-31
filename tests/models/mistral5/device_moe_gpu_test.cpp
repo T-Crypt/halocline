@@ -2,6 +2,7 @@
 // kernels, mapped CPU mailbox service, wait kernel and combined output against the per-row reference.
 #include "halo/models/mistral5/kernels.hpp"
 #include "halo/kernels/iq_kernels.hpp"
+#include "halo/models/mistral5/iq_native_m5.hpp"
 #include "models/mistral5/cpu_expert.hpp"
 #include "require_gpu.hpp"
 
@@ -326,19 +327,19 @@ void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng
               "native IQ reference arrays");
 
         hk::quantize_q8_1_rows(f.x_dev, T, kLatent, xq_dev, nullptr);
-        hk::iq_native_single_w1_grouped(w1_type, rb1, ref_blob_dev, ref_rows_dev, entries, T, xq_dev, h_ref, nullptr);
-        hk::iq_native_act_quant_grouped(h_ref, entries, hq_ref, nullptr);
-        hk::iq_native_single_w2_grouped(w2_type, rb2, w1_bytes, ref_blob_dev, entries, hq_ref, partials_ref,
+        ::halo::mistral5::kernels::iq_native_single_w1_grouped(w1_type, rb1, ref_blob_dev, ref_rows_dev, entries, T, xq_dev, h_ref, nullptr);
+        ::halo::mistral5::kernels::iq_native_act_quant_grouped(h_ref, entries, hq_ref, nullptr);
+        ::halo::mistral5::kernels::iq_native_single_w2_grouped(w2_type, rb2, w1_bytes, ref_blob_dev, entries, hq_ref, partials_ref,
                                         nullptr);
 
         check(cudaMemset(h_dev, 0xA5, h_bytes) == cudaSuccess && cudaMemset(hq_dev, 0xA5, hq_bytes) == cudaSuccess &&
                   cudaMemset(partials_dev, 0xA5, p_bytes) == cudaSuccess,
               "native IQ devplan poison");
-        const bool w1_ok = hk::iq_native_single_w1_grouped_dev(
+        const bool w1_ok = ::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(
             w1_type, rb1, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, f.plan->vram_rows,
             &f.plan->n_vram_tasks, entries, xq_dev, h_dev, entries, nullptr);
-        const bool aq_ok = hk::iq_native_act_quant_grouped_dev(h_dev, &f.plan->n_vram, entries, hq_dev, nullptr);
-        const bool w2_ok = hk::iq_native_single_w2_grouped_dev(
+        const bool aq_ok = ::halo::mistral5::kernels::iq_native_act_quant_grouped_dev(h_dev, &f.plan->n_vram, entries, hq_dev, nullptr);
+        const bool w2_ok = ::halo::mistral5::kernels::iq_native_single_w2_grouped_dev(
             w2_type, rb2, w1_bytes, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, &f.plan->n_vram_tasks,
             entries, hq_dev, partials_dev, entries, nullptr);
         check(w1_ok && aq_ok && w2_ok, "native IQ devplan calls");
@@ -1358,23 +1359,23 @@ int main() {
     // the existing grouped single-W path for every supported type pair.
     {
         std::mt19937 iq_rng(777);
-        check(hk::iq_native_device_plan_supported(16, 16) && hk::iq_native_device_plan_supported(17, 16) &&
-                  hk::iq_native_device_plan_supported(18, 18) && hk::iq_native_device_plan_supported(21, 21) &&
-                  hk::iq_native_device_plan_supported(22, 22),
+        check(::halo::mistral5::kernels::iq_native_device_plan_supported(16, 16) && ::halo::mistral5::kernels::iq_native_device_plan_supported(17, 16) &&
+                  ::halo::mistral5::kernels::iq_native_device_plan_supported(18, 18) && ::halo::mistral5::kernels::iq_native_device_plan_supported(21, 21) &&
+                  ::halo::mistral5::kernels::iq_native_device_plan_supported(22, 22),
               "native IQ device-plan supported types");
-        check(!hk::iq_native_device_plan_supported(23, 23) && !hk::iq_native_device_plan_supported(16, 20) &&
-                  !hk::iq_native_device_plan_supported(40, 40),
+        check(!::halo::mistral5::kernels::iq_native_device_plan_supported(23, 23) && !::halo::mistral5::kernels::iq_native_device_plan_supported(16, 20) &&
+                  !::halo::mistral5::kernels::iq_native_device_plan_supported(40, 40),
               "native IQ device-plan rejects unsupported types");
-        check(!hk::iq_native_single_w1_grouped_dev(23, hk::iq_row_bytes(23, kLatent), nullptr, nullptr, nullptr,
+        check(!::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(23, hk::iq_row_bytes(23, kLatent), nullptr, nullptr, nullptr,
                                                    nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w1 rejects unsupported type");
-        check(!hk::iq_native_single_w2_grouped_dev(20, hk::iq_row_bytes(20, kHidden), 0, nullptr, nullptr, nullptr,
+        check(!::halo::mistral5::kernels::iq_native_single_w2_grouped_dev(20, hk::iq_row_bytes(20, kHidden), 0, nullptr, nullptr, nullptr,
                                                    nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w2 rejects unsupported type");
-        check(hk::iq_native_single_w1_grouped_dev(16, hk::iq_row_bytes(16, kLatent), nullptr, nullptr, nullptr,
+        check(::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(16, hk::iq_row_bytes(16, kLatent), nullptr, nullptr, nullptr,
                                                   nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w1 no-op");
-        check(hk::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
+        check(::halo::mistral5::kernels::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
               "native IQ devplan act-quant no-op");
         for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16}}) {
             test_native_iq_pair(f, w1, w2, iq_rng);

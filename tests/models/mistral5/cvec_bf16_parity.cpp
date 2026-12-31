@@ -1,5 +1,5 @@
 // tests/models/mistral5/cvec_bf16_parity.cpp - the BF16 control-vector kernel against a host reference.
-#include "halo/kernels/cvec.hpp"
+#include "halo/models/mistral5/cvec_m5.hpp"
 
 #include <cuda_runtime.h>
 
@@ -67,11 +67,11 @@ int main() {
 
     for (int mode : {0, 1}) {
         std::string err;
-        check(halo::kernels::cvec_upload(dir, s, mode, 1, 2, kN, kHC, err), "cvec_upload");
+        check(halo::mistral5::kernels::cvec_upload(dir, s, mode, 1, 2, kN, kHC, err), "cvec_upload");
         check(cudaMemcpy(dev, host.data(), bytes, cudaMemcpyHostToDevice) == cudaSuccess, "upload streams");
-        halo::kernels::cvec_set_enabled(true);
+        halo::mistral5::kernels::cvec_set_enabled(true);
         const int64_t layer = 1;
-        halo::kernels::cvec_apply_bf16(dev, layer, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
+        halo::mistral5::kernels::cvec_apply_bf16(dev, layer, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
         check(cudaDeviceSynchronize() == cudaSuccess, "cvec_apply_bf16 sync");
         std::vector<uint16_t> out(host.size());
         check(cudaMemcpy(out.data(), dev, bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "read streams");
@@ -105,20 +105,20 @@ int main() {
 
     // Disabled keeps the exact BF16 input, and a layer without a direction is untouched.
     std::string err;
-    check(halo::kernels::cvec_upload(dir, s, 1, 1, 2, kN, kHC, err), "cvec_upload disabled");
+    check(halo::mistral5::kernels::cvec_upload(dir, s, 1, 1, 2, kN, kHC, err), "cvec_upload disabled");
     check(cudaMemcpy(dev, host.data(), bytes, cudaMemcpyHostToDevice) == cudaSuccess, "upload disabled");
-    halo::kernels::cvec_set_enabled(false);
-    halo::kernels::cvec_apply_bf16(dev, 1, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
+    halo::mistral5::kernels::cvec_set_enabled(false);
+    halo::mistral5::kernels::cvec_apply_bf16(dev, 1, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
     check(cudaDeviceSynchronize() == cudaSuccess, "disabled sync");
     std::vector<uint16_t> off(host.size());
     check(cudaMemcpy(off.data(), dev, bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "read disabled");
     check(off == host, "disabled leaves the streams bitwise unchanged");
-    halo::kernels::cvec_set_enabled(true);
-    halo::kernels::cvec_apply_bf16(dev, 0, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
+    halo::mistral5::kernels::cvec_set_enabled(true);
+    halo::mistral5::kernels::cvec_apply_bf16(dev, 0, kT, kN, kHC, (int64_t) kHC * kN, nullptr);
     check(cudaDeviceSynchronize() == cudaSuccess, "unsteered sync");
     check(cudaMemcpy(off.data(), dev, bytes, cudaMemcpyDeviceToHost) == cudaSuccess, "read unsteered");
     check(off == host, "an uncovered layer stays untouched");
-    halo::kernels::cvec_set_enabled(false);
+    halo::mistral5::kernels::cvec_set_enabled(false);
     cudaFree(dev);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "PASSED", checks, failures);
     return failures ? 1 : 0;

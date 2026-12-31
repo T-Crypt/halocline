@@ -1,7 +1,7 @@
 #include "cpu_expert.hpp"
 
 #include "halo/kernels/cpu/expert_layout.hpp"
-#include "halo/kernels/cpu/iq_avx512.hpp"
+#include "halo/models/mistral5/iq_avx512_m5.hpp"
 #include "halo/platform/compiler.hpp"
 
 #include <algorithm>
@@ -1226,10 +1226,10 @@ HALO_TARGET_AVX512 void native_w1_task(const CpuNativeFmt& fmt, const CpuGroup& 
             act_ptrs[t] = fmt.xq + (size_t) task.rows[j0 + t] * (size_t) kCpuNativeXqBytes;
             out_ptrs[t] = wrow + (size_t) t * width;
         }
-        halo::kernels::cpu::iq512_rows(fmt.w1_type, weights, fmt.w1_row_bytes, kLatent, act_ptrs, nt, out_ptrs, 0, width);
+        halo::mistral5::cpu::iq512_rows(fmt.w1_type, weights, fmt.w1_row_bytes, kLatent, act_ptrs, nt, out_ptrs, 0, width);
         for (int t = 0; t < nt; ++t) {
             uint8_t* dst = task.hq + (size_t) (j0 + t) * (size_t) kCpuNativeHqBytes;
-            halo::kernels::cpu::quantize_q8_K_activate_avx512(out_ptrs[t], dst + (size_t) (row0 / 256) * 292, width);
+            halo::mistral5::cpu::quantize_q8_K_activate_avx512(out_ptrs[t], dst + (size_t) (row0 / 256) * 292, width);
         }
     }
 }
@@ -1245,7 +1245,7 @@ void native_w2_task(const CpuNativeFmt& fmt, const CpuGroup& task, int row0, int
             act_ptrs[t] = task.hq + (size_t) j * (size_t) kCpuNativeHqBytes;
             out_ptrs[t] = task.out + (size_t) j * kLatent;
         }
-        halo::kernels::cpu::iq512_rows(fmt.w2_type, w2, fmt.w2_row_bytes, kHidden, act_ptrs, nt, out_ptrs, row0, row1);
+        halo::mistral5::cpu::iq512_rows(fmt.w2_type, w2, fmt.w2_row_bytes, kHidden, act_ptrs, nt, out_ptrs, row0, row1);
     }
 }
 
@@ -1537,15 +1537,15 @@ void CpuExpertPool::set_active_workers(int workers) {
 bool cpu_expert_usable() { return host_avx512_ok(); }
 
 bool cpu_native_iq_supported(int w1_type, int w2_type) {
-    return halo::kernels::cpu::cpu_avx512_ok() && halo::kernels::cpu::iq512_supported(w1_type) &&
-           halo::kernels::cpu::iq512_supported(w2_type);
+    return halo::kernels::cpu::cpu_avx512_ok() && halo::mistral5::cpu::iq512_supported(w1_type) &&
+           halo::mistral5::cpu::iq512_supported(w2_type);
 }
 
 bool cpu_native_quant_x(const float* x, int n, uint8_t* dst) {
     if (!halo::kernels::cpu::cpu_avx512_ok() || n < 0) return false;
     if (n > 0 && (x == nullptr || dst == nullptr)) return false;
     for (int j = 0; j < n; ++j)
-        halo::kernels::cpu::quantize_q8_K_avx512(x + (size_t) j * kLatent,
+        halo::mistral5::cpu::quantize_q8_K_avx512(x + (size_t) j * kLatent,
                                                  dst + (size_t) j * kCpuNativeXqBytes, kLatent);
     return true;
 }
