@@ -268,15 +268,13 @@ bool Prefill::carve(size_t T, void* alloc, int64_t prefix_cells) {
         m.region_bytes = region;
         m.draft_budget = std::max(region, moe.draft);
         m.stage_cells = cells;
-        {
-            // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
-            // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
-            Alloc h;
-            h.base = base; h.cap = region; h.owned = &m.owned;
-            m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
-            m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
-            m.emb = m.gated;
-        }
+        // the hyper-connection's rows are only live between one half's end and the next half's mix, when the
+        // region holds no scratch, and the embedding rows before the first layer's: they sit at its start
+        Alloc h;
+        h.base = base; h.cap = region; h.owned = &m.owned;
+        m.gated = h.take<float>(T * D, ok); m.lo = h.take<float>(T * LR, ok); m.lo16 = h.take<uint16_t>(T * LR, ok);
+        m.xn16 = h.take<uint16_t>(T * D, ok); m.grs = h.take<float>(T * HC, ok);
+        m.emb = m.gated;
         Alloc a;
         a.base = base; a.cap = region; a.owned = &m.owned;
         m.qkv = (float*) a.take<uint8_t>(gdn_qkv_bytes(T), ok); m.z = a.take<float>(T * ZV, ok); m.ab = a.take<float>(T * 2 * HV, ok);
