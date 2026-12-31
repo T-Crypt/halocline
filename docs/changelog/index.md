@@ -8,6 +8,7 @@ Releases, newest first. Versions are 0.x: a minor release adds a model or anothe
 
 | Release | Date | Summary |
 | --- | --- | --- |
+| [0.6.0](0.6.0.md) | 2026-12-31 | Mistral 5 Nano joins `main` with its own adapter; a glass-box console telemetry page and Halocline column; exact speculative sampling and drawn drafts on the sparse path; prefill workspace sharing; the mixed mid-chain triple; A3B MoE tail at n_ff 512 including UD-IQ4_XS; the server batch (#260-#274). |
 | [0.5.5](0.5.5.md) | 2026-12-29 | Repeated greedy requests give the same answer by default on the 27B; small tool schemas can no longer hold the engine; retries on the 27B reuse more of the conversation; less VRAM beside the experts on the sparse models. |
 | [0.5.4](0.5.4.md) | 2026-12-22 | The API key is required from the network, by the engine and the console; reports mask keys; `/v1/score`; `--draft-costs fixed` for repeatable greedy output; tool tags in replayed turns stay text. |
 | [0.5.3](0.5.3.md) | 2026-12-20 | Q5_0 expert dot offset fix, finite KV scales at no prefill cost, Day-0 Qwen4 readiness including 16 x 256 indexer kernels, a pack with no PLE and Basalt's 24k MTP draft vocabulary, decode work from Bacongineer, and server and tool fixes. |

@@ -4,12 +4,12 @@
 
 <p align="center">
   <b>Halocline: the engine that hides nothing.</b><br>
-  An inference engine for large Qwen models on one NVIDIA Ada GPU, the RTX 4090 with 24 GB.
+  A single-GPU inference engine for large language models on NVIDIA Ada (sm_89) cards.
   It runs sparse and dense models and records the measured cost of every compression step.
 </p>
 
 <p align="center">
-  <code>status: pre-alpha</code> &nbsp; <code>target: sm_89 only</code> &nbsp; <code>models: Qwen4 family</code> &nbsp; <code>licence: MIT</code>
+  <code>status: pre-alpha</code> &nbsp; <code>target: Ada sm_89, one GPU</code> &nbsp; <code>models: Qwen4 family, Mistral 5</code> &nbsp; <code>licence: MIT</code>
 </p>
 
 <p align="center">
@@ -20,14 +20,16 @@
 
 ## What it is
 
-Halocline is an inference engine for one GPU and one model family: NVIDIA's Ada generation (compute capability 8.9)
-and the Qwen4 family. It runs on an RTX 4090 with 24 GB of VRAM.
+Halocline is a single-GPU inference engine for NVIDIA's Ada generation (compute capability 8.9, sm_89). It targets
+every Ada card, from the RTX 4090 and the 24 GB cards to the L40S and the L4, and uses one GPU per process: there is
+no multi-GPU split, no tensor parallel and no NVLink. The model families run as architecture adapters in one binary.
+Qwen4 is the first family; Mistral 5 joins in 0.6.0.
 
 The engine has two paths. The sparse path runs mixture-of-experts models. Each token uses a small set of experts, and
 the experts that do not fit on the card stay in page-locked RAM (RAM the GPU can read directly). The dense path keeps
 every layer on the card.
 
-Three models run on `main`:
+Four models run on `main`:
 
 - The large sparse model is Qwen3.8-Flash-Next. It has 125B parameters with 6B active, a 51B n-gram embedding table
   and a 4B MTP draft layer. The draft head proposes tokens for the main model to check. Unsloth's UD-IQ4_XS pack is
@@ -36,9 +38,13 @@ Three models run on `main`:
   262,144 tokens.
 - The dense model is Qwen3.8-27B. It has 64 layers and no experts, and it stands in for Qwen4-27B until its weights
   exist. Its default context is **262,144 served with q4_0 KV**, a 4-bit cache of past tokens.
+- The Mistral 5 model is NemoChonk-Nano-95B-A7B-Preview: 95B total, 6.7B active, 32 Gated DeltaProduct mixers,
+  8 sparse-MQA layers, 28 shortcut-latent MoE layers, 3-stream wide residual. Its default pack is native MXFP4 experts
+  with the BF16 trunk, served with `--spec 4`; its pack size, speed and KLD are pending the 0.6.0 GPU gate in
+  `gates/m5-v060.md`.
 
-The engine copies Unsloth's compressed weights as stored. One interim exception remains: 195 `hc_*` tensors are
-widened to BF16 at conversion. All three models serve images with `--vision dynamic`.
+The engine copies the published compressed weights as stored. One interim exception remains: 195 `hc_*` tensors are
+widened to BF16 at conversion. All four models serve images with `--vision dynamic`.
 
 The server speaks the OpenAI chat completions and Responses APIs, and the Anthropic Messages API. It supports
 streaming and tool calls. It has a stats page and no chat UI. One server process serves one model file; `--parallel N` serves up to 8
@@ -50,8 +56,8 @@ and its output from compressed weights.
 
 ## Requirements
 
-- One NVIDIA Ada GPU with compute capability 8.9. The build refuses anything else. The reference card is an RTX 4090
-  with 24 GB of VRAM at a 350 W power limit.
+- One NVIDIA Ada GPU with compute capability 8.9 (any Ada card: RTX 40 series, RTX 6000 Ada, L40S, L4). The build
+  refuses anything else. The reference card is an RTX 4090 with 24 GB of VRAM at a 350 W power limit.
 - Linux x86-64 and the CUDA toolkit. The reference machine runs Arch Linux and CUDA 13.4.
 - 64 GB of RAM and a fast NVMe disk for the Flash-Next pack. The pack holds up to 41 GiB of experts in page-locked
   RAM, and the engine reads its n-gram lookup table from disk while it reads a prompt.
@@ -167,10 +173,12 @@ each value.
 | Qwen3.8-Flash-Next | UD-IQ4_XS | 0.08195 | 90.45% | [`halocline-kv-kld`](evals/2026-11-17/halocline-kv-kld/) |
 | Qwen4-35B-A3B | UD-Q8_K_XL | 0.02164 | 93.98% | [`a3b-q8kxl-kld`](evals/2026-12-06/a3b-q8kxl-kld/) |
 | Qwen3.8-27B | UD-Q4_K_XL | 0.00582 | 96.67% | [`halocline-dense-quality`](evals/2026-11-17/halocline-dense-quality/) |
+| Mistral 5 Nano | native MXFP4 experts, BF16 trunk | not yet measured | not yet measured | pending `gates/m5-v060.md` |
 
 The dense pack is at parity with [llama.cpp](https://github.com/ggml-org/llama.cpp) on the same weights: 0.00582 with
 an 8-bit cache against llama.cpp's 0.00573 with a 16-bit cache. Flash-Next is 4.6 times larger than the dense model.
-Its mean KLD is 0.0820 against the dense model's 0.0058.
+Its mean KLD is 0.0820 against the dense model's 0.0058. No Mistral 5 KLD run is recorded yet: its self-reference
+base and the 100-chunk gate are in `gates/m5-v060.md`.
 
 The site also has prompt-reading and generation speed for every profile, the cache-format comparisons, the long-context
 tests at 36,000 and 137,000 tokens, and the open work. The raw runs are in `evals/`; the per-kernel machine-code hashes
@@ -185,12 +193,12 @@ model, weights and the engine changes it needs.
 
 | Branch | What it adds | Status |
 |---|---|---|
-| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Three models, sparse and dense, with the packs and flags in this README. | supported |
+| [`main`](https://github.com/T-Crypt/halocline/tree/main) | Four models across two families, sparse and dense, with the packs and flags in this README. | supported |
 | [`halo-ista`](https://github.com/T-Crypt/halocline/tree/halo-ista) | A smaller expert pool for Ada cards with less VRAM, built on ISTA-DASLab's bit allocation. | experimental |
 | [`halo-cyber`](https://github.com/T-Crypt/halocline/tree/halo-cyber) | The dense path on OrcaRouter's Cyber 27B, byte-identical, at 262,144 tokens. | research |
 | [`halo-inkling`](https://github.com/T-Crypt/halocline/tree/halo-inkling) | Inkling 2 Mini, a 26B model from Thinking Machines, on its own forward. | experimental |
 | [`halo-uncensored`](https://github.com/T-Crypt/halocline/tree/halo-uncensored) | Abliterated and uncensored models, starting with HauhauCS's Qwen3.8-27B Uncensored Aggressive. | research |
-| [`halo-mistral`](https://github.com/T-Crypt/halocline/tree/halo-mistral) | Mistral 5 Nano Preview (95B, 6.7B active) on its own forward. | research |
+| [`halo-mistral`](https://github.com/T-Crypt/halocline/tree/halo-mistral) | The Mistral 5 research line and its eval history; Mistral 5 runs on `main` from 0.6.0. | research |
 | [`halo-deep`](https://github.com/T-Crypt/halocline/tree/halo-deep) | The DeepSeek-V4.1-Flash adapter, opt-in with `HALO_MODELS`. Its guide is `docs/models/deepseek41.md` on that branch. | research |
 | [`halo-nvidia`](https://github.com/T-Crypt/halocline/tree/halo-nvidia) | NVIDIA Nemotron-Cascade 30B-A3B on its own forward. | research |
 
@@ -201,7 +209,7 @@ Each branch builds from its own clone and serves on its own port. `main` uses 80
 
 | Where | What |
 |---|---|
-| [docs/models](docs/models/index.md) | The three model guides: shapes, packs, flags and numbers. |
+| [docs/models](docs/models/index.md) | Model guides: shapes, packs, flags and numbers. |
 | [docs/precision](docs/precision/index.md) | What each compression step costs and how the quality check works. |
 | [docs/building.md](docs/building.md) | Build, install, tests, pack checks and benchmarks. |
 | [docs/windows.md](docs/windows.md) | Windows via WSL2: setup, differences and the experimental status. |
@@ -221,9 +229,9 @@ Each branch builds from its own clone and serves on its own port. `main` uses 80
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you write code. The scope is sm_89 and the Qwen4 family on Linux x64. A
-change merges only when the builds in this README keep their speed and quality within the measured range. The full
-checks are in [docs/testing.md](docs/testing.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you write code. The scope is Ada sm_89, one GPU, and the supported
+model adapters (Qwen4, Mistral 5) on Linux x64. A change merges only when the builds in this README keep their speed
+and quality within the measured range. The full checks are in [docs/testing.md](docs/testing.md).
 
 Report a security issue privately through [SECURITY.md](SECURITY.md). Do not open a public issue for a
 vulnerability.

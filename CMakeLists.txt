@@ -1,9 +1,9 @@
-# Halocline (halo): an inference engine for one NVIDIA Ada GPU (sm_89) and the Qwen4 family.
+# Halocline (halo): an inference engine for one NVIDIA Ada GPU (sm_89) and the Qwen4 and Mistral 5 model families.
 cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures" FORCE)
 endif()
-project(halocline VERSION 0.5.5 LANGUAGES C CXX CUDA)
+project(halocline VERSION 0.6.0 LANGUAGES C CXX CUDA)
 add_compile_definitions(HALO_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)

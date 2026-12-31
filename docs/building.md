@@ -9,7 +9,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTUR
 ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision
 ```
 
-`-DWERROR=ON` makes project warnings errors. A clean build of both models takes about 25 minutes on 24 threads; most of
+`-DWERROR=ON` makes project warnings errors. A clean build of all three models takes about 25 minutes on 24 threads; most of
 it is device code. A binary run from `build/bin/` finds `serve/` and `data/` in the source tree it was built from.
 
 ## Installing

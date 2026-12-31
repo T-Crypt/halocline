@@ -1,8 +1,8 @@
 # Contributing to Halocline
 
-Halocline is one engine for one card and one model family: sm_89 (Ada) and the Qwen4 family. Every rule below exists to
-keep the measurements honest and the engine fast on that target. The README states the scope; this file states the
-rules for a change.
+Halocline is one engine for one card and the supported model adapters: sm_89 (Ada) with Qwen4 and Mistral 5. Every
+rule below exists to keep the measurements honest and the engine fast on that target. The README states the scope;
+this file states the rules for a change.
 
 ## Core values
 
@@ -18,8 +18,8 @@ rules for a change.
 
 | Worked | Closed |
 |---|---|
-| Speed and quality on sm_89 for the Qwen4 family, dense and sparse | Another GPU architecture (Ampere, Hopper, Blackwell), another vendor or backend (ROCm, Metal, SYCL, CPU-only), or `#if` branches for one. Fork it as `halocline-<arch>` |
-| Bugs with a reproduction on an Ada card: the command, the full output, `nvidia-smi`, the commit | Another model family. Fork it as `halocline-<family>` |
+| Speed and quality on sm_89 for the supported model adapters (Qwen4, Mistral 5), dense and sparse | Another GPU architecture (Ampere, Hopper, Blackwell), another vendor or backend (ROCm, Metal, SYCL, CPU-only), or `#if` branches for one. Fork it as `halocline-<arch>` |
+| Bugs with a reproduction on an Ada card: the command, the full output, `nvidia-smi`, the commit | An unsupported model family. Fork it as `halocline-<family>`; a new family on `main` needs the maintainer's decision and an adapter under `src/models/<model>/` |
 | The missing gates in [`docs/testing.md`](docs/testing.md) | Native Windows or macOS support |
 | Community bench rows from any Ada card ([`docs/community.md`](docs/community.md)) | Per-user tuning flags, environment-variable knobs, kernels picked at run time |
 | Docs fixes, the carried-over Basalt pages first | A lossy change as a default without the maintainer's decision, however small its cost |
@@ -51,8 +51,8 @@ on the reference machine before the merge.
 - **CUDA on Ada (sm_89) only.** No ROCm, no Intel, no Apple, no CPU-only main path, no Blackwell, no Hopper. The build
   refuses any other compute capability, and pull requests adding another architecture are closed. The method for
   another card is in [`RESEARCH.md`](docs/internal/RESEARCH.md): fork it as `halocline-<arch>`.
-- **The Qwen4 family only.** Another model family belongs in `halocline-<family>`, with its adapter under
-  `src/models/<family>/`.
+- **The supported model adapters only: Qwen4 and Mistral 5.** Another model family belongs in `halocline-<family>`,
+  and joins `main` only with the maintainer's decision and an adapter under `src/models/<family>/`.
 - **Linux x64.** Windows users run the Linux build under WSL2, which keeps every gate (the same binary and kernels); a
   WSL2 bench is its own machine row. There is no native Windows build. The setup is in [docs/windows.md](docs/windows.md).
   Platform differences go in the platform layer.
