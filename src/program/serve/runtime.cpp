@@ -56,7 +56,8 @@ bool Runtime::touch_check(int64_t to, ConvCheckpoint::Source source) {
     for (ConvCheckpoint& c : checks)
         if ((int64_t) c.ids.size() == to) {   // a turn end or the root outranks a stride that landed on it
             c.used = ++check_clock;
-            if (source == ConvCheckpoint::kRoot || c.source == ConvCheckpoint::kPeriodic) c.source = source;
+            if (source == ConvCheckpoint::kRoot || c.source == ConvCheckpoint::kPeriodic ||
+                (source == ConvCheckpoint::kTurnEnd && c.source == ConvCheckpoint::kTail)) c.source = source;
             return true;
         }
     return false;

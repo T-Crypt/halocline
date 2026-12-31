@@ -5017,6 +5017,8 @@ public:
         if (on && mtp_history_valid_) mtp_enabled_ = true;
     }
     bool batch_cumulative_drafts() const override { return true; }
+    bool cvec_loaded() const override { return m5k::cvec().loaded(); }
+    void cvec_enable(bool on) override { m5k::cvec_set_enabled(on); }
     int batch_state_slots() const override { return draft_ ? verify_state_slots(spec_) : 0; }
     bool supports_short_read() const override { return true; }
     bool supports_periodic_checkpoints() const override { return true; }

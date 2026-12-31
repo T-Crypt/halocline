@@ -37,7 +37,7 @@ std::vector<Runtime::SlotMeet> Runtime::slot_meets(const std::vector<int32_t>& p
         if (out[b].match || media) continue;
         const auto& chain = h == &live ? checks : bs[b].checks;
         for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-            if (it->source == ConvCheckpoint::kTurnEnd && it->imgs.empty()) offer(it->ids);
+            if (it->text_anchor()) offer(it->ids);
     }
     return out;
 }

@@ -18,6 +18,47 @@ void Request::report_expert_counts(const DoneCounts& dc) const {
                       100.0 * (double) dc.hits / (double) dc.lookups, (long long) dc.hits, (long long) dc.lookups, off);
 }
 
+void Request::start_slot(BSlot& sl) {
+    slot_set_sampling(runtime_.admit_slot);
+    const bool pending_stop = sl.stop;
+    sl = BSlot{};
+    sl.active = true;
+    sl.stop = pending_stop;
+    sl.pen_n = req_sp.penalty_last_n;
+    sl.max_new = runtime_.admit_max_new;
+    slot_init(sl);
+    sl.x = x;
+    sl.p = p;
+    sl.produced = produced_n;
+    sl.t0 = Clock::now();
+    sl.cvec = runtime_.cvec_cached;
+    sl.lp_top = req_logprobs;
+    sl.guard = std::move(gguard);
+}
+
+Flow Request::queue_prompt() {
+    const int b = runtime_.admit_slot;
+    BSlot& sl = runtime_.bs[(size_t) b];
+    p = n - 1;
+    x = ids32.back();
+    ids32.pop_back();
+    runtime_.live = std::move(ids32);
+    runtime_.live_ok = false;
+    start_slot(sl);
+    sl.ids = std::move(runtime_.live);
+    sl.checks = std::move(runtime_.checks);
+    sl.read_at = read_from;
+    sl.read_root = root_at;
+    sl.read_tail = tail_at;
+    sl.read_turn = turn_at;
+    sl.read_check = runtime_.o.prompt_cache > 0 ? runtime_.pp_next_check : 0;
+    if (!leave_view()) return Flow::error;
+    runtime_.admit_slot = -1;
+    std::printf("BADM %d 2 %lld %lld\n", b, (long long) n, (long long) resume);
+    std::fflush(stdout);
+    return Flow::next;
+}
+
 Flow Request::complete() {
     decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
     if (const Flow flow = complete_begin(); flow != Flow::proceed) return flow;
@@ -97,6 +138,7 @@ Flow Request::complete() {
         return Flow::error;
     }
     if (runtime_.admit_slot >= 0) {   // --batch: BADM <slot> <1 = continues in the batch windows | 0 = done>
+        BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
         bool cont = ram_out ? false : in_slot ? !cancelled && (int64_t) runtime_.live.size() == p
                             : !cancelled && produced_n == 1 && runtime_.admit_max_new > 1 && std::strcmp(finish, "length") == 0 &&
                               (int64_t) runtime_.live.size() == p;
@@ -114,40 +156,51 @@ Flow Request::complete() {
             }
         } else if (cont && !runtime_.copy_to_slot(runtime_.admit_slot, runtime_.live, runtime_.err)) {
             halo::log::error("halo serve", "batch admission failed: %s", runtime_.err.c_str());
-            runtime_.bs[(size_t) runtime_.admit_slot].cached = false;   // its sessions may be half written
+            sl.cached = false;   // its sessions may be half written
             cont = false;
         }
         if (cont) {
             if (runtime_.slot0_solo() && runtime_.admit_slot == 0) runtime_.live_ok = false;   // the batch windows move the state on
-            slot_set_sampling(runtime_.admit_slot);   // the request's own sampling, row by row
-            BSlot& sl = runtime_.bs[(size_t) runtime_.admit_slot];
-            sl = BSlot{};
-            sl.active = true;
-            sl.pen_n = req_sp.penalty_last_n;
-            slot_init(sl);
-            sl.x = x;
-            sl.p = p;
-            sl.produced = in_slot ? 0 : 1;
-            sl.max_new = runtime_.admit_max_new;
-            sl.t0 = Clock::now();
-            sl.ids = runtime_.live;
-            sl.cvec = runtime_.cvec_cached;
-            sl.imgs = runtime_.live_imgs;
-            sl.lp_top = req_logprobs;
-                            sl.guard = std::move(gguard);   // the request's grammar, already past the tokens the request decoded here
-            // the slot keeps its conversation's longest checkpoint (its next turn) and its shortest (the
-            // system prompt, which other requests may share)
-            const ConvCheckpoint *best = nullptr, *root = nullptr;
-            for (const ConvCheckpoint& c : runtime_.checks)
-                if (c.ids.size() < runtime_.live.size() &&
+            start_slot(sl);
+            const size_t taken_tokens = runtime_.live.size();
+            // An in-place session keeps the entire validated chain, including the short-tail anchor.
+            if (short_read_limit() > 0 && runtime_.o.prompt_cache >= 3) sl.checks.swap(runtime_.checks);
+            // For copied sessions, transfer only the longest and shortest valid checkpoints.
+            const size_t none = runtime_.checks.size();
+            size_t best_i = none, root_i = none;
+            for (size_t i = 0; i < runtime_.checks.size(); ++i) {
+                const ConvCheckpoint& c = runtime_.checks[i];
+                // A slot that starts decoding in the batch still holds exactly the prompt checkpoint.
+                if (c.ids.size() <= taken_tokens &&
                     halo::core::conversation_ids_equal(c.ids.data(), c.ids.size(), runtime_.live.data())) {
-                    if (best == nullptr || c.ids.size() > best->ids.size()) best = &c;
-                    if (root == nullptr || c.ids.size() < root->ids.size()) root = &c;
+                    if (best_i == none || c.ids.size() > runtime_.checks[best_i].ids.size()) best_i = i;
+                    if (root_i == none || c.ids.size() < runtime_.checks[root_i].ids.size()) root_i = i;
                 }
-            if (root != nullptr && root != best) sl.checks.push_back(*root);
-            if (best != nullptr) sl.checks.push_back(*best);
+            }
+            const bool move_root = root_i != none && root_i != best_i;
+            const bool move_best = best_i != none;
+            if (move_root) sl.checks.push_back(std::move(runtime_.checks[root_i]));
+            if (move_best) sl.checks.push_back(std::move(runtime_.checks[best_i]));
+            if (move_root || move_best) {
+                const size_t removed = (move_root ? 1 : 0) + (move_best ? 1 : 0);
+                std::vector<ConvCheckpoint> rest;
+                rest.reserve(runtime_.checks.size() - removed);
+                for (size_t i = 0; i < runtime_.checks.size(); ++i)
+                    if (!((move_root && i == root_i) || (move_best && i == best_i)))
+                        rest.push_back(std::move(runtime_.checks[i]));
+                runtime_.checks = std::move(rest);
+            }
+            if (in_slot) {
+                sl.ids = std::move(runtime_.live);
+                sl.imgs = std::move(runtime_.live_imgs);
+            } else {
+                sl.ids = runtime_.live;
+                sl.imgs = runtime_.live_imgs;
+            }
             halo::log::info("halo batch", "slot %d takes %lld tokens (copied in %.1f ms)", runtime_.admit_slot,
-                         (long long) runtime_.live.size(), std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+                         (long long) taken_tokens, std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+        } else if (!sl.partial) {
+            sl.stop = false;
         }
         if (!ram_out)   // (after ERR the server reads no BADM)
             std::printf("BADM %d %d\n", runtime_.admit_slot, cont ? (in_slot ? 2 : 1) : 0);   // 2: no token yet
@@ -171,27 +224,7 @@ Flow Request::complete() {
             }
         }
     }
-    if (in_slot) {   // the solo session and its bookkeeping again
-        if (!slot_leave()) {
-            std::printf("ERR %s\n", runtime_.err.c_str());
-            return Flow::error;
-        }
-        runtime_.solo_out = nullptr;
-        runtime_.live = std::move(solo_book.live);
-        runtime_.live_imgs = std::move(solo_book.live_imgs);
-        runtime_.live_ok = solo_book.live_ok;
-        runtime_.cvec_cached = solo_book.cvec;
-        runtime_.checks = std::move(solo_book.checks);
-        if (solo_moved) {   // its cells went to this request (hold_slot)
-            runtime_.live.clear();
-            runtime_.live_imgs.clear();
-            runtime_.live_ok = false;
-            runtime_.checks.clear();
-        }
-        runtime_.solo_draft_back(!solo_moved);
-    } else {
-        runtime_.solo_idle_busy = runtime_.busy_now();
-    }
+    if (!leave_view()) return Flow::error;
     if (cancelled)
         std::snprintf(read_txt, sizeof(read_txt), "%lld of %lld", (long long) read_n, (long long) fresh);
     else
@@ -205,6 +238,31 @@ Flow Request::complete() {
     report_request(dc);
 
     return Flow::next;
+}
+
+bool Request::leave_view() {
+    if (!in_slot) {
+        runtime_.solo_idle_busy = runtime_.busy_now();
+        return true;
+    }
+    if (!slot_leave()) {
+        std::printf("ERR %s\n", runtime_.err.c_str());
+        return false;
+    }
+    runtime_.solo_out = nullptr;
+    runtime_.live = std::move(solo_book.live);
+    runtime_.live_imgs = std::move(solo_book.live_imgs);
+    runtime_.live_ok = solo_book.live_ok;
+    runtime_.cvec_cached = solo_book.cvec;
+    runtime_.checks = std::move(solo_book.checks);
+    if (solo_moved) {
+        runtime_.live.clear();
+        runtime_.live_imgs.clear();
+        runtime_.live_ok = false;
+        runtime_.checks.clear();
+    }
+    runtime_.solo_draft_back(!solo_moved);
+    return true;
 }
 
 }  // namespace halo::program::serve

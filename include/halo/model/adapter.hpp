@@ -203,6 +203,9 @@ public:
     /// The rows a decode window may hold; 1 when the session drafts nothing.
     virtual int max_window() const { return 1; }
     virtual void set_mtp_enabled(bool) {}
+    /// A control vector loaded for this model (its state is the model's, not the model_id's): prompt batching is off.
+    virtual bool cvec_loaded() const { return false; }
+    virtual void cvec_enable(bool) {}
     /// Batch windows cap their drafts with each slot's cumulative acceptance threshold and row budget.
     virtual bool batch_cumulative_drafts() const { return false; }
     /// Shared verify-state slots available to one batch window (0: no shared state capture).

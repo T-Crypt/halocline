@@ -90,21 +90,8 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
                 mail.cv.notify_all();
                 continue;
             }
-            {   // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
-                std::lock_guard<std::mutex> lk(runtime_.in_mu);
-                for (auto it = runtime_.in_lines.begin(); it != runtime_.in_lines.end();) {
-                    if (it->rfind("BSTOP ", 0) == 0) {
-                        const int b = std::atoi(it->c_str() + 6);
-                        if (b >= 0 && b < (int) runtime_.bs.size()) runtime_.bs[(size_t) b].stop = true;
-                        it = runtime_.in_lines.erase(it);
-                    } else if (it->rfind("BYIELD ", 0) == 0) {
-                        yield_req = std::atoi(it->c_str() + 7);
-                        it = runtime_.in_lines.erase(it);
-                    } else {
-                        ++it;
-                    }
-                }
-            }
+            // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
+            runtime_.take_batch_controls(yield_req);
             if (!fatal && runtime_.batch_on()) {
                 const auto tw = Clock::now();
                 if (!runtime_.batch_step()) { fatal = true; abort_read.store(true); }
@@ -158,21 +145,8 @@ bool QfnRequest::read_part(int64_t a0, int64_t b0, std::string& e) {
         q = r;
         if (q >= b0) continue;
         int ys = -1;
-        {   // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
-            std::lock_guard<std::mutex> lk(runtime_.in_mu);
-            for (auto it = runtime_.in_lines.begin(); it != runtime_.in_lines.end();) {
-                if (it->rfind("BSTOP ", 0) == 0) {
-                    const int b = std::atoi(it->c_str() + 6);
-                    if (b >= 0 && b < (int) runtime_.bs.size()) runtime_.bs[(size_t) b].stop = true;
-                    it = runtime_.in_lines.erase(it);
-                } else if (it->rfind("BYIELD ", 0) == 0) {
-                    ys = std::atoi(it->c_str() + 7);
-                    it = runtime_.in_lines.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-        }
+        // a BSTOP that came meanwhile ends its slot at its next window; a BYIELD is for this read
+        runtime_.take_batch_controls(ys);
         if (ys >= 0) {
             std::string ye;
             const auto ty = Clock::now();

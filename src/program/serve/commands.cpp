@@ -35,6 +35,48 @@ std::vector<ImgKey> Runtime::imgs_below(const std::vector<ImgKey>& all, int64_t 
 
 bool Runtime::batch_on() { for (const BSlot& b : bs) if (b.active) return true; return false; }
 
+void Runtime::stop_slot(int b) {
+    if (b < 0 || b >= (int) bs.size()) return;
+    BSlot& sl = bs[(size_t) b];
+    if (sl.active || sl.partial || admit_slot == b) sl.stop = true;
+}
+
+void Runtime::finish_slot(int b, const char* finish) {
+    BSlot& sl = bs[(size_t) b];
+    std::printf("BDONE %d %lld %s %.1f %lld %lld\n", b, (long long) sl.produced, finish,
+                std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count(),
+                (long long) sl.drafts_accepted, (long long) sl.drafts_offered);
+    sl.active = false;
+    sl.stop = false;
+    sl.cached = o.prompt_cache > 0;   // its sessions hold sl.ids for the next turn
+    sl.idle_busy = busy_now();
+    sl.guard.reset();
+}
+
+void Runtime::take_batch_controls(int& yield_slot) {
+    std::lock_guard<std::mutex> lk(in_mu);
+    std::vector<int> admitted;   // slots a BGEN still in the queue is for
+    for (auto it = in_lines.begin(); it != in_lines.end();) {
+        if (it->text.rfind("BGEN ", 0) == 0 || it->text.rfind("BGENI ", 0) == 0) {
+            admitted.push_back(std::atoi(it->text.c_str() + it->text.find(' ')));
+            ++it;
+        } else if (it->text.rfind("BSTOP ", 0) == 0) {
+            const int b = std::atoi(it->text.c_str() + 6);
+            if (std::find(admitted.begin(), admitted.end(), b) != admitted.end()) {
+                ++it;
+                continue;
+            }
+            stop_slot(b);
+            it = in_lines.erase(it);
+        } else if (it->text.rfind("BYIELD ", 0) == 0) {
+            if (yield_slot < 0) yield_slot = std::atoi(it->text.c_str() + 7);
+            it = in_lines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 Flow Runtime::dispatch() {
     if (batch_on()) {
         if (!try_next_line(line)) {
@@ -61,11 +103,9 @@ Flow Runtime::dispatch() {
         }
         if (!got && !next_line(line)) return Flow::quit;
     }
-    // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
-    // request's prompt and first token as a GEN 1, then continues it in that slot
+    // BGEN reserves the slot for admission. BSTOP applies to either its prompt read or its decode.
     if (line.rfind("BSTOP ", 0) == 0) {
-        const int b = std::atoi(line.c_str() + 6);
-        if (b >= 0 && b < (int) bs.size()) bs[(size_t) b].stop = true;
+        stop_slot(std::atoi(line.c_str() + 6));
         return Flow::next;
     }
     if (line.rfind("BSCRIPT ", 0) == 0) {   // BSCRIPT <slot> <seed> <id,id,...>: before the slot's BGEN
@@ -148,6 +188,8 @@ Flow Runtime::dispatch() {
             return Flow::next;
         }
         admit_slot = (int) b;
+        // a stop from before this line was for the slot's last request, unless the slot holds this one's read
+        if (!bs[(size_t) b].partial) bs[(size_t) b].stop = false;
         admit_max_new = mn;
         line = std::string(bimg ? "GENI 1" : "GEN 1") + e2;
     }

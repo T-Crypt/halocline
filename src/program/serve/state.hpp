@@ -49,6 +49,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -208,13 +209,19 @@ public:
     void take_prompt_ids(const std::string& line);
     /// PMATCH <handle> <request> [clip=1] [cvec=0|1] | PFREE <handle>, from the main loop.
     void prompt_command(const std::string& line);
-    std::atomic<bool> stop_req{};
     std::atomic<bool> stdin_lost{};
+    // The current input sequence and the latest STOP's exclusive cutoff. EOF uses stdin_lost.
+    std::atomic<uint64_t> current_seq{0};
+    std::atomic<uint64_t> stop_before{0};
     std::thread reader_{};
     std::atomic<bool> reader_stop_{};
     std::mutex in_mu{};
     std::condition_variable in_cv{};
-    std::deque<std::string> in_lines{};
+    struct InputLine {
+        uint64_t seq = 0;
+        std::string text;
+    };
+    std::deque<InputLine> in_lines{};
     bool in_eof{};
     std::atomic<bool> ram_stop{};
     uint64_t guard_floor{};
@@ -223,8 +230,13 @@ public:
     uint64_t shed_drop{};
     std::string line{};
     // ---- --batch: the slots of the batch windows
+    struct PromptSlice { int slot, rows; };
     struct BSlot {
         bool active = false, stop = false;
+        bool decoding() const { return active && read_at < 0; }
+        Clock::time_point read_after{};
+        // A scheduled prompt owns its slot immediately. Only positions below read_at have state.
+        int64_t read_at = -1, read_root = -1, read_tail = -1, read_turn = -1, read_check = 0;
         int32_t x = 0;                 ///< the token the next window feeds (not yet in the slot's state)
         int64_t p = 0;                 ///< its position
         int64_t produced = 0, max_new = 0;
@@ -274,6 +286,10 @@ public:
         int64_t drafts_accepted = 0, drafts_offered = 0;   ///< the request's draft tokens, for BDONE
     };
     std::vector<BSlot> bs{};
+    static constexpr int decode_divisor(size_t readers, bool starting) {
+        if (starting || readers == 1) return 2;
+        return readers == 2 ? 3 : 8;
+    }
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both
@@ -313,6 +329,8 @@ public:
         std::vector<std::vector<halo::core::ConversationKv>> kv;
     };
     SlotHeld slot_held{};
+    bool pop_line(std::string& out);   // in_mu is held by the caller
+    bool stopped() const;
     std::vector<ImgKey> imgs_below(const std::vector<ImgKey>& all, int64_t L);
     bool next_line(std::string& out);
     std::vector<int64_t> cur{};
@@ -320,6 +338,14 @@ public:
     bool halted();
     bool batch_on();
     bool try_next_line(std::string& out);
+    /// Takes a pending BYIELD slot and the BSTOPs in the input queue; other lines stay queued, and so does a BSTOP
+    /// behind the BGEN it is for.
+    void take_batch_controls(int& yield_slot);
+    /// BSTOP `b`: ends the request that slot runs, holds the read of, or is being admitted to; an idle slot has none.
+    void stop_slot(int b);
+    /// Slot `b`'s request ended on `finish`: its BDONE line, and the slot idle with the conversation it holds. A stop
+    /// ends with the request it was sent for.
+    void finish_slot(int b, const char* finish);
 };
 
 }  // namespace halo::program::serve

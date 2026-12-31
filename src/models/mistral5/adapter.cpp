@@ -84,6 +84,8 @@ public:
     std::optional<int> finish_flags(program::CommonOptions& common) const override {
         Options& o = static_cast<Options&>(common);
         if (const auto code = validate_common_options(o, common_vram_floor_mib())) return code;
+        // the draft width law learns each window's round time: a fixed table is sized for the dense Qwen path
+        o.draft_costs = "measured";
         if (o.resident_budget_given) {
             o.mmap_experts = o.resident_cpu_experts = o.resident_pin = true;
             o.resident_headroom = 0;

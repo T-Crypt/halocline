@@ -3,8 +3,9 @@
 
 usage: tokenizer_parity.py <tokenizer_test binary> <tokenizer dir of a pack> [--big FILE ...]
 
-The golden ids are made here, with the reference tokenizer, from the pack's vocab.json, merges.txt and token_type.json.
-Needs the `regex` package; without it the test is skipped (exit 77).
+The golden ids are made here, with the reference tokenizer, from the pack's vocab.json, merges.txt and token_type.json,
+or from tokenizer/tekken.json (a Mistral Tekken v15 section) when present. Needs the `regex` package; without it the
+test is skipped (exit 77).
 """
 import json
 import os
@@ -16,10 +17,15 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import tokenizer as ST  # noqa: E402
 
 
 def load_reference(tdir: pathlib.Path):
-    import tokenizer as ST
+    if tdir.is_file() and tdir.suffix == ".json":
+        return ST.TekkenTokenizer.from_file(tdir)
+    for cand in (tdir / "tekken.json", tdir / "tokenizer" / "tekken.json"):
+        if cand.is_file():
+            return ST.TekkenTokenizer.from_file(cand)
     vocab = json.loads((tdir / "vocab.json").read_text(encoding="utf-8"))
     tokens = [None] * len(vocab)
     for k, i in vocab.items():
@@ -44,7 +50,10 @@ def corpus(tk, big):
             "!́?", "\n \n  \n   x", "x   \n", "x   ", "   ", "\t\t\t", "\r\r\n\n\r", " 　 x", "\u001c\u001d\u001e\u001f x",
             "​‌‍⁠ zero width", "﻿bom", "퟿￿".replace("￿", "�"),
             "\U0010ffff\U0001fffe", "1²Ⅰ٣ numbers", "a" * 63 + "b", "ab" * 40, "ab" * 100, "abc " * 300,
-            "word" * 1500, "你" * 400, "The quick brown fox " * 200]
+            "word" * 1500, "你" * 400, "The quick brown fox " * 200,
+            "\u1d43A", "A\u0301B", "a\u01c5", "\u01c5a", "1\u0662\u0663\u0664", "\U00010d40\U00010d41",
+            "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]b",
+            "<s>[THINK]x[/THINK][TOOL_CALLS]fn[ARGS]{}[/TOOL_CALLS]</s>"]
     for i, s in enumerate(base):
         add("base%d" % i, s)
         add("base%d_sp" % i, s, True)
@@ -77,6 +86,16 @@ def corpus(tk, big):
         add("src_" + p.name, p.read_text(encoding="utf-8", errors="replace"), True)
     for p in sorted((ROOT / "serve").rglob("*.py"))[:20]:
         add("py_" + p.name, p.read_text(encoding="utf-8", errors="replace"))
+    if isinstance(tk, ST.TekkenTokenizer):
+        tekken_atoms = ["<s>", "</s>", "[INST]", "[/INST]", "[THINK]", "[/THINK]", "[TOOL_CALLS]",
+                        "<SPECIAL_20>", "<SPECIAL_999>", "[ARGS]", " " * 5, "x" * 80, "\u01c5", "\u1d43"]
+        for n in range(int(os.environ.get("HALO_PARITY_RANDOM", "1000"))):
+            k = rng.choice([0, 1, 3, 8, 20, 60, 200])
+            parts = [rng.choice(tekken_atoms) if rng.random() < 0.07 else rng.choice(rng.choice(pools))
+                     for _ in range(k)]
+            s = "".join(parts)
+            add("tfuzz%d" % n, s)
+            add("tfuzz%d_sp" % n, s, True)
     for f in big:
         add("big_" + pathlib.Path(f).name, pathlib.Path(f).read_text(encoding="utf-8"), True)
     return cases

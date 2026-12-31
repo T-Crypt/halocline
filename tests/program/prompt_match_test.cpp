@@ -1,5 +1,6 @@
 // Exercise the shared restore path with synthetic token bytes and no device state.
 #include "program/serve/request.hpp"
+#include "program/serve/prompt_batch.hpp"
 
 using namespace halo::program::serve;
 
@@ -29,15 +30,47 @@ struct Cpu final : Runtime {
     int init_before_input() override { std::abort(); }
     int init_after_input() override { std::abort(); }
     void print_info() override { std::abort(); }
-    bool next_batch_window() override { std::abort(); }
+    PromptBatch batch;
+    int decode_rounds = 0;
+    int budget = 6, passes = 0;
+    std::vector<Ids> consumed{2};
+    std::vector<int> ended;
+    int prompt_batch_rows() const { return budget; }
+    void end_prompt(int b) { ended.push_back(b); }
+    bool read_prompts(std::span<const PromptSlice> parts) {
+        ++passes;
+        int total = 0;
+        for (const auto& part : parts) {
+            auto& dst = consumed[(size_t) part.slot];
+            const auto& sl = bs[(size_t) part.slot];
+            check(sl.read_at == (int64_t) dst.size() && part.rows > 0, "advance each slot from its own position");
+            const auto start = sl.ids.begin() + sl.read_at;
+            dst.insert(dst.end(), start, start + part.rows);
+            total += part.rows;
+        }
+        check(total <= budget, "bound the combined rows");
+        return true;
+    }
+    bool save_prompt(int b, ConvCheckpoint& ck) {
+        check(ck.ids == consumed[(size_t) b], "checkpoint only the consumed prefix");
+        ck.state_a.push_back(1);
+        return true;
+    }
+    bool next_batch_window() override {
+        if (!batch.step(*this)) return false;
+        if (batch.prefill_pending) return true;
+        for (const auto& sl : bs)
+            if (sl.decoding()) { ++decode_rounds; break; }
+        return true;
+    }
     void script_command(const std::string&) override { std::abort(); }
     void probe_command(const std::string&, std::string&) override { std::abort(); }
     bool vram_command(const std::string&, std::string&, bool, std::string*) override { std::abort(); }
     void sleep_command(bool, std::string&) override { std::abort(); }
-    void between_requests(const std::string&) override { std::abort(); }
-    Flow run_request() override { std::abort(); }
+    void between_requests(const std::string&) override {}
+    Flow run_request() override;
     bool capture_admit(uint64_t, uint64_t) override { std::abort(); }
-    bool copy_to_slot(int, const Ids&, std::string&) override { std::abort(); }
+    bool copy_to_slot(int b, const Ids&, std::string&) override { return b == 0; }
     void enc_command(const std::string&) override { std::abort(); }
     size_t spill_to_disk(bool, size_t) override { std::abort(); }
     bool park_idle_engine(std::string&) override { std::abort(); }
@@ -46,12 +79,43 @@ struct Cpu final : Runtime {
 
 struct Read final : Request {
     using Request::Request;
+    using Request::parse;
     Flow prepare_image() override { return Flow::proceed; }
     Flow decode() override { std::abort(); }
-    Flow set_sampling() override { std::abort(); }
-    Flow read_to(int64_t) override { std::abort(); }
+    Flow set_sampling() override { return Flow::proceed; }
+    Flow read_to(int64_t) override { return Flow::error; }
+    bool batch_prefill() const override { return true; }
+    bool final_checkpoint = false;
+    bool turn_checkpoint_at_last_token() const override { return final_checkpoint; }
+    int64_t short_read_limit() const override { return runtime_.o.short_read; }
+    void enqueue(int slot, const Ids& text, int cached) {
+        runtime_.admit_slot = slot_b = slot;
+        runtime_.admit_max_new = 1;
+        in_slot = slot > 0;
+        n = text.size();
+        ids.assign(text.begin(), text.end());
+        ids32 = text;
+        read_from = resume = cached;
+        r0 = Clock::now();
+        check(read_prompt() == Flow::next, "admit before reading a prompt chunk");
+    }
     bool release_room() override { return true; }
     bool checkpoint_mount(const ConvCheckpoint& c) override { return c.ids == Ids{0, 0} || c.ids == split; }
+    void admit(int slot, int limit) {
+        runtime_.admit_slot = slot_b = slot;
+        runtime_.admit_max_new = limit;
+        in_slot = slot > 0;
+        n = prompt.size();
+        produced_n = in_slot ? 0 : 1;
+        p = n - 1 + produced_n;
+        consumed.assign(prompt.begin(), prompt.begin() + p);
+        finish = "length";
+        yielded_at = -1;
+        d0 = Clock::now();
+        int yield = -1;
+        runtime_.take_batch_controls(yield);
+        check(complete() == Flow::next, "complete batch admission");
+    }
     int64_t short_pass(bool clip) {
         runtime_.line = std::string("GEN 3 request=48 ") + (clip ? "clip=1 " : "") + "0,0,5,6,0,0,0,0";
         check(parse() == Flow::proceed && prepare_prompt() == Flow::proceed, "short solo pass admitted");
@@ -70,6 +134,64 @@ struct Read final : Request {
         return resume;
     }
 };
+
+Flow Cpu::run_request() {
+    Read(*this).admit(admit_slot, (int) admit_max_new);
+    return Flow::next;
+}
+
+// A BSTOP ends the request it was sent for, whenever it comes, and never the slot's next one.
+void slot_stops() {
+    halo::program::CommonOptions opts;
+    opts.batch = 2;
+    opts.prompt_cache = 2;
+    opts.max_context = 64;
+    halo::core::ModelFile file;
+    std::string err;
+    const int64_t vocab = 7;
+    std::optional<halo::program::grammar::PackVocab> tables;
+    Cpu r(opts, file, err, vocab, tables);
+    r.bs.resize(2);
+    auto& slot = r.bs[1];
+    const std::string begin = "BGEN 1 8 0,0,5,6,0,0,0,0";
+    const auto send = [&](const std::string& line) {
+        r.in_lines.push_back({0, line});
+        check(r.dispatch() == Flow::next, "the line is taken");
+    };
+    send(begin);
+    check(slot.active && !slot.stop, "a request starts without a stop");
+    send("BSTOP 1");
+    check(slot.active && slot.stop, "a stop reaches the running request");
+    r.finish_slot(1, "cancel");
+    check(!slot.active && slot.cached && !slot.stop, "a stop ends with its request");
+    send(begin);
+    check(slot.active && !slot.stop, "a cancelled request does not cancel the slot's next one");
+
+    r.finish_slot(1, "stop");
+    send("BSTOP 1");
+    check(!slot.stop, "a stop after BDONE finds no request");
+    r.in_lines.push_back({0, "BSTOP 1"});
+    int yield = -1;
+    r.take_batch_controls(yield);
+    check(!slot.stop && r.in_lines.empty(), "a stop after BDONE is dropped beside another read too");
+    slot.stop = true;
+    send(begin);
+    check(slot.active && !slot.stop, "admission starts without an earlier stop");
+    r.finish_slot(1, "stop");
+
+    r.in_lines.push_back({0, begin});
+    r.in_lines.push_back({0, "BSTOP 1"});
+    r.take_batch_controls(yield);
+    check(r.in_lines.size() == 2, "a stop stays behind the admission it is for");
+    check(r.dispatch() == Flow::next, "admit with the stop waiting");
+    check(slot.active && slot.stop && r.in_lines.empty(), "a stop during its own admission ends that request");
+    r.finish_slot(1, "cancel");
+
+    slot.partial = true;   // the slot holds a read that gave way
+    send("BSTOP 1");
+    send(begin);
+    check(slot.active && slot.stop, "a stop between a parked read and its return ends that request");
+}
 
 struct BoundaryRead final : Request {
     using Request::Request;
@@ -161,6 +283,229 @@ int main() {
         r.admit_slot = 0;
         r.admit_max_new = 8;
         check(Read(r).run(false, 9, 8) == 4, "restore the same checkpoint advertised by slot matching");
+    }
+    slot_stops();
+    {
+        halo::program::CommonOptions opts;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.stop_before.store(1);
+        r.gent_ids[1] = prompt;
+        r.in_lines.push_back({0, "GEN 4 @1"});
+        r.in_lines.push_back({1, "GEN 4 0,1"});
+        check(r.next_line(r.line) && Read(r).parse() == Flow::proceed, "parse the tokenized request");
+        check(r.halted(), "STOP received during tokenization survives parsing");
+        check(r.try_next_line(r.line) && Read(r).parse() == Flow::proceed && !r.halted(),
+              "a later request does not inherit the STOP");
+        r.stdin_lost.store(true);
+        check(r.halted(), "EOF stops requests regardless of their input sequence");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 3;
+        opts.short_read = 3;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        const int64_t vocab = 7;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        r.budget = 8;
+        r.cvec_cached = true;
+        Read read(r);
+        read.final_checkpoint = true;
+        read.enqueue(0, prompt, 0);
+        for (int pass = 0; pass < 4 && r.bs[0].read_at >= 0; ++pass)
+            check(r.next_batch_window(), "read through both anchors");
+        auto& sl = r.bs[0];
+        sl.active = false;
+        sl.cached = true;
+        check(sl.checks.size() == 2 && sl.checks.front().ids.size() == 4 && sl.checks.back().ids.size() == 7,
+              "save a near-tail checkpoint without losing the exact prompt checkpoint");
+        check(halo::core::conversation_disk_checkpoint_indices(sl.checks) == std::vector<size_t>{1},
+              "a tail anchor does not use a disk turn slot");
+        Ids merged = prompt;
+        merged[6] = 2;
+        check(r.slot_meets(merged, false, 8)[0].match == 4, "a two-token rewrite keeps the stable prefix");
+        check(r.slot_meets(prompt, false, 8)[0].match == 7, "an exact replay keeps the last checkpoint");
+        merged[2] = 4;
+        check(!r.slot_meets(merged, false, 8)[0].match, "an earlier edit invalidates both checkpoints");
+        r.o.prompt_cache_every = 2;
+        read.enqueue(1, prompt, 0);
+        auto& other = r.bs[1];
+        other.read_root = 2;
+        for (int pass = 0; pass < 4 && other.read_at >= 0; ++pass)
+            check(r.next_batch_window(), "finish reading through the root and periodic boundaries");
+        check(other.decoding() && other.checks.size() == 3 && other.checks[0].ids.size() == 2 &&
+              other.checks[1].ids.size() == 4 && other.checks[2].ids.size() == 7,
+              "a periodic save between the tail and turn cannot evict the tail");
+        r.checks = std::move(other.checks);
+        check(r.touch_check(4, ConvCheckpoint::kTurnEnd) &&
+              halo::core::conversation_disk_checkpoint_indices(r.checks) == std::vector<size_t>({0, 1, 2}),
+              "a real turn at the same position promotes a resident tail to a disk turn");
+        r.checks.clear();
+        r.o.short_read = 0;
+        read.enqueue(0, prompt, 0);
+        check(sl.read_tail < 0 && sl.read_turn == 7, "zero disables the tail only");
+        r.o.short_read = 3;
+        r.o.prompt_cache = 2;
+        read.enqueue(0, prompt, 0);
+        check(sl.read_tail < 0 && sl.read_turn == 7, "a small cache leaves room for the root and turn");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 3;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        const int64_t vocab = 7;
+        Cpu r(opts, file, err, vocab, tables);
+        check(r.text_tokenizer.load(R"({"x":0,"a":1,"b":2,"c":3,"d":4,"ab":5,"cd":6})", "a b\nc d", "[]", err), "load bytes");
+        r.conversations.emplace(0, 0);
+        r.bs.resize(2);
+        auto& sl = r.bs[0];
+        sl.cached = true;
+        sl.ids = {0, 0, 1, 2, 1};
+        sl.checks.resize(1);
+        sl.checks.front().ids = split;
+        check(!r.slot_meets(prompt, false, 48)[0].match, "checkpoint growth must leave room for the answer");
+        check(r.slot_meets(prompt, false, 8)[0].match == 4, "a changed reply still meets the respelled checkpoint");
+        r.admit_slot = 0;
+        r.admit_max_new = 8;
+        check(Read(r).run(false, 9, 8) == 4, "restore the same checkpoint advertised by slot matching");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        r.in_lines.push_back(Runtime::InputLine{0, "BSTOP 0"});
+        Read(r).admit(0, 1);
+        check(!r.bs[0].active && r.in_lines.empty(), "one-token request ended during admission");
+        Read(r).admit(0, 8);
+        check(r.bs[0].active && !r.bs[0].stop, "a completed admission cannot cancel the next request");
+
+        r.in_lines.push_back(Runtime::InputLine{1, "BSTOP 1"});
+        r.cvec_cached = true;
+        r.checks.resize(2);
+        r.checks[0].ids = {0, 0};
+        r.checks[1].ids.assign(prompt.begin(), prompt.end() - 1);
+        Read(r).admit(1, 8);
+        auto& slot = r.bs[1];
+        check(slot.active && slot.stop, "preserve a stop for the continuing admission");
+        check(slot.checks.size() == 2 && slot.checks.back().ids == slot.ids, "retain the prompt-end checkpoint");
+        slot.ids.push_back(prompt.back());
+        slot.active = false;
+        slot.cached = true;
+        check(r.slot_meets(prompt, false, 8)[1].match == 7, "repeat prompt reuses its prefix after a batch window");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        Read(r).enqueue(0, prompt, 0);
+        Read(r).enqueue(1, longer, 2);
+        r.consumed[1] = {0, 0};
+        check(r.bs[0].active && r.bs[1].active, "both prompts must be live before the first forward pass");
+        check(r.bs[0].p == 7 && r.bs[1].p == 5 && r.bs[1].x == 4, "keep the last token for decode");
+        r.bs[1].read_turn = 4;
+        r.budget = 1;
+        check(!r.next_batch_window() && r.passes == 0, "reject too few rows before either session advances");
+        r.budget = 6;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[0].read_at == 4 && r.bs[1].read_at == 4,
+              "redistribute unused rows from a later slot to the lead");
+        check(r.bs[1].checks.size() == 1 && r.bs[1].checks.front().ids == split, "stop at the turn checkpoint");
+        check(r.next_batch_window() && r.passes == 2 && r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
+        check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) && r.consumed[1] == Ids(longer.begin(), longer.end() - 1),
+              "read the two prompts in order without their final tokens");
+        check(r.ended.size() == 2, "release both prompt workspaces");
+        r.bs[0] = Runtime::BSlot{};
+        r.consumed[0].clear();
+        Read(r).enqueue(0, prompt, 0);
+        r.bs[0].stop = true;
+        check(r.next_batch_window() && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2 &&
+              r.ended.size() == 3 && r.ended.back() == 0, "cancel only the reading slot before its next pass");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 65536;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 16384;
+        r.bs[0].active = true;
+        r.bs[0].produced = 128;
+        r.bs[0].read_after = Clock::time_point::max();
+        Read(r).enqueue(1, Ids(32769, 1), 0);
+        Read(r).enqueue(2, Ids(32769, 2), 0);
+        r.batch.prefill_first = true;
+        check(r.next_batch_window() && r.passes == 1 && r.bs[1].read_at == 8192 &&
+              r.bs[2].read_at == 8192 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first uses the full budget and suppresses decode");
+        check(r.next_batch_window() && r.passes == 2 && r.bs[1].read_at == 16384 &&
+              r.bs[2].read_at == 16384 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first continues draining reads");
+        check(r.next_batch_window() && r.passes == 3 && r.bs[1].read_at == 24576 &&
+              r.bs[2].read_at == 24576 && r.batch.prefill_pending && r.decode_rounds == 0,
+              "prefill-first ignores stale decode intervals");
+        check(r.next_batch_window() && r.passes == 4 && !r.batch.prefill_pending &&
+              r.bs[1].decoding() && r.bs[2].decoding() && r.decode_rounds == 1,
+              "decode resumes after all reads drain");
+        check(r.next_batch_window() && r.passes == 4 && r.decode_rounds == 2,
+              "decode-only windows continue after prefill");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 6;
+        Read(r).enqueue(0, Ids(2, 1), 0);
+        for (int b = 1; b < 4; ++b) Read(r).enqueue(b, Ids(24, b), 0);
+        check(r.next_batch_window() && r.bs[0].decoding() && !r.bs[1].decoding(), "the short prompt reaches decode first");
+        check(r.bs[0].read_after == Clock::time_point{}, "do not charge a decode interval for a prefill-only pass");
+        r.bs[0].produced = 1;
+        check(r.next_batch_window() && r.passes == 2 && r.bs[0].read_after != Clock::time_point{},
+              "resume prefill after the first window and protect the active stream");
+        r.bs[0].read_after = Clock::time_point::max();
+        check(r.next_batch_window() && r.passes == 2, "yield during the decode interval");
+        r.bs[0] = Runtime::BSlot{};
+        r.bs[0].active = true;
+        check(r.next_batch_window() && r.passes == 3, "a new decoder does not inherit its predecessor's interval");
+        check(r.decode_divisor(3, true) == 2 && r.decode_divisor(1, false) == 2 && r.decode_divisor(2, false) == 3 &&
+              r.decode_divisor(3, false) == 8 && r.decode_divisor(7, false) == 8,
+              "shorten the decode interval only when established streams compete with several prompts");
     }
     replay(1, {}, 4, "the shorter prefix fits alone");
     replay(1, longer, 4, "an oversized candidate must not hide a feasible prefix");
