@@ -134,6 +134,8 @@ class DataFileTests(unittest.TestCase):
         checked = 0
         for name, data in extract.build_all().items():
             for path, source in data["_sources"].items():
+                if source.startswith(("branch:", "commit:")):
+                    continue
                 m = re.fullmatch(r"(.+) line (\d+)", source)
                 if not m:
                     continue
@@ -164,6 +166,44 @@ class DataFileTests(unittest.TestCase):
         data = extract.build_dense().as_json()["values"]
         self.assertEqual(data["depth16"]["tokens"], 16384)
         self.assertEqual(data["depth36"]["tokens"], 36864)
+
+    def test_mistral5_architecture_facts(self):
+        data = extract.build_mistral5().as_json()["values"]
+        self.assertEqual(data["facts"]["gdp_layers"], 32)
+        self.assertEqual(data["facts"]["gdp_householder"], 3)
+        self.assertEqual(data["facts"]["sparse_layers"], 8)
+        self.assertEqual(data["facts"]["indexer_heads"], 4)
+        self.assertEqual(data["facts"]["indexer_topk"], 2048)
+        self.assertEqual(data["facts"]["moe_layers"], 28)
+        self.assertEqual(data["facts"]["moe_experts"], 512)
+        self.assertEqual(data["facts"]["moe_topk"], 10)
+        self.assertEqual(data["facts"]["moe_latent"], 768)
+        self.assertEqual(data["facts"]["dense_mlps"], 4)
+        self.assertEqual(data["facts"]["streams"], 3)
+        self.assertEqual(data["facts"]["context"], 262144)
+
+    def test_mistral5_pending_and_converter_result(self):
+        data = extract.build_mistral5().as_json()["values"]
+        for key in ("speed", "prefill", "kld", "bpw"):
+            self.assertEqual(data["pending"][key], "not yet measured")
+        self.assertTrue(data["pending"]["kld_note"])
+        self.assertEqual(data["pack"]["values"], 2768240640)
+        self.assertEqual(data["pack"]["bf16_bytes"], 5536481280)
+        self.assertEqual(data["pack"]["mxfp8_bytes"], 2854748160)
+        self.assertAlmostEqual(data["pack"]["bpw"], 8.25, places=2)
+        self.assertAlmostEqual(data["pack"]["mxfp8_gib"], 2.659, places=3)
+        self.assertAlmostEqual(data["pack"]["bf16_gib"], 5.157, places=3)
+        self.assertEqual(data["kv"]["target_bytes"], 528)
+        self.assertEqual(data["kv"]["indexer_bytes"], 132)
+
+    def test_family_roadmap(self):
+        data = extract.build_families().as_json()["values"]
+        self.assertEqual(data["supported"]["family"], "Qwen4")
+        self.assertEqual(data["mistral5"]["phase"], "v0.6.0")
+        self.assertEqual(data["deepseek"]["phase"], "v0.7.0")
+        self.assertEqual(data["inkling"]["phase"], "v0.8.0")
+        self.assertEqual(data["nemotron"]["phase"], "v0.8.0")
+        self.assertIn("27B", data["muse"]["note"])
 
 
 if __name__ == "__main__":

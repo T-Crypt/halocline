@@ -30,6 +30,7 @@ FORMATS = {
     "bytes",
     "mib",
     "gib",
+    "gib3",
     "gbps",
     "kld",
     "kld_delta",
@@ -66,6 +67,8 @@ def format_value(value, fmt="text"):
         return f"{value:,.0f} MiB"
     if fmt == "gib":
         return f"{value:.2f} GiB"
+    if fmt == "gib3":
+        return f"{value:.3f} GiB"
     if fmt == "gbps":
         return f"{value:.1f} GB/s"
     if fmt == "kld":
@@ -1608,6 +1611,193 @@ def build_quantlab() -> Dataset:
     return ds
 
 
+def build_mistral5() -> Dataset:
+    """Mistral 5 Nano Preview: architecture facts from the halo-mistral research docs and the verified converter
+    result from commit b8fee339. No GPU speed, KLD or full-pack bpw number exists yet, so those cells are sentinels."""
+    ds = Dataset("mistral5")
+
+    def br(line):
+        return f"branch:halo-mistral:branches/halo-mistral/README.md line {line}"
+
+    def plan(line):
+        return f"branch:halo-mistral:branches/halo-mistral/PLAN.md line {line}"
+
+    def fp8(line):
+        return f"branch:halo-mistral:branches/halo-mistral/FP8-CACHE.md line {line}"
+
+    def nemo(line):
+        return f"branch:halo-mistral:branches/halo-mistral/NEMOCHONK-4090.md line {line}"
+
+    def perf(line):
+        return f"branch:halo-mistral:docs/mistral5-performance.md line {line}"
+
+    def conv(line):
+        return f"commit:b8fee339:docs/mistral5-performance.md line {line}"
+
+    # identity and status
+    ds.add("model.family", "Mistral 5", br(6))
+    ds.add("model.name", "Mistral 5 Nano Preview", br(13))
+    ds.add("model.codename", "NemoChonk-Nano-95B-A7B-Preview", br(6))
+    ds.add("model.arch", "mistral5", br(20))
+    ds.add("model.vendor", "Mistral AI", br(6))
+    ds.add("model.release", "2026-12-17", br(6))
+    ds.add("model.license", "Mistral 5 Ecosystem Open-Weight License", br(29))
+    ds.add("status.phase", "v0.6.0", "plan: mistral5-main-blueprint.md Multi-model maturity phases (Phase 1 v0.6.0: mistral5)")
+    ds.add("status.on_main", "not yet on main", "plan: mistral5-main-blueprint.md objective (move Mistral 5 Nano onto main)")
+    ds.add("status.phase_note", "Planned for v0.6.0 in the multi-model roadmap; the research docs stay on the halo-mistral branch until then.", "plan: mistral5-main-blueprint.md Multi-model maturity phases")
+    ds.add("status.tagline", "The next model family, planned for v0.6.0.", "plan: mistral5-main-blueprint.md Multi-model maturity phases")
+    ds.add("status.nav_note", "Next \u00b7 v0.6.0", "plan: mistral5-main-blueprint.md Multi-model maturity phases")
+    ds.add("status.card", "The most promising next model: a new architecture adapter on the single-GPU Ada path.", "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST")
+    ds.add("status.most_promising", "the most promising next model", "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST")
+
+    # architecture facts (research branch docs)
+    ds.add("facts.total", "95.2B", br(21))
+    ds.add("facts.active", "6.7B", br(21))
+    ds.add("facts.sublayers", 72, br(22), "int")
+    ds.add("facts.gdp_layers", 32, br(22), "int")
+    ds.add("facts.gdp_householder", 3, plan(85), "int")
+    ds.add("facts.sparse_layers", 8, br(22), "int")
+    ds.add("facts.sparse_nope", "NoPE", plan(100))
+    ds.add("facts.indexer_heads", 4, plan(102), "int")
+    ds.add("facts.indexer_topk", 2048, plan(101), "int")
+    ds.add("facts.moe_layers", 28, br(22), "int")
+    ds.add("facts.moe_experts", 512, br(23), "int")
+    ds.add("facts.moe_topk", 10, br(23), "int")
+    ds.add("facts.moe_shared", 1, br(23), "int")
+    ds.add("facts.moe_latent", 768, br(23), "int")
+    ds.add("facts.moe_hidden", 4096, br(23), "int")
+    ds.add("facts.moe_activation", "clamped ReLU^2", br(39))
+    ds.add("facts.dense_mlps", 4, br(22), "int")
+    ds.add("facts.streams", 3, br(24), "int")
+    ds.add("facts.position", "NoPE", br(24))
+    ds.add("facts.context", 262144, br(25), "tokens")
+    ds.add("facts.vocab", 262144, br(26), "tokens")
+    ds.add("facts.tokenizer", "Tekken v15", br(26))
+    ds.add("facts.draft", "up to three MTP drafts", br(27))
+    ds.add("facts.vision", "Pixtral encoder; not packed", br(28))
+
+    # pack options and the verified converter result
+    ds.add("pack.experts_name", "Native MXFP4 experts", nemo(12))
+    ds.add("pack.experts_detail", "trained as MXFP4 and kept native", nemo(12))
+    ds.add("pack.experts_status", "planned", "plan: mistral5-main-blueprint.md Phase 1 (mistral5)")
+    ds.add("pack.trunk_name", "MXFP8 trunk", br(194))
+    ds.add("pack.trunk_detail", "block-32 E4M3 codes with UE8M0 scales", plan(343))
+    ds.add("pack.trunk_derived", "derived UE8M0 scales for the 32 GDP layers and the untied head", conv(1707))
+    ds.add("pack.trunk_status", "in progress on bp/m5-conv", "plan: halo-plan-2026-12-31/PLAN.md Update 11:20 MST")
+    ds.add("pack.iq3s_name", "IQ3_S pack", perf(30))
+    ds.add("pack.iq3s_detail", "source-quantized trunk and per-layer IQ experts", perf(52))
+    ds.add("pack.iq3s_role", "low-RAM option", "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST (IQ3_S as a low-RAM option)")
+    ds.add("pack.converter_commit", "b8fee339", conv(1704))
+    ds.add("pack.scope", "the 32 GDP layers and the untied output head", conv(1707))
+    ds.add("pack.values", 2768240640, conv(1712), "int")
+    ds.add("pack.bf16_bytes", 5536481280, conv(1712), "bytes")
+    ds.add("pack.mxfp8_bytes", 2854748160, conv(1713), "bytes")
+    ds.add("pack.saved_bytes", 2681733120, conv(1713), "bytes")
+    ds.add("pack.bf16_gib", 5.157, conv(1712), "gib3")
+    ds.add("pack.mxfp8_gib", 2.659, conv(1713), "gib3")
+    ds.add("pack.saved_gib", 2.498, conv(1713), "gib3")
+    ds.add("pack.bpw", 2854748160 * 8 / 2768240640,
+           "computed: MXFP8 bytes x 8 / values from commit b8fee339 docs/mistral5-performance.md (1712-1713)", "num2")
+    ds.add("pack.rule", "per 32 input values: the smallest power-of-two scale that keeps the maximum at most 448, then one E4M3 rounding", conv(1708))
+    ds.add("pack.runtime_status", "runtime MXFP8 GDP and head kernels pending", conv(1713))
+
+    # fp8 KV cache (planned default)
+    ds.add("kv.format", "fp8", fp8(1))
+    ds.add("kv.name", "fp8 KV cache", fp8(1))
+    ds.add("kv.target_name", "Target sparse MQA KV row", fp8(8))
+    ds.add("kv.target_bytes", 528, fp8(8), "bytes")
+    ds.add("kv.indexer_name", "DSA indexer K cache row", fp8(12))
+    ds.add("kv.indexer_bytes", 132, fp8(12), "bytes")
+    ds.add("kv.status", "planned default", nemo(99))
+
+    # sentinels: no Mistral 5 GPU numbers exist yet
+    sentinel = "site: sentinel (no Mistral 5 GPU gate, benchmark or KLD run exists on main)"
+    ds.add("pending.not_measured", "not yet measured", sentinel)
+    ds.add("pending.speed", "not yet measured", sentinel)
+    ds.add("pending.prefill", "not yet measured", sentinel)
+    ds.add("pending.kld", "not yet measured", sentinel)
+    ds.add("pending.bpw", "not yet measured", sentinel)
+    ds.add("pending.runtime", "pending", conv(1713))
+    ds.add("pending.note", "Mistral 5 is not yet on main and no Mistral 5 GPU gate or benchmark has run. Every speed, KLD and full-pack bits-per-weight cell on this page is a sentinel until those gates land.", "site: pending sentinel note for the Mistral 5 page")
+    ds.add("pending.speed_note", "Decode and prefill wait on the v0.6.0 GPU gates; no benchmark has run on the 0.6.0 engine.", "site: pending note for Mistral 5 speed")
+    ds.add("pending.kld_note", "The reference KLD baseline waits on the v0.6.0 gates; the branch docs state that no external BF16 KLD base exists for this model.", br(214))
+    ds.add("pending.bpw_note", "Whole-pack bits per weight waits on the converted v0.6.0 pack; the converter table shows only the verified derived MXFP8 set.", "site: pending note for Mistral 5 pack bpw")
+    ds.add("pending.converter_note", "The runtime MXFP8 GDP and head kernels are separate work; this converter change writes only the pack.", conv(1713))
+
+    # doc paths shown on the page
+    ds.add("sources.readme", "branches/halo-mistral/README.md", "site: research branch doc path")
+    ds.add("sources.plan", "branches/halo-mistral/PLAN.md", "site: research branch doc path")
+    ds.add("sources.fp8", "branches/halo-mistral/FP8-CACHE.md", "site: research branch doc path")
+    ds.add("sources.performance", "docs/mistral5-performance.md", "site: research branch doc path")
+    ds.add("sources.branch", "halo-mistral", "site: research branch name")
+    ds.add("sources.converter_commit", "b8fee339", conv(1704))
+    ds.add("sources.port_note", "The Mistral docs are not on main yet; they live on the halo-mistral research branch and are being ported to main under docs/models/mistral5 and docs/internal/research/halo-mistral.", "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST")
+    return ds
+
+
+def build_families() -> Dataset:
+    """The model-family roadmap and the single-GPU Ada (sm_89) positioning. Supported rows come from the
+    repository docs; the roadmap phases come from the 2026-12-31 plan."""
+    ds = Dataset("families")
+    phase = "plan: mistral5-main-blueprint.md Multi-model maturity phases"
+    wave = "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST"
+    desc = "plan: repo-description-draft.md (2026-12-31)"
+    label = "site: site navigation label"
+
+    ds.add("engine.model", "single-GPU", desc)
+    ds.add("engine.arches", "NVIDIA Ada (sm_89) cards", desc)
+    ds.add("engine.note", "Model families run as architecture adapters in one binary.", desc)
+    ds.add("engine.reference", "Reference card", desc)
+    ds.add("engine.headline", "One engine, one Ada card, several model families", "site: site positioning headline")
+
+    ds.add("nav.supported", "Supported now", label)
+    ds.add("nav.next", "Next", label)
+    ds.add("nav.planned", "Planned", label)
+    ds.add("nav.planned_title", "Planned families", label)
+    ds.add("nav.planned_note", "The roadmap past the next family", label)
+
+    ds.add("supported.family", "Qwen4", line_with("docs/models/index.md", "Qwen4 family"))
+    ds.add("supported.state", "supported now", phase)
+    ds.add("supported.path", "sparse and dense paths", "site: family path label")
+    ds.add("supported.note", "Three models on main", line_with("README.md", "Three models run on `main`"))
+
+    ds.add("mistral5.state", "next", phase)
+    ds.add("mistral5.phase", "v0.6.0", phase)
+    ds.add("mistral5.path", "new architecture adapter", desc)
+    ds.add("mistral5.note", "the most promising next model", wave)
+
+    ds.add("muse.family", "Muse-Glimmer-1.5", wave)
+    ds.add("muse.model", "Muse-Glimmer-1.5 dense", wave)
+    ds.add("muse.state", "planned", wave)
+    ds.add("muse.phase", "later", wave)
+    ds.add("muse.path", "dense line", wave)
+    ds.add("muse.note", "dense, planned to ride the 27B dense line later", wave)
+
+    ds.add("deepseek.family", "deepseek41", phase)
+    ds.add("deepseek.model", "DeepSeek-V4.1-Flash", line_with("README.md", "DeepSeek-V4.1-Flash"))
+    ds.add("deepseek.state", "planned", phase)
+    ds.add("deepseek.phase", "v0.7.0", phase)
+    ds.add("deepseek.path", "sparse indexing", phase)
+    ds.add("deepseek.note", "shares DSA/MLA sparse indexing and tiers the VMM expert cache", "plan: mistral5-main-blueprint.md Phase 3 (v0.7.0)")
+
+    ds.add("inkling.family", "inkling2", phase)
+    ds.add("inkling.model", "Inkling 2 Mini", line_with("README.md", "Inkling 2 Mini"))
+    ds.add("inkling.state", "planned", phase)
+    ds.add("inkling.phase", "v0.8.0", phase)
+    ds.add("inkling.path", "new adapter", phase)
+    ds.add("inkling.note", "planned architecture adapter", "plan: mistral5-main-blueprint.md Phase 4 (v0.8.0)")
+
+    ds.add("nemotron.family", "nemotron", phase)
+    ds.add("nemotron.model", "Nemotron-Cascade 30B-A3B", line_with("README.md", "Nemotron-Cascade 30B-A3B"))
+    ds.add("nemotron.state", "planned", phase)
+    ds.add("nemotron.phase", "v0.8.0", phase)
+    ds.add("nemotron.path", "new adapter", phase)
+    ds.add("nemotron.note", "planned architecture adapter", "plan: mistral5-main-blueprint.md Phase 4 (v0.8.0)")
+
+    ds.add("planned.summary", "More families planned", phase)
+    return ds
+
+
 BUILDERS = {
     "layers": build_layers,
     "machine": build_machine,
@@ -1621,6 +1811,8 @@ BUILDERS = {
     "kernels": build_kernels,
     "hosts": build_hosts,
     "quantlab": build_quantlab,
+    "mistral5": build_mistral5,
+    "families": build_families,
 }
 
 

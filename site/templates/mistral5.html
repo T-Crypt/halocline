@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<main id="main" class="model-page">
+  <header class="model-head">
+    <div class="layer-inner">
+      <p class="crumb"><a href="../index.html">The dive</a> · <a href="../index.html#families">Model families</a> · {{ v('mistral5.model.family') }}</p>
+      <h1>{{ v('mistral5.model.name') }}</h1>
+      <p class="tagline">{{ v('mistral5.status.tagline') }}</p>
+      <p class="lede">{{ v('mistral5.model.name') }} is {{ v('mistral5.status.most_promising') }} on Halocline: the next model family after the {{ v('families.supported.family') }} paths, planned for {{ v('mistral5.status.phase') }}. It is {{ v('mistral5.status.on_main') }}. This page records its architecture and planned pack options, and marks every speed, quality and full-pack bits-per-weight number as pending.</p>
+      <ul class="fact-row">
+        <li><span>Parameters</span><strong>{{ m.num('mistral5.facts.total') }}</strong></li>
+        <li><span>Active</span><strong>{{ m.num('mistral5.facts.active') }}</strong></li>
+        <li><span>Architecture</span><strong>{{ m.num('mistral5.model.arch') }}</strong></li>
+        <li><span>Native context</span><strong>{{ m.num('mistral5.facts.context') }}</strong></li>
+        <li><span>Mean KLD</span><strong>{{ v('mistral5.pending.kld') }}</strong></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="layer layer-sunlit">
+    <div class="layer-inner">
+      <div class="callout">
+        <h3>{{ v('mistral5.status.on_main') }} · {{ v('mistral5.status.phase') }}</h3>
+        <p>{{ v('mistral5.pending.note') }}</p>
+        <p class="small">{{ v('mistral5.status.phase_note') }}</p>
+      </div>
+
+      <div class="split-head">
+        <h2>Architecture</h2>
+        <p>From the research branch docs. The engine adds a third architecture adapter beside the {{ v('families.supported.family') }} sparse and dense paths.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Part</th><th scope="col">Count</th><th scope="col">Detail</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">Gated DeltaProduct mixers</th>
+              <td>{{ m.num('mistral5.facts.gdp_layers') }}</td>
+              <td>{{ m.num('mistral5.facts.gdp_householder') }} Householder steps per mixer; causal depthwise conv and SiLU.</td>
+            </tr>
+            <tr>
+              <th scope="row">Sparse-MQA layers</th>
+              <td>{{ m.num('mistral5.facts.sparse_layers') }}</td>
+              <td>{{ m.num('mistral5.facts.sparse_nope') }}; DSA indexer with {{ m.num('mistral5.facts.indexer_heads') }} indexer heads and top-{{ m.num('mistral5.facts.indexer_topk') }} selection.</td>
+            </tr>
+            <tr>
+              <th scope="row">Latent shortcut MoE</th>
+              <td>{{ m.num('mistral5.facts.moe_layers') }}</td>
+              <td>{{ m.num('mistral5.facts.moe_experts') }} routed experts, top-{{ m.num('mistral5.facts.moe_topk') }} plus {{ m.num('mistral5.facts.moe_shared') }} shared, latent width {{ m.num('mistral5.facts.moe_latent') }}, hidden width {{ m.num('mistral5.facts.moe_hidden') }}, {{ m.num('mistral5.facts.moe_activation') }}.</td>
+            </tr>
+            <tr>
+              <th scope="row">Dense MLPs</th>
+              <td>{{ m.num('mistral5.facts.dense_mlps') }}</td>
+              <td>Full-width dense FFN layers.</td>
+            </tr>
+            <tr>
+              <th scope="row">Wide residual</th>
+              <td>{{ m.num('mistral5.facts.streams') }}</td>
+              <td>Wide residual streams; {{ m.num('mistral5.facts.position') }} (no rotary position embedding).</td>
+            </tr>
+            <tr>
+              <th scope="row">Vocabulary</th>
+              <td>{{ m.num('mistral5.facts.vocab') }}</td>
+              <td>{{ v('mistral5.facts.tokenizer') }} tokenizer; untied output head.</td>
+            </tr>
+            <tr>
+              <th scope="row">Native context</th>
+              <td>{{ m.num('mistral5.facts.context') }}</td>
+              <td>Native context target; no positional encoding.</td>
+            </tr>
+            <tr>
+              <th scope="row">Drafter</th>
+              <td>MTP</td>
+              <td>{{ v('mistral5.facts.draft') }} in one MTP layer.</td>
+            </tr>
+            <tr>
+              <th scope="row">Vision</th>
+              <td>optional</td>
+              <td>{{ v('mistral5.facts.vision') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">The model has {{ m.num('mistral5.facts.sublayers') }} sublayers in total. {{ v('mistral5.model.vendor') }} released it on {{ m.num('mistral5.model.release') }} as {{ v('mistral5.model.codename') }}, under the {{ m.num('mistral5.model.license') }}.</p>
+
+      <div class="split-head">
+        <h2>Packs and precision</h2>
+        <p>Planned pack options and the verified converter result. Runtime speed, KLD and full-pack bits per weight stay pending until the {{ v('mistral5.status.phase') }} GPU gates land.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Option</th><th scope="col">What</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">{{ m.num('mistral5.pack.experts_name') }}</th>
+              <td>{{ v('mistral5.pack.experts_detail') }}.</td>
+              <td>{{ v('mistral5.pack.experts_status') }}</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ m.num('mistral5.pack.trunk_name') }}</th>
+              <td>{{ v('mistral5.pack.trunk_detail') }}; {{ v('mistral5.pack.trunk_derived') }}.</td>
+              <td>{{ v('mistral5.pack.trunk_status') }}</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ m.num('mistral5.pack.iq3s_name') }}</th>
+              <td>{{ v('mistral5.pack.iq3s_detail') }}.</td>
+              <td>{{ v('mistral5.pack.iq3s_role') }}</td>
+            </tr>
+            <tr>
+              <th scope="row">{{ m.num('mistral5.kv.name') }}</th>
+              <td>{{ m.num('mistral5.kv.target_name') }} {{ m.num('mistral5.kv.target_bytes', 'B') }}; {{ m.num('mistral5.kv.indexer_name') }} {{ m.num('mistral5.kv.indexer_bytes', 'B') }}.</td>
+              <td>{{ v('mistral5.kv.status') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="split-head">
+        <h2>Verified converter result</h2>
+        <p>From commit {{ m.num('mistral5.pack.converter_commit') }}: {{ v('mistral5.pack.trunk_derived') }}.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Quantity</th><th scope="col">Value</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Scope</th><td>{{ v('mistral5.pack.scope') }}</td></tr>
+            <tr><th scope="row">Values</th><td>{{ m.num('mistral5.pack.values') }}</td></tr>
+            <tr><th scope="row">{{ v('machine.formats.bf16') }} size</th><td>{{ m.num('mistral5.pack.bf16_bytes', 'B') }} · {{ m.num('mistral5.pack.bf16_gib') }}</td></tr>
+            <tr><th scope="row">{{ v('mistral5.pack.trunk_name') }} size</th><td>{{ m.num('mistral5.pack.mxfp8_bytes', 'B') }} · {{ m.num('mistral5.pack.mxfp8_gib') }}</td></tr>
+            <tr><th scope="row">Bits per weight, converted set</th><td>{{ m.num('mistral5.pack.bpw') }}</td></tr>
+            <tr><th scope="row">Saved</th><td>{{ m.num('mistral5.pack.saved_bytes', 'B') }} · {{ m.num('mistral5.pack.saved_gib') }}</td></tr>
+            <tr><th scope="row">Runtime path</th><td>{{ v('mistral5.pack.runtime_status') }}</td></tr>
+            <tr><th scope="row">Full pack bits per weight</th><td>{{ v('mistral5.pending.bpw') }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Derived rule: {{ v('mistral5.pack.rule') }}. {{ v('mistral5.pending.converter_note') }} {{ v('mistral5.pending.bpw_note') }}</p>
+
+      <div class="split-head">
+        <h2>Pending until the GPU gates</h2>
+        <p>Nothing has been measured on the {{ v('mistral5.status.phase') }} engine yet. Every value below is a sentinel in the data file, with its note.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Claim</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Decode speed</th><td>{{ v('mistral5.pending.speed') }}</td><td>{{ v('mistral5.pending.speed_note') }}</td></tr>
+            <tr><th scope="row">Prefill speed</th><td>{{ v('mistral5.pending.prefill') }}</td><td>{{ v('mistral5.pending.speed_note') }}</td></tr>
+            <tr><th scope="row">Mean KLD to the {{ v('machine.formats.bf16') }} base</th><td>{{ v('mistral5.pending.kld') }}</td><td>{{ v('mistral5.pending.kld_note') }}</td></tr>
+            <tr><th scope="row">Full pack bits per weight</th><td>{{ v('mistral5.pending.bpw') }}</td><td>{{ v('mistral5.pending.bpw_note') }}</td></tr>
+            <tr><th scope="row">Engine on main</th><td>{{ v('mistral5.status.on_main') }}</td><td>{{ v('mistral5.status.phase_note') }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">{{ v('mistral5.pending.note') }}</p>
+
+      <div class="split-head">
+        <h2>Where these facts come from</h2>
+        <p>{{ v('mistral5.sources.port_note') }}</p>
+      </div>
+      <p class="small">Architecture facts: {{ v('mistral5.sources.readme') }}, {{ v('mistral5.sources.plan') }} and {{ v('mistral5.sources.fp8') }} on the {{ v('mistral5.sources.branch') }} branch. Performance notes: {{ v('mistral5.sources.performance') }}. Converter result: commit {{ m.num('mistral5.pack.converter_commit') }}. The <a href="../index.html#families">family roadmap</a> shows where this family sits.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}
