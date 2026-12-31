@@ -22,6 +22,10 @@ A prompt is read on its own thread beside the decoding slots. A waiting request 
 read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
 reserved slot.
 
+2026-12-29: `--queue-limit N` (default 16) caps the requests waiting for a turn or a free slot on this path and the
+single-stream path. One more generation request gets HTTP 429 with `error.code` `queue_full`. The default awaits a
+measured burst.
+
 ### Session affinity
 
 With `--parallel`, a request that names its session goes to the slot that session last used, so the next turn continues the K/V already
