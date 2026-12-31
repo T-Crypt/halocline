@@ -119,3 +119,13 @@ pass through DRAM on the critical path.
 A CTA that is not resident stalls the chain until its waits give up (200 ms bound, abort word, the window fails). The
 earlier in-layer prefetch measurement (beside conv/ab/rec, every variant 0.03 to 0.14 ms per window slower) still argues
 against overlapping the output projection's weight reads with the recurrence.
+
+## 2026-12-31: mixed projection triples
+`ada_pick` had only the uniform (Q8_0, Q8_0, Q8_0) and (Q6_K, Q6_K, Q6_K) triples, so on the QFN-UD-IQ4_XS packs only
+the one all-Q8_0 GDN layer of 36 ran the kernel; the other 35 are (Q6_K, Q6_K, Q8_0) (out at Q8_0) and fell back. The
+instantiations are now a table (`kAdaInsts`) with (Q6_K, Q6_K, Q8_0) added at both widths; `ada_smem` takes the
+largest dense_tc block shared memory of the triple (Q8_0's 28,928 bytes is larger than Q6_K's 24,320). The A3B
+UD-Q8_K_XL pack's GDN projections are (BF16, BF16, BF16) and run `bf16_proj` on fp32 activations, not this kernel's
+q8_1 path, so that triple stays out. `mid_chain_parity` checks the three triples fused vs unfused bitwise (both z
+forms, grids 128/64/20, T 1..8), window-width invariance, the projection rows' independence of their place in the
+window, and the per-call microbench.

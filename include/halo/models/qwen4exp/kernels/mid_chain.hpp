@@ -33,8 +33,9 @@ constexpr int kMidStampCtas = 170, kMidStampPts = 24;
 
 /// Compute capability 8.9 takes the mid chain's own kernel (mid_chain_ada.cu) once enabled, before mid_chain_init:
 /// one launch of the unfused sequence of the layer's middle, bitwise.  Its input is the read's fp32 rows (rec.x), which
-/// it quantizes into xq; it writes rec.y, and rec.yq must lie apart from xq.  Only the all-Q8_0 and all-Q6_K
-/// projection triples.  z_dense_tc: z through dense_tc's blocks instead of native_mmvq's arithmetic (the bits of the
+/// it quantizes into xq; it writes rec.y, and rec.yq must lie apart from xq.  The (qkv, z, out) projection triples
+/// with an instance are (Q8_0, Q8_0, Q8_0), (Q6_K, Q6_K, Q6_K) and (Q6_K, Q6_K, Q8_0) at both widths.
+/// z_dense_tc: z through dense_tc's blocks instead of native_mmvq's arithmetic (the bits of the
 /// sequence with z on dense_tc).
 void mid_chain_ada_enable(bool on, bool z_dense_tc);
 /// Allocate the kernel's scratch on the current device (outside a stream capture, once).
