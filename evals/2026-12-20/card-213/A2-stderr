@@ -1,0 +1,9 @@
+halocline-bench: starting /home/sam/halo-review-796/qwen/base/build/bin/halocline (log: /home/sam/halo-review-796/evidence/prefill1127/213/A2/engine.log)
+halocline-bench: loading 60.9 GiB: cuda0 0.0 / 4.7 GiB
+halocline-bench: loading cuda0 19.2 / 19.2 GiB done (4 s)
+halocline-bench: loading ram 36.6 / 41.6 GiB (88%)
+halocline-bench: loading ram 41.6 / 41.6 GiB done (9 s)
+halocline-bench: engine: warning: the staged share is off: the PCIe probe reads 6.8 GB/s (below 8 GB/s)
+halocline-bench: engine ready in 14 s
+  run 1 conv    107.3 tok/s, 957 tokens
+  run 1 pp16384 16676 tokens, 2599 t/s engine, 2580 t/s wall

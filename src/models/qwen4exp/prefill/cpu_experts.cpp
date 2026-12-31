@@ -36,10 +36,15 @@ bool Prefill::Run::Chunk::Experts::Group::cpu_download() {
             cudaEventCreate(&m.cpu_gev[0]);
             cudaEventCreate(&m.cpu_gev[1]);
         }
-        cudaEventRecord(m.cpu_ev_in, m.cs);
-        cudaStreamWaitEvent(m.cpu_s, m.cpu_ev_in, 0);
-        cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cpu_s);
-        cudaEventRecord(m.cpu_ev_x, m.cpu_s);
+        if (!m.cpu_s || !m.cpu_ev_in || !m.cpu_ev_x ||
+            cudaEventRecord(m.cpu_ev_in, m.cs) != cudaSuccess ||
+            cudaStreamWaitEvent(m.cpu_s, m.cpu_ev_in, 0) != cudaSuccess ||
+            cudaMemcpyAsync(m.cpu_x, m.mixed, want * sizeof(float), cudaMemcpyDeviceToHost, m.cpu_s) != cudaSuccess ||
+            cudaEventRecord(m.cpu_ev_x, m.cpu_s) != cudaSuccess) {
+            if (m.cpu_s) cudaStreamSynchronize(m.cpu_s);
+            err = "prefill: cannot queue the CPU experts' activation download";
+            return false;
+        }
     }
     return true;
 }

@@ -53,6 +53,13 @@ bool Prefill::Run::Chunk::Experts::Group::group() {
     core::progress_at("reading the prompt (batched): waiting for the GPU (attention, router) at layer",
                       l, p0);
     cudaStreamSynchronize(m.cs);
+    // The download reads Dm's tail even if cpu_select assigns no experts. Join it on the
+    // compute stream after the host has the route, so grouping can run during the copy.
+    if (cpu_maybe && cudaStreamWaitEvent(m.cs, m.cpu_ev_x, 0) != cudaSuccess) {
+        cudaStreamSynchronize(m.cpu_s);   // drain before returning the borrowed buffer on error
+        err = "prefill: cannot order expert writes after the activation download";
+        return false;
+    }
     core::progress_at("reading the prompt (batched): layer", l, p0);
     if (guess_for == l + 1) {   // the guessed rows per expert of the next layer
         m.guess_rows.assign((size_t) m.g->n_expert, 0);

@@ -1,0 +1,31 @@
+44ac3fdfc3232274a0c02b9f186410b72ea43963729e21ab5f12c24c5cefd76a  tail213/base-device
+  FAIL tail layout=nvfp4 kv_mode=0 overlap=1 control=1
+  FAIL tail layout=nvfp4 kv_mode=1 overlap=1 control=1
+layout nvfp4: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=mixed kv_mode=0 overlap=1 control=1
+  FAIL tail layout=mixed kv_mode=1 overlap=1 control=1
+layout mixed: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=kquant kv_mode=0 overlap=1 control=1
+  FAIL tail layout=kquant kv_mode=1 overlap=1 control=1
+layout kquant: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=q2 kv_mode=0 overlap=1 control=1
+  FAIL tail layout=q2 kv_mode=1 overlap=1 control=1
+layout q2: 452 cases, 2 failed, least headroom 0 B
+52b26bd79cd1ac8fce7a0d197a8105b3ca9fedea45fe36437f4c85af1e557c6c  tail213/unguarded-device
+  FAIL tail layout=nvfp4 kv_mode=0 overlap=1 control=1
+  FAIL tail layout=nvfp4 kv_mode=1 overlap=1 control=1
+layout nvfp4: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=mixed kv_mode=0 overlap=1 control=1
+  FAIL tail layout=mixed kv_mode=1 overlap=1 control=1
+layout mixed: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=kquant kv_mode=0 overlap=1 control=1
+  FAIL tail layout=kquant kv_mode=1 overlap=1 control=1
+layout kquant: 452 cases, 2 failed, least headroom 0 B
+  FAIL tail layout=q2 kv_mode=0 overlap=1 control=1
+  FAIL tail layout=q2 kv_mode=1 overlap=1 control=1
+layout q2: 452 cases, 2 failed, least headroom 0 B
+959d5bcceece7a8d08276e2eca2ccae44b54dfd118bec56ce82a0bd082578b5f  prefill_layout_test
+layout nvfp4: 452 cases, 0 failed, least headroom 0 B
+layout mixed: 452 cases, 0 failed, least headroom 0 B
+layout kquant: 452 cases, 0 failed, least headroom 0 B
+layout q2: 452 cases, 0 failed, least headroom 0 B

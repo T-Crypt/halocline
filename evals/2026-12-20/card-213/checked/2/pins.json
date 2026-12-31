@@ -1,0 +1,11 @@
+{
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/dec_moe_parity": "f551aa2d378780ce9777a71fb9ff984d71d74f1db9142d293e732dedee85d4d1",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/fp4_dense_tma_test": "ad872f6566c01d44dac410f3c2fe3159aeb960cc99aea8e2a27436093d119822",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/iq1s_parity": "96a18d6b625650cbededd64dee8b733e986aa84ed5c2be9751b59a623394196a",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/native_expert_parity": "00ca7268fef5535321a705153927e3e86b77903dfbffb27f9f8269606f29bf5d",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/prefill_hc_up_mix_test": "2746cee58ddf6d35cf50f9406927debe99ec95595ee6d89c9386b7d41b971dc9",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/prefill_mmq_iq1s_test": "4214f4a255c2b11bad8e2c76ec69a9c69da7bae1cee4e0c15aaf696fac8cc168",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/prefill_mmq_kq_test": "041ce6dbbf60360baa29695d5abae011e898587f12ec6444f72ba444b787f58a",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/prefill_mmq_nvfp4_test": "4e83a0bd3801245aaacab57b3420f58a715f9d57f7ca30fb5ee49f8ee227daab",
+  "/home/sam/halo-review-796/qwen/213/build-213gpu/silu_parity": "f593ace67b758bab9cd6c1e945a10fc498cdc8be049e27eed3359e6465b6cd74"
+}
