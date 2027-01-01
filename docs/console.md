@@ -207,7 +207,7 @@ with zone labels, xq swap sparks and a computed swap rate, the verify funnel wit
 histogram from stored request rows, the RTX 4090 roofline panel (spec ceilings; only NVML PCIe is measured), KV and
 conversation tiers, the hybrid layer spine adapted to qwen4exp, qwen35 or mistral5, and the fleet dock. Kernel &
 Slot X-Ray (second mode in the same view): static sublayer swimlane per family with the progress-heartbeat cursor,
-the 2-bit LM head shortlist shown as planned for 0.6.1 (not exported), exported sparsity fields, the r6144t125
+the 2-bit LM head shortlist shown as planned for a later release (not exported), exported sparsity fields, the r6144t125
 scheduler constants (`kPrefillRowCap` 6144, `kDecodeSlicePermille` 125) with live slot rows, the compiled-adapter
 registry and the committed SASS gate record (107 identical, 0 differ, 41 new objects; 2,783 / 0 / 2,212 functions).
 Fleet & Gates adds a static isometric three-tier memory column with telemetry/card/NVML fills, the KLD-vs-measured-decode
@@ -244,8 +244,8 @@ viewer does not clear the first viewer. The deck refuses a delta without its bas
 new stream (`reframeStream`), which the console answers with a full frame; a decode error recovers the same way.
 Empty states now name the reason instead of always saying "waiting": no model on the card, a model loading, stopping
 or failed, a ready qwen4exp model whose port has written no page (it names `/dev/shm/halo-telem-PORT`), or an engine
-that writes no telemetry page (only qwen4exp writes it in 0.6.0; mistral5 and qwen35 stay dashes in the water column,
+that writes no telemetry page (only qwen4exp writes it; mistral5 and qwen35 stay dashes in the water column,
 ribbon note, layer spine and Kernel X-Ray). Verification: console tests 60 OK; headless Chromium against the real
 console and collector with a 10 Hz writer showed the water column drawn for 14 s without a drop to the empty state
 (two tabs, two SSE readers: 31 frames, 0 undecodable); the non-exporting NemoChonk model shows "This engine writes no
-telemetry page". Not yet run on a GPU engine.
+telemetry page". Live on the RTX 4090 with the v0.6.0 QFN engine: loaded in 101 s; `/api/state` telem present in 20/20 samples (`vram_per_layer` 48/48 nonzero, `seq` +20/s); `/api/stream` 6/6 frames with 0 nulls; unload returned the GPU in about 10 s.

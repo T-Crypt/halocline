@@ -1066,12 +1066,12 @@
           <span class="stage">Vocab</span><span class="stage-arrow">to</span><span class="stage on">2-bit shortlist</span><span class="stage-arrow">to</span><span class="stage">Full verify</span>
         </div>
         <dl class="deck-kv">
-          <dt>Status</dt><dd class="dash">Planned for 0.6.1, not exported in 0.6.0</dd>
+          <dt>Status</dt><dd class="dash">Planned for a later release, not exported in 0.6.1</dd>
           <dt>Shortlist size, bytes</dt><dd class="dash">-</dd>
           <dt>Shortlist hit rate</dt><dd class="dash">-</dd>
           <dt>Verify rows per window</dt><dd class="dash">-</dd>
         </dl>
-        <p class="hint">The 2-bit LM head shortlist is a 0.6.1 lever on the roadmap. The engine exports no head counter in 0.6.0, so every value stays a dash.</p>`;
+        <p class="hint">The 2-bit LM head shortlist is a lever on the roadmap for a later release. The engine exports no head counter in 0.6.1, so every value stays a dash.</p>`;
       if (head.dataset.html !== html) { head.dataset.html = html; head.innerHTML = html; }
     }
     const sparse = $("xray-sparse");

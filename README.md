@@ -7,7 +7,7 @@
   It runs sparse and dense model families and records the measured cost of every compression step.
 </p>
 <p align="center">
-  <code>status: pre-alpha</code> &nbsp; <code>version: 0.6.0</code> &nbsp; <code>target: Ada sm_89, one GPU</code> &nbsp; <code>models: Qwen4, Mistral 5</code> &nbsp; <code>licence: MIT</code>
+  <code>status: pre-alpha</code> &nbsp; <code>version: 0.6.1</code> &nbsp; <code>target: Ada sm_89, one GPU</code> &nbsp; <code>models: Qwen4, Mistral 5</code> &nbsp; <code>licence: MIT</code>
 </p>
 <p align="center">
   <a href="https://github.com/sponsors/T-Crypt"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
@@ -44,6 +44,11 @@ including uncensored variants, run through the same architecture adapters from t
 
 ## Releases
 
+**0.6.1** (2027-01-01): a console patch release; the full entry is [docs/changelog/0.6.1.md](docs/changelog/0.6.1.md).
+
+- The glass-box water column stays live after a torn telemetry read or a skipped stream frame, and empty states name
+  why no page is shown: no model, loading or failed, no page, or an engine that writes no telemetry page.
+
 **0.6.0** (2026-12-31): the full entry is [docs/changelog/0.6.0.md](docs/changelog/0.6.0.md).
 
 - Mistral 5 Nano joins `main` with its own adapter (`src/models/mistral5/`), converter (`tools/convert/mistral5.py`),
@@ -69,7 +74,7 @@ BF16 KV, 0.00150 / 98.37% with FP8 KV. Section A (Qwen regression against v0.5.5
 24,576 nonzero cells). The spec-stack `sampling_dist` arms and the prefill-stack extra runs are still finishing. The
 changelog lists what is measured and what is not.
 
-**Next (0.6.1):** pending levers include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
+**Pending levers (after 0.6.1):** include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
 GDP mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, the DFlash2 drafter, #251,
 a 27B drafter, and the A3B-Halo-24GB recipe and imatrix. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense
 follows later on the 27B dense line. DeepSeek and NVIDIA model families are not planned for main soon, until they run

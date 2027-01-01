@@ -1359,7 +1359,7 @@ class ConceptsCase(unittest.TestCase):
         self.assertIn("6,144 rows", self.deck)
         self.assertIn("125 (12.5%", self.deck)
         self.assertIn("prompt_batch.hpp", self.deck)
-        self.assertIn("Planned for 0.6.1, not exported in 0.6.0", self.deck)
+        self.assertIn("Planned for a later release, not exported in 0.6.1", self.deck)
         self.assertIn("Committed gate record, not live", self.deck)
         self.assertIn("Muse-Glimmer-1.5", self.deck)
 
