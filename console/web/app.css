@@ -604,7 +604,7 @@ code { font-family: var(--font-mono); font-size: 0.92em; background: var(--color
 .roof-h { display: flex; justify-content: space-between; gap: var(--space-3); align-items: baseline; font-size: var(--text-xs); color: var(--color-ink-2); }
 .roof-h b { font-weight: 500; color: var(--color-ink); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .roof-bar { height: 8px; border-radius: 2px; background: var(--color-well); border: 1px solid var(--color-rule); overflow: hidden; }
-.roof-bar i { display: block; height: 100%; background: var(--color-accent); }
+.roof-bar i { display: block; width: 100%; height: 100%; background: var(--color-accent); transform-origin: left center; transform: scaleX(0); }
 .roof-bar.na { border-style: dashed; }
 .roof-kv { margin-top: var(--space-1); }
 .blade { border-top: 2px solid transparent; padding-top: var(--space-1); }
@@ -635,6 +635,13 @@ code { font-family: var(--font-mono); font-size: 0.92em; background: var(--color
 .iso-row span:first-child { color: var(--color-muted); overflow-wrap: anywhere; }
 .iso-row b { font-weight: 500; color: var(--color-ink); text-align: right; overflow-wrap: anywhere; }
 .iso-src { color: var(--color-muted); text-align: right; font-size: 11px; }
+
+
+[data-tn] { font-variant-numeric: tabular-nums; }
+.kv-slot { margin-bottom: var(--space-2); }
+.kv-slot .row { padding-bottom: 2px; }
+.kv-bar { height: 4px; border-radius: 2px; background: var(--color-rule); overflow: hidden; }
+.kv-bar i { display: block; width: 100%; height: 100%; background: var(--color-accent); transform-origin: left center; transform: scaleX(0); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

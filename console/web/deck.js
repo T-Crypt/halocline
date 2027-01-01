@@ -1,10 +1,12 @@
 // Halocline Console: the Glass-Box Engine Observatory.
 // Command Deck: arena ribbon, Halocline water column, verify funnel, roofline, layer spine, KV tiers and fleet dock.
 // Kernel & Slot X-Ray: static architecture schematics with the live progress heartbeat, exported fields only.
-// Kernel & Slot X-Ray and Fleet & Gates (isometric memory column) read the same 32 KiB /dev/shm page, cards and Berth
-// state as the rest of the deck. Local-host safe: Canvas 2D only, CPU Uint8Array pixels, redraw on SSE ticks, never
-// while hidden. Every live figure comes from /api/stream, /metrics, NVML, <pack>.card.json or Berth; anything the
-// engine does not export renders as a dash or is labelled static.
+// Fleet & Gates: isometric three-tier memory column.
+// Motion: live SSE snapshots retarget shared tween channels (console/web/tween.js). One rAF loop, 30 fps cap, cubic
+// ease-out, retarget from the displayed value; it stops when everything settles. Under prefers-reduced-motion every
+// value applies at once and the loop never starts. Local-host safe: Canvas 2D only, CPU Uint8Array pixels, no WebGL,
+// redrawn only while a tween is active and the tab is visible. Every live figure comes from the telemetry page,
+// /api/stream, /metrics, NVML, <pack>.card.json or Berth; anything not exported is a dash or labelled static.
 "use strict";
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -15,27 +17,99 @@
   const n5 = (v) => v == null || !isFinite(v) ? "-" : Number(v).toFixed(5);
   const pct = (v) => v == null || !isFinite(v) ? "-" : Math.round(Number(v) * 100) + "%";
   const gib = (b) => b == null || !isFinite(b) ? "-" : (Number(b) / 2 ** 30).toFixed(2) + " GiB";
-  const gb = (b) => b == null || !isFinite(b) ? "-" : (Number(b) / 1e9).toFixed(1) + " GB";
   const mib = (b) => b == null || !isFinite(b) ? "-" : (Number(b) / 2 ** 20).toFixed(0) + " MiB";
   const secs = (v) => v == null || !isFinite(v) ? "-" : v < 1 ? Math.round(v * 1000) + " ms" : v < 120 ? v.toFixed(1) + " s" : Math.round(v / 60) + " min";
   const tok = (v) => v == null || !isFinite(v) ? "-" : v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : Math.round(v).toLocaleString();
   const dash = (v, fmt) => (v == null || v === "" || (typeof v === "number" && !isFinite(v))) ? "-" : (fmt ? fmt(v) : esc(v));
 
+  const E = HTween.engine;
+  const TN = new HTween.TextBinder(E);
+  const DUR = HTween.DUR;
+  const TS = (key, kind) => `<span data-tn="${esc(key)}" data-tf="${esc(kind || "n1")}"></span>`;
+
   const D = {
     lens: "strat",
     mode: "deck",
-    telem: null,            // {header, cells, prior, vramPerLayer, nLayers, nExperts}
-    prevPayload: null,      // Uint8Array basis for the next XOR frame
+    telem: null,            // target telemetry snapshot {header, cells, prior, vramPerLayer, nLayers, nExperts}
+    prevPayload: null,
     chain: Promise.resolve(),
     lastSeq: -1,
     lastState: null,
     lastStats: null,
-    order: null,
+    order: null,            // sorted row -> expert map for the current target cells (strat lens)
+    orderCells: null,
+    orderLens: null,
     colors: null,
-    swap: null,             // {t, swapped, rate}
+    swap: null,
+    wcSeq: null,            // header seq of the displayed water column target
+    wcLens: null,
+    wcFrom: null,           // Uint8Array n*3: RGB at the start of the current tween
+    wcOut: null,            // Uint8Array n*3: RGB displayed by the last paint
+    wcLen: 0,
+    sparks: [],             // active xq swap pulses {layer, dx, dy, baseDx, dy0, rise, drift, age, life, alpha}
+    sparkSeq: 0,
+    sparkLast: 0,
+    target: {},             // latest target descriptors per panel for paint
+    dirty: { ribbon: true, column: true, funnel: true, roofline: true, spine: true, kv: true, xray: true, iso: true },
+    slotCh: new Map(),
   };
   const TIER = ["SSD spill", "Pinned DDR5", "VRAM prior", "VRAM adapted or loaned"];
   const TIER_VAR = ["--water-ssd", "--water-ram", "--water-vram", "--water-foam"];
+  const RIBBON_NAMES = ["Outside VMM arena", "Other programs", "Head slabs", "Tail experts", "Prompt loan", "Dynamic KV", "Free", "Guard"];
+  const RIBBON_FALLBACK = ["Outside arena", "Other programs", "Expert cache", "", "", "", "Free", ""];
+  const RIBBON_HATCH = [false, false, false, true, true, true, false, false];
+
+  // Channels shared across paints.
+  const A = {
+    ribbon: E.channel(null),       // number[8] cumulative band edges
+    quota: E.channel(null),        // number[nL] vram_per_layer
+    priorCounts: E.channel(null),  // number[nL] prior experts per layer
+    costs: E.channel(null),        // number[17] draft_cost_us
+    hist: E.channel(null),         // number[5] acceptance histogram bins
+    cursor: E.channel(null),       // float layer cursor (spine and X-Ray playhead)
+    pcie: E.channel(null),         // number GB/s measured PCIe
+  };
+
+  // The water column cross-fade: p runs 0..1 with the same cubic ease-out as the channels.
+  const wcAnim = E.track({
+    t0: -1, dur: DUR, p: 1,
+    active() { return this.t0 >= 0; },
+    step(now) {
+      if (this.t0 < 0) return false;
+      const t = (now - this.t0) / this.dur;
+      if (t >= 1) { this.p = 1; this.t0 = -1; return false; }
+      this.p = HTween.easeOutCubic(Math.max(0, t));
+      return true;
+    },
+    start(now) { this.t0 = now; this.p = 0; },
+    snap() { this.t0 = -1; this.p = 1; },
+    settle() { if (this.t0 >= 0) { this.p = 1; this.t0 = -1; } },
+  });
+
+  // xq swap pulses: they live only while recent swaps are in flight or fading out.
+  const sparkAnim = E.track({
+    active() { return D.sparks.length > 0 && !E.reduced; },
+    step(now) {
+      if (!D.sparkLast) D.sparkLast = now;
+      const dt = Math.max(0, Math.min(100, now - D.sparkLast));
+      D.sparkLast = now;
+      if (!D.sparks.length) return false;
+      let w = 0;
+      for (let i = 0; i < D.sparks.length; i++) {
+        const s = D.sparks[i];
+        s.age += dt;
+        const u = s.age / s.life;
+        if (u >= 1) continue;
+        s.alpha = 1 - u;
+        s.dy = s.dy0 + s.rise * HTween.easeOutCubic(u);
+        s.dx = s.baseDx + s.drift * HTween.easeOutCubic(u);
+        D.sparks[w++] = s;
+      }
+      D.sparks.length = w;
+      return D.sparks.length > 0;
+    },
+    settle() { D.sparks.length = 0; D.sparkLast = 0; },
+  });
 
   function paintColors() {
     if (!D.colors) {
@@ -58,7 +132,9 @@
     D.prevPayload = null;
     D.lastSeq = -1;
     D.order = null;
+    D.orderCells = null;
     D.swap = null;
+    D.wcSeq = null;
   }
   function applyFrame(frame) {
     if (!frame) {
@@ -68,6 +144,7 @@
     D.chain = D.chain.then(async () => {
       if (!frame || frame.page !== "ok") { clearTelem(); return; }
       if (frame.seq != null && frame.seq === D.lastSeq) return;
+      if (frame.full === false && !D.prevPayload) return;   // a delta needs its base; wait for the full frame
       const payload = await HC.decodeFrame(frame, D.prevPayload);
       const n = Math.min(frame.n | 0, 28672);
       const nl = Math.min(frame.n_layers | 0, 64);
@@ -109,7 +186,6 @@
     }
     return out;
   };
-
   function leaseStateText(st) {
     const x = String(st || "").toLowerCase();
     if (!x) return "-";
@@ -117,8 +193,6 @@
   }
 
   // ------------------------------------------------------------------------------------------------ architecture
-  // Read from the active model (fleet meta, pack name) and the telemetry header when present; static structure is
-  // labelled static wherever it is drawn. Unknown families show no invented layers.
   function archInfo(s) {
     const m = activeModel(s), h = D.telem ? D.telem.header : null, sp = (m && m.specs) || {};
     const text = [m && m.label, m && m.name, sp.params, sp.arch, m && m.args].join(" ").toLowerCase();
@@ -156,12 +230,14 @@
   }
 
   // ------------------------------------------------------------------------------------------------ A: VMM arena ribbon
-  function ribbonData(s) {
-    const c = paintColors(), h = D.telem && D.telem.header, lr = lastLive(s), e = eng(s);
+  // Band order fixed: outside, squat, head, tail, loan, residual, free, guard. Returns cumulative fractions.
+  function ribbonTarget(s) {
+    const h = D.telem && D.telem.header, lr = lastLive(s), e = eng(s);
     const holders = (s && s.holders) || [];
     const squat = holders.filter((x) => !x.ours).reduce((a, x) => a + (Number(x.mib) || 0), 0) * 2 ** 20;
+    let total = 0, raw = null, fallback = false, nums = null;
     if (h && h.vram_total > 0) {
-      const total = h.vram_total;
+      total = h.vram_total;
       const used = Math.max(0, Math.min(total, h.vram_used || 0));
       const mapped = Math.max(0, Math.min(used, h.arena_mapped || 0));
       const head = Math.max(0, Math.min(mapped, h.arena_head || 0));
@@ -173,97 +249,218 @@
       const guard = Math.max(0, Math.min(total, h.guard_reserve || 0));
       const outside = Math.max(0, used - mapped - squat);
       const free = Math.max(0, total - used - guard);
-      const segs = [];
-      let x = 0;
-      const add = (bytes, color, label, sub, opt) => {
-        if (!(bytes > 0) || total <= 0) return;
-        const f = bytes / total;
-        segs.push({ a: x, b: x + f, color, label, sub, ...(opt || {}) });
-        x += f;
+      raw = [outside, squat, head, tail, loan, residual, free, guard];
+      nums = {
+        mapped, head, elastic, tail: tailAll, loan, residual, guard, outside, free, squat,
+        used, total, pinned: h.ram_pinned, spill: h.ssd_spill_bytes, spillExperts: h.ssd_spill_experts,
+        kvCells: h.kv_cells, kvCeil: h.kv_ceiling > 0 ? h.kv_ceiling : null, slotsLive: h.slots_live, slotsFull: h.slots_full,
       };
-      add(outside, c.static, "Outside VMM arena", `${gib(outside)} static trunk, KV, workspace (not split)`);
-      add(squat, c.squat, "Other programs", mib(squat));
-      add(head, c.head, "Head slabs", `${gib(head)}, 1 GiB VMM slabs`);
-      add(tail, c.tail, "Tail experts", `${gib(tail)} of elastic zone`, { hatch: true });
-      add(loan, c.loan, "Prompt loan", `${gib(loan)} vision or prefill`, { hatch: true });
-      add(residual, c.head, "Dynamic KV", `${gib(residual)} elastic residual (not split)`, { hatch: true });
-      add(free, c.free, "Free", gib(free));
-      add(guard, c.guard, "Guard", mib(guard));
-      const markers = [];
-      const gi = 2 ** 30 / total;
-      for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: c.rule, y0: 0.7, y1: 1 });
-      return {
-        total, segs, markers,
-        note: `Byte-exact from the telemetry page: ${gib(h.arena_mapped)} mapped of ${gib(h.arena_full || h.arena_reserved || 0)} arena, ${n0(h.slots_live)} of ${n0(h.slots_full)} slots, pinned RAM ${gib(h.ram_pinned)}, SSD spill ${gib(h.ssd_spill_bytes)}. Static trunk, verify scratch, KV and spill bytes are not exported; KV cells ${n0(h.kv_cells)}${h.kv_ceiling ? " of " + n0(h.kv_ceiling) + " ceiling" : ""}.`,
-        legend: [
-          [c.static, "Outside VMM arena"], [c.squat, "Other programs"], [c.head, "Head slabs"], [c.tail, "Tail experts"],
-          [c.loan, "Prompt loan"], [c.guard, "Guard"], [c.free, "Free"],
-        ],
-        unknown: ["Static trunk", "Verify scratch"],
-      };
-    }
-    const total = lr.vram_total || 0, used = lr.vram_used || 0;
-    const exp = (e.expert_cache_mib || 0) * 2 ** 20;
-    if (total > 0) {
+      fallback = false;
+    } else if (lr.vram_total > 0) {
+      total = lr.vram_total;
+      const used = lr.vram_used || 0;
+      const exp = (e.expert_cache_mib || 0) * 2 ** 20;
       const rest = Math.max(0, used - exp - squat);
-      const segs = []; let x = 0;
-      const add = (bytes, color, label, sub) => {
-        if (!(bytes > 0)) return;
-        const f = Math.min(1 - x, bytes / total);
-        if (f <= 0) return;
-        segs.push({ a: x, b: x + f, color, label, sub }); x += f;
-      };
-      add(rest, c.static, "Outside arena", `${gib(rest)} weights and workspace`);
-      add(squat, c.squat, "Other programs", mib(squat));
-      add(exp, c.head, "Expert cache", gib(exp));
-      add(Math.max(0, total - used), c.free, "Free", gib(Math.max(0, total - used)));
-      const markers = [];
-      const gi = 2 ** 30 / total;
-      for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: c.rule, y0: 0.7, y1: 1 });
-      return {
-        total, segs, markers,
-        note: "Engine page absent. NVML VRAM and the expert cache only; head slabs, elastic zone, prompt loan, guard and KV cells show dashes.",
-        legend: [[c.static, "Outside arena"], [c.squat, "Other programs"], [c.head, "Expert cache"], [c.free, "Free"]],
-        unknown: ["Static trunk", "Head slabs", "Elastic zone", "Verify scratch"],
-      };
+      raw = [rest, squat, exp, 0, 0, 0, Math.max(0, total - used), 0];
+      nums = { used, total, squat, exp };
+      fallback = true;
     }
-    return { total: 0, segs: [], markers: [], note: "No card reading and no engine page yet.", legend: [], unknown: ["All bands"] };
+    return { total, raw, nums, fallback };
   }
 
   function renderRibbon(s) {
-    const canvas = $("deck-ribbon-canvas"), legend = $("deck-ribbon-legend"), note = $("deck-ribbon-note");
-    if (!canvas) return;
-    const c = paintColors(), r = ribbonData(s);
-    const cw = Math.max(320, Math.min(1600, Math.round(canvas.parentElement?.clientWidth || 1280)));
-    HC.ribbon(canvas, { width: cw, height: 72, barH: 40, segments: r.segs, markers: r.markers, background: c.well });
+    const legend = $("deck-ribbon-legend"), note = $("deck-ribbon-note");
+    const rt = ribbonTarget(s);
+    D.target.ribbon = rt;
+    let cuts = null;
+    if (rt.raw && rt.total > 0) {
+      cuts = [];
+      let x = 0;
+      for (const b of rt.raw) { x += Math.max(0, b) / rt.total; cuts.push(Math.max(0, Math.min(1, x))); }
+      if (cuts.length) cuts[cuts.length - 1] = 1;
+    }
+    E.retarget(A.ribbon, cuts, DUR);
+    const c = paintColors();
+    const names = rt.fallback ? RIBBON_FALLBACK : RIBBON_NAMES;
+    const cols = [c.static, c.squat, c.head, c.tail, c.loan, c.head, c.free, c.guard];
     if (legend) {
-      const html = r.legend.map(([col, label]) => `<span><i style="--c:${col}"></i>${esc(label)}</span>`).join("") +
-        r.unknown.map((label) => `<span class="na">${esc(label)}: not exported</span>`).join("");
+      const items = names.map((nm, i) => nm ? `<span><i style="--c:${cols[i]}"></i>${esc(nm)}</span>` : "").join("");
+      const unknown = rt.fallback
+        ? ["Static trunk", "Head slabs", "Elastic zone", "Verify scratch"]
+        : ["Static trunk", "Verify scratch"];
+      const html = items + unknown.map((x) => `<span class="na">${esc(x)}: not exported</span>`).join("");
       if (legend.dataset.html !== html) { legend.dataset.html = html; legend.innerHTML = html; }
     }
-    if (note) note.textContent = r.note;
+    if (note) {
+      let html;
+      if (rt.nums && !rt.fallback) {
+        TN.set("rb.mapped", rt.nums.mapped);
+        TN.set("rb.pinned", rt.nums.pinned);
+        TN.set("rb.spill", rt.nums.spill);
+        TN.set("rb.kvCells", rt.nums.kvCells);
+        TN.set("rb.kvCeil", rt.nums.kvCeil);
+        html = `Byte-exact from the telemetry page: ${TS("rb.mapped", "gib")} mapped of ${TS("rb.used", "gib")} used, ${TS("rb.slotsLive", "int")} of ${TS("rb.slotsFull", "int")} slots, pinned RAM ${TS("rb.pinned", "gib")}, SSD spill ${TS("rb.spill", "gib")}. Static trunk, verify scratch, KV and spill bytes are not exported; KV cells ${TS("rb.kvCells", "int")} of ${TS("rb.kvCeil", "int")} ceiling.`;
+        TN.set("rb.used", rt.nums.total);
+        TN.set("rb.slotsLive", rt.nums.slotsLive);
+        TN.set("rb.slotsFull", rt.nums.slotsFull);
+      } else if (rt.raw) {
+        html = "Engine page absent. NVML VRAM and the expert cache only; head slabs, elastic zone, prompt loan, guard and KV cells show dashes.";
+      } else {
+        html = "No card reading and no engine page yet.";
+      }
+      if (note.dataset.html !== html) { note.dataset.html = html; note.innerHTML = html; }
+    }
+    D.dirty.ribbon = true;
+  }
+
+  function paintRibbon() {
+    const canvas = $("deck-ribbon-canvas");
+    if (!canvas) return;
+    const c = paintColors(), cuts = A.ribbon.value, rt = D.target.ribbon;
+    const cw = Math.max(320, Math.min(1600, Math.round(canvas.parentElement?.clientWidth || 1280)));
+    if (!cuts || !rt || !(rt.total > 0)) {
+      HC.ribbon(canvas, { width: cw, height: 72, barH: 40, segments: [], markers: [], background: c.well });
+      return;
+    }
+    const names = rt.fallback ? RIBBON_FALLBACK : RIBBON_NAMES;
+    const cols = [c.static, c.squat, c.head, c.tail, c.loan, c.head, c.free, c.guard];
+    const segs = [];
+    let prev = 0;
+    for (let i = 0; i < 8 && i < cuts.length; i++) {
+      const a = prev, b = cuts[i];
+      prev = b;
+      if (b - a <= 0.00002) continue;
+      const bytes = (b - a) * rt.total;
+      const sub = i === 1 || i === 7 ? mib(bytes) : gib(bytes);
+      segs.push({ a, b, color: cols[i], hatch: RIBBON_HATCH[i], label: names[i], sub });
+    }
+    const markers = [];
+    const gi = 2 ** 30 / rt.total;
+    for (let t = 1; t * gi < 0.999; t++) markers.push({ x: t * gi, color: c.rule, y0: 0.7, y1: 1 });
+    HC.ribbon(canvas, { width: cw, height: 72, barH: 40, segments: segs, markers, background: c.well });
   }
 
   // ------------------------------------------------------------------------------------------------ B: the Halocline column
-  function recordStats(s, h, t) {
-    const el = $("wc-stats");
-    if (!el) return;
-    const k = sumTiers(t), n = t.nLayers * t.nExperts || 1;
-    const policy = ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-";
+  function renderColumn(s) {
+    const stage = $("wc-stage"), empty = $("wc-empty"), read = $("wc-read"), meta = $("wc-meta"), stats = $("wc-stats"), cursor = $("wc-cursor");
+    if (!stage) return;
+    const t = D.telem, h = t && t.header;
+    if (!t || !h) {
+      D.wcSeq = null;
+      D.target.column = null;
+      E.retarget(A.quota, null);
+      E.retarget(A.priorCounts, null);
+      wcAnim.snap();
+      D.sparks.length = 0;
+      stage.classList.add("is-empty");
+      if (empty) empty.hidden = false;
+      if (stats) { stats.innerHTML = ""; stats.dataset.html = ""; }
+      if (meta) meta.textContent = "No telemetry page for this model yet. The engine writes one page per port only while a page watches.";
+      if (read) { read.textContent = "Nothing to inspect until the engine page appears"; read.dataset.tier = ""; }
+      if (cursor) cursor.classList.remove("on");
+      D.dirty.column = true;
+      return;
+    }
+    stage.classList.remove("is-empty");
+    if (empty) empty.hidden = true;
+    const n = t.nLayers * t.nExperts;
+    const now = E.now();
+    const seqChanged = D.wcSeq !== h.seq;
+    const lensChanged = D.wcLens !== D.lens;
+    if (seqChanged || lensChanged) {
+      if (D.wcLen !== n || !D.wcFrom || !D.wcOut) {
+        D.wcFrom = new Uint8Array(n * 3);
+        D.wcOut = new Uint8Array(n * 3);
+        D.wcLen = n;
+        wcAnim.snap();
+      } else if (D.wcSeq === null) {
+        wcAnim.snap();
+      } else if (E.reduced) {
+        wcAnim.snap();
+      } else {
+        const tmp = D.wcFrom; D.wcFrom = D.wcOut; D.wcOut = tmp;   // start from the displayed frame
+        wcAnim.start(now);
+        E.kick();
+      }
+      D.wcSeq = h.seq;
+      D.wcLens = D.lens;
+      if (lensChanged || D.orderCells !== t.cells || D.orderLens !== D.lens) {
+        D.order = D.lens === "strat" ? HC.waterOrder(t.cells, t.nLayers, t.nExperts) : null;
+        D.orderCells = t.cells;
+        D.orderLens = D.lens;
+      }
+    }
+    const quota = Array.from(t.vramPerLayer, (v) => Number(v) || 0);
+    const priorCounts = new Array(t.nLayers).fill(0);
+    if (t.prior && t.prior.length) {
+      for (let l = 0; l < t.nLayers; l++) {
+        let cc = 0;
+        for (let e = 0; e < t.nExperts; e++) { const i = l * t.nExperts + e; if ((t.prior[i >> 3] >> (i & 7)) & 1) cc++; }
+        priorCounts[l] = cc;
+      }
+    }
+    E.retarget(A.quota, quota, DUR);
+    E.retarget(A.priorCounts, priorCounts, DUR);
+    // xq swap pulses, spawned from the real in-flight counter on each new frame
+    if (seqChanged && h.xq_now > 0) {
+      if (E.reduced) {
+        D.sparks.length = 0;
+        const m = Math.min(14, h.xq_now | 0);
+        for (let i = 0; i < m; i++) {
+          const seed = (h.seq || 0) * 31 + i * 17 + (D.sparkSeq++);
+          D.sparks.push({ layer: (seed * 7) % t.nLayers + ((i % 3) - 1) * 0.4, dx: ((seed % 7) - 3) * 0.8, dy: ((seed % 5) - 2) * 1.2, alpha: 0.85 });
+        }
+      } else {
+        const m = Math.min(8, h.xq_now | 0);
+        if (D.sparks.length > 56) D.sparks.splice(0, D.sparks.length - 56);
+        for (let i = 0; i < m; i++) {
+          const seed = (h.seq || 0) * 31 + i * 17 + (D.sparkSeq++);
+          const baseDx = ((seed % 7) - 3) * 0.8;
+          const dy0 = ((seed % 5) - 2) * 1.2;
+          D.sparks.push({
+            layer: (seed * 7) % t.nLayers + ((i % 3) - 1) * 0.4, baseDx, dx: baseDx, dy0, dy: dy0,
+            rise: -9 - (seed % 6), drift: (seed % 2 ? 3.5 : -3.5), age: 0,
+            life: 760 + (seed % 3) * 140, alpha: 0,
+          });
+        }
+        if (D.sparks.length && !E.reduced) E.kick();
+      }
+    }
+    // stats targets
+    const k = sumTiers(t), total = n || 1;
+    TN.set("wc.resPct", k.resident / total);
+    TN.set("wc.resCount", k.resident);
+    TN.set("wc.totalCells", n);
+    TN.set("wc.prior", k.prior);
+    TN.set("wc.adapted", k.adapted);
+    TN.set("wc.pinned", k.pinned);
+    TN.set("wc.spill", k.spill);
+    TN.set("wc.ssdBytes", h.ssd_spill_bytes);
+    TN.set("wc.loan", h.loaned);
+    TN.set("wc.kvCells", h.kv_cells);
+    TN.set("wc.kvCeil", h.kv_ceiling);
+    TN.set("wc.xqNow", h.xq_now);
+    TN.set("wc.xqSwapped", h.xq_swapped);
+    TN.set("wc.nRouted", h.n_routed);
+    if (stats) {
+      const policy = ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-";
+      const rows = [
+        ["Resident in VRAM", TS("wc.resPct", "pct"), `${TS("wc.resCount", "int")} of ${TS("wc.totalCells", "int")}`],
+        ["Prior and adapted", `${TS("wc.prior", "int")} / ${TS("wc.adapted", "int")}`, "prior / adapted experts"],
+        ["Pinned DDR5 zone", TS("wc.pinned", "int"), "experts in host RAM"],
+        ["SSD spill floor", TS("wc.spill", "int"), `${TS("wc.ssdBytes", "gib")} exported`],
+        ["Prompt loan", TS("wc.loan", "gib"), "arena bytes on loan"],
+        ["KV cells", TS("wc.kvCells", "int"), h.kv_ceiling ? `of ${TS("wc.kvCeil", "int")} ceiling` : "no ceiling exported"],
+        ["Draft window", h.spec_S ? `S ${h.spec_S}` : "-", h.spec_S ? `MTP ${h.spec_S_mtp || "-"}, ${policy}` : "not exported"],
+        ["xq swap rate", `${TS("wc.swapRate", "n1")} /s`, `in flight ${TS("wc.xqNow", "int")}, total ${TS("wc.xqSwapped", "int")}`],
+      ];
+      const html = rows.map(([label, val, sub]) => `<div class="wc-stat"><span>${esc(label)}</span><b>${val}</b><span>${sub}</span></div>`).join("");
+      if (stats.dataset.html !== html) { stats.dataset.html = html; stats.innerHTML = html; }
+    }
     const sr = swapInfo(h);
-    const stats = [
-      ["Resident in VRAM", `${pct(k.resident / n)}`, `${n0(k.resident)} of ${n0(n)}`],
-      ["Prior and adapted", `${n0(k.prior)} / ${n0(k.adapted)}`, "prior / adapted experts"],
-      ["Pinned DDR5 zone", `${n0(k.pinned)}`, "experts in host RAM"],
-      ["SSD spill floor", `${n0(k.spill)}`, `${gib(h.ssd_spill_bytes)} exported`],
-      ["Prompt loan", h.loaned != null ? gib(h.loaned) : "-", "arena bytes on loan"],
-      ["KV cells", `${n0(h.kv_cells)}`, h.kv_ceiling ? `of ${n0(h.kv_ceiling)} ceiling` : "no ceiling exported"],
-      ["Draft window", h.spec_S ? `S ${h.spec_S}` : "-", h.spec_S ? `MTP ${h.spec_S_mtp || "-"}, ${policy}` : "not exported"],
-      ["xq swap rate", sr.rate != null ? `${n1(sr.rate)} /s` : "-", `in flight ${n0(h.xq_now)}, total ${n0(h.xq_swapped)}`],
-    ];
-    const html = stats.map(([label, val, sub]) =>
-      `<div class="wc-stat"><span>${esc(label)}</span><b>${esc(val)}</b><span>${esc(sub)}</span></div>`).join("");
-    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+    TN.set("wc.swapRate", sr.rate);
+    D.target.column = { t, h };
+    D.dirty.column = true;
   }
 
   function swapInfo(h) {
@@ -271,40 +468,30 @@
     if (h == null || sw == null) return { rate: null, total: null };
     const now = Date.now() / 1000;
     if (!D.swap || sw < D.swap.swapped) D.swap = { t: now, swapped: sw, rate: null };
-    else if (now - D.swap.t >= 0.2) {
-      D.swap = { t: now, swapped: sw, rate: Math.max(0, (sw - D.swap.swapped) / (now - D.swap.t)) };
-    }
+    else if (now - D.swap.t >= 0.2) D.swap = { t: now, swapped: sw, rate: Math.max(0, (sw - D.swap.swapped) / (now - D.swap.t)) };
     return { rate: D.swap.rate, total: sw };
   }
 
-  function renderColumn(s) {
-    const stage = $("wc-stage"), wrap = $("wc-img"), overlay = $("wc-overlay"), empty = $("wc-empty");
-    const read = $("wc-read"), meta = $("wc-meta"), stats = $("wc-stats"), cursor = $("wc-cursor");
-    if (!wrap || !overlay || !stage) return;
-    const t = D.telem;
-    if (!t) {
-      stage.classList.add("is-empty");
-      if (empty) empty.hidden = false;
-      if (stats) stats.innerHTML = "";
-      if (meta) meta.textContent = "No telemetry page for this model yet. The engine writes one page per port only while a page watches.";
-      if (read) { read.textContent = "Nothing to inspect until the engine page appears"; read.dataset.tier = ""; }
-      if (cursor) cursor.classList.remove("on");
-      D.order = null;
-      return;
-    }
-    stage.classList.remove("is-empty");
-    if (empty) empty.hidden = true;
-    const h = t.header;
-    const res = HC.waterColumn(wrap, overlay, {
-      cells: t.cells, prior: t.prior, nLayers: t.nLayers, nExperts: t.nExperts,
-      lens: D.lens, vramPerLayer: t.vramPerLayer, swaps: h.xq_now || 0, loaned: h.loaned || 0,
-    });
-    D.order = res.order;
-    recordStats(s, h, t);
-    const sr = swapInfo(h);
+  function paintColumn() {
+    const stage = $("wc-stage"), wrap = $("wc-img"), overlay = $("wc-overlay"), meta = $("wc-meta");
+    const h = D.target.column && D.target.column.h, t = D.target.column && D.target.column.t;
+    if (!stage || !wrap || !overlay || !t) return;
     const lensName = D.lens === "strat" ? "water column" : D.lens === "canon" ? "canonical id" : "prior drift";
-    if (meta) meta.textContent = `${t.nLayers} layers, ${t.nExperts} experts, ${n0(h.n_routed)} routed per token, lens ${lensName}. Swap rate ${sr.rate != null ? n1(sr.rate) + " /s" : "-"}, in flight ${n0(h.xq_now)}, swapped ${n0(h.xq_swapped)}, noplace ${n0(h.xq_noplace)}${h.xq_saturated ? ", saturated" : ""}.`;
-    for (const b of document.querySelectorAll("#lens-row button[data-lens]")) b.setAttribute("aria-pressed", String(b.dataset.lens === D.lens));
+    if (meta) {
+      const txt = `${t.nLayers} layers, ${t.nExperts} experts, ${TN.text("wc.nRouted", "int")} routed per token, lens ${lensName}. Swap rate ${TN.text("wc.swapRate", "n1")} /s, in flight ${TN.text("wc.xqNow", "int")}, swapped ${TN.text("wc.xqSwapped", "int")}, noplace ${n0(h.xq_noplace)}${h.xq_saturated ? ", saturated" : ""}.`;
+      if (meta.textContent !== txt) meta.textContent = txt;
+    }
+    const sparks = E.reduced && D.sparks.length ? D.sparks : (D.sparks.length ? D.sparks : null);
+    HC.waterColumn(wrap, overlay, {
+      cells: t.cells, prior: t.prior, nLayers: t.nLayers, nExperts: t.nExperts,
+      lens: D.lens, vramPerLayer: t.vramPerLayer, quota: A.quota.value || t.vramPerLayer,
+      priorCounts: A.priorCounts.value || undefined,
+      blendP: E.reduced ? 1 : wcAnim.p,
+      fromRGB: D.wcFrom, outRGB: D.wcOut, order: D.order,
+      sparks: sparks && D.sparks.length ? D.sparks : null,
+      counts: { res: TN.value("wc.resCount") || 0, pin: TN.value("wc.pinned") || 0 },
+      loaned: h.loaned || 0,
+    });
   }
 
   function hoverColumn(ev) {
@@ -332,9 +519,56 @@
 
   // ------------------------------------------------------------------------------------------------ C: spine + progress
   function renderSpine(s) {
-    const canvas = $("spine-canvas"), info = $("spine-info"), noteEl = $("spine-note");
-    if (!canvas || !info) return;
-    const c = paintColors(), h = D.telem && D.telem.header, arch = archInfo(s);
+    const info = $("spine-info"), noteEl = $("spine-note");
+    const c = paintColors(), h = D.telem && D.telem.header, arch = archInfo(s), e = eng(s);
+    if (noteEl) noteEl.textContent = arch.note;
+    D.target.spine = { arch, h };
+    const cur = (h && h.stage_detail != null && h.stage_detail >= 0 && h.stage_detail < arch.nL) ? Number(h.stage_detail) : null;
+    E.retarget(A.cursor, cur, DUR);
+    if (info) {
+      let rows;
+      if (h) {
+        TN.set("sp.layers", h.n_layers);
+        TN.set("sp.experts", h.n_experts);
+        TN.set("sp.routed", h.n_routed);
+        TN.set("sp.detail", h.stage_detail >= 0 ? h.stage_detail : null);
+        TN.set("sp.chunk", h.stage_chunk >= 0 ? h.stage_chunk : null);
+        TN.set("sp.beats", h.stage_beats);
+        TN.set("sp.ticks", h.stage_ticks);
+        TN.set("sp.age", h.stage_age_ms >= 0 ? h.stage_age_ms / 1000 : null);
+        rows = [
+          ["Architecture", esc(arch.family)],
+          ["Layers, experts", `${TS("sp.layers", "int")}, ${TS("sp.experts", "int")} experts`],
+          ["Routed per token", TS("sp.routed", "int")],
+          ["Stage", h.stage ? esc(h.stage) : "-"],
+          ["Detail layer", h.stage_detail >= 0 ? TS("sp.detail", "int") : "-"],
+          ["Prompt chunk", h.stage_chunk >= 0 ? ["token ", TS("sp.chunk", "int")] : "-"],
+          ["Beats, ticks", `${TS("sp.beats", "int")}, ${TS("sp.ticks", "int")}`],
+          ["Stage age", h.stage_age_ms >= 0 ? TS("sp.age", "secs") : "-"],
+        ];
+      } else {
+        rows = [
+          ["Architecture", esc(arch.family)],
+          ["Live cursor", "Waiting for the engine telemetry page"],
+          ["On card", s.active ? `${(activeModel(s) || {}).state || "-"}${e.expert_slots != null ? ", " + n0(e.expert_slots) + " expert slots" : ""}` : "No model on the card"],
+          ["QSA bypass, k_mid_ada, PLE depth", "Not exported"],
+        ];
+      }
+      const html = `<dl class="deck-kv">${rows.map(([k, v]) => {
+        const val = Array.isArray(v) ? v.join("") : v;
+        const isDash = val === "-";
+        return `<dt>${esc(k)}</dt><dd class="${isDash ? "dash" : ""}">${isDash ? "-" : val}</dd>`;
+      }).join("")}</dl>`;
+      if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
+    }
+    D.dirty.spine = true;
+  }
+
+  function paintSpine() {
+    const canvas = $("spine-canvas");
+    const sp = D.target.spine;
+    if (!canvas || !sp) return;
+    const c = paintColors(), arch = sp.arch, h = sp.h;
     const ctx = canvas.getContext("2d");
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = Math.max(280, Math.round(canvas.parentElement?.clientWidth || 560));
@@ -345,28 +579,31 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, ht);
     const pad = 12;
-    if (noteEl) noteEl.textContent = arch.note;
     if (arch.kinds && arch.kinds.length) {
       const nL = arch.kinds.length;
       const top = 20, bh = 44, bw = (w - pad * 2) / nL;
-      const detail = h ? h.stage_detail : null;
-      const cursor = (detail != null && detail >= 0 && detail < nL) ? detail : -1;
+      const cval = A.cursor.value == null ? null : Math.max(0, Math.min(nL - 1, A.cursor.value));
       for (let l = 0; l < nL; l++) {
         const qsa = arch.kinds[l] !== "GDN";
         const x = Math.round(pad + l * bw) + 1, bwid = Math.max(2, Math.round(bw - 2));
-        ctx.fillStyle = l === cursor ? c.warn : qsa ? c.accent : c.raised;
+        ctx.fillStyle = cval != null && Math.round(cval) === l ? c.warn : qsa ? c.accent : c.raised;
         ctx.beginPath(); ctx.roundRect(x, top, bwid, bh, 2); ctx.fill();
       }
       if (arch.ple != null && arch.ple < nL) {
         const px = Math.round(pad + arch.ple * bw) + 1;
         ctx.fillStyle = c.loan; ctx.fillRect(px, top - 5, Math.max(3, Math.round(bw) - 2), 3);
       }
+      if (cval != null) {
+        const cx = Math.round(pad + ((cval + 0.5) / nL) * (w - pad * 2)) + 0.5;
+        ctx.strokeStyle = c.warn; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(cx, top - 3); ctx.lineTo(cx, top + bh + 3); ctx.stroke();
+      }
       ctx.fillStyle = c.fg2; ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "middle";
       ctx.textAlign = "left"; ctx.fillText("0", pad, top + bh + 14);
       ctx.textAlign = "right"; ctx.fillText(String(nL - 1), w - pad, top + bh + 14);
       ctx.textAlign = "left"; ctx.fillStyle = c.fg3;
       ctx.fillText(arch.shortNote || arch.family, pad, 9);
-      if (cursor >= 0) { ctx.textAlign = "right"; ctx.fillStyle = c.warn; ctx.fillText(`Layer ${cursor}`, w - pad, 9); ctx.textAlign = "left"; }
+      if (cval != null) { ctx.textAlign = "right"; ctx.fillStyle = c.warn; ctx.fillText(`Layer ${Math.round(cval)}`, w - pad, 9); ctx.textAlign = "left"; }
     } else if (arch.groups) {
       const total = arch.groups.reduce((a, g) => a + g.n, 0) || 1;
       let x = pad;
@@ -392,36 +629,67 @@
       ctx.fillText("The layer schematic appears with a model on the card", w / 2, ht / 2);
       ctx.textAlign = "left";
     }
-    const e = eng(s);
-    const rows = h ? [
-      ["Architecture", arch.family],
-      ["Layers, experts", `${n0(h.n_layers)}, ${n0(h.n_experts)} experts`],
-      ["Routed per token", n0(h.n_routed)],
-      ["Stage", h.stage || "-"],
-      ["Detail layer", h.stage_detail >= 0 ? n0(h.stage_detail) : "-"],
-      ["Prompt chunk", h.stage_chunk >= 0 ? "token " + n0(h.stage_chunk) : "-"],
-      ["Beats, ticks", `${n0(h.stage_beats)}, ${n0(h.stage_ticks)}`],
-      ["Stage age", h.stage_age_ms >= 0 ? secs(h.stage_age_ms / 1000) : "-"],
-    ] : [
-      ["Architecture", arch.family],
-      ["Live cursor", "Waiting for the engine telemetry page"],
-      ["On card", s.active ? `${(activeModel(s) || {}).state || "-"}${e.expert_slots != null ? ", " + n0(e.expert_slots) + " expert slots" : ""}` : "No model on the card"],
-      ["QSA bypass, k_mid_ada, PLE depth", "Not exported"],
-    ];
-    const html = `<dl class="deck-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
-    if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
+    void h;
   }
 
   // ------------------------------------------------------------------------------------------------ D: verify funnel
   function renderFunnel(s) {
     const canvas = $("funnel-canvas"), info = $("funnel-info");
     if (!canvas || !info) return;
-    const c = paintColors(), h = D.telem && D.telem.header, e = eng(s);
-    const list = reqs(s), r = list.slice(-1)[0] || null;
+    const h = D.telem && D.telem.header, e = eng(s);
+    const list = reqs(s);
     const S = (h && h.spec_S) || e.spec || 0;
     const Smtp = (h && h.spec_S_mtp) || e.mtp_max || S;
     const policy = h ? ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-" : "-";
     const drafter = e.drafter || (e.spec ? "MTP" : "-");
+    const costs = (h && h.draft_cost_us) || [];
+    const costsTarget = costs.length ? costs.map((v) => Number(v) || 0) : null;
+    E.retarget(A.costs, costsTarget, DUR);
+    const rows = list.filter((q) => q.drafts_offered > 0).slice(-12);
+    let bins = null;
+    if (rows.length) {
+      bins = [0, 0, 0, 0, 0];
+      for (const q of rows) { const f = Math.max(0, Math.min(1, q.drafts_accepted / q.drafts_offered)); bins[Math.min(4, Math.floor(f * 5))]++; }
+    }
+    E.retarget(A.hist, bins, DUR);
+    const costNow = costs.length > Math.min(S || 8, 16) ? (costs[Math.min(S || 8, 16)] || 0) / 1000 : null;
+    const lr = lastLive(s);
+    const rAcc = list.slice().reverse().find((q) => q.drafts_offered > 0) || null;
+    const draftLen = slots(s).some((x) => x.draft_len != null) ? Math.max(...slots(s).map((x) => x.draft_len || 0)) : null;
+    TN.set("fn.costAtS", costNow != null && costNow > 0 ? costNow : null);   // ms
+    TN.set("fn.pcie", lr.pcie_rx != null ? lr.pcie_rx : null);
+    TN.set("fn.draftLen", draftLen);
+    if (rAcc) {
+      TN.set("fn.accAcc", rAcc.drafts_accepted);
+      TN.set("fn.accOff", rAcc.drafts_offered);
+      TN.set("fn.accPct", rAcc.drafts_accepted / rAcc.drafts_offered);
+    } else {
+      TN.set("fn.accAcc", null); TN.set("fn.accOff", null); TN.set("fn.accPct", null);
+    }
+    const rowsInfo = [
+      ["Drafts last request", rAcc ? `${TS("fn.accAcc", "int")} of ${TS("fn.accOff", "int")} kept, ${TS("fn.accPct", "pct")}` : "-"],
+      ["Draft length, slots", draftLen != null ? TS("fn.draftLen", "n1") : "-"],
+      ["Drafter, policy", `${esc(drafter || "-")}, ${esc(policy)}`],
+      ["Suffix draft", h ? `${n0(h.suffix_draft)} tokens, hits -` : "-"],
+      ["Window cost at S", costNow != null && costNow > 0 ? TS("fn.costAtS", "ms") : "-"],
+      ["PCIe host to card", lr.pcie_rx != null ? TS("fn.pcie", "mbps") : "-"],
+      ["Not exported", "Per-position survival, per-window acceptance histogram, bytes per window"],
+    ];
+    const html = `<dl class="deck-kv">${rowsInfo.map(([k, v]) => {
+      const isDash = v === "-";
+      return `<dt>${esc(k)}</dt><dd class="${isDash || k === "Not exported" ? "dash" : ""}">${isDash ? "-" : v}</dd>`;
+    }).join("")}</dl>`;
+    if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
+    D.target.funnel = { S, Smtp, rows: rows.length };
+    D.dirty.funnel = true;
+  }
+
+  function paintFunnel() {
+    const canvas = $("funnel-canvas");
+    const fn = D.target.funnel;
+    if (!canvas || !fn) return;
+    const c = paintColors();
+    const S = fn.S, Smtp = fn.Smtp;
     const ctx = canvas.getContext("2d");
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const w = Math.max(280, Math.round(canvas.parentElement?.clientWidth || 380));
@@ -434,7 +702,6 @@
     const pad = 12, half = (w - pad * 3) / 2;
     const lx = pad, rx = pad * 2 + half;
     ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "top";
-    // verify survival by position: not exported, drawn as dashes
     ctx.fillStyle = c.fg2; ctx.fillText(`Verify S ${S || "-"}, MTP window ${Smtp || "-"}`, lx, 4);
     const n = Math.max(1, Math.min(S || 8, 8));
     const bw = (half - 4) / n;
@@ -448,9 +715,9 @@
     }
     ctx.textAlign = "left"; ctx.fillStyle = c.fg3; ctx.textBaseline = "top";
     ctx.fillText("Per-position survival not exported", lx, 96);
-    // window cost bars from draft_cost_us
+    // window cost bars (tweened array)
     ctx.fillStyle = c.fg2; ctx.fillText("Window cost, measured policy", rx, 4);
-    const costs = (h && h.draft_cost_us) || [];
+    const costs = A.costs.value || [];
     let maxUs = 0;
     for (let t = 1; t <= Math.min(16, costs.length - 1); t++) if (costs[t] > maxUs) maxUs = costs[t];
     const nw = Math.max(1, Math.min(16, S || 8));
@@ -466,17 +733,16 @@
       }
       ctx.fillStyle = c.fg3; ctx.textAlign = "left"; ctx.fillText(`t${t}`, x, 86);
     }
-    // draft acceptance histogram from the last requests (real request rows only)
-    const rows = list.filter((q) => q.drafts_offered > 0).slice(-12);
+    // acceptance histogram (tweened bin counts)
+    const bins = A.hist.value;
     ctx.fillStyle = c.fg2; ctx.textBaseline = "top"; ctx.textAlign = "left";
-    ctx.fillText(rows.length ? `Acceptance rate, last ${rows.length} requests` : "Acceptance rate", pad, 116);
-    if (rows.length) {
-      const bins = [0, 0, 0, 0, 0];
-      for (const q of rows) { const f = Math.max(0, Math.min(1, q.drafts_accepted / q.drafts_offered)); bins[Math.min(4, Math.floor(f * 5))]++; }
-      const base = 160, top = 130, hmax = 26, bw2 = (w - pad * 2) / 5;
-      let mx = Math.max(...bins, 1);
+    ctx.fillText(fn.rows ? `Acceptance rate, last ${fn.rows} requests` : "Acceptance rate", pad, 116);
+    if (bins) {
+      const base = 160, hmax = 26, bw2 = (w - pad * 2) / 5;
+      let mx = 1;
+      for (const b of bins) if (b > mx) mx = b;
       for (let i = 0; i < 5; i++) {
-        const x = pad + i * bw2 + 2, bh = bins[i] ? Math.max(2, Math.round((bins[i] / mx) * hmax)) : 0;
+        const x = pad + i * bw2 + 2, bh = bins[i] > 0.02 ? Math.max(2, Math.round((bins[i] / mx) * hmax)) : 0;
         if (bh) { ctx.fillStyle = c.accent; ctx.beginPath(); ctx.roundRect(x, base - bh, Math.min(24, bw2 - 10), bh, [2, 2, 0, 0]); ctx.fill(); }
         ctx.fillStyle = c.fg3; ctx.font = '10px "Geist Mono", ui-monospace, monospace';
         ctx.fillText(`${i * 20}-${(i + 1) * 20}%`, x, base + 2);
@@ -485,21 +751,6 @@
       ctx.fillStyle = c.fg3; ctx.textBaseline = "top";
       ctx.fillText("No draft acceptance rows yet", pad, 132);
     }
-    const lr = lastLive(s);
-    const costNow = costs[Math.min(S || 8, 16)] || 0;
-    const draftLen = slots(s).some((x) => x.draft_len != null) ? Math.max(...slots(s).map((x) => x.draft_len || 0)) : null;
-    const rAcc = list.slice().reverse().find((q) => q.drafts_offered > 0) || null;
-    const rowsInfo = [
-      ["Drafts last request", rAcc ? `${n0(rAcc.drafts_accepted)} of ${n0(rAcc.drafts_offered)} kept, ${pct(rAcc.drafts_accepted / rAcc.drafts_offered)}` : "-"],
-      ["Draft length, slots", draftLen != null ? n1(draftLen) : "-"],
-      ["Drafter, policy", `${drafter || "-"}, ${policy}`],
-      ["Suffix draft", h ? `${n0(h.suffix_draft)} tokens, hits -` : "-"],
-      ["Window cost at S", costNow > 0 ? `${n1(costNow / 1000)} ms` : "-"],
-      ["PCIe host to card", lr.pcie_rx != null ? `${n1(lr.pcie_rx)} MB/s` : "-"],
-      ["Not exported", "Per-position survival, per-window acceptance histogram, bytes per window"],
-    ];
-    const html = `<dl class="deck-kv">${rowsInfo.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" || k === "Not exported" ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
-    if (info.dataset.html !== html) { info.dataset.html = html; info.innerHTML = html; }
   }
 
   // ------------------------------------------------------------------------------------------------ D2: roofline
@@ -507,68 +758,128 @@
     const el = $("roofline");
     if (!el) return;
     const lr = lastLive(s), h = D.telem && D.telem.header, g = (s.static && s.static.gpus && s.static.gpus[0]) || null;
-    const pciePeak = 31.5;                          // GB/s per direction, PCIe 4.0 x16 (spec)
-    const pcieMeas = lr.pcie_rx != null ? lr.pcie_rx / 1000 : null;   // NVML MB/s -> GB/s
-    const bar = (val, peak) => {
-      if (val == null) return `<div class="roof-bar na" role="img" aria-label="not exported"><i style="width:0"></i></div>`;
-      const f = Math.max(0, Math.min(1, val / peak));
-      return `<div class="roof-bar" role="img" aria-label="${esc(pct(f))} of peak"><i style="width:${(f * 100).toFixed(1)}%"></i></div>`;
-    };
-    const rows = [
-      { name: "GDDR6X", peak: "1,008 GB/s", val: null, peakNum: 1008,
-        note: "achieved bandwidth not exported" },
-      { name: "PCIe 4.0 x16", peak: "31.5 GB/s per direction", val: pcieMeas, peakNum: pciePeak,
-        note: pcieMeas != null ? `${n1(pcieMeas)} GB/s measured, host to card (NVML)` : "no NVML PCIe reading" },
-      { name: "DDR5 host", peak: "25.0 GB/s reference", val: null, peakNum: 25,
-        note: "achieved bandwidth not exported; pinned RAM " + (h ? gib(h.ram_pinned) : "-") },
-    ];
-    const html = rows.map((r) => `<div class="roof-row">
-        <div class="roof-h"><span>${esc(r.name)}</span><b class="num">${esc(r.peak)}</b></div>
-        ${bar(r.val, r.peakNum)}
-        <div class="hint">${esc(r.note)}</div>
-      </div>`).join("") + `<dl class="deck-kv roof-kv">
+    const pciePeak = 31.5;
+    const pcieMeas = lr.pcie_rx != null ? lr.pcie_rx / 1000 : null;
+    E.retarget(A.pcie, pcieMeas, DUR);
+    TN.set("rf.pcie", pcieMeas);
+    TN.set("rf.decode", lr.tok_s);
+    TN.set("rf.clock", lr.clock_sm);
+    TN.set("rf.power", lr.gpu_power);
+    TN.set("rf.temp", lr.gpu_temp);
+    TN.set("rf.pinned", h ? h.ram_pinned : null);
+    const html = `
+      <div class="roof-row">
+        <div class="roof-h"><span>GDDR6X</span><b class="num">1,008 GB/s</b></div>
+        <div class="roof-bar na" role="img" aria-label="not exported"><i style="transform:scaleX(0)"></i></div>
+        <div class="hint">achieved bandwidth not exported</div>
+      </div>
+      <div class="roof-row">
+        <div class="roof-h"><span>PCIe 4.0 x16</span><b class="num">31.5 GB/s per direction</b></div>
+        <div class="roof-bar" role="img" aria-label="measured PCIe rate"><i id="roof-pcie-fill" style="transform:scaleX(0)"></i></div>
+        <div class="hint">${pcieMeas != null ? `${TS("rf.pcie", "gbs")} measured, host to card (NVML)` : "no NVML PCIe reading"}</div>
+      </div>
+      <div class="roof-row">
+        <div class="roof-h"><span>DDR5 host</span><b class="num">25.0 GB/s reference</b></div>
+        <div class="roof-bar na" role="img" aria-label="not exported"><i style="transform:scaleX(0)"></i></div>
+        <div class="hint">achieved bandwidth not exported; pinned RAM ${TS("rf.pinned", "gib")}</div>
+      </div>
+      <dl class="deck-kv roof-kv">
         <dt>Operational intensity</dt><dd class="dash">- FLOPs per token not exported</dd>
-        <dt>Decode rate</dt><dd>${lr.tok_s != null ? n1(lr.tok_s) + " tok/s" : "-"}</dd>
-        <dt>Card clock, power, temp</dt><dd>${lr.clock_sm != null ? n0(lr.clock_sm) + " MHz" : "-"}, ${lr.gpu_power != null ? Math.round(lr.gpu_power) + " W" : "-"}, ${lr.gpu_temp != null ? Math.round(lr.gpu_temp) + " °C" : "-"}</dd>
+        <dt>Decode rate</dt><dd>${lr.tok_s != null ? `${TS("rf.decode", "n1")} tok/s` : "-"}</dd>
+        <dt>Card clock, power, temp</dt><dd>${lr.clock_sm != null ? TS("rf.clock", "mhz") : "-"}, ${lr.gpu_power != null ? TS("rf.power", "w") : "-"}, ${lr.gpu_temp != null ? TS("rf.temp", "c") : "-"}</dd>
         <dt>Card</dt><dd>${g ? esc(String(g.name).replace("NVIDIA GeForce ", "")) : "-"}</dd>
       </dl>`;
     if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+    D.target.roofline = { pciePeak };
+    D.dirty.roofline = true;
+  }
+
+  function paintRoofline() {
+    const el = $("roof-pcie-fill");
+    if (!el) return;
+    const v = A.pcie.value, peak = (D.target.roofline && D.target.roofline.pciePeak) || 31.5;
+    const f = v == null ? 0 : Math.max(0, Math.min(1, v / peak));
+    const tf = `scaleX(${f.toFixed(4)})`;
+    if (el.style.transform !== tf) el.style.transform = tf;
   }
 
   // ------------------------------------------------------------------------------------------------ E: KV and conversation tree
+  function slotChannel(id) {
+    let ch = D.slotCh.get(id);
+    if (!ch) { ch = E.channel(null); D.slotCh.set(id, ch); }
+    return ch;
+  }
+
   function renderKV(s) {
     const el = $("kv-tree");
     if (!el) return;
     const e = eng(s), m = (s && s.metrics) || {}, cv = m.conversation || {}, t = m.totals || {};
     const h = D.telem && D.telem.header;
     const sl = slots(s);
-    const parked = [
-      ["Parked chats", cv.parked != null ? `${n0(cv.parked)}, ${gib(cv.bytes)}` : "-"],
-      ["Evictions", cv.evictions != null ? n0(cv.evictions) : "-"],
-      ["Last restore", cv.restored != null ? `${tok(cv.restored)} tokens${cv.restored_ms != null ? ", " + secs(cv.restored_ms / 1000) : ""}` : "-"],
-      ["Cache budget", e.conversation_cache_mib != null ? `${e.conversation_cache_mib} MiB, ${e.conversation_cache_slots ?? "-"} slots` : "-"],
-      ["Pinned RAM", h ? gib(h.ram_pinned) : "-"],
-    ];
+    const liveIds = new Set();
+    const slotHtml = sl.map((x) => {
+      const id = x.id;
+      liveIds.add(id);
+      const ratio = x.n_ctx ? Math.max(0, Math.min(1, (x.ctx_used || 0) / x.n_ctx)) : null;
+      E.retarget(slotChannel(id), ratio, DUR);
+      TN.set(`kv.slotUsed.${id}`, x.ctx_used);
+      TN.set(`kv.slotN.${id}`, x.n_ctx);
+      return `<div class="kv-slot"><div class="row"><span>Slot ${esc(id)}${id === 0 ? (x.is_processing ? " active" : " idle") : ""}</span><span>${esc(x.state || "-")}, ${TS(`kv.slotUsed.${id}`, "tok")} of ${TS(`kv.slotN.${id}`, "tok")}</span></div><div class="kv-bar" aria-hidden="true"><i data-slot-bar="${esc(id)}" style="transform:scaleX(0)"></i></div></div>`;
+    }).join("");
+    for (const id of [...D.slotCh.keys()]) if (!liveIds.has(id)) { E.retarget(D.slotCh.get(id), null, DUR); D.slotCh.delete(id); }
     const reuse = t.prompt ? t.reused / t.prompt : null;
+    TN.set("kv.kvRes", e.kv_resident);
+    TN.set("kv.kvCeil", e.elastic_kv_ceiling != null ? e.elastic_kv_ceiling : (h ? h.kv_ceiling : null));
+    TN.set("kv.reusePct", reuse);
+    TN.set("kv.reused", t.reused);
+    TN.set("kv.prompt", t.prompt);
+    TN.set("kv.parked", cv.parked);
+    TN.set("kv.parkedBytes", cv.bytes);
+    TN.set("kv.evictions", cv.evictions);
+    TN.set("kv.restored", cv.restored);
+    TN.set("kv.restoredMs", cv.restored_ms != null ? cv.restored_ms / 1000 : null);
+    TN.set("kv.cacheMib", e.conversation_cache_mib);
+    TN.set("kv.cacheSlots", e.conversation_cache_slots);
+    TN.set("kv.pinnedRam", h ? h.ram_pinned : null);
+    TN.set("kv.ssdBytes", h ? h.ssd_spill_bytes : null);
+    TN.set("kv.ssdExperts", h ? h.ssd_spill_experts : null);
+    const row = (label, valHtml) => `<div class="row"><span>${esc(label)}</span><span>${valHtml}</span></div>`;
     const gpuRows = [
-      ...sl.map((x) => `<div class="row"><span>Slot ${esc(x.id)}${x.id === 0 ? (x.is_processing ? " active" : " idle") : ""}</span><span>${esc(x.state || "-")}, ${tok(x.ctx_used)} of ${tok(x.n_ctx)}</span></div>`),
-      ["KV cells", `${n0(e.kv_resident)} resident, ${dash(e.kv)}`],
-      ["KV ceiling", e.elastic_kv_ceiling != null ? `${n0(e.elastic_kv_ceiling)} cells` : (h && h.kv_ceiling ? `${n0(h.kv_ceiling)} cells` : "-")],
-      ["Prompt reuse", reuse != null ? `${pct(reuse)}, ${tok(t.reused)} of ${tok(t.prompt)}` : "-"],
-    ];
+      slotHtml,
+      row("KV cells", `${TS("kv.kvRes", "int")} resident, ${esc(dash(e.kv))}`),
+      row("KV ceiling", e.elastic_kv_ceiling != null || (h && h.kv_ceiling) ? `${TS("kv.kvCeil", "int")} cells` : "-"),
+      row("Prompt reuse", reuse != null ? `${TS("kv.reusePct", "pct")}, ${TS("kv.reused", "tok")} of ${TS("kv.prompt", "tok")}` : "-"),
+    ].join("");
+    const parked = [
+      row("Parked chats", cv.parked != null ? `${TS("kv.parked", "int")}, ${TS("kv.parkedBytes", "gib")}` : "-"),
+      row("Evictions", cv.evictions != null ? TS("kv.evictions", "int") : "-"),
+      row("Last restore", cv.restored != null ? `${TS("kv.restored", "tok")} tokens${cv.restored_ms != null ? ", " + TS("kv.restoredMs", "secs") : ""}` : "-"),
+      row("Cache budget", e.conversation_cache_mib != null ? `${TS("kv.cacheMib", "n0")} MiB, ${e.conversation_cache_slots ?? "-"} slots` : "-"),
+      row("Pinned RAM", h ? TS("kv.pinnedRam", "gib") : "-"),
+    ].join("");
     const nvme = [
-      ["Checkpoints", "Not exported"],
-      ["SSD expert spill", h ? `${gib(h.ssd_spill_bytes)}, ${n0(h.ssd_spill_experts)} experts` : "-"],
-      ["NVMe capacity, mmap", "Not exported"],
-    ];
-    const rowsHtml = (rows) => rows.map((r) => Array.isArray(r)
-      ? `<div class="row"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`
-      : r).join("");
+      row("Checkpoints", "Not exported"),
+      row("SSD expert spill", h ? `${TS("kv.ssdBytes", "gib")}, ${TS("kv.ssdExperts", "int")} experts` : "-"),
+      row("NVMe capacity, mmap", "Not exported"),
+    ].join("");
     const html = `
-      <div class="kv-tier"><h4>GPU slots</h4>${rowsHtml(gpuRows)}${sl.length ? "" : '<div class="hint">No slots reported</div>'}</div>
-      <div class="kv-tier"><h4>Pinned RAM parked</h4>${rowsHtml(parked)}</div>
-      <div class="kv-tier"><h4>NVMe checkpoints</h4>${rowsHtml(nvme)}<div class="hint">Checkpoint state and NVMe cache hits are not exported</div></div>`;
+      <div class="kv-tier"><h4>GPU slots</h4>${gpuRows}${sl.length ? "" : '<div class="hint">No slots reported</div>'}</div>
+      <div class="kv-tier"><h4>Pinned RAM parked</h4>${parked}</div>
+      <div class="kv-tier"><h4>NVMe checkpoints</h4>${nvme}<div class="hint">Checkpoint state and NVMe cache hits are not exported</div></div>`;
     if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+    D.dirty.kv = true;
+  }
+
+  function paintKV() {
+    const el = $("kv-tree");
+    if (!el) return;
+    for (const [id, ch] of D.slotCh) {
+      const bar = el.querySelector(`[data-slot-bar="${CSS.escape(String(id))}"]`);
+      if (!bar) continue;
+      const v = ch.value == null ? 0 : Math.max(0, Math.min(1, ch.value));
+      const tf = `scaleX(${v.toFixed(4)})`;
+      if (bar.style.transform !== tf) bar.style.transform = tf;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ F: fleet dock
@@ -576,26 +887,24 @@
     const c = paintColors(), card = cardOf(m), ll = lastLive(s), e = eng(s);
     const on = s.active === m.name;
     const total = ll.vram_total || 0;
-    let staticB = null, expertsB = null, kvB = null, note = "";
+    let staticB = null, expertsB = null, kvB = null;
     if (card && card.all_but_drafter && card.all_but_drafter.bytes != null) {
       const pleB = (card.ple && card.ple.bytes) || 0;
       const expB = (card.components && card.components.experts && card.components.experts.bytes) || 0;
       staticB = Math.max(0, card.all_but_drafter.bytes - pleB - expB);
       expertsB = (on && e.expert_cache_mib != null) ? e.expert_cache_mib * 2 ** 20 : expB;
       kvB = total > 0 ? Math.max(0, total - staticB - expertsB) : null;
-      note = on && e.expert_cache_mib != null ? "static from card, VRAM experts live, rest is KV budget and free" : "from card bytes, rest is KV budget and free";
     } else if (on && total > 0) {
       const used = ll.vram_used || 0;
       expertsB = (e.expert_cache_mib || 0) * 2 ** 20;
       staticB = Math.max(0, used - expertsB);
       kvB = Math.max(0, total - staticB - expertsB);
-      note = "live VRAM split, no card";
     }
     if (total <= 0 || staticB == null) {
       return `<div class="strat" title="No card and no live VRAM total" aria-hidden="true"><i style="width:100%;background:var(--color-rule)"></i></div>`;
     }
     const seg = (b, col) => b > 0 ? `<i style="width:${Math.min(100, b / total * 100).toFixed(2)}%;background:${col}"></i>` : "";
-    const title = `Static ${gib(staticB)}, VRAM experts ${gib(expertsB)}, KV budget and free ${gib(kvB)} of ${gib(total)}. ${note}.`;
+    const title = `Static ${gib(staticB)}, VRAM experts ${gib(expertsB)}, KV budget and free ${gib(kvB)} of ${gib(total)}.`;
     return `<div class="strat" title="${esc(title)}" role="img" aria-label="${esc(title)}">${seg(staticB, c.static)}${seg(expertsB, c.tail)}${seg(kvB, c.head)}</div>`;
   }
 
@@ -609,7 +918,10 @@
     const lr = lastLive(s);
     const liveTok = on && lr.tok_s != null ? lr.tok_s : null;
     const mean = stats && stats[m.name] ? stats[m.name].decode_mean : null;
-    const speedTxt = liveTok != null ? `${n1(liveTok)} tok/s live` : mean ? `${n1(mean)} tok/s mean` : "-";
+    const speed = liveTok != null ? liveTok : (mean && mean > 0 ? mean : null);
+    TN.set(`bl.${m.name}.speed`, speed);
+    const speedHtml = speed != null
+      ? `${TS(`bl.${m.name}.speed`, "toks")} tok/s ${liveTok != null ? "live" : "mean"}` : "-";
     let pillHtml = "";
     if (pill) {
       const extra = [pill.priority, pill.turn_s ? "turn " + secs(pill.turn_s) : null].filter(Boolean).join(", ");
@@ -621,7 +933,7 @@
     return `<div class="blade ${on ? "on" : ""}" style="--c:${col}" data-blade="${esc(m.name)}">
       <div class="bh"><span class="dot" data-s="${esc(m.state)}"></span><span class="bn">${esc(m.label || m.name)}</span><span class="bst">${esc(m.state === "ready" ? (on ? "active" : "ready") : m.state || "-")}</span></div>
       <div class="bsub">${esc(sub)}</div>
-      <div class="bnum"><span>bpw <b>${bpw != null ? n1(bpw) : "-"}</b></span><span>KLD <b>${kld != null ? n5(kld) : "-"}</b></span><span>${esc(speedTxt)}</span></div>
+      <div class="bnum"><span>bpw <b>${bpw != null ? n1(bpw) : "-"}</b></span><span>KLD <b>${kld != null ? n5(kld) : "-"}</b></span><span>${speedHtml}</span></div>
       ${pillHtml ? `<div class="state-line">${pillHtml}</div>` : ""}
       ${stratBar(m, s)}
     </div>`;
@@ -634,7 +946,6 @@
     if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   }
 
-  // used by app.js fleet cards too
   function metaHtml(m, s) {
     const card = cardOf(m), pill = leasePill(s, m);
     const bpw = card && card.body ? card.body.bpw : null, kld = card ? card.kld : null;
@@ -648,78 +959,49 @@
 
   // ------------------------------------------------------------------------------------------------ Kernel & Slot X-Ray
   function renderXray(s, stats) {
-    if (!$("deck-pane-xray") || $("deck-pane-xray").hidden) return;
     const c = paintColors(), h = D.telem && D.telem.header, arch = archInfo(s), t = D.telem, e = eng(s);
     const note = $("xray-arch-note");
     if (note) note.textContent = `${arch.family}. Static architecture schematic; the live cursor comes from the progress heartbeat.`;
-    // swimlane schematic
-    const canvas = $("xray-swim-canvas");
-    if (canvas) {
-      const ctx = canvas.getContext("2d");
-      const dpr = Math.min(devicePixelRatio || 1, 2);
-      const w = Math.max(320, Math.round(canvas.parentElement?.clientWidth || 900));
-      const lanes = arch.key === "mistral5" ? arch.groups.map((g) => ({ name: g.name, color: css(g.color), n: g.n, note: g.note }))
-        : arch.kinds && arch.kinds.length ? [
-          { name: "GDN mixer", color: c.raised, kind: "GDN" },
-          { name: arch.key === "qwen4exp" ? "QSA attention" : "gated attention", color: c.accent, kind: arch.key === "qwen4exp" ? "QSA" : "ATTN" },
-          { name: arch.key === "qwen4exp" ? "MoE routed experts" : "dense SwiGLU FFN", color: c.ram, kind: "all" },
-          { name: "Verify and MTP", color: c.loan, kind: "tail" },
-        ] : [{ name: arch.family, color: c.raised, kind: "none" }];
-      const topPad = 12, labW = 172, padR = 12;
-      const ht = 168, rowH = Math.floor((ht - topPad * 2) / lanes.length);
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
-        canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, ht);
-      ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "middle";
-      const tw = w - labW - padR;
-      const nL = arch.kinds ? arch.kinds.length : 0;
-      const detail = h ? h.stage_detail : null;
-      const cur = (nL > 0 && detail != null && detail >= 0 && detail < nL) ? detail : -1;
-      lanes.forEach((lane, i) => {
-        const y = topPad + i * rowH;
-        ctx.fillStyle = c.fg2; ctx.textAlign = "right";
-        ctx.fillText(lane.name, labW - 10, y + rowH / 2);
-        ctx.fillStyle = c.well; ctx.fillRect(labW, y + 3, tw, rowH - 6);
-        if (lane.kind && lane.kind !== "none" && nL > 0) {
-          const bw = tw / nL;
-          ctx.fillStyle = lane.color;
-          for (let l = 0; l < nL; l++) {
-            const hit = lane.kind === "all" || arch.kinds[l] === lane.kind || (lane.kind === "tail" && l === nL - 1);
-            if (!hit) continue;
-            if (lane.kind === "tail" && l !== nL - 1) continue;
-            ctx.beginPath(); ctx.roundRect(labW + l * bw + 1, y + 5, Math.max(1.5, bw - 2), rowH - 10, 1.5); ctx.fill();
-          }
-        } else if (lane.n) {
-          const f = lane.n / (arch.nL || 1);
-          ctx.fillStyle = lane.color;
-          ctx.beginPath(); ctx.roundRect(labW + 2, y + 5, Math.max(2, tw * f - 4), rowH - 10, 2); ctx.fill();
-        }
-        if (cur >= 0 && nL > 0) {
-          const x = Math.round(labW + ((cur + 0.5) / nL) * tw) + 0.5;
-          ctx.strokeStyle = c.warn; ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.moveTo(x, topPad - 2); ctx.lineTo(x, ht - topPad + 2); ctx.stroke();
-        }
-      });
-      ctx.textAlign = "left";
-    }
+    const lanes = arch.key === "mistral5" ? arch.groups.map((g) => ({ name: g.name, color: g.color, n: g.n, note: g.note }))
+      : arch.kinds && arch.kinds.length ? [
+        { name: "GDN mixer", color: "raised", kind: "GDN" },
+        { name: arch.key === "qwen4exp" ? "QSA attention" : "gated attention", color: "accent", kind: arch.key === "qwen4exp" ? "QSA" : "ATTN" },
+        { name: arch.key === "qwen4exp" ? "MoE routed experts" : "dense SwiGLU FFN", color: "ram", kind: "all" },
+        { name: "Verify and MTP", color: "loan", kind: "tail" },
+      ] : [{ name: arch.family, color: "raised", kind: "none" }];
+    D.target.xray = { arch, h, lanes };
     const timing = $("xray-timing");
     if (timing) {
-      const rows = h ? [
-        ["Live stage", h.stage || "-"],
-        ["Detail layer", h.stage_detail >= 0 ? `${n0(h.stage_detail)} of ${n0(h.n_layers)}` : "-"],
-        ["Prompt chunk", h.stage_chunk >= 0 ? "token " + n0(h.stage_chunk) : "-"],
-        ["Beats, ticks", `${n0(h.stage_beats)}, ${n0(h.stage_ticks)}`],
-        ["Stage age", h.stage_age_ms >= 0 ? secs(h.stage_age_ms / 1000) : "-"],
-        ["Sublane timings, overlap", "Not exported"],
-      ] : [
-        ["Architecture", arch.family],
-        ["Live cursor", "Waiting for the engine telemetry page"],
-        ["Static structure", arch.key === "mistral5" ? "72 sublayers (counts from docs/models/mistral5.md)" : arch.nL ? `${arch.nL} layers (static schematic)` : "-"],
-        ["Sublane timings, overlap", "Not exported"],
-      ];
-      const html = `<dl class="deck-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${v === "-" || k === "Sublane timings, overlap" ? "dash" : ""}">${esc(v)}</dd>`).join("")}</dl>
+      let rows;
+      if (h) {
+        TN.set("xr.stageDetail", h.stage_detail >= 0 ? h.stage_detail : null);
+        TN.set("xr.nLayers", h.n_layers);
+        TN.set("xr.stageChunk", h.stage_chunk >= 0 ? h.stage_chunk : null);
+        TN.set("xr.beats", h.stage_beats);
+        TN.set("xr.ticks", h.stage_ticks);
+        TN.set("xr.age", h.stage_age_ms >= 0 ? h.stage_age_ms / 1000 : null);
+        rows = [
+          ["Live stage", esc(h.stage || "-")],
+          ["Detail layer", h.stage_detail >= 0 ? `${TS("xr.stageDetail", "int")} of ${TS("xr.nLayers", "int")}` : "-"],
+          ["Prompt chunk", h.stage_chunk >= 0 ? ["token ", TS("xr.stageChunk", "int")] : "-"],
+          ["Beats, ticks", `${TS("xr.beats", "int")}, ${TS("xr.ticks", "int")}`],
+          ["Stage age", h.stage_age_ms >= 0 ? TS("xr.age", "secs") : "-"],
+          ["Sublane timings, overlap", "Not exported"],
+        ];
+      } else {
+        rows = [
+          ["Architecture", esc(arch.family)],
+          ["Live cursor", "Waiting for the engine telemetry page"],
+          ["Static structure", arch.key === "mistral5" ? "72 sublayers (counts from docs/models/mistral5.md)" : arch.nL ? `${arch.nL} layers (static schematic)` : "-"],
+          ["Sublane timings, overlap", "Not exported"],
+        ];
+      }
+      const html = `<dl class="deck-kv">${rows.map(([k, v]) => {
+        const isArr = Array.isArray(v);
+        const val = isArr ? v.join("") : v;
+        const isDash = val === "-";
+        return `<dt>${esc(k)}</dt><dd class="${isDash || k === "Sublane timings, overlap" ? "dash" : ""}">${isDash ? "-" : val}</dd>`;
+      }).join("")}</dl>
         <p class="hint">${esc(arch.note)}</p>`;
       if (timing.dataset.html !== html) { timing.dataset.html = html; timing.innerHTML = html; }
     }
@@ -805,99 +1087,250 @@
         </dl>`;
       if (sass.dataset.html !== html) { sass.dataset.html = html; sass.innerHTML = html; }
     }
-    void stats;
+    D.dirty.xray = true;
+    void c; void stats;
+  }
+
+  function paintXray() {
+    const canvas = $("xray-swim-canvas");
+    const xr = D.target.xray;
+    if (!canvas || !xr) return;
+    const c = paintColors(), h = xr.h, arch = xr.arch, lanes = xr.lanes;
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.round(canvas.parentElement?.clientWidth || 900));
+    const topPad = 12, labW = 172, padR = 12;
+    const ht = 168, rowH = Math.floor((ht - topPad * 2) / lanes.length);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, ht);
+    ctx.font = '11px "Geist Mono", ui-monospace, monospace'; ctx.textBaseline = "middle";
+    const tw = w - labW - padR;
+    const nL = arch.kinds ? arch.kinds.length : 0;
+    const cval = nL > 0 && A.cursor.value != null ? Math.max(0, Math.min(nL - 1, A.cursor.value)) : null;
+    lanes.forEach((lane, i) => {
+      const y = topPad + i * rowH;
+      ctx.fillStyle = c.fg2; ctx.textAlign = "right";
+      ctx.fillText(lane.name, labW - 10, y + rowH / 2);
+      ctx.fillStyle = c.well; ctx.fillRect(labW, y + 3, tw, rowH - 6);
+      const laneColor = lane.color && lane.color.indexOf("--") === 0 ? css(lane.color) : c[lane.color] || c.raised;
+      if (lane.kind && lane.kind !== "none" && nL > 0) {
+        const bw = tw / nL;
+        ctx.fillStyle = laneColor;
+        for (let l = 0; l < nL; l++) {
+          const hit = lane.kind === "all" || arch.kinds[l] === lane.kind || (lane.kind === "tail" && l === nL - 1);
+          if (!hit) continue;
+          if (lane.kind === "tail" && l !== nL - 1) continue;
+          ctx.beginPath(); ctx.roundRect(labW + l * bw + 1, y + 5, Math.max(1.5, bw - 2), rowH - 10, 1.5); ctx.fill();
+        }
+      } else if (lane.n) {
+        const f = lane.n / (arch.nL || 1);
+        ctx.fillStyle = laneColor;
+        ctx.beginPath(); ctx.roundRect(labW + 2, y + 5, Math.max(2, tw * f - 4), rowH - 10, 2); ctx.fill();
+      }
+      if (cval != null) {
+        const x = Math.round(labW + ((cval + 0.5) / nL) * tw) + 0.5;
+        ctx.strokeStyle = c.warn; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, topPad - 2); ctx.lineTo(x, ht - topPad + 2); ctx.stroke();
+      }
+    });
+    ctx.textAlign = "left";
+    void h;
   }
 
   // ------------------------------------------------------------------------------------------------ Fleet & Gates: isometric column
+  const ISO = { cutsV: E.channel(null), cutsR: E.channel(null), fracN: E.channel(null), dirty: true, target: null };
+
   function renderMemoryColumn(s) {
     const canvas = $("iso-canvas"), read = $("iso-read");
     if (!canvas || !read) return;
     const c = paintColors(), h = D.telem && D.telem.header, lr = lastLive(s), m = activeModel(s), e = eng(s), card = cardOf(m);
     const gpu = (s.static && s.static.gpus && s.static.gpus[0]) || null;
     const vramTotal = (h && h.vram_total) || lr.vram_total || (gpu && gpu.mem_total) || 0;
-    const r = ribbonData(s);
-    let vramBands = [], vramGhost = true;
-    if (r.segs.length && r.total > 0) {
-      vramGhost = false;
-      vramBands = r.segs.filter((x) => x.b > x.a).map((x) => ({ f0: Math.max(0, Math.min(1, x.a)), f1: Math.max(0, Math.min(1, x.b)), color: x.color, hatch: !!x.hatch }));
+    const rt = ribbonTarget(s);
+    let cutsV = null;
+    if (rt.raw && rt.total > 0) {
+      cutsV = [];
+      let x = 0;
+      for (const b of rt.raw) { x += Math.max(0, b) / rt.total; cutsV.push(Math.max(0, Math.min(1, x))); }
+      if (cutsV.length) cutsV[cutsV.length - 1] = 1;
     }
+    E.retarget(ISO.cutsV, cutsV, DUR);
     // Tier 2: pinned DDR5 and host RAM
     const ramTotal = lr.ram_total || 0;
-    let ramBands = [], ramGhost = true;
+    let cutsR = null;
     if (ramTotal > 0) {
+      let rawR = null;
       if (h && h.ram_pinned != null) {
-        ramGhost = false;
         const pinned = Math.max(0, Math.min(ramTotal, h.ram_pinned));
         const used = Math.max(0, Math.min(ramTotal, lr.ram_used || pinned));
-        const other = Math.max(0, used - pinned);
-        const free = Math.max(0, ramTotal - used);
-        let x = 0;
-        for (const [b, col, hat] of [[pinned, c.ram, false], [other, c.static, false], [free, c.free, false]]) {
-          if (b > 0) { ramBands.push({ f0: x / ramTotal, f1: (x + b) / ramTotal, color: col, hatch: hat }); x += b; }
-        }
+        rawR = [pinned, Math.max(0, used - pinned), Math.max(0, ramTotal - used)];
       } else if (lr.ram_used != null) {
-        ramGhost = false;
         const used = Math.max(0, Math.min(ramTotal, lr.ram_used));
-        ramBands.push({ f0: 0, f1: used / ramTotal, color: c.static, hatch: false });
-        if (ramTotal - used > 0) ramBands.push({ f0: used / ramTotal, f1: 1, color: c.free, hatch: false });
+        rawR = [0, used, Math.max(0, ramTotal - used)];
+      }
+      if (rawR) {
+        cutsR = [];
+        let x = 0;
+        for (const b of rawR) { x += b / ramTotal; cutsR.push(Math.max(0, Math.min(1, x))); }
+        cutsR[cutsR.length - 1] = 1;
       }
     }
+    E.retarget(ISO.cutsR, cutsR, DUR);
     // Tier 3: SSD spill share of host bytes; disk capacity is not exported
-    let nvmeBands = [], nvmeGhost = true;
+    let fracN = null;
     if (h && h.ssd_spill_bytes != null) {
       const spill = h.ssd_spill_bytes, pinned = h.ram_pinned || 0;
-      if (spill > 0 && spill + pinned > 0) {
-        nvmeGhost = false;
-        nvmeBands.push({ f0: 0, f1: Math.max(0.01, spill / (spill + pinned)), color: c.ssd, hatch: true });
-      }
+      if (spill > 0 && spill + pinned > 0) fracN = Math.max(0.01, spill / (spill + pinned));
     }
-    const notes = {
-      vram: h && h.vram_total ? `${gib(h.vram_used)} used, ${gib(h.arena_mapped)} mapped` : (vramTotal ? `${gib(lr.vram_used || 0)} used of ${gib(vramTotal)} (NVML)` : "not exported"),
-      ram: h && h.ram_pinned != null ? `${gib(h.ram_pinned)} pinned, ${gib(lr.ram_used || 0)} used of ${gib(ramTotal)}` : (ramTotal ? `${gib(lr.ram_used || 0)} used of ${gib(ramTotal)} (NVML); pinned not exported` : "not exported"),
-      nvme: h && h.ssd_spill_bytes != null ? `${gib(h.ssd_spill_bytes)} spill, ${n0(h.ssd_spill_experts)} experts; capacity not exported` : "not exported",
+    E.retarget(ISO.fracN, fracN, DUR);
+    const nums = {
+      vramUsed: h && h.vram_total ? h.vram_used : (vramTotal ? lr.vram_used : null),
+      vramTotal: h && h.vram_total ? h.vram_total : (vramTotal || null),
+      vramMapped: h ? h.arena_mapped : null,
+      head: h ? h.arena_head : null,
+      elastic: h ? h.arena_elastic : null,
+      tail: h ? h.arena_tail : null,
+      loan: h ? h.loaned : null,
+      guard: h ? h.guard_reserve : null,
+      cardBody: card && card.all_but_drafter ? card.all_but_drafter.bytes : null,
+      slotsLive: h ? h.slots_live : null,
+      slotsFull: h ? h.slots_full : null,
+      pinnedRam: h ? h.ram_pinned : null,
+      ramUsed: lr.ram_used,
+      ramTotal: lr.ram_total,
+      pcie: lr.pcie_rx,
+      pinnedExperts: h ? sumTiers(D.telem).pinned : null,
+      spillExpertsCells: h ? sumTiers(D.telem).spill : null,
+      spillBytes: h ? h.ssd_spill_bytes : null,
+      spillExperts: h ? h.ssd_spill_experts : null,
     };
-    HC.isoColumn(canvas, { tiers: { vram: { bands: vramBands, ghost: vramGhost, rings: true }, ram: { bands: ramBands, ghost: ramGhost }, nvme: { bands: nvmeBands, ghost: nvmeGhost } }, notes });
-    const cardsB = card && card.all_but_drafter ? gib(card.all_but_drafter.bytes) : "-";
-    const k = sumTiers(D.telem);
-    const rows = (items) => items.map(([k2, v, src]) => `<div class="iso-row"><span>${esc(k2)}</span><b class="num">${esc(v)}</b><span class="iso-src">${esc(src)}</span></div>`).join("");
+    for (const [k2, v] of Object.entries(nums)) TN.set(`iso.${k2}`, v);
+    const hasTelem = !!h;
+    const tierRows = (items) => items.map(([label, valHtml, src]) => `<div class="iso-row"><span>${esc(label)}</span><b class="num">${valHtml}</b><span class="iso-src">${esc(src)}</span></div>`).join("");
+    const num = (key, kind) => `<span data-tn="iso.${key}" data-tf="${kind}"></span>`;
+    const spillShare = h && h.ssd_spill_bytes + (h.ram_pinned || 0) > 0 ? h.ssd_spill_bytes / (h.ssd_spill_bytes + (h.ram_pinned || 0)) : null;
+    TN.set("iso.spillShare", spillShare);
+    const t1 = [
+      ["VRAM used of total", (h && h.vram_total) || vramTotal ? `${num("vramUsed", "gib")} of ${num("vramTotal", "gib")}` : "-", h ? "telemetry" : (vramTotal ? "NVML" : "-")],
+      ["Arena mapped", hasTelem ? num("vramMapped", "gib") : "-", hasTelem ? "telemetry" : "-"],
+      ["Head slabs", hasTelem ? num("head", "gib") : "-", hasTelem ? "telemetry" : "-"],
+      ["Elastic zone", hasTelem ? num("elastic", "gib") : "-", hasTelem ? "telemetry" : "-"],
+      ["Tail experts, prompt loan", hasTelem ? `${num("tail", "gib")}, ${num("loan", "gib")}` : "-", hasTelem ? "telemetry" : "-"],
+      ["Guard reserve", hasTelem ? num("guard", "mib") : "-", hasTelem ? "telemetry" : "-"],
+      ["Static trunk, verify scratch", "-", hasTelem ? "not exported" : "-"],
+      ["Card static body", card && card.all_but_drafter ? num("cardBody", "gib") : "-", card ? "card" : "-"],
+      ["Expert slots", hasTelem ? `${num("slotsLive", "int")} of ${num("slotsFull", "int")}` : (e.expert_slots != null ? n0(e.expert_slots) : "-"), hasTelem ? "telemetry" : (e.expert_slots != null ? "engine" : "-")],
+    ];
+    const t2 = [
+      ["Pinned expert RAM", hasTelem ? num("pinnedRam", "gib") : "-", hasTelem ? "telemetry" : "-"],
+      ["Host RAM used of total", lr.ram_used != null ? `${num("ramUsed", "gib")} of ${num("ramTotal", "gib")}` : "-", lr.ram_used != null ? "NVML" : "-"],
+      ["PCIe 4.0 x16, host to card", lr.pcie_rx != null ? `${TS("iso.pcie", "mbps")}` : "-", lr.pcie_rx != null ? "NVML" : "-"],
+      ["Pinned experts, spill", hasTelem ? `${num("pinnedExperts", "int")} pinned, ${num("spillExpertsCells", "int")} spill` : "-", hasTelem ? "telemetry" : "-"],
+      ["CPU expert pool", "-", hasTelem ? "not exported" : "-"],
+    ];
+    const t3 = [
+      ["SSD expert spill", hasTelem ? `${num("spillBytes", "gib")}, ${num("spillExperts", "int")} experts` : "-", hasTelem ? "telemetry" : "-"],
+      ["Spill share of host bytes", spillShare != null ? num("spillShare", "pct") : "-", hasTelem ? "telemetry" : "-"],
+      ["NVMe capacity, mmap state", "-", hasTelem ? "not exported" : "-"],
+      ["PLE store", "-", "not exported"],
+    ];
     const html = `
-      <div class="iso-tier"><h4>Tier 1, RTX 4090, 24.0 GiB VRAM</h4>${rows([
-        ["VRAM used of total", h && h.vram_total ? `${gib(h.vram_used)} of ${gib(h.vram_total)}` : (vramTotal ? `${gib(lr.vram_used || 0)} of ${gib(vramTotal)}` : "-"), h ? "telemetry" : (vramTotal ? "NVML" : "-")],
-        ["Arena mapped", h ? gib(h.arena_mapped) : "-", h ? "telemetry" : "-"],
-        ["Head slabs", h ? gib(h.arena_head) : "-", h ? "telemetry" : "-"],
-        ["Elastic zone", h ? gib(h.arena_elastic) : "-", h ? "telemetry" : "-"],
-        ["Tail experts, prompt loan", h ? `${gib(h.arena_tail)}, ${gib(h.loaned)}` : "-", h ? "telemetry" : "-"],
-        ["Guard reserve", h ? mib(h.guard_reserve) : "-", h ? "telemetry" : "-"],
-        ["Static trunk, verify scratch", "-", h ? "not exported" : "-"],
-        ["Card static body", cardsB, card ? "card" : "-"],
-        ["Expert slots", h ? `${n0(h.slots_live)} of ${n0(h.slots_full)}` : (e.expert_slots != null ? n0(e.expert_slots) : "-"), h ? "telemetry" : (e.expert_slots != null ? "engine" : "-")],
-      ])}</div>
-      <div class="iso-tier"><h4>Tier 2, pinned DDR5, 64 GiB</h4>${rows([
-        ["Pinned expert RAM", h ? gib(h.ram_pinned) : "-", h ? "telemetry" : "-"],
-        ["Host RAM used of total", lr.ram_used != null ? `${gib(lr.ram_used)} of ${gib(lr.ram_total)}` : "-", lr.ram_used != null ? "NVML" : "-"],
-        ["PCIe 4.0 x16, host to card", lr.pcie_rx != null ? `${n1(lr.pcie_rx)} MB/s` : "-", lr.pcie_rx != null ? "NVML" : "-"],
-        ["Pinned experts, spill", h ? `${n0(k.pinned)} pinned, ${n0(k.spill)} spill` : "-", h ? "telemetry" : "-"],
-        ["CPU expert pool", "-", h ? "not exported" : "-"],
-      ])}</div>
-      <div class="iso-tier"><h4>Tier 3, NVMe .halo mmap, PLE store</h4>${rows([
-        ["SSD expert spill", h ? `${gib(h.ssd_spill_bytes)}, ${n0(h.ssd_spill_experts)} experts` : "-", h ? "telemetry" : "-"],
-        ["Spill share of host bytes", h && h.ssd_spill_bytes + (h.ram_pinned || 0) > 0 ? pct(h.ssd_spill_bytes / (h.ssd_spill_bytes + (h.ram_pinned || 0))) : "-", h ? "telemetry" : "-"],
-        ["NVMe capacity, mmap state", "-", h ? "not exported" : "-"],
-        ["PLE store", "-", "not exported"],
-      ])}</div>`;
+      <div class="iso-tier"><h4>Tier 1, RTX 4090, 24.0 GiB VRAM</h4>${tierRows(t1)}</div>
+      <div class="iso-tier"><h4>Tier 2, pinned DDR5, 64 GiB</h4>${tierRows(t2)}</div>
+      <div class="iso-tier"><h4>Tier 3, NVMe .halo mmap, PLE store</h4>${tierRows(t3)}</div>`;
     if (read.dataset.html !== html) { read.dataset.html = html; read.innerHTML = html; }
+    TN.set("iso.noteVram", h && h.vram_total ? h.vram_used : (vramTotal ? lr.vram_used : null));
+    TN.set("iso.noteVramMapped", h && h.vram_total ? h.arena_mapped : null);
+    TN.set("iso.noteRamPinned", h ? h.ram_pinned : null);
+    TN.set("iso.noteRamUsed", lr.ram_used);
+    TN.set("iso.noteRamTotal", lr.ram_total);
+    TN.set("iso.noteSpill", h ? h.ssd_spill_bytes : null);
+    TN.set("iso.noteSpillExperts", h ? h.ssd_spill_experts : null);
+    ISO.target = { hasTelem, ramTotal, vramTotal };
+    ISO.dirty = true;
+    void c; void cutsR;
   }
 
-  // ------------------------------------------------------------------------------------------------ entry
+  function paintIso() {
+    const view = $("view-gates");
+    const canvas = $("iso-canvas");
+    if (!view || view.hidden || document.hidden || !canvas) return;
+    TN.paint($("iso-read"));
+    const active = ISO.dirty || ISO.cutsV.active() || ISO.cutsR.active() || ISO.fracN.active();
+    if (!active) return;
+    const c = paintColors();
+    const cutsV = ISO.cutsV.value, cutsR = ISO.cutsR.value, fracN = ISO.fracN.value;
+    const vramBands = [];
+    if (cutsV) {
+      const cols = [c.static, c.squat, c.head, c.tail, c.loan, c.head, c.free, c.guard];
+      let prev = 0;
+      for (let i = 0; i < cutsV.length && i < 8; i++) {
+        const a = prev, b = cutsV[i]; prev = b;
+        if (b - a > 0.00002) vramBands.push({ f0: a, f1: b, color: cols[i], hatch: RIBBON_HATCH[i] });
+      }
+    }
+    const ramBands = [];
+    if (cutsR) {
+      const cols = [c.ram, c.static, c.free];
+      let prev = 0;
+      for (let i = 0; i < cutsR.length && i < 3; i++) {
+        const a = prev, b = cutsR[i]; prev = b;
+        if (b - a > 0.00002) ramBands.push({ f0: a, f1: b, color: cols[i], hatch: false });
+      }
+    }
+    const nvmeBands = [];
+    if (fracN != null && fracN > 0) nvmeBands.push({ f0: 0, f1: Math.max(0.01, Math.min(1, fracN)), color: c.ssd, hatch: true });
+    const tgt = ISO.target || {};
+    const noteV = (k, kind, fallback) => { const s = TN.text(k, kind); return s === "-" ? fallback : s; };
+    const notes = {
+      vram: tgt.hasTelem ? `${noteV("iso.noteVram", "gib", "-")} used, ${noteV("iso.noteVramMapped", "gib", "-")} mapped` : (tgt.vramTotal ? `${noteV("iso.noteVram", "gib", "-")} used of ${gib(tgt.vramTotal)} (NVML)` : "not exported"),
+      ram: tgt.hasTelem ? `${noteV("iso.noteRamPinned", "gib", "-")} pinned, ${noteV("iso.noteRamUsed", "gib", "-")} used of ${noteV("iso.noteRamTotal", "gib", "-")}` : (tgt.ramTotal ? `${noteV("iso.noteRamUsed", "gib", "-")} used of ${noteV("iso.noteRamTotal", "gib", "-")} (NVML); pinned not exported` : "not exported"),
+      nvme: tgt.hasTelem ? `${noteV("iso.noteSpill", "gib", "-")} spill, ${noteV("iso.noteSpillExperts", "int", "-")} experts; capacity not exported` : "not exported",
+    };
+    HC.isoColumn(canvas, {
+      tiers: {
+        vram: { bands: vramBands, ghost: !cutsV, rings: true },
+        ram: { bands: ramBands, ghost: !cutsR },
+        nvme: { bands: nvmeBands, ghost: !fracN },
+      },
+      notes,
+    });
+    ISO.dirty = false;
+  }
+
+  // ------------------------------------------------------------------------------------------------ paint + entry
+  function paintDeck(now) {
+    const view = $("view-deck");
+    if (!view || view.hidden || document.hidden) return;
+    TN.paint(view);
+    if (D.mode === "xray") {
+      if (D.dirty.xray || A.cursor.active()) paintXray();
+      D.dirty.xray = false;
+      return;
+    }
+    if (D.dirty.ribbon || A.ribbon.active()) paintRibbon();
+    if (D.dirty.column || wcAnim.active() || sparkAnim.active() || A.quota.active() || A.priorCounts.active()) paintColumn();
+    if (D.dirty.funnel || A.costs.active() || A.hist.active()) paintFunnel();
+    if (D.dirty.roofline || A.pcie.active()) paintRoofline();
+    if (D.dirty.spine || A.cursor.active()) paintSpine();
+    if (D.dirty.kv || anySlotActive()) paintKV();
+    D.dirty.ribbon = D.dirty.column = D.dirty.funnel = D.dirty.roofline = D.dirty.spine = D.dirty.kv = false;
+    void now;
+  }
+  function anySlotActive() {
+    for (const ch of D.slotCh.values()) if (ch.active()) return true;
+    return false;
+  }
+  E.addPaint(paintDeck);
+  E.addPaint(paintIso);
+
   function render(s, stats) {
     if (!s || document.hidden) return;
     D.lastState = s;
     D.lastStats = stats || D.lastStats || null;
-    const xray = D.mode === "xray";
-    if (xray) {
-      renderXray(s, D.lastStats);
-      return;
-    }
     renderRibbon(s);
     renderColumn(s);
     renderFunnel(s);
@@ -905,6 +1338,8 @@
     renderSpine(s);
     renderKV(s);
     renderBlades(s, D.lastStats);
+    if (D.mode === "xray") renderXray(s, D.lastStats);
+    E.paintNow();
   }
 
   function setMode(mode) {
@@ -916,7 +1351,9 @@
     if (note) note.textContent = D.mode === "xray"
       ? "Static architecture schematics and the live progress heartbeat; exported fields only."
       : "Live engine page, cards and fleet; dashes where the engine exports nothing.";
-    if (D.lastState && !document.hidden) render(D.lastState, D.lastStats);
+    if (D.mode === "xray" && D.lastState) renderXray(D.lastState, D.lastStats);
+    D.dirty.spine = D.dirty.xray = true;
+    E.paintNow();
   }
 
   function bind() {
@@ -925,7 +1362,10 @@
       const b = e.target.closest("button[data-lens]");
       if (!b) return;
       D.lens = b.dataset.lens;
-      if (D.lastState) render(D.lastState, D.lastStats);
+      if (D.lastState) {
+        renderColumn(D.lastState);
+        E.paintNow();
+      }
     });
     const modeRow = $("deck-mode");
     if (modeRow) modeRow.addEventListener("click", (e) => {
@@ -939,7 +1379,6 @@
       stage.addEventListener("pointerleave", leaveColumn);
       stage.addEventListener("pointercancel", leaveColumn);
     }
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && D.lastState) render(D.lastState, D.lastStats); });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
   else bind();

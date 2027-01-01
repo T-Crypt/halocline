@@ -281,8 +281,7 @@ def make_handler(con: Console):
             self.close_connection = True
             sent: dict[str, str] = {}
             first = True
-            with con.col.lock:
-                con.col.viewers += 1
+            con.col.viewer_joined()
             try:
                 while True:
                     st = con.state(300 if first else 1)
@@ -317,8 +316,7 @@ def make_handler(con: Console):
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
             finally:
-                with con.col.lock:
-                    con.col.viewers -= 1
+                con.col.viewer_left()
 
         # -------------------------------------------------------------- POST
         def do_POST(self):
