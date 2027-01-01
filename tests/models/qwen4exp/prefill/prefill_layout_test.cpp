@@ -103,8 +103,9 @@ struct Space {
 
 bool check_ple(const halo::core::ModelGeometry& g, bool fixture_only, bool fused_iq = false) {
     static_assert(sizeof(float) == 4 && sizeof(uint16_t) == 2);
-    if (g.n_embd != 2560 || g.hc_dim() != 10240 || halo::kernels::ple_hc_dim() != g.hc_dim()) {
-        std::printf("PLE setup: unexpected Flash-Next geometry\n");
+    if (g.n_embd != halo::kernels::ple_n_embd() || g.hc_dim() != halo::kernels::ple_hc_dim()) {
+        std::printf("PLE setup: the geometry does not match the active shape (n_embd %lld, hc_dim %lld)\n",
+                    (long long) g.n_embd, (long long) g.hc_dim());
         return false;
     }
     halo::kernels::PleTable table;

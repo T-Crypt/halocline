@@ -405,7 +405,7 @@ public:
     bool home_release(int64_t layer, int64_t expert);
     uint64_t homes_reclaim();
     /// Compact idle homes and return the net bytes freed. Do not compact during an exchange.
-    /// Return zero if the savings are below 512 MiB or RAM cannot hold the copy.
+    /// Return zero if the savings are below 96 MiB or RAM cannot hold the copy.
     uint64_t homes_compact();
     uint64_t homes_bytes() const;
     /// RAM above the reserve that a take leaves free (the engine's later allocations).

@@ -264,10 +264,17 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
             }
         }
         if (next_free_ > live_slots_) next_free_ = live_slots_;
-        for (int64_t l = 0; l < n_layers_; ++l) {
-            int64_t lo = 0, hi = 0;
-            layer_slot_range(l, lo, hi);
-            if ((int64_t) layer_next_[(size_t) l] > hi) layer_next_[(size_t) l] = (int32_t) std::max(lo, hi);
+        // Unlayered caches keep main's rule: clamp each layer cursor to the live count, so the
+        // cursor resumes there on a grow. Layered caches were clamped by update_layered_live()
+        // to each layer's live logical upper bound already.
+        if (layer_lo_.empty()) {
+            for (int64_t l = 0; l < n_layers_; ++l) {
+                if ((int64_t) layer_next_[(size_t) l] > live_slots_) {
+                    int64_t lo = 0, hi = 0;
+                    layer_slot_range(l, lo, hi);
+                    layer_next_[(size_t) l] = (int32_t) std::max(lo, live_slots_);
+                }
+            }
         }
         mark_address_changed();
     };

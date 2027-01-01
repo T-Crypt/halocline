@@ -43,6 +43,11 @@ int main() {
 #else
     expect("qwen35", false);
 #endif
+#ifdef HALO_MODEL_MISTRAL5
+    expect("mistral5", true);
+#else
+    expect("mistral5", false);
+#endif
     check(model::adapter_names().size() == built, "registering twice keeps one adapter per name");
     // DeepSeek was removed from the tree, not left out of this build: it is an unknown architecture
     check(model::find_adapter("deepseek41") == nullptr &&
