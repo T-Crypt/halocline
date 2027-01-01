@@ -54,6 +54,7 @@ class Collector:
         self.telem_port: int | None = None
         self.telem_prev: bytes | None = None                        # last dense payload sent to viewers (XOR basis)
         self.telem_frame: dict | None = None                        # newest binary delta frame for /api/stream
+        self.telem_reset = False                                    # a viewer joined: send the next frame full
         self.berth: dict = {}                                       # {model: lease pill} from Berth, when known
         self.berth_at = 0.0
         self.stopping = threading.Event()
@@ -154,6 +155,24 @@ class Collector:
             self.telem_page.close()
         self.telem_page, self.telem_port, self.telem_prev, self.telem_frame = None, None, None, None
 
+    def viewer_joined(self) -> None:
+        """A new /api/stream connection: count it and make the next telemetry frame a full one for that viewer.
+        A delta frame is only valid against a payload the viewer already holds, so a new viewer waits for a full
+        frame instead of decoding an XOR against someone else's snapshot."""
+        with self.lock:
+            self.viewers += 1
+            self.telem_prev = None
+            self.telem_frame = None
+            self.telem_reset = True
+
+    def viewer_left(self) -> None:
+        with self.lock:
+            self.viewers = max(0, self.viewers - 1)
+            if self.viewers == 0:
+                self.telem_prev = None
+                self.telem_frame = None
+                self.telem_reset = False
+
     def _telemetry_tick(self, m, now: float) -> None:
         """Read the engine's shm page while a viewer watches, write viewer_ns so the engine packs, and turn the dense
         arrays into one XOR + zlib + base64 delta frame.  No viewer, no viewer_ns write and no frame."""
@@ -165,7 +184,8 @@ class Collector:
             self.telem_port = m.port
             self.telem_page = telem.try_open(m.port)
         if self.viewers <= 0:
-            self.telem_prev, self.telem_frame = None, None
+            with self.lock:
+                self.telem_prev, self.telem_frame = None, None
             return
         if self.sup.state.get(m.name) not in ("ready", "loading", "external", "stopping"):
             self.telem_frame = None
@@ -183,12 +203,16 @@ class Collector:
         if reading is None:
             self.telem_frame = None
             return
-        prev = self.telem_prev
+        with self.lock:
+            prev = self.telem_prev
+            if self.telem_reset:
+                prev, self.telem_prev, self.telem_reset = None, None, False
         try:
             frame, payload = telem.build_frame(prev, reading)
         except (KeyError, TypeError, ValueError):
             frame, payload = telem.build_frame(None, reading)
-        self.telem_prev, self.telem_frame = payload, frame
+        with self.lock:
+            self.telem_prev, self.telem_frame = payload, frame
 
     @staticmethod
     def _start_of(metrics) -> object:
@@ -260,7 +284,8 @@ class Collector:
                     "metrics_at": self.metrics_at.get(name) if name else None,
                     "metrics_refused": bool(name and self.refused.get(name)),
                     "slots": self.slots.get(name, []) if name else [], "apps": self.apps,
-                    "telem": getattr(self, "telem_frame", None), "leases": getattr(self, "berth", {}),
+                    "telem": None if getattr(self, "telem_reset", False) else getattr(self, "telem_frame", None),
+                    "leases": getattr(self, "berth", {}),
                     "telem_ready": bool(getattr(self, "telem_page", None) and self.telem_page.valid()),
                     "static": self.tel.static, "hw": self.host}
 

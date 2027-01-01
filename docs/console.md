@@ -214,3 +214,19 @@ frontier (only packs with a card KLD and stored decode), and Berth lease pills w
 buttons; there is no separate Berth switch endpoint. All live values come from the telemetry page, /api/stream,
 `<pack>.card.json`, NVML or Berth; unexported fields remain dashes. CPU Canvas 2D/SVG only, no WebGL, no external
 assets. Console tests 55 OK; serve console tests 17 OK.
+2026-12-31 (motion pass, bp/ui-concepts): live snapshots now tween instead of jumping. `console/web/tween.js` holds one
+shared engine and channel set: a single `requestAnimationFrame` loop capped at 30 fps runs only while a tween is
+active and the tab is visible, then stops (`running` false, `raf` 0). One cubic ease-out over 720 ms; a new frame
+retargets from the currently displayed value, and the same snapshot arriving again never restarts a tween. Dashes are
+not numbers: a dash appears or disappears at once and numbers never tween from zero. Under
+`prefers-reduced-motion: reduce` values apply immediately and the loop never starts. Command Deck: arena band edges,
+GiB labels, number spans and the ribbon note tween; water column cells cross-fade per-cell RGB with reused
+ImageData/column buffers and no per-frame allocations in the pixel loops, the pycnocline contour and prior waterline
+interpolate per layer, and `xq_now` spawns eased swap pulses that fade; funnel costs and acceptance bins tween;
+roofline PCIe bar uses `transform: scaleX()`; spine and X-Ray playhead glide between stage layers; KV slot bars use
+`transform: scaleX()`. Fleet & Gates: isometric tier fills and readouts tween; Pareto points are keyed by model with
+stable axes; Berth pill colour transitions stay CSS. Collector fix: `viewer_joined()` resets the delta basis so a new
+`/api/stream` viewer always receives a full telemetry frame (previously a second viewer could receive an XOR delta
+against another viewer's payload); the deck also ignores a delta until it holds a base frame. Headless Chromium: idle
+after settle 0 rAF frames over 2 s while SSE still paints numbers once a second; active deck ~23 paints/s at 2.2 ms
+average (11.8 ms max) per paint; reduced motion 0 rAF frames. Console tests 57 OK, serve console tests 17 OK.

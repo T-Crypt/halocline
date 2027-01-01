@@ -7,6 +7,8 @@
   const T = (key, text, skip) => TERMS.term(key, text, skip);
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
+  const GE = window.HTween ? window.HTween.engine : null;
+  const PAR = { ch: new Map(), dirty: true, xMax: null, yMax: null, names: [] };   // Pareto points keyed by model
   const S = { state: null, live: [], view: "deck", stats: {}, statsAt: 0, history: null, historyAt: 0, range: "6h",
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
               connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
@@ -216,20 +218,32 @@
     // three-tier memory column: live fills where the telemetry page or card says, dashes otherwise
     if (window.HCDeck) HCDeck.renderMemoryColumn(st);
 
-    // quality (KLD, lower is better) against measured decode from the stored request history
-    const ppts = [], missing = [];
+    // quality (KLD, lower is better) against measured decode from the stored request history; points stay keyed
+    // by model and tween between values, with the axes fixed to the targets so nothing re-lays out mid-flight
+    const pnames = [], missing = [];
+    let maxX = 1, maxY = 0.001;
     for (const m of models) {
       const kld = m.card ? m.card.kld : null;
       const dec = S.stats[m.name] ? S.stats[m.name].decode_mean : null;
       if (kld != null && dec != null && dec > 0) {
-        ppts.push({ x: dec, y: kld, color: color(m.name), label: m.label || m.name,
-          html: `<div class="tt">${esc(m.label || m.name)}</div><div class="tr"><span>measured decode</span><b>${n1(dec)} t/s</b></div><div class="tr"><span>KLD to BF16</span><b>${Number(kld).toFixed(5)}</b></div>` });
+        let c = PAR.ch.get(m.name);
+        if (!c) { c = { x: GE.channel(null), y: GE.channel(null), color: "", label: "" }; PAR.ch.set(m.name, c); }
+        c.color = color(m.name); c.label = m.label || m.name;
+        GE.retarget(c.x, dec, HTween.DUR);
+        GE.retarget(c.y, kld, HTween.DUR);
+        pnames.push(m.name);
+        if (dec > maxX) maxX = dec;
+        if (kld > maxY) maxY = kld;
       } else missing.push(`${m.label || m.name} (${kld == null ? "no card KLD" : "no measured decode"})`);
     }
-    HC.scatter($("gates-pareto"), { points: ppts, xName: "measured decode, t/s", yName: "KLD to BF16, lower is better", xFmt: (v) => Math.round(v), yFmt: (v) => Number(v).toFixed(4) });
-    $("gates-pareto-note").textContent = ppts.length
-      ? `${ppts.length} model${ppts.length === 1 ? "" : "s"} with a card KLD and measured decode from stored requests.` + (missing.length ? ` Missing: ${missing.join("; ")}.` : "")
-      : `No model has both a card KLD and measured decode yet.${missing.length ? ` Missing: ${missing.join("; ")}.` : ""}`;
+    for (const name of [...PAR.ch.keys()]) if (!pnames.includes(name)) PAR.ch.delete(name);
+    PAR.names = pnames;
+    PAR.xMax = HC.niceMax(maxX * 1.05);
+    PAR.yMax = HC.niceMax(maxY * 1.05);
+    PAR.dirty = true;
+    put($("gates-pareto-note"), pnames.length
+      ? `${pnames.length} model${pnames.length === 1 ? "" : "s"} with a card KLD and measured decode from stored requests.` + (missing.length ? ` Missing: ${esc(missing.join("; "))}.` : "")
+      : `No model has both a card KLD and measured decode yet.${missing.length ? ` Missing: ${esc(missing.join("; "))}.` : ""}`);
 
     // Berth lease pills and the console's own load and unload controls (no separate Berth switch exists here)
     const leaseRows = models.map((m) => {
@@ -254,7 +268,33 @@
     $("gates-berth-note").textContent = anyPill
       ? `One engine holds the card at a time under its single-HOT lease. Lease state read by the collector${src ? ` (${src === "cli" ? "berth status --format json" : "Berth gateway board"})` : ""}; the console switches by draining and loading through POST /api/models/NAME/load.`
       : "No Berth lease state was reported. The console switches by draining and loading through POST /api/models/NAME/load; it has no separate Berth switch endpoint.";
+    if (GE) GE.paintNow();
   }
+
+  function anyParetoActive() {
+    for (const c of PAR.ch.values()) if (c.x.active() || c.y.active()) return true;
+    return false;
+  }
+  function paintPareto() {
+    const el = $("gates-pareto");
+    if (!el) return;
+    const pts = [];
+    for (const name of PAR.names) {
+      const c = PAR.ch.get(name);
+      if (!c || c.x.value == null || c.y.value == null) continue;
+      pts.push({ x: c.x.value, y: c.y.value, color: c.color, label: c.label,
+        html: `<div class="tt">${esc(c.label)}</div><div class="tr"><span>measured decode</span><b>${n1(c.x.value)} t/s</b></div><div class="tr"><span>KLD to BF16</span><b>${Number(c.y.value).toFixed(5)}</b></div>` });
+    }
+    HC.scatter(el, { points: pts, xName: "measured decode, t/s", yName: "KLD to BF16, lower is better",
+      xFmt: (v) => Math.round(v), yFmt: (v) => Number(v).toFixed(4), xMax: PAR.xMax, yMax: PAR.yMax });
+    PAR.dirty = false;
+  }
+  function paintGates() {
+    const view = $("view-gates");
+    if (!view || view.hidden || document.hidden) return;
+    if (PAR.dirty || anyParetoActive()) paintPareto();
+  }
+  if (GE && window.HTween) GE.addPaint(paintGates);
 
   // ------------------------------------------------------------------------------------------------ top bar
   function setOnAir(s, model, sub) {

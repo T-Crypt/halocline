@@ -274,8 +274,8 @@
       let xmax = 1, ymax = 0, xmin = s.xLog ? 1e9 : 0;
       for (const p of pts) { if (p.x > xmax) xmax = p.x; if (p.y > ymax) ymax = p.y; if (s.xLog && p.x > 0 && p.x < xmin) xmin = p.x; }
       if (s.xLog) { xmin = Math.pow(10, Math.floor(Math.log10(Math.max(1, xmin === 1e9 ? 1 : xmin)))); xmax = Math.pow(10, Math.ceil(Math.log10(xmax))); }
-      else xmax = niceMax(xmax);
-      ymax = niceMax(ymax * 1.05);
+      else xmax = s.xMax != null ? s.xMax : niceMax(xmax);
+      ymax = s.yMax != null ? s.yMax : niceMax(ymax * 1.05);
       const X = (v) => pad.l + (s.xLog ? (Math.log10(Math.max(v, xmin)) - Math.log10(xmin)) / ((Math.log10(xmax) - Math.log10(xmin)) || 1) : v / xmax) * pw;
       const Y = (v) => pad.t + ph - (v / ymax) * ph;
       ctx.font = MONO;
@@ -447,13 +447,18 @@
   }
 
   // The 24 GiB arena ribbon: proportional byte bands, optional hatch, labels under each band and 1 GiB ticks.
+  let ribbonScratch = null;
   function ribbon(canvas, spec) {
     const w = Math.max(64, Math.min(2048, spec.width || 1280)), h = Math.max(48, Math.min(160, spec.height || 72));
     const barH = Math.min(h - 24, spec.barH || 40);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const ctx = canvas.getContext("2d", { alpha: false });
-    const img = ctx.createImageData(w, barH);
-    const px = new Uint32Array(img.data.buffer);
+    if (!ribbonScratch || ribbonScratch.w !== w || ribbonScratch.barH !== barH) {
+      const im = ctx.createImageData(w, barH);
+      ribbonScratch = { w, barH, img: im, px: new Uint32Array(im.data.buffer) };
+    }
+    const img = ribbonScratch.img;
+    const px = ribbonScratch.px;
     const [br, bg, bb] = rgbOf(spec.background || css("--color-well"));
     const bgc = packABGR(br, bg, bb);
     px.fill(bgc);
@@ -519,49 +524,72 @@
   //   below it the pinned DDR5 zone and the hadal SSD spill floor. The boundary is each layer's live quota.
   // lens: "strat" (VRAM-resident sorted to the top of each column), "canon" (expert id order),
   //       "drift" (gained amber, lost crimson, everything else dim).
+  // Smooth pass: blendP mixes the target palette colour with the last displayed RGB (fromRGB -> outRGB) per cell,
+  // so heat and tier changes cross-fade and retargets continue from the displayed frame. Quota and prior counts are
+  // passed in already interpolated. No per-frame allocations in the pixel loops.
+  function wcOrder(cells, nL, nE) {
+    const order = new Uint16Array(nL * nE);
+    const idx = new Array(nE);
+    for (let l = 0; l < nL; l++) {
+      const base = l * nE;
+      for (let e = 0; e < nE; e++) idx[e] = e;
+      idx.sort((a, b) => {
+        const ca = cells[base + a], cb = cells[base + b];
+        const ta = ca >> 6, tb = cb >> 6;
+        if (ta !== tb) { const wa = ta === 2 ? 3 : ta === 3 ? 2 : ta; const wb = tb === 2 ? 3 : tb === 3 ? 2 : tb; return wb - wa; }
+        const ha = ca & 63, hb = cb & 63;
+        return (ta === 3 ? ha - hb : hb - ha) || a - b;
+      });
+      for (let r = 0; r < nE; r++) order[base + r] = idx[r];
+    }
+    return order;
+  }
+  let wcScratch = null;
   function waterColumn(canvas, overlay, d) {
-    const nL = Math.max(1, d.nLayers | 0), nE = Math.max(1, d.nExperts | 0);
+    const nL = Math.max(1, d.nLayers | 0), nE = Math.max(1, d.nExperts | 0), n = nL * nE;
     const cells = d.cells, prior = d.prior, pal = waterPalette();
     const dpr = Math.min(devicePixelRatio || 1, 1.5);
     const cw = Math.max(80, canvas.clientWidth || 640), ch = Math.max(80, canvas.clientHeight || 360);
     const W = Math.min(1400, Math.round(cw * dpr)), H = Math.min(900, Math.round(ch * dpr));
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     const ctx = canvas.getContext("2d");
-    const img = ctx.createImageData(W, H);
-    const px = new Uint32Array(img.data.buffer);
-    const [wr, wg, wb] = rgbOf(css("--color-well"));
-    px.fill(packABGR(wr, wg, wb));
-    const m = Math.max(1, Math.round(1.5 * dpr));
     const x0 = Math.round(W * (44 / cw)), x1 = W - Math.round(W * (12 / cw));
     const y0 = Math.round(H * (8 / ch)), y1 = H - Math.round(H * (20 / ch));
     const pw = Math.max(1, x1 - x0), ph = Math.max(1, y1 - y0);
     const colW = pw / nL;
+    if (!wcScratch || wcScratch.W !== W || wcScratch.H !== H || wcScratch.ph !== ph || wcScratch.nL !== nL) {
+      wcScratch = {
+        W, H, nL, ph,
+        img: ctx.createImageData(W, H),
+        cols: Array.from({ length: nL }, () => new Uint32Array(ph)),
+        bx: new Int32Array(nL * 2),
+      };
+    }
+    const img = wcScratch.img, px = new Uint32Array(img.data.buffer);
+    const cols = wcScratch.cols, bx = wcScratch.bx;
+    const [wr, wg, wb] = rgbOf(css("--color-well"));
+    px.fill(packABGR(wr, wg, wb));
+    const p = d.blendP == null ? 1 : Math.max(0, Math.min(1, d.blendP));
+    const from = d.fromRGB, out = d.outRGB;
+    const blending = !!(from && out && from.length >= n * 3 && out.length >= n * 3);
     const gain = driftGain(), lost = driftLost();
     const dim = (c, f) => { const r = ((c & 255) * f) | 0, g = (((c >>> 8) & 255) * f) | 0, b = (((c >>> 16) & 255) * f) | 0; return packABGR(r, g, b); };
     let order = null;
     if (d.lens === "strat") {
-      order = new Uint16Array(nL * nE);
-      const idx = new Array(nE);
-      for (let l = 0; l < nL; l++) {
-        const base = l * nE;
-        for (let e = 0; e < nE; e++) idx[e] = e;
-        idx.sort((a, b) => {
-          const ca = cells[base + a], cb = cells[base + b];
-          const ta = ca >> 6, tb = cb >> 6;
-          if (ta !== tb) { const wa = ta === 2 ? 3 : ta === 3 ? 2 : ta; const wb = tb === 2 ? 3 : tb === 3 ? 2 : tb; return wb - wa; }
-          // prior: hottest at the sunlit surface; adapted/loaned: hottest at the pycnocline; others: hottest near the boundary
-          const ha = ca & 63, hb = cb & 63;
-          return (ta === 3 ? ha - hb : hb - ha) || a - b;
-        });
-        for (let r = 0; r < nE; r++) order[base + r] = idx[r];
+      if (d.order && d.order.length >= n) order = d.order;
+      else {
+        if (wcScratch.orderFor !== cells || wcScratch.orderLens !== "strat") {
+          wcScratch.order = wcOrder(cells, nL, nE);
+          wcScratch.orderFor = cells; wcScratch.orderLens = "strat";
+        }
+        order = wcScratch.order;
       }
     }
-    const cols = new Array(nL);
     for (let l = 0; l < nL; l++) {
-      const col = new Uint32Array(ph), base = l * nE;
-      const xa = Math.round(x0 + l * colW), xb = Math.min(x1, Math.round(x0 + (l + 1) * colW));
-      for (let py = 0; py < ph; py++) {
-        const r = Math.min(nE - 1, Math.floor(py / ph * nE));
+      const col = cols[l], base = l * nE;
+      bx[l * 2] = Math.round(x0 + l * colW);
+      bx[l * 2 + 1] = Math.min(x1, Math.round(x0 + (l + 1) * colW));
+      for (let r = 0; r < nE; r++) {
         const e = order ? order[base + r] : r;
         const i = base + e;
         const cell = cells[i] || 0, tier = cell >> 6, heat = cell & 63;
@@ -573,20 +601,32 @@
           else if (!vram && bit) c = lost;
           else if (!vram) c = dim(pal[cell], 0.42);
         }
-        col[py] = c;
+        let tr = c & 255, tg = (c >>> 8) & 255, tb = (c >>> 16) & 255;
+        if (blending) {
+          const o = i * 3;
+          if (p < 1) {
+            const fr = from[o], fg = from[o + 1], fb = from[o + 2];
+            tr = Math.round(fr + (tr - fr) * p);
+            tg = Math.round(fg + (tg - fg) * p);
+            tb = Math.round(fb + (tb - fb) * p);
+          }
+          out[o] = tr; out[o + 1] = tg; out[o + 2] = tb;
+          c = packABGR(tr, tg, tb, 255);
+        }
+        const ya = Math.floor(r * ph / nE), yb = Math.min(ph, Math.floor((r + 1) * ph / nE));
+        for (let y = ya; y < yb; y++) col[y] = c;
       }
-      cols[l] = { xa, xb, col };
     }
     for (let py = 0; py < ph; py++) {
       const row = (y0 + py) * W;
       for (let l = 0; l < nL; l++) {
-        const { xa, xb, col } = cols[l], c = col[py];
+        const xa = bx[l * 2], xb = bx[l * 2 + 1], c = cols[l][py];
         for (let x = xa; x < xb; x++) px[row + x] = c;
       }
     }
     ctx.putImageData(img, 0, 0);
 
-    // vector overlay: the pycnocline, the prior waterline, zone and layer labels
+    // vector overlay: the pycnocline, the prior waterline, zone labels, sparks and layer ticks
     if (overlay) {
       const ow = Math.round(cw), oh = Math.round(ch), odpr = Math.min(devicePixelRatio || 1, 2);
       if (overlay.width !== Math.round(ow * odpr) || overlay.height !== Math.round(oh * odpr)) { overlay.width = Math.round(ow * odpr); overlay.height = Math.round(oh * odpr); }
@@ -595,7 +635,6 @@
       oc.clearRect(0, 0, ow, oh);
       const px0 = 44, px1 = ow - 12, py0 = 8, py1 = oh - 20, phh = py1 - py0, pww = px1 - px0;
       const xAt = (l) => px0 + (l + 0.5) / nL * pww;
-      // layer hairlines and the surface line
       oc.strokeStyle = css("--color-rule");
       oc.lineWidth = 1;
       for (let l = 1; l < nL; l++) {
@@ -606,7 +645,10 @@
       oc.beginPath(); oc.moveTo(px0, py0 + 0.5); oc.lineTo(px1, py0 + 0.5); oc.stroke();
       const yAt = (count) => py0 + Math.max(0, Math.min(1, count / nE)) * phh;
       const quotas = [];
-      for (let l = 0; l < nL; l++) quotas.push(d.vramPerLayer && d.vramPerLayer[l] != null ? d.vramPerLayer[l] : 0);
+      for (let l = 0; l < nL; l++) {
+        const q = d.quota && d.quota[l] != null ? d.quota[l] : (d.vramPerLayer && d.vramPerLayer[l] != null ? d.vramPerLayer[l] : 0);
+        quotas.push(q);
+      }
       const smooth = (pts) => {
         oc.beginPath();
         oc.moveTo(pts[0][0], pts[0][1]);
@@ -619,21 +661,23 @@
         oc.lineTo(last[0], last[1]);
       };
       // prior waterline: the experts resident at READY, per layer
-      if (prior && prior.length) {
-        const pri = [];
-        for (let l = 0; l < nL; l++) {
-          let c = 0;
-          for (let e = 0; e < nE; e++) { const i = l * nE + e; if ((prior[i >> 3] >> (i & 7)) & 1) c++; }
-          pri.push([xAt(l), yAt(c)]);
+      const pri = [];
+      for (let l = 0; l < nL; l++) {
+        let c;
+        if (d.priorCounts && d.priorCounts[l] != null) c = d.priorCounts[l];
+        else {
+          c = 0;
+          if (prior) for (let e = 0; e < nE; e++) { const i = l * nE + e; if ((prior[i >> 3] >> (i & 7)) & 1) c++; }
         }
-        oc.save();
-        oc.setLineDash([2, 3]);
-        oc.strokeStyle = alpha(css("--water-foam"), 0.55);
-        oc.lineWidth = 1;
-        smooth(pri);
-        oc.stroke();
-        oc.restore();
+        pri.push([xAt(l), yAt(c)]);
       }
+      oc.save();
+      oc.setLineDash([2, 3]);
+      oc.strokeStyle = alpha(css("--water-foam"), 0.55);
+      oc.lineWidth = 1;
+      smooth(pri);
+      oc.stroke();
+      oc.restore();
       // pycnocline: each layer's live VRAM quota
       const q = quotas.map((c, l) => [xAt(l), yAt(c)]);
       oc.lineJoin = "round"; oc.lineCap = "round";
@@ -641,7 +685,7 @@
       smooth(q); oc.stroke();
       oc.strokeStyle = css("--water-vram"); oc.lineWidth = 1.5;
       smooth(q); oc.stroke();
-      // hot expert sparks: the hottest prior cell near the surface and the hottest adapted cell at the boundary
+      // hot expert sparks near the surface and the boundary
       const foam = css("--water-foam");
       for (let l = 0; l < nL; l++) {
         const base = l * nE;
@@ -672,6 +716,32 @@
         spark(rPrior, hPrior);
         spark(rAdapt, hAdapt);
       }
+      // xq async-swap sparks across the pycnocline: eased pulses passed in by the deck
+      if (d.sparks && d.sparks.length) {
+        const sw = css("--water-swap");
+        for (const sp of d.sparks) {
+          const a = sp.alpha == null ? 1 : Math.max(0, Math.min(1, sp.alpha));
+          if (a <= 0.01) continue;
+          const l = Math.max(0, Math.min(nL - 1, sp.layer));
+          const qv = quotas[Math.round(l)] != null ? quotas[Math.round(l)] : 0;
+          const sx = xAt(l) + (sp.dx || 0);
+          const sy = yAt(qv) + (sp.dy || 0);
+          oc.fillStyle = alpha(sw, 0.26 * a);
+          oc.beginPath(); oc.arc(sx, sy, 3.2 + 1.4 * a, 0, 7); oc.fill();
+          oc.fillStyle = alpha(sw, 0.92 * a);
+          oc.beginPath(); oc.arc(sx, sy, 1.4, 0, 7); oc.fill();
+        }
+      } else if ((d.swaps || 0) > 0) {
+        const sw = css("--water-swap");
+        const m = Math.min(18, d.swaps | 0);
+        for (let i = 0; i < m; i++) {
+          const l = (i * 11 + (d.swaps | 0) * 3) % nL;
+          const sy = yAt(quotas[l]) + (((i * 7 + (d.swaps | 0)) % 9) - 4) * 0.7;
+          const sx = xAt(l) + ((i % 3) - 1) * 1.5;
+          oc.fillStyle = alpha(sw, 0.28); oc.beginPath(); oc.arc(sx, sy, 3.4, 0, 7); oc.fill();
+          oc.fillStyle = solid(sw); oc.beginPath(); oc.arc(sx, sy, 1.4, 0, 7); oc.fill();
+        }
+      }
       // amber notches on layers holding adapted or loaned experts while a prompt loan is out
       if ((d.loaned || 0) > 0) {
         oc.fillStyle = css("--water-loan");
@@ -683,21 +753,10 @@
           oc.fillRect(x - 1, y - 1, 2, 4);
         }
       }
-      // xq async-swap sparks across the pycnocline (only while swaps are in flight)
-      const swaps = Math.max(0, Math.min(64, d.swaps | 0));
-      if (swaps > 0) {
-        const sw = css("--water-swap");
-        for (let i = 0; i < swaps; i++) {
-          const l = (i * 11 + swaps * 3) % nL;
-          const jitter = (((i * 7 + swaps) % 9) - 4) * 0.7;
-          const sx = xAt(l) + ((i % 3) - 1) * 1.5, sy = yAt(quotas[l]) + jitter;
-          oc.fillStyle = alpha(sw, 0.28); oc.beginPath(); oc.arc(sx, sy, 3.4, 0, 7); oc.fill();
-          oc.fillStyle = solid(sw); oc.beginPath(); oc.arc(sx, sy, 1.4, 0, 7); oc.fill();
-        }
-      }
       // zone labels over the two water masses
       let nRes = 0, nPin = 0;
-      for (let i = 0; i < nL * nE; i++) { const tt = (cells[i] || 0) >> 6; if (tt >= 2) nRes++; else if (tt === 1) nPin++; }
+      if (d.counts) { nRes = Math.round(d.counts.res || 0); nPin = Math.round(d.counts.pin || 0); }
+      else for (let i = 0; i < n; i++) { const tt = (cells[i] || 0) >> 6; if (tt >= 2) nRes++; else if (tt === 1) nPin++; }
       const chip = (text, x, y, color) => {
         oc.font = '12px "Geist", system-ui, sans-serif'; oc.textAlign = "center"; oc.textBaseline = "middle";
         const tw = oc.measureText(text).width;
@@ -709,15 +768,12 @@
       let avgQ = 0; for (const c of quotas) avgQ += c; avgQ = quotas.length ? avgQ / quotas.length : 0;
       if (yAt(avgQ) - py0 > 36) chip(`Sunlit VRAM experts, ${nRes.toLocaleString()}`, px0 + pww * 0.5, py0 + 16, css("--color-ink"));
       if (py1 - yAt(avgQ) > 36) chip(`Twilight pinned experts, ${nPin.toLocaleString()}`, px0 + pww * 0.5, Math.min(py1 - 16, yAt(avgQ) + 32), css("--color-ink-2"));
-      // zone labels and layer ticks
+      // layer ticks and zone words
       oc.font = MONO; oc.textBaseline = "middle";
       oc.fillStyle = css("--color-muted"); oc.textAlign = "left";
       oc.fillText("vram", 8, py0 + 12);
-      let avg = 0; for (const c of quotas) avg += c; avg = quotas.length ? avg / quotas.length : 0;
-      const yline = yAt(avg);
-      oc.fillText("ram", 8, Math.min(py1 - 30, Math.max(py0 + 46, (yline + py1 - 26) / 2)));
+      oc.fillText("ram", 8, Math.min(py1 - 30, Math.max(py0 + 46, (yAt(avgQ) + py1 - 26) / 2)));
       oc.fillText("ssd", 8, py1 - 10);
-      // layer ticks
       const step = Math.max(1, Math.round(nL / 6));
       oc.textAlign = "center"; oc.textBaseline = "top";
       for (let l = 0; l < nL; l += step) {
@@ -730,7 +786,7 @@
       oc.strokeStyle = css("--color-rule-2"); oc.beginPath(); oc.moveTo(lastX, py1); oc.lineTo(lastX, py1 + 3); oc.stroke();
       oc.textAlign = "right"; oc.fillStyle = css("--color-muted"); oc.fillText(String(nL - 1), lastX, py1 + 6);
     }
-    return { order, nL, nE };
+    return { nL, nE };
   }
 
   // The three-tier memory column: static isometric plates (the SVG beside it) with live bands and labels on top.
@@ -809,5 +865,5 @@
     isoLabel(ctx, "Tier 3, NVMe .halo mmap, PLE store", 320, 578, css("--color-ink"), (sp.notes && sp.notes.nvme) || "", k);
   }
 
-  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip, palette, decodeFrame, ribbon, waterColumn, isoColumn, PALETTE_RAMPS };
+  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip, palette, decodeFrame, ribbon, waterColumn, waterOrder: wcOrder, isoColumn, PALETTE_RAMPS };
 })();

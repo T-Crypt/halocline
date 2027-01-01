@@ -1056,7 +1056,7 @@ class TelemetryDeltaCase(unittest.TestCase):
             page.close()
 
     def test_collector_only_touches_page_with_a_viewer(self):
-        import struct
+        import struct, threading
         from types import SimpleNamespace
         from unittest import mock
         from console import telemetry as t
@@ -1065,8 +1065,9 @@ class TelemetryDeltaCase(unittest.TestCase):
             path = str(Path(d) / "page")
             self.make_page(path)
             col = Collector.__new__(Collector)
+            col.lock = threading.Lock()
             col.viewers, col.telem_port, col.telem_page = 0, None, None
-            col.telem_prev, col.telem_frame = None, None
+            col.telem_prev, col.telem_frame, col.telem_reset = None, None, False
             col.sup = SimpleNamespace(state={"M": "ready"}, fleet=SimpleNamespace())
             m = SimpleNamespace(name="M", port=43210)
             with mock.patch.object(t, "try_open", side_effect=lambda port: t.TelemetryPage(port, path=path)):
@@ -1084,6 +1085,18 @@ class TelemetryDeltaCase(unittest.TestCase):
                 col._telemetry_tick(m, 3.0)
                 self.assertFalse(col.telem_frame["full"])
                 self.assertEqual(col.telem_frame["n"], 32)
+                # a viewer that joins while the page is unchanged still gets a full frame, never someone else's delta
+                col.viewer_left()
+                self.assertEqual((col.viewers, col.telem_frame), (0, None))
+                col.viewer_joined()
+                self.assertEqual(col.viewers, 1)
+                self.assertTrue(col.telem_reset)
+                self.assertIsNone(col.telem_frame)
+                col._telemetry_tick(m, 4.0)
+                self.assertFalse(col.telem_reset)
+                self.assertTrue(col.telem_frame["full"])
+                col.viewer_left()
+                self.assertIsNone(col.telem_frame)
                 if col.telem_page:
                     col.telem_page.close()
 
@@ -1228,13 +1241,16 @@ class ConceptsCase(unittest.TestCase):
         import re
         ids = set(re.findall(r'\bid="([\w-]+)"', self.html))
         used = set(re.findall(r'\$\("([\w-]+)"\)', self.deck))
-        self.assertEqual(used - ids, set())
+        dynamic = {"roof-pcie-fill"}          # built by renderRoofline inside the panel
+        self.assertEqual(used - ids - dynamic, set())
+        for name in dynamic:
+            self.assertIn(f'id="{name}"', self.deck)
 
     def test_every_telemetry_header_field_used_is_exported(self):
         import re
         from console import telemetry as t
         fields = set(re.findall(r'\bh\.(\w+)', self.deck))
-        extra = {"vram_per_layer", "draft_cost_us"}
+        extra = {"vram_per_layer", "draft_cost_us", "seq"}
         self.assertTrue(fields)
         self.assertEqual(fields - set(t.FIELDS) - extra, set())
 
@@ -1272,3 +1288,146 @@ class ConceptsCase(unittest.TestCase):
         self.assertIn("--water-swap", self.css)
         self.assertIn("isoColumn", self.charts)
         self.assertIn("translateX", self.deck)
+
+
+class TweenCase(unittest.TestCase):
+    """The shared tween engine: retarget mid-flight, dash rule, one loop that stops when settled, reduced motion."""
+
+    WEB = ROOT / "console" / "web"
+
+    def test_page_wiring_and_motion_rules(self):
+        import re
+        html = (self.WEB / "index.html").read_text()
+        css = (self.WEB / "app.css").read_text()
+        tween = (self.WEB / "tween.js").read_text()
+        deck = (self.WEB / "deck.js").read_text()
+        app = (self.WEB / "app.js").read_text()
+        sw = (self.WEB / "sw.js").read_text()
+        self.assertLess(html.index("web/tween.js"), html.index("web/charts.js"))
+        self.assertLess(html.index("web/charts.js"), html.index("web/deck.js"))
+        self.assertIn('"web/tween.js"', sw)
+        self.assertIn("prefers-reduced-motion: reduce", tween)
+        self.assertIn("visibilitychange", tween)
+        self.assertIn("HTween.engine", deck)
+        self.assertIn("TextBinder", deck)
+        self.assertIn("frame.full === false && !D.prevPayload", deck)
+        self.assertIn("HTween.engine", app)
+        self.assertNotRegex(css, r"transition\s*:\s*all")
+        self.assertNotRegex(css, r"transition[^;]*\b(width|height|top|left)\b")
+        self.assertNotRegex(tween + deck, r'getContext\(["\'](webgl|webgpu)')
+        self.assertNotRegex(tween, r'https?://')
+        self.assertIn("scaleX", css)
+        self.assertIn("transform:scaleX", deck + html)
+
+    def test_tween_logic_runs_under_node(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = r'''
+const T = require("./console/web/tween.js");
+const out = {};
+const a = (c, m) => { if (!c) throw new Error(m); };
+a(T.DUR >= 600 && T.DUR <= 900, "DUR in 600..900");
+a(T.easeOutCubic(0) === 0 && T.easeOutCubic(1) === 1, "ease endpoints");
+a(T.easeOutCubic(0.5) > 0.5 && T.easeOutCubic(0.5) < 1, "ease cubic-out");
+// dash rule: a dash is not a number
+const c = new T.Channel(null);
+c.retarget(50, 1000, 720, false);
+a(c.value === 50 && !c.active(), "dash to number shows at once, no tween from zero");
+c.retarget(null, 1100, 720, false);
+a(c.value === null && !c.active(), "number to dash is immediate");
+// retarget mid-flight from the displayed value
+c.retarget(50, 1500, 720, false);
+c.retarget(100, 2000, 720, false);
+a(c.active(), "number to number tweens");
+c.step(2360);
+const mid = c.value;
+a(mid > 50 && mid < 100, "midway value between from and to: " + mid);
+c.retarget(300, 2360, 720, false);
+a(Math.abs(c.from - mid) < 1e-9, "retarget starts from the displayed value");
+a(c.step(2360 + 360) && c.value > mid && c.value < 300, "second leg continues forward");
+c.step(2360 + 720);
+a(c.value === 300 && !c.active(), "settles exactly on the target");
+// the same snapshot arriving again must not restart a tween in flight
+c.retarget(100, 4000, 720, false);
+c.step(4000 + 300);
+const before = c.value;
+c.retarget(100, 4000 + 300, 720, false);
+a(c.t0 === 4000, "same target keeps the running tween");
+c.step(4000 + 720);
+a(c.value === 100 && !c.active(), "same target settles on time");
+// arrays
+const arr = new T.Channel(null);
+arr.retarget([1, 2], 0, 720, false);
+arr.retarget([3, 4], 1000, 720, false);
+arr.step(1000 + 360);
+a(Array.isArray(arr.value) && arr.value.length === 2 && arr.value[0] > 1 && arr.value[0] < 3, "array tween");
+arr.step(1000 + 720);
+a(arr.value[0] === 3 && arr.value[1] === 4, "array settles");
+// reduced motion applies the target at once
+const r = new T.Channel(null);
+r.retarget(1, 0, 720, false);
+r.retarget(9, 100, 720, true);
+a(r.value === 9 && !r.active(), "reduced motion snaps");
+// engine loop: one rAF chain, 30 fps paint cap, stops when settled, pauses hidden
+let now = 0, hidden = false, next = 0;
+const queue = new Map();
+const frames = [];
+const eng = new T.Engine({
+  fps: 30, hidden: () => hidden, now: () => now,
+  requestFrame: (fn) => { const id = ++next; queue.set(id, fn); return id; },
+  cancelFrame: (id) => { queue.delete(id); },
+});
+let paints = 0;
+eng.addPaint(() => { paints++; });
+const ch = eng.channel(null);
+eng.retarget(ch, 100, 720);
+a(!eng.running, "first value shows at once without a loop");
+eng.retarget(ch, 200, 720);
+a(eng.running && queue.size === 1, "a tween starts the loop");
+const pump = (ms) => {
+  for (let t = 16.7; t <= ms; t += 16.7) {
+    now += 16.7;
+    const run = [...queue.values()];
+    queue.clear();
+    for (const fn of run) fn(now);
+    frames.push(now);
+  }
+};
+pump(400);
+a(eng.running, "still running mid-tween");
+pump(500);
+a(!eng.running && queue.size === 0, "loop stops when settled");
+a(ch.value === 200 && ch.t0 === -1, "settled on target");
+a(paints >= 10 && paints <= 34, "paints capped near 30 fps: " + paints);
+const settledFrames = eng.frames;
+pump(200);
+a(eng.frames === settledFrames && queue.size === 0, "idle: no loop");
+// visibility pause
+eng.retarget(ch, 300, 720);
+a(eng.running, "next tween restarts the loop");
+hidden = true;
+now += 16.7; const q = [...queue.values()]; queue.clear(); for (const fn of q) fn(now);
+a(!eng.running && queue.size === 0, "hidden tab pauses the loop");
+hidden = false;
+eng.retarget(ch, 400, 720);
+pump(800);
+a(ch.value === 400 && !eng.running, "resumes and settles after visible");
+out.dur = T.DUR;
+out.paints = paints;
+out.stats = eng.stats();
+// formatting dash rule
+const tb = new T.TextBinder(eng);
+tb.set("k", null); a(tb.text("k", "n1") === "-", "dash format");
+tb.set("k", 12.34); a(tb.text("k", "n1") === "12.3", "formatted number");
+console.log(JSON.stringify(out));
+'''
+        r = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        data = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertTrue(600 <= data["dur"] <= 900)
+        self.assertGreater(data["paints"], 5)
+        self.assertFalse(data["stats"]["reduced"])
