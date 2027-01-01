@@ -60,71 +60,159 @@
 
   <!-- ============================================================ Command Deck -->
   <section class="view view-deck" id="view-deck" role="tabpanel" aria-labelledby="tab-deck" data-view="deck">
-    <div class="deck-hero">
-      <div class="inst inst-hero">
-        <div class="inst-h">
-          <span class="key" aria-hidden="true">B</span>
-          <h3>Water column</h3>
-          <div class="lens-row seg" id="lens-row" role="group" aria-label="Lens">
-            <button type="button" data-lens="strat" aria-pressed="true">Water column</button>
-            <button type="button" data-lens="canon" aria-pressed="false">Canonical id</button>
-            <button type="button" data-lens="drift" aria-pressed="false">Prior drift</button>
-          </div>
-        </div>
-        <div class="inst-canvas wc-wrap is-empty" id="wc-stage">
-          <canvas id="wc-img"></canvas>
-          <canvas id="wc-overlay"></canvas>
-          <div class="wc-cursor" id="wc-cursor" aria-hidden="true"></div>
-          <div class="wc-empty" id="wc-empty"><b>Waiting for the engine telemetry page</b><span>Keep this page open while a model serves. The engine writes one page per port only while someone watches.</span></div>
-        </div>
-        <div class="wc-read" id="wc-read">Hover a cell to inspect it</div>
-        <div class="wc-stats" id="wc-stats"></div>
-        <div class="wc-foot">
-          <div class="wc-legend" id="wc-legend">
-            <span><i style="--c:var(--water-vram)"></i>VRAM prior</span>
-            <span><i style="--c:var(--water-foam)"></i>VRAM adapted or loaned</span>
-            <span><i style="--c:var(--water-ram)"></i>Pinned DDR5</span>
-            <span><i style="--c:var(--water-ssd)"></i>SSD spill</span>
-            <span><i class="line" style="--c:var(--water-vram)"></i>Pycnocline</span>
-            <span><i class="dash" style="--c:var(--water-foam)"></i>Prior waterline</span>
-          </div>
-          <div class="hint" id="wc-meta"></div>
-        </div>
+    <div class="deck-bar">
+      <div class="seg" id="deck-mode" role="group" aria-label="Deck mode">
+        <button type="button" data-mode="deck" aria-pressed="true">Command deck</button>
+        <button type="button" data-mode="xray" aria-pressed="false">Kernel X-Ray</button>
       </div>
-      <div class="deck-side">
-        <div class="inst">
-          <div class="inst-h"><span class="key" aria-hidden="true">D</span><h3>Verify funnel</h3><span class="hint">Window cost and verify survival</span></div>
-          <div class="inst-canvas funnel-wrap"><canvas id="funnel-canvas"></canvas></div>
-          <div id="funnel-info"></div>
-        </div>
-        <div class="inst">
-          <div class="inst-h"><span class="key" aria-hidden="true">C</span><h3>Layer spine</h3><span class="hint">Live stage and layer cursor</span></div>
-          <div class="inst-canvas spine-wrap"><canvas id="spine-canvas"></canvas></div>
-          <div id="spine-info"></div>
-        </div>
-      </div>
+      <span class="hint" id="deck-mode-note">Live engine page, cards and fleet; dashes where the engine exports nothing.</span>
     </div>
-    <div class="deck-row">
+
+    <div class="deck-pane" id="deck-pane-deck">
       <div class="inst">
-        <div class="inst-h"><span class="key" aria-hidden="true">A</span><h3>Arena</h3><span class="hint">24 GiB card, byte-exact when the engine exports its page</span></div>
+        <div class="inst-h"><span class="key" aria-hidden="true">A</span><h3>24.0 GiB CUDA VMM physical arena</h3><span class="hint">Proportional bands from the telemetry page; static trunk, verify scratch and KV bytes stay dashes</span></div>
         <div class="inst-canvas ribbon-wrap"><canvas id="deck-ribbon-canvas"></canvas></div>
         <div class="ribbon-legend" id="deck-ribbon-legend"></div>
         <div class="hint" id="deck-ribbon-note"></div>
       </div>
+
+      <div class="deck-hero">
+        <div class="inst inst-hero">
+          <div class="inst-h">
+            <span class="key" aria-hidden="true">B</span>
+            <h3>Halocline water column</h3>
+            <div class="lens-row seg" id="lens-row" role="group" aria-label="Lens">
+              <button type="button" data-lens="strat" aria-pressed="true">Water column</button>
+              <button type="button" data-lens="canon" aria-pressed="false">Canonical id</button>
+              <button type="button" data-lens="drift" aria-pressed="false">Prior drift</button>
+            </div>
+          </div>
+          <div class="inst-canvas wc-wrap is-empty" id="wc-stage">
+            <canvas id="wc-img"></canvas>
+            <canvas id="wc-overlay"></canvas>
+            <div class="wc-cursor" id="wc-cursor" aria-hidden="true"></div>
+            <div class="wc-empty" id="wc-empty"><b>Waiting for the engine telemetry page</b><span>Keep this page open while a model serves. The engine writes one page per port only while someone watches.</span></div>
+          </div>
+          <div class="wc-read" id="wc-read">Hover a cell to inspect it</div>
+          <div class="wc-stats" id="wc-stats"></div>
+          <div class="wc-foot">
+            <div class="wc-legend" id="wc-legend">
+              <span><i style="--c:var(--water-vram)"></i>VRAM prior</span>
+              <span><i style="--c:var(--water-foam)"></i>VRAM adapted or loaned</span>
+              <span><i style="--c:var(--water-ram)"></i>Pinned DDR5</span>
+              <span><i style="--c:var(--water-ssd)"></i>SSD spill</span>
+              <span><i style="--c:var(--water-swap)"></i>xq async swap</span>
+              <span><i class="line" style="--c:var(--water-vram)"></i>Pycnocline</span>
+              <span><i class="dash" style="--c:var(--water-foam)"></i>Prior waterline</span>
+            </div>
+            <div class="hint" id="wc-meta"></div>
+          </div>
+        </div>
+        <div class="deck-side">
+          <div class="inst">
+            <div class="inst-h"><span class="key" aria-hidden="true">D</span><h3>Speculative verify funnel</h3><span class="hint">Suffix and MTP drafts, window cost and acceptance</span></div>
+            <div class="inst-canvas funnel-wrap"><canvas id="funnel-canvas"></canvas></div>
+            <div id="funnel-info"></div>
+          </div>
+          <div class="inst">
+            <div class="inst-h"><span class="key" aria-hidden="true">R</span><h3>RTX 4090 roofline</h3><span class="hint">Reference ceilings and measured rates</span></div>
+            <div id="roofline"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="deck-row">
+        <div class="inst">
+          <div class="inst-h"><span class="key" aria-hidden="true">C</span><h3>Layer spine</h3><span class="hint" id="spine-note">Hybrid sublayers and the live cursor</span></div>
+          <div class="inst-canvas spine-wrap"><canvas id="spine-canvas"></canvas></div>
+          <div id="spine-info"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><span class="key" aria-hidden="true">E</span><h3>KV and conversation tiers</h3><span class="hint">GPU slots, pinned RAM parked, checkpoints</span></div>
+          <div class="kv-tree" id="kv-tree"></div>
+        </div>
+      </div>
+
       <div class="inst">
-        <div class="inst-h"><span class="key" aria-hidden="true">E</span><h3>KV tree</h3><span class="hint">Slots, parked conversations and prefix reuse</span></div>
-        <div class="kv-tree" id="kv-tree"></div>
+        <div class="inst-h"><span class="key" aria-hidden="true">F</span><h3>Fleet dock</h3><span class="hint">Cards, live speeds and Berth leases; one model on the card at a time</span></div>
+        <div class="blades" id="deck-fleet"></div>
       </div>
     </div>
-    <div class="inst">
-      <div class="inst-h"><span class="key" aria-hidden="true">F</span><h3>Fleet</h3><span class="hint">bpw and KLD from each pack card, Berth lease and a 24 GiB fit bar</span></div>
-      <div class="blades" id="deck-fleet"></div>
+
+    <div class="deck-pane" id="deck-pane-xray" hidden>
+      <div class="inst x-swim">
+        <div class="inst-h"><span class="key" aria-hidden="true">X</span><h3>Sublayer swimlane</h3><span class="hint" id="xray-arch-note">Static architecture schematic; live cursor from the progress heartbeat</span></div>
+        <div class="inst-canvas xray-wrap"><canvas id="xray-swim-canvas"></canvas></div>
+        <div id="xray-timing"></div>
+      </div>
+      <div class="xgrid">
+        <div class="inst">
+          <div class="inst-h"><h3>2-bit LM head shortlist</h3><span class="hint">Planned for 0.6.1, not exported in 0.6.0</span></div>
+          <div id="xray-head"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Latent-MoE sparsity and wide residual</h3><span class="hint">Exported fields only; anything else stays pending</span></div>
+          <div id="xray-sparse"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Concurrent slots and bounded prefill</h3><span class="hint">r6144t125 constants are static source values</span></div>
+          <div id="xray-sched"></div>
+        </div>
+        <div class="inst">
+          <div class="inst-h"><h3>Compiled-adapter registry</h3><span class="hint">Static list for v0.6.0</span></div>
+          <div id="xray-registry"></div>
+        </div>
+      </div>
+      <div class="inst">
+        <div class="inst-h"><h3>SASS gate status</h3><span class="hint">Committed gate record, not live</span></div>
+        <div id="xray-sass"></div>
+      </div>
     </div>
   </section>
 
   <!-- ============================================================ Gates & KLD -->
   <section class="view" id="view-gates" role="tabpanel" aria-labelledby="tab-gates" data-view="gates" hidden>
-    <div class="panel-h"><h2>Gates &amp; KLD</h2><span class="hint" id="gates-note">From each pack’s preservation card and the fleet meta. A dash means the card does not say.</span></div>
+    <div class="panel-h"><h2>Fleet &amp; gates</h2><span class="hint" id="gates-note">From each pack’s preservation card, the telemetry page and the fleet meta. A dash means the source does not say.</span></div>
+    <div class="panel iso-panel">
+      <div class="panel-h"><h3>Three-tier memory column</h3><span class="hint">Static tier plates; fills from the telemetry page, card and NVML where exported</span></div>
+      <div class="iso-grid">
+        <div class="iso-stage" id="iso-stage">
+          <svg id="iso-svg" viewBox="0 0 640 760" role="img" aria-label="Three-tier memory column: RTX 4090 VRAM above the Halocline plane, pinned DDR5 in the middle, NVMe store below">
+            <defs>
+              <linearGradient id="isoPlane" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="var(--color-accent)" stop-opacity="0.20"/>
+                <stop offset="1" stop-color="var(--color-accent)" stop-opacity="0.04"/>
+              </linearGradient>
+            </defs>
+            <polygon class="iso-side" points="40,168 320,248 320,276 40,196"/>
+            <polygon class="iso-side" points="320,248 600,168 600,196 320,276"/>
+            <polygon class="iso-top" points="320,60 600,140 320,220 40,140"/>
+            <polygon class="iso-side" points="40,476 320,556 320,584 40,504"/>
+            <polygon class="iso-side" points="320,556 600,476 600,504 320,584"/>
+            <polygon class="iso-top" points="320,368 600,448 320,528 40,448"/>
+            <polygon class="iso-side" points="40,598 320,740 320,758 40,616"/>
+            <polygon class="iso-side" points="320,740 600,660 600,678 320,758"/>
+            <polygon class="iso-top" points="320,580 600,660 320,740 40,660"/>
+            <polygon class="iso-plane" points="320,260 576,300 320,340 64,300" fill="url(#isoPlane)"/>
+            <polyline class="iso-plane-line" points="64,300 320,340 576,300"/>
+          </svg>
+          <canvas id="iso-canvas" width="640" height="760"></canvas>
+        </div>
+        <div class="iso-read" id="iso-read"></div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="panel">
+        <div class="panel-h"><h3>Quality and speed frontier</h3><span class="hint">KLD to BF16 (lower is better) against measured decode</span></div>
+        <div class="chart c-tall" id="gates-pareto"></div>
+        <div class="hint" id="gates-pareto-note"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-h"><h3>Berth leases and hot swap</h3><span class="hint" id="gates-berth-hint">Single-HOT lease; one engine holds the card at a time</span></div>
+        <div id="gates-berth"></div>
+        <div class="hint" id="gates-berth-note"></div>
+      </div>
+    </div>
     <div class="panel"><div class="panel-h"><h3>Body bpw vs engine KLD</h3><span class="hint">Lower is better. One dot per carded model.</span></div><div class="chart c-tall" id="gates-scatter"></div></div>
     <div class="panel"><div class="panel-h"><h3>Cards and gates</h3><span class="hint">Verified against BF16 where the card carries a quality block.</span></div><div id="gates-table"></div></div>
   </section>

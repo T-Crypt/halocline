@@ -1211,3 +1211,64 @@ class BerthPillCase(unittest.TestCase):
         self.assertEqual(pills["Sparse"]["source"], "cli")
         with mock.patch.object(berth, "_cli_status", return_value=None):
             self.assertEqual(berth.read_pills(fleet), {})
+
+
+class ConceptsCase(unittest.TestCase):
+    """The fused concept modes: deck, Kernel X-Ray and Fleet & Gates; page wiring and honest static records."""
+
+    WEB = ROOT / "console" / "web"
+
+    def setUp(self):
+        self.html = (self.WEB / "index.html").read_text()
+        self.deck = (self.WEB / "deck.js").read_text()
+        self.charts = (self.WEB / "charts.js").read_text()
+        self.css = (self.WEB / "app.css").read_text()
+
+    def test_deck_ids_exist_on_the_page(self):
+        import re
+        ids = set(re.findall(r'\bid="([\w-]+)"', self.html))
+        used = set(re.findall(r'\$\("([\w-]+)"\)', self.deck))
+        self.assertEqual(used - ids, set())
+
+    def test_every_telemetry_header_field_used_is_exported(self):
+        import re
+        from console import telemetry as t
+        fields = set(re.findall(r'\bh\.(\w+)', self.deck))
+        extra = {"vram_per_layer", "draft_cost_us"}
+        self.assertTrue(fields)
+        self.assertEqual(fields - set(t.FIELDS) - extra, set())
+
+    def test_three_modes_present(self):
+        self.assertIn('id="deck-mode"', self.html)
+        self.assertIn('data-mode="xray"', self.html)
+        self.assertIn('id="deck-pane-xray"', self.html)
+        self.assertIn('id="deck-pane-deck"', self.html)
+        self.assertIn('id="iso-canvas"', self.html)
+        self.assertIn('id="iso-svg"', self.html)
+        self.assertIn('id="gates-pareto"', self.html)
+        self.assertIn('id="gates-berth"', self.html)
+        self.assertIn('id="roofline"', self.html)
+        for view in ("deck", "fleet", "gates", "history", "logs"):
+            self.assertIn(f'data-view="{view}"', self.html)
+
+    def test_architectures_and_static_records(self):
+        for key in ("qwen4exp", "qwen35", "mistral5", "GDP", "sparse MQA", "latent shortcut MoE", "PLE"):
+            self.assertIn(key, self.deck)
+        self.assertIn("107 identical, 0 differ, 0 gone, 41 new", self.deck)
+        self.assertIn("2,783 identical, 0 differ, 0 gone, 2,212 new", self.deck)
+        self.assertIn("6,144 rows", self.deck)
+        self.assertIn("125 (12.5%", self.deck)
+        self.assertIn("prompt_batch.hpp", self.deck)
+        self.assertIn("Planned for 0.6.1, not exported in 0.6.0", self.deck)
+        self.assertIn("Committed gate record, not live", self.deck)
+        self.assertIn("Muse-Glimmer-1.5", self.deck)
+
+    def test_no_gpu_apis_and_no_remote_urls(self):
+        import re
+        for text, name in ((self.deck, "deck.js"), (self.charts, "charts.js"), (self.css, "app.css")):
+            self.assertNotRegex(text, r'getContext\(["\'](webgl|webgpu)')
+            self.assertIsNone(re.search(r'(?:src|import|url\()\s*=?\s*["\']?["\']?https?://', text), name)
+        self.assertNotIn("backdrop-filter", self.css)
+        self.assertIn("--water-swap", self.css)
+        self.assertIn("isoColumn", self.charts)
+        self.assertIn("translateX", self.deck)

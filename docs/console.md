@@ -199,3 +199,18 @@ reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_sh
 missing the Python `regex` module are pre-existing/environment). GPU gate request:
 `/home/tcrypt/halo-plan-2026-12-31/gates/console-telemetry.md` (greedy identity and ABBA on QFN and A3B with the
 viewer open and closed; expected 0 speed delta, KLD unchanged).
+2026-12-31: fused concept modes on the Command Deck (bp/ui-concepts). The existing five views keep their shape;
+the deck now has two modes. Command deck: the 24 GiB VMM arena ribbon with named proportional bands and hatched
+elastic tail, prompt loan and KV residual (static trunk, verify scratch and KV bytes stay dashes), the water column
+with zone labels, xq swap sparks and a computed swap rate, the verify funnel with a window-cost chart and acceptance
+histogram from stored request rows, the RTX 4090 roofline panel (spec ceilings; only NVML PCIe is measured), KV and
+conversation tiers, the hybrid layer spine adapted to qwen4exp, qwen35 or mistral5, and the fleet dock. Kernel &
+Slot X-Ray (second mode in the same view): static sublayer swimlane per family with the progress-heartbeat cursor,
+the 2-bit LM head shortlist shown as planned for 0.6.1 (not exported), exported sparsity fields, the r6144t125
+scheduler constants (`kPrefillRowCap` 6144, `kDecodeSlicePermille` 125) with live slot rows, the compiled-adapter
+registry and the committed SASS gate record (107 identical, 0 differ, 41 new objects; 2,783 / 0 / 2,212 functions).
+Fleet & Gates adds a static isometric three-tier memory column with telemetry/card/NVML fills, the KLD-vs-measured-decode
+frontier (only packs with a card KLD and stored decode), and Berth lease pills with the console's load and unload
+buttons; there is no separate Berth switch endpoint. All live values come from the telemetry page, /api/stream,
+`<pack>.card.json`, NVML or Berth; unexported fields remain dashes. CPU Canvas 2D/SVG only, no WebGL, no external
+assets. Console tests 55 OK; serve console tests 17 OK.
