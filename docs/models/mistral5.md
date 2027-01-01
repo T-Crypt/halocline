@@ -120,14 +120,15 @@ wikitext-2 chunks of 512 Tekken ids, BOS id 1, scored rows 256 to 510 (25,500 ro
 Because the experts are MXFP4 as trained, this base is the closest available control, not an external full-precision
 model.
 
-The 100-chunk release gate ran on the RTX 4090 at 350 W against that base; the gate log is
-`~/halo-gates/rel060/RESULT.md` on aphotic. The 20-chunk rows are earlier branch screens, kept for the
+The 100-chunk release gate ran on the RTX 4090 at 350 W against that base; the records are in
+[`evals/2026-12-31/release-0.6.0/kld-summary.md`](../../evals/2026-12-31/release-0.6.0/kld-summary.md) and the raw
+gate log is `~/halo-gates/rel060/RESULT.md` on aphotic. The 20-chunk rows are earlier branch screens, kept for the
 MXFP8 trunk and BF16X comparisons that the release gate did not repeat.
 
 | Weights and KV | Mean KLD | Same top-1 | Source |
 |---|--:|--:|---|
-| UD-Q8_K_XL, `--kv bf16` (100-chunk gate) | 0.00119 | 98.57% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; gate log on aphotic |
-| UD-Q8_K_XL, `--kv fp8` (100-chunk gate) | 0.00150 | 98.37% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; gate log on aphotic |
+| UD-Q8_K_XL, `--kv bf16` (100-chunk gate) | 0.00119 | 98.57% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; `evals/2026-12-31/release-0.6.0/kld-summary.md` |
+| UD-Q8_K_XL, `--kv fp8` (100-chunk gate) | 0.00150 | 98.37% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; `evals/2026-12-31/release-0.6.0/kld-summary.md` |
 | MXFP8 block-32 trunk (pack gate, 20-chunk branch screen) | 0.00372 | 97.27% | [`mistral5-performance.md`](../mistral5-performance.md) |
 | `--kv fp8` with MXFP4 experts (20-chunk branch screen) | 0.00140 (SE 0.00022) | 98.65% | [`mistral5-performance.md`](../mistral5-performance.md#kv-format-comparison) |
 | `--trunk bf16x` against `bf16x-lossless` (4 wikitext chunks, 1,020 scored rows) | 0.00115 | 99.80% | [`mistral5-performance.md`](../mistral5-performance.md) |
@@ -142,7 +143,8 @@ scorer on `rel/0.6.0`. The rule for each rounding is in [Mistral 5 precision](..
 
 ### 0.6.0 release gate
 
-The Mistral 5 part of [`gates/m5-v060.md`](../../gates/m5-v060.md) ran on the RTX 4090 at 350 W; logs are under
+The Mistral 5 part of [`gates/m5-v060.md`](../../gates/m5-v060.md) ran on the RTX 4090 at 350 W; records are in
+[`evals/2026-12-31/release-0.6.0/`](../../evals/2026-12-31/release-0.6.0/README.md) and raw logs are under
 `~/halo-gates/rel060/RESULT.md` on aphotic.
 
 - 23 of 23 `mistral5_*` GPU tests pass. On the non-AVX-512 i9-14900K, `mistral5_colmajor_down_test` and

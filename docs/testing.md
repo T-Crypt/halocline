@@ -9,18 +9,18 @@ What runs today, what each gate proves, and what is still missing. The method pa
 |---|---|---|---|
 | Build | the tree compiles for sm_89 with no warnings | `cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=89 && ninja -C build` | 0.6.0 integration build: 948 of 948 targets (2026-12-31, CUDA 13.5, `HALO_MODELS=all`) |
 | SASS per object and per function | device code the change does not target is byte-identical | `tools/halocline/sass_gate.py`, hashes in `gates/` | Mistral 5 Gate 1: 107 identical / 0 differ / 0 gone / 41 new objects; 2,783 / 0 / 2,212 functions (2026-12-31, `gates/sass-m5-compare*.txt`) |
-| CPU suite | host logic, formats, tokenizers, planning | `ctest -L cpu -j 16` | 143 of 145 on omarchy (2 environment-only: `convert_tests` regex, `platform_system_test` install root); on the card 134 of 146 with staging gaps (2026-12-31) |
-| GPU suite | kernels and their parity tests against CPU or double references | `ctest -L gpu -j 1` under a GPU lease | 0.6.0 registers 158 tests (23 `mistral5_*`); first A1 pass 152 passed, 1 skipped (`window_gemm_two_gpu`), 5 failed and their fixes are in `933ee6ea`; rerun pending (2026-12-31) |
+| CPU suite | host logic, formats, tokenizers, planning | `ctest -L cpu -j 16` | 0.6.0: 143 of 146 on the reference host, the 3 failures environment-only (`model_layering` needs a git checkout, `convert_tests` the Python `regex` module, `direct_file_async_test` a baked build path); 143 of 145 on omarchy (2 environment-only) (2026-12-31, `evals/2026-12-31/release-0.6.0/`) |
+| GPU suite | kernels and their parity tests against CPU or double references | `ctest -L gpu -j 1` under a GPU lease | 0.6.0 registers 158 tests (23 `mistral5_*`); release gate A1: 156 passed, 2 skipped, 0 failed in 674 s (`window_gemm_two_gpu` needs two cards; `generate_prompt_test` needs the missing `Qwen3.8-FN-NVFP4.basalt` pack); `prefill_layout_a3b` 1,590 cases, 0 failed (2026-12-31, `evals/2026-12-31/release-0.6.0/`) |
 | Python server suite | request parsing, streaming, tools, config, images | `python -m unittest discover -s serve/tests -t .` | 1,275 test cases OK (2026-12-31, `rel/0.6.0`) |
 | Console suite | fleet file, load, swap through `/v1`, unload, an outside engine left alone, origin checks, static paths, stream deltas, Berth mode against a stand-in gateway, prefill points and live read rate (mock engine, no GPU) | `python -m unittest console.tests.test_console` | 57 OK (2026-12-31) |
 | No-GPU checks, one command | the structure checks, the Python suites, the label rule and the CPU suite, as a reviewer runs them | `tools/verify.sh [BUILD_DIR]` (see below) | 12 of 12 pass (2026-12-17) |
-| KLD gate, sparse | output distribution against the frozen BF16 base | `halocline-bench --quality 100 --kld-base ...` | Flash-Next UD-IQ4_XS 0.08098 / 90.62% (`evals/2026-12-29/release-0.5.5/`); Qwen4-35B-A3B UD-Q8_K_XL 0.02164 / 93.98% (`evals/2026-12-06/a3b-q8kxl-kld/`); 0.6.0 A3 rerun pending |
-| KLD gate, dense | the same, against `qwen38-27b-bf16-base.kld` | the same | UD-Q4_K_XL 0.00582 / 96.67%; UD-IQ4_XS 0.01618 / 94.31% (int8 KV); 0.6.0 A3 rerun pending |
+| KLD gate, sparse | output distribution against the frozen BF16 base | `halocline-bench --quality 100 --kld-base ...` | Flash-Next UD-IQ4_XS 0.08098 / 90.62% (`evals/2026-12-29/release-0.5.5/`; 0.6.0 A3 rerun 0.08098 / 90.62%, PPL 3.22995 against base 3.27327); Qwen4-35B-A3B UD-Q8_K_XL 0.02164 / 93.98% (`evals/2026-12-06/a3b-q8kxl-kld/`); 0.6.0 A3B6 UD-Q6_K_XL 0.02687 / 93.22% (published 0.02690 / 93.33%: KLD matches, top-1 0.11 pp low) (`evals/2026-12-31/release-0.6.0/kld-summary.md`) |
+| KLD gate, dense | the same, against `qwen38-27b-bf16-base.kld` | the same | UD-Q4_K_XL 0.00582 / 96.67% (0.6.0 A3 rerun 0.00582 / 96.67%, PPL 6.7336 against 6.74111); UD-IQ4_XS 0.01618 / 94.31% (int8 KV) (`evals/2026-12-31/release-0.6.0/kld-summary.md`) |
 | KLD gate, Mistral 5 | the same, against the BF16-trunk self-reference `mistral5-bf16-trunk-base.kld` | `ppl_gate.py --chunks 100 --t 1` | UD-Q8_K_XL `--kv bf16` 0.00119 / 98.57% (PPL 6.9265 against base 6.9232); `--kv fp8` 0.00150 / 98.37% (2026-12-31, `gates/m5-v060.md` B4) |
 | Dense state round trip | a saved session restores to the same bytes and tokens | `qwen35_checkpoint_round_trip` with `HALO_QWEN35_PACK` | passes on the UD-IQ4_XS pack, plain and with the drafter |
-| Greedy identity | a change that must not alter output does not | `tools/greedy_identity.py REF NEW --model PACK` | 900 of 900 tokens, pre-removal build to published build |
-| ABBA gate | a change costs neither speed nor KLD, and the host was fit to measure it | `tools/abba_gate.py REF_BENCH NEW_BENCH --model PACK --base BASE --out DIR` under a GPU lease (see below) | #228 on 2026-12-22: PASS, four 10-minute runs (`evals/2026-12-22/q8-pool-avx2/serving`) |
-| Drafting keeps greedy output | the draft window does not change a token | `tools/greedy_identity.py BIN BIN --model PACK --new-args "--spec 0"` with `--expert-cache` pinned | Mistral 5 pinned width and prompt path GREEDY IDENTICAL; unpinned `--spec 4` differs (measured draft costs, #204) (2026-12-31, `gates/m5-v060.md` B3); Qwen A2 greedy identity against v0.5.5 identical on QFN, A3B6, A3BB, A3B8 and D27 (final-pair rerun pending) |
+| Greedy identity | a change that must not alter output does not | `tools/greedy_identity.py REF NEW --model PACK` | 0.6.0 A2 against v0.5.5 on the final gate binaries, 900 tokens: GREEDY IDENTICAL on QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0` and D27 `--spec 0` (QFNA skipped: pack removed), `evals/2026-12-31/release-0.6.0/`; 900 of 900 tokens, pre-removal build to published build |
+| ABBA gate | a change costs neither speed nor KLD, and the host was fit to measure it | `tools/abba_gate.py REF_BENCH NEW_BENCH --model PACK --base BASE --out DIR` under a GPU lease (see below) | 0.6.0 A4 at 350 W: QFN, D27 and A3B6 PASS (A3B6 after re-judge with the `tg_conv` expectation corrected to 117; paired KLD difference 0 on all three) (`evals/2026-12-31/release-0.6.0/speed-summary.md`); #228 on 2026-12-22: PASS, four 10-minute runs (`evals/2026-12-22/q8-pool-avx2/serving`) |
+| Drafting keeps greedy output | the draft window does not change a token | `tools/greedy_identity.py BIN BIN --model PACK --new-args "--spec 0"` with `--expert-cache` pinned | Mistral 5 pinned width and prompt path GREEDY IDENTICAL; unpinned `--spec 4` differs (measured draft costs, #204) (2026-12-31, `gates/m5-v060.md` B3); Qwen A2 greedy identity against v0.5.5 GREEDY IDENTICAL on QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0` and D27 on the final gate binaries (`evals/2026-12-31/release-0.6.0/`) |
 | A restored read keeps greedy output | a reply from a checkpoint equals the first one | `tools/greedy_identity.py BIN BIN --model PACK --repeat 2`; the `DONE` lines must show that a checkpoint was used | tool added in #231; no result recorded here yet |
 | Smoke | the served model answers, streams, calls a tool, and retrieves at 36K and 137K | `lsw.py smoke --long` through llama-swap | all checks pass; 0.6.0 Mistral 5 UD-Q8_K_XL serve smoke: chat and `get_weather` tool call HTTP 200 (2026-12-31, `gates/m5-v060.md` B2) |
 
@@ -51,11 +51,14 @@ Each row is a gate that is missing or has been run once. "Blocks" says what cann
 | Mistral 5 external reference | no scorer exists on 0.6.0 for `basalt-quality-v2` | score against `ref_mistral5_nano_assistant.safetensors` with a committed scorer | an independent quality claim beyond the self-reference |
 | Mistral 5 vision parity | encoder parity and known-answer image checks have not run on the card | encoder parity and known-answer images on an Ada card | a Mistral 5 vision quality claim |
 
-2026-12-31: the combined 0.6.0 release gate is [m5-v060.md](../gates/m5-v060.md), with logs under
-`~/halo-gates/rel060/RESULT.md` on aphotic. Section B (Mistral 5) passed; Section A (Qwen regression) was
-still running: A2 greedy identity read identical on five packs, A1 fixes are in `933ee6ea`, and A3 KLD, A4 ABBA and
-Section C (live console page) were pending. The separate console telemetry gate passed (shm test ok, greedy identity
-and open and closed ABBA arms PASS).
+2026-12-31: the combined 0.6.0 release gate is [m5-v060.md](../gates/m5-v060.md), with records in
+[evals/2026-12-31/release-0.6.0/](../evals/2026-12-31/release-0.6.0/README.md) and raw logs under
+`~/halo-gates/rel060/RESULT.md` on aphotic. All three sections passed: A1 GPU suite 156 passed, 2 skipped, 0 failed
+of 158; A2 greedy identity identical on all six arms; A3 100-chunk KLD on target (A3B6 top-1 0.11 pp below the
+published 93.33%); A4 ABBA PASS on QFN, D27 and A3B6 after the A3B6 re-judge; Section B as above; Section C
+`telemetry_shm_test` ok and the live page packed (magic `0x48414c4f`, version 1, seq 8, 24,576 nonzero cells). The
+spec-stack `sampling_dist` arms and the prefill-stack extra runs are still finishing. The separate console telemetry
+gate passed (shm test ok, greedy identity and open and closed ABBA arms PASS).
 
 ### Speculative sampling on the sparse path (2026-12-18)
 

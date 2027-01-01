@@ -20,8 +20,9 @@ base exists on the reference machine. The routed experts were trained and releas
 are exact; the base measures the trunk rounding and the engine arithmetic. The flagship UD-Q8_K_XL pack has the same
 exact MXFP4 expert blobs and a near-BF16 trunk: 1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 bytes, 0.8% of
 tensor bytes). Against the base its BF16-KV arm is the near-zero anchor and its FP8 arm measures the cache cost. The
-0.6.0 release gate ran both arms at 100 chunks on the RTX 4090 at 350 W; logs are under
-`~/halo-gates/rel060/RESULT.md` on aphotic ([`gates/m5-v060.md`](../../gates/m5-v060.md) B4).
+0.6.0 release gate ran both arms at 100 chunks on the RTX 4090 at 350 W; records are in
+[`evals/2026-12-31/release-0.6.0/kld-summary.md`](../../evals/2026-12-31/release-0.6.0/kld-summary.md) and raw logs
+are under `~/halo-gates/rel060/RESULT.md` on aphotic ([`gates/m5-v060.md`](../../gates/m5-v060.md) B4).
 
 | Arm (100 chunks, 25,500 rows) | Mean KLD | 95% interval | Same top-1 | PPL (base 6.9232) |
 |---|--:|--:|--:|--:|

@@ -56,13 +56,18 @@ including uncensored variants, run through the same architecture adapters from t
   model-family roadmap.
 - Dropped: the `few_mmq` dense tile failed its GPU gate; the existing MMVQ path stays.
 
-The 0.6.0 GPU release gate on the reference card ([gates/m5-v060.md](gates/m5-v060.md); logs:
-`~/halo-gates/rel060/RESULT.md` on aphotic): the Mistral 5 section passed (23 of 23 GPU tests, the
-UD-Q8_K_XL serve smoke, pinned greedy identity, and the 100-chunk KLD against the BF16-trunk self-reference: 0.00119
-mean / 98.57% top-1 with BF16 KV, 0.00150 / 98.37% with FP8 KV). The Qwen regression and
-console sections were still running at this writing: A2 greedy identity read identical on QFN, A3B6, A3BB, A3B8 and
-D27; the A1 fixes are in `933ee6ea`; A1, A3, A4 and C results are pending. The changelog lists what is measured and
-what is not.
+The 0.6.0 GPU release gate on the reference card passed all three sections
+([gates/m5-v060.md](gates/m5-v060.md); records in
+[evals/2026-12-31/release-0.6.0/](evals/2026-12-31/release-0.6.0/README.md); raw logs:
+`~/halo-gates/rel060/RESULT.md` on aphotic). Section B (Mistral 5): 23 of 23 GPU tests, the UD-Q8_K_XL serve smoke,
+pinned greedy identity, and the 100-chunk KLD against the BF16-trunk self-reference: 0.00119 mean / 98.57% top-1 with
+BF16 KV, 0.00150 / 98.37% with FP8 KV. Section A (Qwen regression against v0.5.5): GPU suite 156 passed, 2 skipped,
+0 failed of 158; greedy identity identical on six arms (QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0`, D27 `--spec 0`);
+100-chunk KLD QFN 0.08098 / 90.62%, D27 0.00582 / 96.67%, A3B6 0.02687 / 93.22% (top-1 0.11 pp under the published
+93.33%); ABBA at 350 W PASS on QFN, D27 and A3B6 (A3B6 after re-judge with the `tg_conv` expectation corrected to
+117). Section C: `telemetry_shm_test` ok and the live page packed with a viewer (`magic=0x48414c4f`, version 1,
+24,576 nonzero cells). The spec-stack `sampling_dist` arms and the prefill-stack extra runs are still finishing. The
+changelog lists what is measured and what is not.
 
 **Next (0.6.1):** pending levers include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
 GDP mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, the DFlash2 drafter, #251,

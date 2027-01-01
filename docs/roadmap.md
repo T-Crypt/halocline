@@ -495,7 +495,8 @@ draft-sampling and prefill stacks, the sm_89 mid chain, the A3B MoE tail and the
 **GPU gates (state at 2026-12-31 late).** The mid-chain gate passed (bitwise parity, greedy identity, QFN ABBA KLD
 +0.00000), the A3B MoE gate passed, the console telemetry gate passed (`telemetry_shm_test` ok, greedy identity and
 open and closed ABBA arms PASS), and the `few_mmq` tile failed and was dropped. The combined release gate
-[m5-v060.md](../gates/m5-v060.md) ran its Mistral 5 section (B) on the RTX 4090 at 350 W; logs are under
+[m5-v060.md](../gates/m5-v060.md) passed on the RTX 4090 at 350 W; records are in
+[evals/2026-12-31/release-0.6.0/](../evals/2026-12-31/release-0.6.0/README.md) and raw logs are under
 `~/halo-gates/rel060/RESULT.md` on aphotic:
 
 - 23 of 23 `mistral5_*` GPU tests pass (two skip their CPU-pool sections on the non-AVX-512 host); the UD-Q8_K_XL
@@ -505,11 +506,24 @@ open and closed ABBA arms PASS), and the `few_mmq` tile failed and was dropped. 
 - 100-chunk KLD against `mistral5-bf16-trunk-base.kld` (sha256 `5aaa770c...`, built from UD-Q8_K_XL with
   `--trunk bf16`): `--kv bf16` mean 0.00119 / 98.57% top-1, PPL 6.9265 against base 6.9232; `--kv fp8` mean 0.00150 /
   98.37% top-1. B5 (UD-Q8_K_XL against IQ3_S) was skipped: IQ3_S was withdrawn.
-- Section A (Qwen regression against v0.5.5) was still running. The first A1 GPU pass read 152 passed, 1 skipped and
-  5 failed; the code and test fixes are in `933ee6ea` and A1 is rerun on the fixed binaries. A2 greedy identity read
-  GREEDY IDENTICAL on QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0` and D27 (QFNA skipped: pack removed), with the final-pair
-  rerun under way. A3 100-chunk KLD and A4 ABBA are pending. Section C (live console page) is pending. The spec-stack
-  sampling gates and the prefill-stack gate are still pending.
+- Section A (Qwen regression against v0.5.5) passed on the final binaries (`halocline` sha256 `87a99b0d...`,
+  `halocline-bench` `cb7bb832...`, built from `933ee6ea` with test-only `45708d1f` and `f4498b0d`): A1 GPU suite 156
+  passed, 2 skipped, 0 failed of 158 in 674 s (`window_gemm_two_gpu` needs two cards; `generate_prompt_test` needs the
+  missing `Qwen3.8-FN-NVFP4.basalt` pack), `prefill_layout_a3b` 1,590 cases 0 failed; CPU suite on the reference host
+  143 of 146 with 3 environment-only failures (`model_layering`, `convert_tests`, `direct_file_async_test`). A2 greedy
+  identity at 900 tokens read GREEDY IDENTICAL on QFN, A3B6, A3BB, A3B8, A3B8 `--spec 0` and D27 `--spec 0` (QFNA
+  skipped: pack removed). A3 100-chunk KLD at `--kv int8`: QFN 0.080983 / 90.62%, D27 0.0058224 / 96.67%, A3B6
+  0.0268701 / 93.22% (KLD matches the published 0.02690; top-1 0.11 pp below the published 93.33%). A4 ABBA at 350 W:
+  QFN PASS (pp32768 +1.3%, pp131072 +0.8%, tg conv +2.1%, struct +1.5%, prose +3.4%, KLD 0.08154 identical), D27 PASS
+  (pp32768 -1.7%, pp131072 -1.3%, conv +0.1%, struct +0.2%, prose -0.0%, KLD 0.00582 identical); A3B6 PASS after a
+  re-judge (both runs had every metric within tolerance and KLD 0.02725 identical; only `tg_conv` read RETRY because
+  the gate doc's reference expectation was mistyped 178 while REF measured 115.8 to 116.4; expectation corrected to
+  117 in `a2aff017`; judge returned PASS).
+- Section C (console telemetry) passed: `telemetry_shm_test` rc=0 with `CUDA_VISIBLE_DEVICES=-1`, and the live page
+  with a viewer read `magic=0x48414c4f version=1 seq=8 even=True viewer_ns>0 nonzero_cells=24576` (rc=0; the first
+  attempt timed out while QFN loaded, poll extended). The spec-stack `sampling_dist` and long-context arms and the
+  prefill-stack boundary-prompt, ABBA and reference quality runs are still finishing; the stacked code's GPU tests
+  passed in A1.
 
 CPU checks on the integration build on omarchy: 948/948 targets, ctest 143/145 (2 environment-only), serve 1,275,
 console 57 and site 45 tests OK. Baseline correction: the v0.5.5 release gate record

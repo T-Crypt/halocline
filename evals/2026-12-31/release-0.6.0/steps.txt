@@ -1,0 +1,55 @@
+# 0.6.0 release gate step timeline (MST, 2026-12-31 to 2027-01-01)
+# Raw log: ~/halo-gates/rel060/RESULT.md on aphotic (runner append log)
+
+## Section B, earlier run (build 4e3efc7d; halocline e2c8d3c3, bench 571192d0)
+15:46:34-15:51:15 b1-ctest-mistral: 21 of 23 mistral5_* GPU tests pass, 2 fail
+15:51:16-15:51:20 b2-serve-smoke: 503 error (vision_in_engine not propagated; fixed in 94a258a3)
+15:51:20-15:53:07 b3 greedy identity on the pre-fix binary (not cited)
+15:53:07-16:19:06 b4-generate: first 100-chunk base generation (raw-100)
+16:19:06-16:32:14 b4 KLD bf16 on the pre-fix binary: 0.00105 / 98.66% (not cited)
+16:32:14-16:45:18 b4 KLD fp8 on the pre-fix binary: 0.00146 / 98.36% (not cited)
+
+## Section B on the fixed binary 94a258a3 (halocline 99d5e607, bench 392bc762)
+16:46:00-16:46:12 bfix-init: hashes recorded
+16:46:12-16:46:14 bfix-tests: mistral5_adapter_vision_test, mistral5_device_moe_gpu_test,
+                  mistral5_colmajor_down_test pass
+16:46:14-16:47:08 bfix-serve-smoke: SMOKE PASS (chat "Paris" HTTP 200; get_weather {"city": "Paris"} HTTP 200)
+16:47:08-16:48:47 bfix-greedy-spec0: GREEDY IDENTICAL
+16:48:47-16:50:40 bfix greedy spec4 two starts and draft-off: DIFFERS (unpinned draft costs; recorded)
+16:50:40-17:17:12 bfix-generate: base regenerated with --trunk bf16; same sha256 5aaa770c...
+17:17:12-17:17:12 bfix-check: depth_kld.py check ok, 13,369,752,820 bytes
+17:17:12-17:30:38 bfix-kld-bf16: mean 0.00119, top-1 98.57%, PPL 6.9265 against base 6.9232
+17:30:38-17:43:13 bfix-kld-fp8: mean 0.00150, top-1 98.37%, PPL 6.9307 against base 6.9232
+17:44            B1 full run: 23 of 23 mistral5_* GPU tests pass; B5 skipped (IQ3_S withdrawn)
+
+## Section B3 corrected procedure (same fixed binary)
+20:33-20:36 b3fix: spec0 two starts, spec4 --draft-window 4 --suffix-draft 0 two starts, and pinned spec4
+           against spec0 with --short-read 0: all GREEDY IDENTICAL
+
+## Section A start (lease granted 23:00:01; runner queue-bp-rel060ac.sh)
+23:00:02-23:11:02 A1 GPU suite on 61c9e6ba: 152 passed, 1 skipped, 5 failed (fixes in 933ee6ea)
+23:11:02-23:11:25 A1 CPU suite on aphotic: 134 of 146 (staging gaps)
+23:11:25-23:27:04 A2 greedy identity on 61c9e6ba: QFN, A3B6, A3BB, A3B8, A3B8 --spec 0, D27 all GREEDY IDENTICAL
+23:33:11-23:45:32 A1 GPU suite on 87a99b0d with the first prefill_layout_a3b fix: 155 passed, 2 skipped, 1 failed
+23:45:32-23:45:56 A1 CPU suite with tests/src/serve/docs/community staged: 143 of 146 pass (3 env-only)
+
+## Section A + C on the final binaries 87a99b0d / cb7bb832 (code 933ee6ea, test-only 45708d1f, f4498b0d)
+23:45:56-23:51:11 A2 greedy QFN: GREEDY IDENTICAL
+23:51:11-23:52:36 A2 greedy A3B6: GREEDY IDENTICAL
+23:52:36-23:54:01 A2 greedy A3BB: GREEDY IDENTICAL
+23:54:01-23:57:55 A2 greedy A3B8: GREEDY IDENTICAL
+23:57:55-00:02:17 A2 greedy A3B8 --spec 0: GREEDY IDENTICAL
+00:02:17-00:04:25 A2 greedy D27 --spec 0 --prompt-cache 0: GREEDY IDENTICAL
+00:04:25-00:10:11 A3 KLD QFN: 0.080983 / 90.62% top-1
+00:10:11-00:13:29 A3 KLD A3B6: 0.0268701 / 93.22% top-1
+00:13:29-00:24:01 A3 KLD D27: 0.0058224 / 96.67% top-1
+00:24:01-00:59:15 A4 ABBA QFN at 350 W: PASS
+00:59:15-01:50:15 A4 ABBA D27 at 350 W: PASS
+01:50:15-02:13:53 A4 ABBA A3B6 run 1 at 350 W: RETRY on the REF tg_conv expectation 178 only
+02:13:53-02:13:53 C telemetry_shm_test (CUDA_VISIBLE_DEVICES=-1): ok
+02:13:53-02:15:55 C live page attempt 1: rc=1 (poll ended while the QFN pack loaded)
+02:17:46-02:29:00 A1 GPU suite final: 158 tests, 156 passed, 2 skipped, 0 failed (674 s)
+02:29:00-02:52:39 A4 ABBA A3B6 run 2 at 350 W: RETRY on the REF tg_conv expectation only; re-judged PASS
+02:52:39-02:59:39 C live page attempt 2: magic=0x48414c4f version=1 seq=8 even=True viewer_ns>0
+                  nonzero_cells=24576, rc=0
+02:59:39          lease released
