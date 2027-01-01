@@ -151,14 +151,18 @@ class TelemetryPage:
             return False
         return _u32(self._mm, 0) == MAGIC and _u16(self._mm, 4) == VERSION
 
-    def read(self, tries: int = 8) -> dict | None:
+    def read(self, tries: int = 8, backoff: float = 0.0005) -> dict | None:
         """Seqlock read: copy the header and the meaningful cell/prior/VRAM slices, and retry if a write started.
-        None when the page is invalid or stayed inconsistent."""
+        A writer holds the page odd for its whole pack (about 0.1 ms), so each retry waits `backoff` seconds;
+        eight tight reads (about 60 us) can land inside one pack and fail. None when the page is invalid or stayed
+        inconsistent."""
         if not self.valid():
             return None
-        for _ in range(tries):
+        for attempt in range(tries):
             s1 = _u64(self._mm, SEQ_OFF)
             if s1 & 1:
+                if attempt + 1 < tries:
+                    time.sleep(backoff)
                 continue
             hdr = self._mm[0:HEADER_SIZE]
             h = parse_header(hdr)
@@ -171,6 +175,8 @@ class TelemetryPage:
                 h["_cells"] = cells
                 h["_prior"] = prior
                 return h
+            if attempt + 1 < tries:
+                time.sleep(backoff)
         return None
 
 
@@ -193,13 +199,16 @@ def xor_bytes(a: bytes, b: bytes) -> bytes:
     return out + (a[n:] if len(a) > n else b[n:])
 
 
-def build_frame(prev: bytes | None, reading: dict) -> tuple[dict, bytes]:
-    """One SSE telemetry frame: XOR against the previous payload, zlib level 1, base64.  Returns (frame, payload)."""
+def build_frame(prev: bytes | None, reading: dict, prev_seq: int | None = None) -> tuple[dict, bytes]:
+    """One SSE telemetry frame: XOR against the previous payload, zlib level 1, base64.  Returns (frame, payload).
+    A delta carries `base`, the seq of the payload it XORs against, so a viewer can refuse a delta whose basis it
+    does not hold (a skipped frame) instead of decoding a corrupted page."""
     payload = payload_of(reading)
     full = prev is None or len(prev) != len(payload)
     x = payload if full else xor_bytes(prev, payload)
     packed = base64.b64encode(zlib.compress(x, 1)).decode("ascii")
-    frame = {"page": "ok", "full": full, "seq": reading.get("seq"), "n": len(reading.get("_cells", b"")),
+    frame = {"page": "ok", "full": full, "seq": reading.get("seq"), "base": None if full else prev_seq,
+             "n": len(reading.get("_cells", b"")),
              "n_layers": reading.get("n_layers"), "n_experts": reading.get("n_experts"), "plen": len(payload),
              "d": packed}
     for name in FIELDS:

@@ -231,3 +231,21 @@ stable axes; Berth pill colour transitions stay CSS. Collector fix: `viewer_join
 against another viewer's payload); the deck also ignores a delta until it holds a base frame. Headless Chromium: idle
 after settle 0 rAF frames over 2 s while SSE still paints numbers once a second; active deck ~23 paints/s at 2.2 ms
 average (11.8 ms max) per paint; reduced motion 0 rAF frames. Console tests 57 OK, serve console tests 17 OK.
+2027-01-01 (water column recovery and empty states): a live qwen4exp water column could fall back to "Waiting for the
+engine telemetry page" while the engine still served. Cause: `TelemetryPage.read` retried 8 times with no wait (about
+8 us per try) while the engine holds the page odd for its whole pack (about 0.12 ms, measured on the v0.6.0 header at
+40 x 256 cells); against a 10 Hz writer 0.8% of reads returned None. The collector then set `telem_frame = None` and
+kept the old XOR basis, so viewers were sent null once and every later delta had no base to decode against. Fixes:
+the read waits 0.5 ms between retries; a torn read keeps the last good frame on every viewer and resets the XOR basis
+so the next good read is full; a delta frame carries `base` (the seq of the payload it XORs against) and the
+`/api/stream` loop sends a full frame built from the last reading (`Collector.telem_full`) to any connection whose last
+seq is not that base; `viewer_joined` builds a full frame at once from the last reading when one exists, so a second
+viewer does not clear the first viewer. The deck refuses a delta without its base (or with another base) and opens a
+new stream (`reframeStream`), which the console answers with a full frame; a decode error recovers the same way.
+Empty states now name the reason instead of always saying "waiting": no model on the card, a model loading, stopping
+or failed, a ready qwen4exp model whose port has written no page (it names `/dev/shm/halo-telem-PORT`), or an engine
+that writes no telemetry page (only qwen4exp writes it in 0.6.0; mistral5 and qwen35 stay dashes in the water column,
+ribbon note, layer spine and Kernel X-Ray). Verification: console tests 60 OK; headless Chromium against the real
+console and collector with a 10 Hz writer showed the water column drawn for 14 s without a drop to the empty state
+(two tabs, two SSE readers: 31 frames, 0 undecodable); the non-exporting NemoChonk model shows "This engine writes no
+telemetry page". Not yet run on a GPU engine.

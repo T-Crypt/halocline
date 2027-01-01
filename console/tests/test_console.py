@@ -1021,6 +1021,7 @@ class TelemetryDeltaCase(unittest.TestCase):
             self.assertEqual(len(r1["_cells"]), 32)
             f1, p1 = t.build_frame(None, r1)
             self.assertTrue(f1["full"])
+            self.assertIsNone(f1["base"])
             self.assertEqual(t.apply_frame(f1, None), p1)
             # only one cell changes: the delta is small and XORs back to the new payload
             cells2 = bytearray([0x85] * 32)
@@ -1029,8 +1030,9 @@ class TelemetryDeltaCase(unittest.TestCase):
             self.make_page(path, cells=bytes(cells2), seq=4)
             page = t.TelemetryPage(1, path=path)
             r2 = page.read()
-            f2, p2 = t.build_frame(p1, r2)
+            f2, p2 = t.build_frame(p1, r2, prev_seq=r1["seq"])
             self.assertFalse(f2["full"])
+            self.assertEqual(f2["base"], r1["seq"])
             self.assertNotEqual(p2, p1)
             self.assertEqual(t.apply_frame(f2, p1), p2)
             self.assertLess(len(f2["d"]), len(f1["d"]) + 8)
@@ -1043,6 +1045,18 @@ class TelemetryDeltaCase(unittest.TestCase):
             page = t.TelemetryPage(1, path=path)
             struct.pack_into("<Q", page._mm, t.SEQ_OFF, 6)
             self.assertIsNotNone(page.read())
+            # a write that ends inside the retry window (about 0.1 ms of odd seq) is not a failed read
+            import threading
+            struct.pack_into("<Q", page._mm, t.SEQ_OFF, 7)
+            done = threading.Event()
+
+            def finish():
+                struct.pack_into("<Q", page._mm, t.SEQ_OFF, 8)
+                done.set()
+
+            threading.Timer(0.001, finish).start()
+            self.assertIsNotNone(page.read())
+            self.assertTrue(done.wait(1))
             page.close()
 
     def test_bad_magic_is_rejected(self):
@@ -1067,7 +1081,8 @@ class TelemetryDeltaCase(unittest.TestCase):
             col = Collector.__new__(Collector)
             col.lock = threading.Lock()
             col.viewers, col.telem_port, col.telem_page = 0, None, None
-            col.telem_prev, col.telem_frame, col.telem_reset = None, None, False
+            col.telem_prev, col.telem_prev_seq, col.telem_frame = None, None, None
+            col.telem_reading, col.telem_reset = None, False
             col.sup = SimpleNamespace(state={"M": "ready"}, fleet=SimpleNamespace())
             m = SimpleNamespace(name="M", port=43210)
             with mock.patch.object(t, "try_open", side_effect=lambda port: t.TelemetryPage(port, path=path)):
@@ -1084,6 +1099,7 @@ class TelemetryDeltaCase(unittest.TestCase):
                     self.assertGreater(struct.unpack_from("<Q", fh.read(), t.VIEWER_OFF)[0], 0)
                 col._telemetry_tick(m, 3.0)
                 self.assertFalse(col.telem_frame["full"])
+                self.assertEqual(col.telem_frame["base"], first["seq"])
                 self.assertEqual(col.telem_frame["n"], 32)
                 # a viewer that joins while the page is unchanged still gets a full frame, never someone else's delta
                 col.viewer_left()
@@ -1099,6 +1115,74 @@ class TelemetryDeltaCase(unittest.TestCase):
                 self.assertIsNone(col.telem_frame)
                 if col.telem_page:
                     col.telem_page.close()
+
+    def test_collector_survives_a_torn_read_and_keeps_the_basis(self):
+        import struct, threading
+        from types import SimpleNamespace
+        from unittest import mock
+        from console import telemetry as t
+        from console.collector import Collector
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "page")
+            self.make_page(path)
+            col = Collector.__new__(Collector)
+            col.lock = threading.Lock()
+            col.viewers, col.telem_port, col.telem_page = 1, None, None
+            col.telem_prev, col.telem_prev_seq, col.telem_frame = None, None, None
+            col.telem_reading, col.telem_reset = None, False
+            col.sup = SimpleNamespace(state={"M": "ready"}, fleet=SimpleNamespace())
+            m = SimpleNamespace(name="M", port=43212)
+            with mock.patch.object(t, "try_open", side_effect=lambda port: t.TelemetryPage(port, path=path)):
+                col._telemetry_tick(m, 1.0)
+                first = col.telem_frame
+                self.assertTrue(first["full"])
+                # a torn read (odd seq) keeps the last good frame on screen and resets the delta basis
+                struct.pack_into("<Q", col.telem_page._mm, t.SEQ_OFF, 3)
+                col._telemetry_tick(m, 2.0)
+                self.assertIs(col.telem_frame, first)
+                self.assertIsNone(col.telem_prev)
+                # the next good read is full, so a viewer that never lost its payload still decodes it
+                struct.pack_into("<Q", col.telem_page._mm, t.SEQ_OFF, 4)
+                col._telemetry_tick(m, 3.0)
+                second = col.telem_frame
+                self.assertTrue(second["full"])
+                self.assertEqual(second["seq"], 4)
+                # a following read is a delta against the previous frame, with its seq as the base
+                struct.pack_into("<Q", col.telem_page._mm, t.SEQ_OFF, 6)
+                col._telemetry_tick(m, 4.0)
+                self.assertFalse(col.telem_frame["full"])
+                self.assertEqual(col.telem_frame["base"], 4)
+                # a second viewer joining gets a full frame at once, without clearing the first viewer
+                col.viewer_joined()
+                self.assertEqual(col.viewers, 2)
+                self.assertFalse(col.telem_reset)
+                self.assertTrue(col.telem_frame["full"])
+                self.assertEqual(col.telem_frame["seq"], 6)
+                col.viewer_left()
+                col.viewer_left()
+                if col.telem_page:
+                    col.telem_page.close()
+
+    def test_stream_telem_rebuilds_a_full_frame_for_a_skipped_base(self):
+        from console.server import stream_telem
+
+        class Col:
+            def __init__(self):
+                self.calls = 0
+
+            def telem_full(self):
+                self.calls += 1
+                return {"page": "ok", "full": True, "seq": 9}
+
+        col = Col()
+        delta = {"page": "ok", "full": False, "seq": 9, "base": 8}
+        self.assertEqual(stream_telem(delta, 8, col), delta)          # basis held: the delta goes out
+        self.assertEqual(col.calls, 0)
+        full = stream_telem(delta, 7, col)                            # skipped frame: one full frame instead
+        self.assertTrue(full["full"])
+        self.assertEqual(col.calls, 1)
+        self.assertIsNone(stream_telem(None, 7, col))                 # no page stays null
+        self.assertTrue(stream_telem({"page": "ok", "full": True, "seq": 3}, None, col)["full"])
 
 
 class PaletteCase(unittest.TestCase):
@@ -1288,6 +1372,16 @@ class ConceptsCase(unittest.TestCase):
         self.assertIn("--water-swap", self.css)
         self.assertIn("isoColumn", self.charts)
         self.assertIn("translateX", self.deck)
+
+    def test_water_column_states_and_delta_recovery(self):
+        app = (self.WEB / "app.js").read_text()
+        self.assertIn("This engine writes no telemetry page", self.deck)
+        self.assertIn("Only the qwen4exp engine writes the glass-box page", self.deck)
+        self.assertIn("Not exported by this engine", self.deck)
+        self.assertIn('id="wc-empty-title"', self.html)
+        self.assertIn('id="wc-empty-note"', self.html)
+        self.assertIn("frame.base != null && frame.base !== D.lastSeq", self.deck)
+        self.assertIn("reframeStream", app)
 
 
 class TweenCase(unittest.TestCase):

@@ -13,6 +13,7 @@
               hModel: "", logs: { model: null, engine: [], output: [], after: 0, outAfter: 0 }, lsrc: "all", llvl: "all",
               connected: false, es: null, about: null, aboutAt: 0, aboutBusy: false, draftModel: null, report: null,
               reportBusy: false, reportTimer: null, reportAgain: false, reportFile: "report.md", setup: {}, lostAt: 0, retry: null,
+              fullAt: 0,
               par: {}, picking: null };      // par: the parallel value chosen on a card and not loaded yet
 
   // The page redraws once a second. A redraw keeps what the reader is doing: an unchanged block is left alone, and in
@@ -70,6 +71,7 @@
     const es = new EventSource("api/stream");
     S.es = es;
     es.onmessage = (ev) => {
+      if (S.es !== es) return;
       const d = JSON.parse(ev.data);
       if (!S.connected) { S.live = []; S.state = null; }
       S.connected = true; S.lostAt = 0;
@@ -82,8 +84,9 @@
       const cut = st.now - 300;
       S.live = S.live.filter((r) => r.t >= cut);
       S.state = st;
-      // a telemetry delta frame is decoded off the paint path; the deck paints once when it lands
-      if ("telem" in d && window.HCDeck) HCDeck.applyFrame(d.telem).then(render, render);
+      // a telemetry delta frame is decoded off the paint path; the deck paints once when it lands. A delta this
+      // page cannot decode against its base asks for a new stream, which the console answers with a full frame.
+      if ("telem" in d && window.HCDeck) HCDeck.applyFrame(d.telem).then((ok) => { if (ok === false) reframeStream(); render(); }, render);
       else render();
     };
     es.onerror = async () => {
@@ -97,6 +100,15 @@
       // a browser gives up on a stream that a proxy answered with an error page: open a new one
       if (es.readyState === 2) { clearTimeout(S.retry); S.retry = setTimeout(() => { if (S.es === es) connect(); }, 3000); }
     };
+  }
+  // A telemetry delta whose base this page does not hold (a missed frame or a decode error): open the stream again.
+  // The console builds a full frame for a new viewer, so the water column recovers without a page reload.
+  function reframeStream() {
+    if (!S.es || Date.now() < S.fullAt) return;
+    S.fullAt = Date.now() + 4000;
+    S.es.close();
+    S.es = null;
+    connect();
   }
   function askKey() {
     const tried = document.cookie.includes("hc_key=");

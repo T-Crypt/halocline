@@ -139,12 +139,14 @@
   function applyFrame(frame) {
     if (!frame) {
       clearTelem();
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
+    let needFull = false;
     D.chain = D.chain.then(async () => {
       if (!frame || frame.page !== "ok") { clearTelem(); return; }
       if (frame.seq != null && frame.seq === D.lastSeq) return;
-      if (frame.full === false && !D.prevPayload) return;   // a delta needs its base; wait for the full frame
+      if (frame.full === false && !D.prevPayload) { needFull = true; return; }   // a delta needs its base; ask for a full one
+      if (frame.full === false && frame.base != null && frame.base !== D.lastSeq) { needFull = true; return; }
       const payload = await HC.decodeFrame(frame, D.prevPayload);
       const n = Math.min(frame.n | 0, 28672);
       const nl = Math.min(frame.n_layers | 0, 64);
@@ -162,8 +164,8 @@
       D.prevPayload = payload;
       D.telem = { header: frame, cells, prior, vramPerLayer, nLayers: nl, nExperts: ne };
       D.lastSeq = frame.seq;
-    }).catch(() => { clearTelem(); });
-    return D.chain;
+    }).catch(() => { clearTelem(); needFull = true; });
+    return D.chain.then(() => !needFull);
   }
 
   // ------------------------------------------------------------------------------------------------ data helpers
@@ -190,6 +192,53 @@
     const x = String(st || "").toLowerCase();
     if (!x) return "-";
     return x.charAt(0).toUpperCase() + x.slice(1);
+  }
+
+  // Which engines write the glass-box page: the qwen4exp engine only in 0.6.0 (docs/console.md).
+  function telemWritten(s) {
+    const key = archInfo(s).key;
+    return key === "qwen4exp" || key === "unknown";
+  }
+  // Why the water column has no page right now: title, note, meta line, hover line and the one-line cursor row.
+  function columnEmpty(s) {
+    const a = activeModel(s), arch = archInfo(s);
+    const label = a ? (a.label || a.name) : "";
+    if (!a) return {
+      title: "No model on the card",
+      note: "Load a model from the Fleet view to see its water column.",
+      meta: "No model on the card.",
+      read: "Nothing to inspect until a model is loaded",
+      cursor: "No model on the card",
+    };
+    if (!telemWritten(s)) return {
+      title: "This engine writes no telemetry page",
+      note: `${label} runs the ${arch.family} engine. Only the qwen4exp engine writes the glass-box page, so the water column and its live figures stay dashes.`,
+      meta: `No telemetry page from the ${arch.family} engine; the water column stays dashes.`,
+      read: "This engine exports no page to inspect",
+      cursor: "Not exported by this engine",
+    };
+    if (a.state === "failed") return {
+      title: `${label} failed to start`,
+      note: "Its engine is not running, so it writes no telemetry page. Open its log from the Fleet card for the error.",
+      meta: `${label} failed to start; no telemetry page.`,
+      read: "Nothing to inspect while the engine is not running",
+      cursor: "Engine failed; no cursor",
+    };
+    if (["starting", "loading", "stopping"].includes(a.state)) return {
+      title: `Waiting for ${label} to load`,
+      note: "The engine writes its telemetry page when the model is ready and a page watches.",
+      meta: `${label} is ${a.state}; the engine page appears when it is ready.`,
+      read: "Nothing to inspect until the model is loaded",
+      cursor: "Waiting for the model to load",
+    };
+    const port = a.port != null ? a.port : "PORT";
+    return {
+      title: "Waiting for the engine telemetry page",
+      note: `Keep this page open while a model serves. The engine writes one page per port only while someone watches. If ${label} is ready and this stays, the engine at port ${port} is not writing /dev/shm/halo-telem-${port}.`,
+      meta: "No telemetry page yet. The engine writes one page per port only while a page watches.",
+      read: "Nothing to inspect until the engine page appears",
+      cursor: "Waiting for the engine telemetry page",
+    };
   }
 
   // ------------------------------------------------------------------------------------------------ architecture
@@ -304,7 +353,9 @@
         TN.set("rb.slotsLive", rt.nums.slotsLive);
         TN.set("rb.slotsFull", rt.nums.slotsFull);
       } else if (rt.raw) {
-        html = "Engine page absent. NVML VRAM and the expert cache only; head slabs, elastic zone, prompt loan, guard and KV cells show dashes.";
+        html = telemWritten(s)
+          ? "Engine page absent. NVML VRAM and the expert cache only; head slabs, elastic zone, prompt loan, guard and KV cells show dashes."
+          : "This engine writes no telemetry page. NVML VRAM and the expert cache only; head slabs, elastic zone, prompt loan, guard and KV cells show dashes.";
       } else {
         html = "No card reading and no engine page yet.";
       }
@@ -353,10 +404,14 @@
       wcAnim.snap();
       D.sparks.length = 0;
       stage.classList.add("is-empty");
+      const why = columnEmpty(s);
+      const emptyTitle = $("wc-empty-title"), emptyNote = $("wc-empty-note");
+      if (emptyTitle) emptyTitle.textContent = why.title;
+      if (emptyNote) emptyNote.textContent = why.note;
       if (empty) empty.hidden = false;
       if (stats) { stats.innerHTML = ""; stats.dataset.html = ""; }
-      if (meta) meta.textContent = "No telemetry page for this model yet. The engine writes one page per port only while a page watches.";
-      if (read) { read.textContent = "Nothing to inspect until the engine page appears"; read.dataset.tier = ""; }
+      if (meta) meta.textContent = why.meta;
+      if (read) { read.textContent = why.read; read.dataset.tier = ""; }
       if (cursor) cursor.classList.remove("on");
       D.dirty.column = true;
       return;
@@ -549,7 +604,7 @@
       } else {
         rows = [
           ["Architecture", esc(arch.family)],
-          ["Live cursor", "Waiting for the engine telemetry page"],
+          ["Live cursor", esc(columnEmpty(s).cursor)],
           ["On card", s.active ? `${(activeModel(s) || {}).state || "-"}${e.expert_slots != null ? ", " + n0(e.expert_slots) + " expert slots" : ""}` : "No model on the card"],
           ["QSA bypass, k_mid_ada, PLE depth", "Not exported"],
         ];
@@ -991,7 +1046,7 @@
       } else {
         rows = [
           ["Architecture", esc(arch.family)],
-          ["Live cursor", "Waiting for the engine telemetry page"],
+          ["Live cursor", esc(columnEmpty(s).cursor)],
           ["Static structure", arch.key === "mistral5" ? "72 sublayers (counts from docs/models/mistral5.md)" : arch.nL ? `${arch.nL} layers (static schematic)` : "-"],
           ["Sublane timings, overlap", "Not exported"],
         ];

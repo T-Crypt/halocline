@@ -137,6 +137,14 @@ def _child_of(pid: int, parents: set[int]) -> bool:
     return False
 
 
+def stream_telem(v, last_seq, col):
+    """The telemetry value one /api/stream connection sends: v, or a full frame when v is a delta whose base this
+    connection never got (it skipped a frame). None when the page has no reading yet."""
+    if isinstance(v, dict) and v.get("full") is False and v.get("base") != last_seq:
+        return col.telem_full()
+    return v
+
+
 def make_handler(con: Console):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -280,6 +288,7 @@ def make_handler(con: Console):
             self.end_headers()
             self.close_connection = True
             sent: dict[str, str] = {}
+            telem_seq = None                                     # seq of the last telemetry frame this connection got
             first = True
             con.col.viewer_joined()
             try:
@@ -304,11 +313,19 @@ def make_handler(con: Console):
                                 mo[mk] = mv
                             out[k] = mo
                             continue
+                        if k == "telem" and isinstance(v, dict) and v.get("full") is False:
+                            # This connection missed the frame the delta XORs against: send a full frame of the
+                            # same reading instead of a delta it cannot decode. Other connections keep the delta.
+                            v = stream_telem(v, telem_seq, con.col)
+                            if v is None:
+                                continue
                         body = json.dumps(v, default=str, sort_keys=True)
                         if k in ("models", "static", "title", "since") and sent.get(k) == body:
                             continue
                         sent[k] = body
                         out[k] = v
+                        if k == "telem":
+                            telem_seq = v.get("seq") if isinstance(v, dict) else None
                     self.wfile.write(f"data: {json.dumps(out, default=str)}\n\n".encode())
                     self.wfile.flush()
                     first = False
