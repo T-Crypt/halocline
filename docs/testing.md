@@ -52,7 +52,7 @@ Each row is a gate that is missing or has been run once. "Blocks" says what cann
 | Mistral 5 vision parity | encoder parity and known-answer image checks have not run on the card | encoder parity and known-answer images on an Ada card | a Mistral 5 vision quality claim |
 
 2026-12-31: the combined 0.6.0 release gate is [m5-v060.md](../gates/m5-v060.md), with logs under
-`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic. Section B (Mistral 5) passed; Section A (Qwen regression) was
+`~/halo-gates/rel060/RESULT.md` on aphotic. Section B (Mistral 5) passed; Section A (Qwen regression) was
 still running: A2 greedy identity read identical on five packs, A1 fixes are in `933ee6ea`, and A3 KLD, A4 ABBA and
 Section C (live console page) were pending. The separate console telemetry gate passed (shm test ok, greedy identity
 and open and closed ABBA arms PASS).

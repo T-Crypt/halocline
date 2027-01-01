@@ -121,7 +121,7 @@ Because the experts are MXFP4 as trained, this base is the closest available con
 model.
 
 The 100-chunk release gate ran on the RTX 4090 at 350 W against that base; the gate log is
-`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic. The 20-chunk rows are earlier branch screens, kept for the
+`~/halo-gates/rel060/RESULT.md` on aphotic. The 20-chunk rows are earlier branch screens, kept for the
 MXFP8 trunk and BF16X comparisons that the release gate did not repeat.
 
 | Weights and KV | Mean KLD | Same top-1 | Source |
@@ -143,7 +143,7 @@ scorer on `rel/0.6.0`. The rule for each rounding is in [Mistral 5 precision](..
 ### 0.6.0 release gate
 
 The Mistral 5 part of [`gates/m5-v060.md`](../../gates/m5-v060.md) ran on the RTX 4090 at 350 W; logs are under
-`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic.
+`~/halo-gates/rel060/RESULT.md` on aphotic.
 
 - 23 of 23 `mistral5_*` GPU tests pass. On the non-AVX-512 i9-14900K, `mistral5_colmajor_down_test` and
   `mistral5_device_moe_gpu_test` skip their CPU-pool sections and still run their GPU checks.

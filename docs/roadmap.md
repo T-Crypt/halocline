@@ -496,7 +496,7 @@ draft-sampling and prefill stacks, the sm_89 mid chain, the A3B MoE tail and the
 +0.00000), the A3B MoE gate passed, the console telemetry gate passed (`telemetry_shm_test` ok, greedy identity and
 open and closed ABBA arms PASS), and the `few_mmq` tile failed and was dropped. The combined release gate
 [m5-v060.md](../gates/m5-v060.md) ran its Mistral 5 section (B) on the RTX 4090 at 350 W; logs are under
-`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic:
+`~/halo-gates/rel060/RESULT.md` on aphotic:
 
 - 23 of 23 `mistral5_*` GPU tests pass (two skip their CPU-pool sections on the non-AVX-512 host); the UD-Q8_K_XL
   serve smoke answers chat and a `get_weather` tool call with HTTP 200; pinned greedy identity holds (`--spec 0` two

@@ -57,7 +57,7 @@ including uncensored variants, run through the same architecture adapters from t
 - Dropped: the `few_mmq` dense tile failed its GPU gate; the existing MMVQ path stays.
 
 The 0.6.0 GPU release gate on the reference card ([gates/m5-v060.md](gates/m5-v060.md); logs:
-`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic): the Mistral 5 section passed (23 of 23 GPU tests, the
+`~/halo-gates/rel060/RESULT.md` on aphotic): the Mistral 5 section passed (23 of 23 GPU tests, the
 UD-Q8_K_XL serve smoke, pinned greedy identity, and the 100-chunk KLD against the BF16-trunk self-reference: 0.00119
 mean / 98.57% top-1 with BF16 KV, 0.00150 / 98.37% with FP8 KV). The Qwen regression and
 console sections were still running at this writing: A2 greedy identity read identical on QFN, A3B6, A3BB, A3B8 and

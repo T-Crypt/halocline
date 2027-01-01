@@ -110,7 +110,7 @@
       "fp8_ppl": 6.9307,
       "basis": "BF16-trunk self-reference",
       "ci_label": "95% interval",
-      "log": "/home/tcrypt/halo-gates/rel060/RESULT.md on aphotic",
+      "log": "~/halo-gates/rel060/RESULT.md on aphotic",
       "gpu": "23 of 23 mistral5_* GPU tests pass",
       "gpu_skip": "On the non-AVX-512 i9-14900K, mistral5_colmajor_down_test and mistral5_device_moe_gpu_test skip their CPU-pool sections and still run their GPU checks.",
       "smoke": "Serve smoke on UD-Q8_K_XL: the chat request answers \"Paris\" and the get_weather tool call returns {\"city\": \"Paris\"} with HTTP 200. A smoke test makes no speed claim.",

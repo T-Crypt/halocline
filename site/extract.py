@@ -1773,7 +1773,7 @@ def build_mistral5() -> Dataset:
     ds.add("gate.fp8_ppl", 6.9307, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "ppl")
     ds.add("gate.basis", "BF16-trunk self-reference", line_with(prec, "The base is a BF16-trunk and MXFP4-expert self-reference"), "text")
     ds.add("gate.ci_label", "95% interval", line_with(prec, "| Arm (100 chunks"), "text")
-    ds.add("gate.log", "/home/tcrypt/halo-gates/rel060/RESULT.md on aphotic", line_with(mods, "RESULT.md"), "text")
+    ds.add("gate.log", "~/halo-gates/rel060/RESULT.md on aphotic", line_with(mods, "RESULT.md"), "text")
     ds.add("gate.gpu", "23 of 23 mistral5_* GPU tests pass", line_with(mods, "23 of 23"), "text")
     ds.add("gate.gpu_skip", "On the non-AVX-512 i9-14900K, mistral5_colmajor_down_test and mistral5_device_moe_gpu_test skip their CPU-pool sections and still run their GPU checks.", line_with(mods, "23 of 23"), "text")
     ds.add("gate.smoke", "Serve smoke on UD-Q8_K_XL: the chat request answers \"Paris\" and the get_weather tool call returns {\"city\": \"Paris\"} with HTTP 200. A smoke test makes no speed claim.", line_with(mods, "Serve smoke on UD-Q8_K_XL"), "text")
