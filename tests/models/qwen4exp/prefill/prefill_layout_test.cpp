@@ -240,11 +240,18 @@ int main(int argc, char** argv) {
                 const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
                                           g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
                                      10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
-                const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + 3 * g.n_embd +
-                                                halo::kernels::kStepCount + g.n_expert_used);
+                // Per token outside the region: R and bo (T*N floats each), inj (T*hc floats), steps
+                // (T*kStepCount int32). The region is max(qsa, moe physical, hc) = moe physical here;
+                // H/Hq are shared into GU (moe_set_bytes compact count). identity_entries adds T*(K+1).
+                const uint64_t row = moe + 4 * (2 * g.n_embd + g.hc + halo::kernels::kStepCount +
+                                                g.n_expert_used + 1);
                 ++cases;
-                if (large != Prefill::bytes_needed(g, ss, 16384) + 16384 * row) {
-                    std::printf("  FAIL A3B grouped MMQ allocation\n");
+                const uint64_t small = Prefill::bytes_needed(g, ss, 16384);
+                if (large != small + 16384 * row) {
+                    std::printf("  FAIL A3B grouped MMQ allocation: large=%llu small=%llu delta=%llu row=%llu expected_delta=%llu diff=%lld\n",
+                                (unsigned long long) large, (unsigned long long) small, (unsigned long long) (large - small),
+                                (unsigned long long) row, (unsigned long long) (16384 * row),
+                                (long long) (large - small) - (long long) (16384 * row));
                     ++fails;
                 }
             }
