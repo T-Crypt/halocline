@@ -48,23 +48,23 @@
     "commands": {
       "build": {
         "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
-        "line": 84
+        "line": 83
       },
       "test": {
         "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
-        "line": 84
+        "line": 83
       },
       "convert": {
         "text": ".venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \\\n    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo",
-        "line": 93
+        "line": 92
       },
       "serve_dense": {
         "text": "build/bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \\\n    --spec 8 --long-context --vision dynamic",
-        "line": 107
+        "line": 106
       },
       "quality": {
         "text": "build/bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL-vision.halo --quality 100 \\\n    --kld-base qwen38-27b-bf16-base.kld -- --kv int8",
-        "line": 100
+        "line": 99
       }
     },
     "platforms": {
@@ -108,19 +108,19 @@
     }
   },
   "_sources": {
-    "commands.build.line": "README.md line 84",
-    "commands.build.text": "README.md line 84",
-    "commands.convert.line": "README.md line 93",
-    "commands.convert.text": "README.md line 93",
-    "commands.quality.line": "README.md line 100",
-    "commands.quality.text": "README.md line 100",
-    "commands.serve_dense.line": "README.md line 107",
-    "commands.serve_dense.text": "README.md line 107",
-    "commands.test.line": "README.md line 84",
-    "commands.test.text": "README.md line 84",
-    "credits.basalt_author": "README.md line 136",
-    "credits.infernix_author": "README.md line 136",
-    "credits.strata_author": "README.md line 136",
+    "commands.build.line": "README.md line 83",
+    "commands.build.text": "README.md line 83",
+    "commands.convert.line": "README.md line 92",
+    "commands.convert.text": "README.md line 92",
+    "commands.quality.line": "README.md line 99",
+    "commands.quality.text": "README.md line 99",
+    "commands.serve_dense.line": "README.md line 106",
+    "commands.serve_dense.text": "README.md line 106",
+    "commands.test.line": "README.md line 83",
+    "commands.test.text": "README.md line 83",
+    "credits.basalt_author": "README.md line 135",
+    "credits.infernix_author": "README.md line 135",
+    "credits.strata_author": "README.md line 135",
     "formats.bf16": "README.md line 29",
     "formats.q8_0": "evals/2026-11-17/halocline-dense-load/README.md line 23",
     "gates.build.result": "docs/testing.md line 10",

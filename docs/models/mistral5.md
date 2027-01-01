@@ -71,10 +71,10 @@ The 0.6.0 flagship pack is the Unsloth UD-Q8_K_XL conversion
 near-BF16 trunk (1,041 BF16 tensors and 11 Q8_0 tensors, 82,305,024 bytes of Q8_0), the `gguf` section at 9.39 GiB
 and the Pixtral `vision/mmproj` section at 3.31 GB. Its source tensors stay in the pack; nothing is re-quantized.
 
-The optional low-RAM pack is `NemoChonk-Nano-95B-IQ3_S-vision.halo`, 45,021,923,566 bytes. It keeps a
-source-quantized trunk and per-layer IQ target experts in their GGUF encodings (`native_gguf_iq`), with an MXFP4
-MTP layer and the Pixtral projector. It is not the default and has no Halocline KLD number; see
-[Mistral 5 precision](../precision/mistral5.md) for why and for the keep-or-drop rule.
+The optional IQ3_S pack (`NemoChonk-Nano-95B-IQ3_S-vision.halo`) was withdrawn on 2026-12-31 and its pack and
+sources were removed. It re-quantized the MXFP4-trained experts, including 2-bit layers, and showed no decode gain;
+see [Mistral 5 precision](../precision/mistral5.md). For lower VRAM use native MXFP4 experts with the MXFP8
+block-32 trunk and FP8 KV.
 
 ## Build and run
 
@@ -129,7 +129,6 @@ the Mistral research branch. No committed eval directory for Mistral 5 exists on
 | `--kv fp8` with MXFP4 experts (20 chunks) | 0.00140 (SE 0.00022) | 98.65% | [`mistral5-performance.md`](../mistral5-performance.md#kv-format-comparison) |
 | `--trunk bf16x` against `bf16x-lossless` (4 wikitext chunks, 1,020 scored rows) | 0.00115 | 99.80% | [`mistral5-performance.md`](../mistral5-performance.md) |
 | Flagship UD-Q8_K_XL against the generated base (100 chunks) | pending | pending | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4 |
-| IQ3_S pack | no Halocline KLD | - | [`gates/m5-v060.md`](../../gates/m5-v060.md) B5 |
 
 The FP8 KV screen also measured PPL 6.9281 against the 6.9246 BF16 control. The 100-chunk gate has not run for any
 Mistral 5 pack, and the MXFP8 trunk and FP8 KV numbers are branch screens, not gates. The external reference
@@ -240,7 +239,6 @@ or test objects). Functions: 2,783 identical, 0 differ, 0 gone, 2,212 new. The r
 - A 100-chunk KLD gate for the flagship UD-Q8_K_XL pack, with BF16 and FP8 KV arms, and the generated base.
 - A 100-chunk KLD gate for the MXFP8 trunk (20-chunk screen only) and for the tensor-core WY GDP scan and one-term
   grouped experts.
-- An IQ3_S 100-chunk KLD and the keep-or-drop decision.
 - Greedy identity across two starts and with drafting on against off, and an ABBA speed run on the 0.6.0 build.
 - Scoring against the external `basalt-quality-v2` reference (no scorer on 0.6.0).
 - Vision encoder parity and known-answer image checks on the card.

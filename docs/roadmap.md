@@ -501,7 +501,8 @@ console 50 and site 44 tests OK.
 **0.6.1 pending levers:** the 2-bit head shortlist, dual-stream graph overlap, weighted per-layer `.prof`, GDP
 mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, DFlash2 drafter work, packed
 prompt reads (#251), the 27B drafter, the A3B-Halo-24GB recipe and imatrix, and the Mistral 5 KLD base with its
-100-chunk gate and the IQ3_S decision.
+100-chunk gate. The IQ3_S pack was withdrawn and removed on 2026-12-31, and the QFN-Abliterated pack was removed
+the same day.
 
 **Family plan (maintainer, 2026-12-31).** Qwen4 and Mistral 5 are the current families on `main`. Mistral 5 is the new
 family in 0.6.0. Muse-Glimmer-1.5 (dense) comes later on the 27B dense line. DeepSeek and NVIDIA model families are

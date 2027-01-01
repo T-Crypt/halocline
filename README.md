@@ -61,8 +61,7 @@ lists what is measured and what is not.
 
 **Next (0.6.1):** pending levers include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
 GDP mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, the DFlash2 drafter, #251,
-a 27B drafter, the A3B-Halo-24GB recipe and imatrix, and the Mistral KLD base with its 100-chunk gate and IQ3_S
-decision. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense follows later on the 27B dense line. DeepSeek
+a 27B drafter, the A3B-Halo-24GB recipe and imatrix, and the Mistral KLD base with its 100-chunk gate. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense follows later on the 27B dense line. DeepSeek
 and NVIDIA model families are not planned for main soon, until they run reliably on our hardware. `main` is the
 supported branch; open work and branches are in [docs/roadmap.md](docs/roadmap.md).
 

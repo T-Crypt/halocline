@@ -124,30 +124,20 @@ whole FP8 mode, including attention arithmetic, not the rounding alone
 `--kv bf16` stays the default because 262,144 cells per slot fit with it and it is lossless; `--kv fp8` is the
 long-context and multi-slot lever. `--kv int8` is refused.
 
-## IQ3_S is not the default
+## IQ3_S was withdrawn (2026-12-31)
 
-The optional IQ3_S pack (`NemoChonk-Nano-95B-IQ3_S-vision.halo`, 45,021,923,566 bytes) keeps a source-quantized
-trunk and per-layer IQ target experts in their GGUF encodings (`native_gguf_iq`), with the companion MTP GGUF
-converted to an MXFP4 MTP layer and the Pixtral projector in `vision/mmproj`. Its sections are `gguf` 4,330,037,248
-bytes (1,081 tensors), `experts` 37,320,916,992 bytes (28 native IQ layers and one MXFP4 MTP layer, 512 experts
-each) and `vision/mmproj` 3,339,257,984 bytes (276 tensors).
+The optional IQ3_S pack (`NemoChonk-Nano-95B-IQ3_S-vision.halo`) and its sources were withdrawn and removed on
+2026-12-31. It is not offered and has no Halocline KLD number. Why it was dropped:
 
-Why it is not the flagship:
+- **It was a second quantization.** The model's experts were trained as MXFP4. IQ3_S stored them in per-layer IQ
+  encodings (`IQ3_S`, `IQ3_XXS`, `IQ2_S`, `IQ2_XXS`), including 2-bit layers, and its trunk was also quantized.
+- **The speed gain was not there.** Console history on the reference box measured median decode 62.1 tok/s for
+  UD-Q8_K_XL and 60.7 tok/s for IQ3_S, with IQ3_S prefill 13 to 22% faster at 15K to 55K prompts only when its
+  placement was as warm. The CPU expert pool needs AVX-512, which the reference i9-14900K lacks, so every
+  VRAM-cache miss copies over PCIe; a smaller pack does not remove that traffic.
 
-- **It is a second quantization.** The model's experts were trained as MXFP4. IQ3_S stores them in per-layer IQ
-  encodings (`IQ3_S`, `IQ3_XXS`, `IQ2_S`, `IQ2_XXS`), including 2-bit layers; the pair IQ3_S W1 with IQ3_XXS W2
-  covers 15 of the 28 target layers. The trunk is also quantized. This adds error beyond the model's native
-  precision, and no Halocline KLD exists for this pack.
-- **The speed gain is not established.** Console history on the reference box measured median decode 62.1 tok/s for
-  UD-Q8_K_XL and 60.7 tok/s for IQ3_S, and IQ3_S prefill 13 to 22% faster at 15K to 55K prompts when its placement
-  is as warm ([`gates/m5-v060.md`](../../gates/m5-v060.md) B5.3). The CPU expert pool needs AVX-512, which the
-  reference i9-14900K lacks, so every VRAM-cache miss copies over PCIe; a smaller pack does not remove that traffic.
-- **No gate has run.** The keep-or-drop rule is a 100-chunk KLD against the base: keep it as an optional low-RAM
-  pack only if mean KLD is at or below about 0.005 and top-1 is at least 97%; drop it above about 0.02 or below 95%
-  ([`gates/m5-v060.md`](../../gates/m5-v060.md) B5.3).
-
-`--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices on this pack (the host embedding and 134 small
-BF16 matrices); they do not change the source-quantized trunk or the experts.
+`--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices on the flagship pack (the host embedding and 134
+small BF16 matrices); they do not change the MXFP4 experts.
 
 ## Pending gates
 
@@ -157,7 +147,6 @@ BF16 matrices); they do not change the source-quantized trunk or the experts.
 - **100-chunk KLD for the lossy options.** The MXFP8 trunk (0.00372 at 20 chunks) and FP8 KV (0.00140 at 20 chunks)
   have only 20-chunk screens. No 100-chunk gate has run for the tensor-core WY GDP scan, one-term grouped experts or
   the Q8_0 prefill defaults either.
-- **IQ3_S.** A 100-chunk KLD and the keep-or-drop decision from the rule above.
 - **External reference.** `jesdga/basalt-quality-v2` `mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors`
   has 417 conversations and 491,059 assistant rows. No scorer exists on `rel/0.6.0`; `gates/m5-v060.md` B5.4 only
   checks whether it is reachable and records its size and SHA-256. No score is claimed.
