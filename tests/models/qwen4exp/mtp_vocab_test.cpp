@@ -1,7 +1,8 @@
 // tests/models/qwen4exp/mtp_vocab_test.cpp - the MTP drafter's draft-vocabulary id list, host only.
 //
 // The file is strictly ascending int32 token ids inside the vocabulary: a repeated or descending id would give q two
-// slots for one token while the verifier looks a token up once, so bind refuses it and names the index.
+// slots for one token while the verifier looks a token up once, so bind refuses it and names the index. An empty list
+// is legal and means the whole vocabulary.
 #include "halo/models/qwen4exp/decode/mtp_vocab.hpp"
 
 #include <cstdint>
@@ -37,7 +38,7 @@ int main() {
     const std::string past = check_ids({1, 8}, 8);
     check(!past.empty() && has(past, "index 1") && has(past, "outside the vocabulary"),
           "an id at the vocabulary size is refused, naming index 1");
-    check(!check_ids({}, 8).empty(), "an empty list is refused");
+    check(check_ids({}, 8).empty(), "an empty list passes: the draft head runs over the whole vocabulary");
 
     std::printf("%s\n", failed == 0 ? "PASS" : "FAIL");
     return failed == 0 ? 0 : 1;
