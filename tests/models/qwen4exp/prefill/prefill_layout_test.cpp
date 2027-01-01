@@ -237,14 +237,15 @@ int main(int argc, char** argv) {
             qs.kv_mode = 0;
             if (mode == "a3b" && !kv_mode) {
                 const uint64_t large = Prefill::bytes_needed(g, ss, 32768);
-                const uint64_t moe = 4 * (g.n_expert + 4 * g.n_expert_used +
-                                          g.n_expert_used * (2 * g.n_ff + g.n_embd)) +
-                                     10 * g.n_ff + 4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
-                // Per token outside the region: R and bo (T*N floats each), inj (T*hc floats), steps
-                // (T*kStepCount int32). The region is max(qsa, moe physical, hc) = moe physical here;
-                // H/Hq are shared into GU (moe_set_bytes compact count). identity_entries adds T*(K+1).
-                const uint64_t row = moe + 4 * (2 * g.n_embd + g.hc + halo::kernels::kStepCount +
-                                                g.n_expert_used + 1);
+                // A3B MMQ compact MoE region per token: routing arrays (w, ids, slot, src: 4*T*K int32),
+                // GU (T*K*2*FF floats), Dm (T*K*N floats), shared (T*N floats), sg (T floats) and Xq
+                // (T*K q8_1 rows of N: 9/8 B/value). Logits and shared projections sit in Dm's front rows.
+                // Outside the region: R (T*hc_dim floats), inj (T*hc floats), bo (T*N floats), steps
+                // (T*kStepCount int32); identity_entries(T) adds T*(K+1).
+                const uint64_t moe = 16 * g.n_expert_used + 4 * g.n_expert_used * (2 * g.n_ff + g.n_embd) +
+                                     4 * g.n_embd + 4 + g.n_expert_used * g.n_embd * 9 / 8;
+                const uint64_t row = moe + 4 * (g.hc_dim() + g.hc + g.n_embd +
+                                                halo::kernels::kStepCount + g.n_expert_used + 1);
                 ++cases;
                 const uint64_t small = Prefill::bytes_needed(g, ss, 16384);
                 if (large != small + 16384 * row) {
