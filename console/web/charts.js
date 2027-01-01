@@ -27,6 +27,7 @@
     return out;
   }
   const alpha = (color, a) => { const [r, g, b] = rgbOf(color); return `rgba(${r},${g},${b},${a})`; };
+  const solid = (color, a = 1) => { const [r, g, b] = rgbOf(color); return a >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`; };
 
   function showTip(x, y, html) {
     const t = tip();
@@ -445,12 +446,13 @@
     return frame.full || !prevPayload || prevPayload.length !== raw.length ? raw : xorInto(prevPayload, raw);
   }
 
-  // The 24 GiB arena ribbon: one row of pixels, segments by byte fraction, ticks and a loan marker.
+  // The 24 GiB arena ribbon: proportional byte bands, optional hatch, labels under each band and 1 GiB ticks.
   function ribbon(canvas, spec) {
-    const w = Math.max(64, Math.min(2048, spec.width || 1024)), h = Math.max(12, spec.height || 34);
+    const w = Math.max(64, Math.min(2048, spec.width || 1280)), h = Math.max(48, Math.min(160, spec.height || 72));
+    const barH = Math.min(h - 24, spec.barH || 40);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const ctx = canvas.getContext("2d", { alpha: false });
-    const img = ctx.createImageData(w, h);
+    const img = ctx.createImageData(w, barH);
     const px = new Uint32Array(img.data.buffer);
     const [br, bg, bb] = rgbOf(spec.background || css("--color-well"));
     const bgc = packABGR(br, bg, bb);
@@ -462,21 +464,54 @@
       const end = Math.max(x1, Math.min(w, x0 + (seg.minPx == null ? 1 : seg.minPx)));
       const [r, g, b] = rgbOf(seg.color);
       const col = packABGR(r, g, b);
-      const y0 = seg.y0 == null ? 0 : Math.round(seg.y0 * h), y1 = seg.y1 == null ? h : Math.round(seg.y1 * h);
-      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+      const hat = seg.hatch ? packABGR(Math.round(r * 0.55 + br * 0.45), Math.round(g * 0.55 + bg * 0.45), Math.round(b * 0.55 + bb * 0.45)) : col;
+      const y0 = seg.y0 == null ? 0 : Math.round(seg.y0 * barH), y1 = seg.y1 == null ? barH : Math.round(seg.y1 * barH);
+      for (let y = Math.max(0, y0); y < Math.min(barH, y1); y++) {
         const row = y * w;
-        for (let x = x0; x < end; x++) px[row + x] = col;
+        if (seg.hatch) { for (let x = x0; x < end; x++) px[row + x] = ((x + y) % 10) < 5 ? hat : col; }
+        else { for (let x = x0; x < end; x++) px[row + x] = col; }
       }
     }
     for (const m of spec.markers || []) {
       const x = Math.max(0, Math.min(w - 1, Math.round(m.x * w)));
       const [r, g, b] = rgbOf(m.color || css("--color-rule-2"));
       const col = packABGR(r, g, b);
-      const y0 = Math.max(0, Math.round((m.y0 == null ? 0 : m.y0) * h));
-      const y1 = Math.min(h, Math.round((m.y1 == null ? 1 : m.y1) * h));
+      const y0 = Math.max(0, Math.round((m.y0 == null ? 0 : m.y0) * barH));
+      const y1 = Math.min(barH, Math.round((m.y1 == null ? 1 : m.y1) * barH));
       for (let y = y0; y < y1; y++) px[y * w + x] = col;
     }
     ctx.putImageData(img, 0, 0);
+    ctx.fillStyle = solid(spec.background || css("--color-well"));
+    ctx.fillRect(0, barH, w, h - barH);
+    // band separators
+    ctx.fillStyle = solid(css("--color-well"), 0.85);
+    for (const seg of spec.segments || []) {
+      const x = Math.round(Math.min(1, Math.max(0, seg.a)) * w);
+      ctx.fillRect(Math.max(0, x - 1), 0, 1, barH);
+    }
+    // under-band labels, clipped to the band width
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    for (const seg of spec.segments || []) {
+      if (!seg.label) continue;
+      const x0 = Math.round(seg.a * w), x1 = Math.round(seg.b * w), bw = x1 - x0;
+      if (bw < 30) continue;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0 + 2, barH, Math.max(0, bw - 4), h - barH); ctx.clip();
+      const cx = (x0 + x1) / 2;
+      ctx.font = '12px "Geist", system-ui, sans-serif';
+      ctx.fillStyle = solid(css("--color-ink-2"));
+      if (ctx.measureText(seg.label).width <= bw - 8) ctx.fillText(seg.label, cx, barH + Math.round((h - barH) * 0.32));
+      if (seg.sub) {
+        ctx.font = MONO;
+        if (ctx.measureText(seg.sub).width <= bw - 8) {
+          ctx.fillStyle = solid(css("--color-muted"));
+          ctx.fillText(seg.sub, cx, barH + Math.round((h - barH) * 0.74));
+        }
+      }
+      ctx.restore();
+    }
+    ctx.textAlign = "left";
   }
 
   // The Halocline column. One vertical core sample per layer:
@@ -648,6 +683,32 @@
           oc.fillRect(x - 1, y - 1, 2, 4);
         }
       }
+      // xq async-swap sparks across the pycnocline (only while swaps are in flight)
+      const swaps = Math.max(0, Math.min(64, d.swaps | 0));
+      if (swaps > 0) {
+        const sw = css("--water-swap");
+        for (let i = 0; i < swaps; i++) {
+          const l = (i * 11 + swaps * 3) % nL;
+          const jitter = (((i * 7 + swaps) % 9) - 4) * 0.7;
+          const sx = xAt(l) + ((i % 3) - 1) * 1.5, sy = yAt(quotas[l]) + jitter;
+          oc.fillStyle = alpha(sw, 0.28); oc.beginPath(); oc.arc(sx, sy, 3.4, 0, 7); oc.fill();
+          oc.fillStyle = solid(sw); oc.beginPath(); oc.arc(sx, sy, 1.4, 0, 7); oc.fill();
+        }
+      }
+      // zone labels over the two water masses
+      let nRes = 0, nPin = 0;
+      for (let i = 0; i < nL * nE; i++) { const tt = (cells[i] || 0) >> 6; if (tt >= 2) nRes++; else if (tt === 1) nPin++; }
+      const chip = (text, x, y, color) => {
+        oc.font = '12px "Geist", system-ui, sans-serif'; oc.textAlign = "center"; oc.textBaseline = "middle";
+        const tw = oc.measureText(text).width;
+        oc.fillStyle = solid(css("--color-well"), 0.78);
+        oc.beginPath(); oc.roundRect(x - tw / 2 - 8, y - 10, tw + 16, 20, 5); oc.fill();
+        oc.fillStyle = solid(color);
+        oc.fillText(text, x, y);
+      };
+      let avgQ = 0; for (const c of quotas) avgQ += c; avgQ = quotas.length ? avgQ / quotas.length : 0;
+      if (yAt(avgQ) - py0 > 36) chip(`Sunlit VRAM experts, ${nRes.toLocaleString()}`, px0 + pww * 0.5, py0 + 16, css("--color-ink"));
+      if (py1 - yAt(avgQ) > 36) chip(`Twilight pinned experts, ${nPin.toLocaleString()}`, px0 + pww * 0.5, Math.min(py1 - 16, yAt(avgQ) + 32), css("--color-ink-2"));
       // zone labels and layer ticks
       oc.font = MONO; oc.textBaseline = "middle";
       oc.fillStyle = css("--color-muted"); oc.textAlign = "left";
@@ -672,5 +733,81 @@
     return { order, nL, nE };
   }
 
-  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip, palette, decodeFrame, ribbon, waterColumn, PALETTE_RAMPS };
+  // The three-tier memory column: static isometric plates (the SVG beside it) with live bands and labels on top.
+  // spec: {tiers: {vram, ram, nvme: {bands:[{f0,f1,color,hatch}], ghost, rings}}, notes: {vram, ram, nvme}}
+  const ISO_GEO = {
+    vram: { top: [320, 60], right: [600, 140], left: [40, 140] },
+    ram: { top: [320, 368], right: [600, 448], left: [40, 448] },
+    nvme: { top: [320, 580], right: [600, 660], left: [40, 660] },
+  };
+  function isoPt(g, u, v) {
+    return [g.top[0] + u * (g.right[0] - g.top[0]) + v * (g.left[0] - g.top[0]),
+            g.top[1] + u * (g.right[1] - g.top[1]) + v * (g.left[1] - g.top[1])];
+  }
+  function isoPoly(ctx, pts) {
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
+  function isoHatch(ctx, pts, color) {
+    ctx.save(); isoPoly(ctx, pts); ctx.clip();
+    ctx.strokeStyle = color; ctx.lineWidth = 1;
+    for (let d = -320; d < 700; d += 8) { ctx.beginPath(); ctx.moveTo(d, 40); ctx.lineTo(d + 300, 340); ctx.stroke(); }
+    ctx.restore();
+  }
+  function isoLabel(ctx, text, x, y, color, sub, k) {
+    const f = 12 * (k || 1), fm = 11 * (k || 1);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `${f}px "Geist", system-ui, sans-serif`;
+    let tw = ctx.measureText(text).width;
+    if (sub) { ctx.font = `${fm}px "Geist Mono", ui-monospace, monospace`; tw = Math.max(tw, ctx.measureText(sub).width); }
+    const hgt = sub ? 32 * (k || 1) : 22 * (k || 1);
+    ctx.fillStyle = solid(css("--color-well"), 0.82);
+    ctx.beginPath(); ctx.roundRect(x - tw / 2 - 8, y - hgt / 2, tw + 16, hgt, 5); ctx.fill();
+    ctx.font = `${f}px "Geist", system-ui, sans-serif`; ctx.fillStyle = solid(color);
+    ctx.fillText(text, x, sub ? y - 7 * (k || 1) : y);
+    if (sub) { ctx.font = `${fm}px "Geist Mono", ui-monospace, monospace`; ctx.fillStyle = solid(css("--color-muted")); ctx.fillText(sub, x, y + 8 * (k || 1)); }
+  }
+  function isoColumn(canvas, spec) {
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const W = Math.round(640 * dpr), H = Math.round(760 * dpr);
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, 640, 760);
+    const sp = spec || {}, tiers = sp.tiers || {};
+    for (const key of ["vram", "ram", "nvme"]) {
+      const g = ISO_GEO[key], t = tiers[key] || {};
+      const diamond = [g.top, g.right, isoPt(g, 1, 1), g.left];
+      ctx.save();
+      isoPoly(ctx, diamond); ctx.clip();
+      ctx.fillStyle = solid(css("--color-well"), 0.55); ctx.fillRect(0, 0, 640, 760);
+      for (const band of t.bands || []) {
+        const pts = [isoPt(g, band.f0, 0), isoPt(g, band.f1, 0), isoPt(g, band.f1, 1), isoPt(g, band.f0, 1)];
+        isoPoly(ctx, pts);
+        ctx.fillStyle = solid(band.color, 0.94); ctx.fill();
+        if (band.hatch) isoHatch(ctx, pts, solid(css("--color-well"), 0.55));
+        ctx.strokeStyle = solid(css("--color-well"), 0.9); ctx.lineWidth = 1; ctx.stroke();
+      }
+      if (t.rings) {
+        ctx.strokeStyle = alpha(css("--color-accent"), 0.35); ctx.lineWidth = 1;
+        const cxm = (g.top[0] + g.left[0] + g.right[0] + isoPt(g, 1, 1)[0]) / 4;
+        const cym = (g.top[1] + g.left[1] + g.right[1] + isoPt(g, 1, 1)[1]) / 4;
+        for (const rx of [36, 62, 88]) { ctx.beginPath(); ctx.ellipse(cxm, cym, rx, rx * 0.32, 0, 0, Math.PI * 2); ctx.stroke(); }
+      }
+      if (t.ghost) {
+        ctx.setLineDash([4, 4]); ctx.strokeStyle = solid(css("--color-rule-2")); ctx.lineWidth = 1;
+        isoPoly(ctx, diamond); ctx.stroke(); ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+    // static labels and live summaries, drawn over the fills; larger on a phone so they stay legible
+    const k = (canvas.clientWidth || 640) < 420 ? 1.6 : 1;
+    isoLabel(ctx, "Tier 1, RTX 4090, 24.0 GiB VRAM", 320, 58, css("--color-ink"), (sp.notes && sp.notes.vram) || "", k);
+    isoLabel(ctx, "Halocline boundary plane", 320, 300, css("--color-ink-2"), "", k);
+    isoLabel(ctx, "Tier 2, pinned DDR5, 64 GiB", 320, 366, css("--color-ink"), (sp.notes && sp.notes.ram) || "", k);
+    isoLabel(ctx, "Tier 3, NVMe .halo mmap, PLE store", 320, 578, css("--color-ink"), (sp.notes && sp.notes.nvme) || "", k);
+  }
+
+  window.HC = { line, bars, scatter, band, spark, gauge, esc, fmt: fmtDefault, niceMax, hideTip, palette, decodeFrame, ribbon, waterColumn, isoColumn, PALETTE_RAMPS };
 })();

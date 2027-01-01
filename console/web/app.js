@@ -174,7 +174,7 @@
     renderTop(st);
     renderNotice();
     if (Date.now() - S.statsAt > 30000) loadStats();
-    if (S.view === "deck") { if (window.HCDeck) HCDeck.render(st); }
+    if (S.view === "deck") { if (window.HCDeck) HCDeck.render(st, S.stats); }
     else if (S.view === "fleet") renderFleet(st);
     else if (S.view === "gates") renderGates(st);
     else if (S.view === "history") { if (Date.now() - S.historyAt > 30000) loadHistory(false); }
@@ -212,6 +212,48 @@
       html: `<div class="tt">${esc(m.label || m.name)}</div><div class="tr"><span>body bpw</span><b>${Number(m.card.body.bpw).toFixed(4)}</b></div><div class="tr"><span>KLD</span><b>${Number(m.card.kld).toFixed(5)}</b></div>` }));
     HC.scatter($("gates-scatter"), { points: pts, xName: "body bpw", yName: "KLD to BF16", xFmt: (v) => Number(v).toFixed(2), yFmt: (v) => Number(v).toFixed(4) });
     $("gates-note").textContent = pts.length ? `${pts.length} carded model${pts.length === 1 ? "" : "s"}, <pack>.card.json read at console start` : "no <pack>.card.json found beside the fleet's packs: every figure is a dash until cards exist";
+
+    // three-tier memory column: live fills where the telemetry page or card says, dashes otherwise
+    if (window.HCDeck) HCDeck.renderMemoryColumn(st);
+
+    // quality (KLD, lower is better) against measured decode from the stored request history
+    const ppts = [], missing = [];
+    for (const m of models) {
+      const kld = m.card ? m.card.kld : null;
+      const dec = S.stats[m.name] ? S.stats[m.name].decode_mean : null;
+      if (kld != null && dec != null && dec > 0) {
+        ppts.push({ x: dec, y: kld, color: color(m.name), label: m.label || m.name,
+          html: `<div class="tt">${esc(m.label || m.name)}</div><div class="tr"><span>measured decode</span><b>${n1(dec)} t/s</b></div><div class="tr"><span>KLD to BF16</span><b>${Number(kld).toFixed(5)}</b></div>` });
+      } else missing.push(`${m.label || m.name} (${kld == null ? "no card KLD" : "no measured decode"})`);
+    }
+    HC.scatter($("gates-pareto"), { points: ppts, xName: "measured decode, t/s", yName: "KLD to BF16, lower is better", xFmt: (v) => Math.round(v), yFmt: (v) => Number(v).toFixed(4) });
+    $("gates-pareto-note").textContent = ppts.length
+      ? `${ppts.length} model${ppts.length === 1 ? "" : "s"} with a card KLD and measured decode from stored requests.` + (missing.length ? ` Missing: ${missing.join("; ")}.` : "")
+      : `No model has both a card KLD and measured decode yet.${missing.length ? ` Missing: ${missing.join("; ")}.` : ""}`;
+
+    // Berth lease pills and the console's own load and unload controls (no separate Berth switch exists here)
+    const leaseRows = models.map((m) => {
+      const pill = st.leases ? st.leases[m.name] : null;
+      const busy = ["loading", "starting", "stopping"].includes(m.state);
+      const canLoad = !busy && m.state !== "ready" && m.state !== "external";
+      const acts = m.state === "external" ? '<span class="hint">started outside the console</span>'
+        : m.state === "ready" ? `<button class="btn danger mini" data-act="unload" data-m="${esc(m.name)}">Unload</button>`
+          : `<button class="btn mini" data-act="load" data-m="${esc(m.name)}" ${canLoad ? "" : "disabled"}>${st.active && st.active !== m.name && !busy ? "Swap to" : "Load"}</button>`;
+      const pillHtml = pill
+        ? `<span class="pill lease" data-state="${esc(pill.state || "")}">${esc(pill.state ? pill.state.charAt(0).toUpperCase() + pill.state.slice(1) : "-")}${pill.priority ? ", " + esc(pill.priority) : ""}</span>`
+        : (m.lease ? '<span class="pill lease">Lease -</span>' : '<span class="na">no lease</span>');
+      return `<tr><td><i class="swatch" style="--c:${color(m.name)}"></i>${esc(m.label || m.name)}<div class="hint">${esc(m.lease || m.name)}</div></td>
+        <td><span class="pill"><i class="dot" data-s="${esc(m.state || "offline")}"></i>${esc(STATE_TEXT[m.state] || m.state || "-")}</span></td>
+        <td>${pillHtml}</td><td class="n">${acts}</td></tr>`;
+    }).join("");
+    put($("gates-berth"), models.length
+      ? `<div class="tscroll" tabindex="0" role="region" aria-label="Berth leases"><table class="mini-table"><thead><tr><th>Model</th><th>Card state</th><th>Berth lease</th><th class="n">Action</th></tr></thead><tbody>${leaseRows}</tbody></table></div>`
+      : '<div class="empty">No models in the fleet</div>');
+    const anyPill = models.some((m) => st.leases && st.leases[m.name]);
+    const src = anyPill ? Object.values(st.leases).map((p) => p.source).find(Boolean) : null;
+    $("gates-berth-note").textContent = anyPill
+      ? `One engine holds the card at a time under its single-HOT lease. Lease state read by the collector${src ? ` (${src === "cli" ? "berth status --format json" : "Berth gateway board"})` : ""}; the console switches by draining and loading through POST /api/models/NAME/load.`
+      : "No Berth lease state was reported. The console switches by draining and loading through POST /api/models/NAME/load; it has no separate Berth switch endpoint.";
   }
 
   // ------------------------------------------------------------------------------------------------ top bar
@@ -511,6 +553,7 @@
     if (!r || !r.ok) return;
     const j = await r.json();
     S.stats = j.stats_all || {};
+    if (S.state && ["deck", "fleet", "gates"].includes(S.view)) render();
   }
 
   // ------------------------------------------------------------------------------------------------ slots + requests
