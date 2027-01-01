@@ -54,7 +54,8 @@ Every score is against the original model in BF16:
 | Qwen4-35B-A3B | Unsloth's BF16 GGUF through `llama-perplexity --kl-divergence-base`, wikitext-2, 100 chunks of 512 ([`a3b-gdn-a3b-and-kld`](../../evals/2026-12-04/a3b-gdn-a3b-and-kld/)) | 7.5364 (7.5257 on the scored rows) |
 
 Mistral 5 Nano has no full BF16 base; its reference is the BF16-trunk and MXFP4-expert self-reference described in
-[Mistral 5 precision](mistral5.md).
+[Mistral 5 precision](mistral5.md). The 0.6.0 100-chunk gate against that self-reference scored 0.00119 mean KLD /
+98.57% top-1 with BF16 KV and 0.00150 / 98.37% with FP8 KV ([Mistral 5 precision](mistral5.md)).
 
 Each model has its own base because KLD is only comparable for the same model and tokenizer. The bases are published
 as the [basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) dataset on Hugging Face (named

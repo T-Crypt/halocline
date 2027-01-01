@@ -6,7 +6,7 @@ MIT licence in `THIRD_PARTY_LICENSES`.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89
-ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision
+ninja -C build                       # build/bin/: halocline, halocline-bench, halocline-probe, halocline-vision, halocline-device
 ```
 
 `-DWERROR=ON` makes project warnings errors. A clean build of all three models takes about 25 minutes on 24 threads; most of
@@ -14,7 +14,7 @@ it is device code. A binary run from `build/bin/` finds `serve/` and `data/` in 
 
 ## Installing
 
-`cmake --install` lays Halocline out like any other program: the four binaries in `<prefix>/bin`, and the server, its
+`cmake --install` lays Halocline out like any other program: the five binaries in `<prefix>/bin`, and the server, its
 Python tools, the expert profiles and the bench fixtures in `<prefix>/lib/halocline`. The server needs Python 3.11 or
 newer with `requirements.txt`; `halocline serve` uses `<prefix>/lib/halocline/.venv` when it exists, else `python3`.
 

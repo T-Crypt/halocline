@@ -1,6 +1,6 @@
 # `branches/halo-mistral/`
 
-**Local integration:** See the [RTX 4090 performance roadmap](../../docs/mistral5-performance.md) for measurements, precision tradeoffs and the next experiments.
+**Local integration:** See the [RTX 4090 performance roadmap](../../mistral5-performance.md) for measurements, precision tradeoffs and the next experiments.
 The dated evaluations below describe individual builds, not the integrated baseline.
 
 Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview, Mistral AI, 2026-12-17) on Halocline's own forward. **Research and

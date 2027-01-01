@@ -13,8 +13,8 @@
 | Base PPL | 6.7437 (6.7411 on the scored rows) |
 | Hosted at | [jesdga/basalt-kld-bases](https://huggingface.co/datasets/jesdga/basalt-kld-bases) at `a65bae55` |
 
-The file is the same one the sparse path uses for its own model; each model has its own base because PPL and KLD are only
-comparable for the same model and tokenizer.
+Each model has its own base because PPL and KLD are only comparable for the same model and tokenizer; the sparse
+path's base is `flashnext-bf16-base.kld`.
 
 ## The gate
 

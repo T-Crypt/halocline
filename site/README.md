@@ -58,7 +58,7 @@ The data files are:
 | `runs.json` | the runs ledger: one row per arm that defines a published profile |
 | `qwen4.json` | Qwen4-35B-A3B tiers, engine comparison, floor, decode, long context and cache formats |
 | `kernels.json`, `hosts.json`, `quantlab.json` | the sm_89 hot paths, host tuning and the quant-lab sensitivity sweep |
-| `mistral5.json` | Mistral 5 Nano Preview architecture, planned pack options, the verified converter result and pending sentinels |
+| `mistral5.json` | Mistral 5 Nano Preview architecture, pack options, the verified converter result, the 0.6.0 release gate's measured results and the open items |
 | `families.json` | the model-family roadmap (supported now, next, planned) and the single-GPU Ada positioning |
 
 ## Add a finding

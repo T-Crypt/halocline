@@ -6,7 +6,8 @@ its weights exist ([readiness and port plan](../qwen4-27b.md)). It is the simple
 The path runs since 2026-11-17 on Unsloth's v3.1 GGUF quants. The
 [roadmap](../roadmap.md#p1-the-dense-path-qwen38-27b-the-priority) holds the state and every measured number: D1 is
 decided; D2 to D4, the D6 state round trip and D8 are done; D5 and D7 have their NInfer runs, and the switch bar is not
-met. The build-to-build greedy identity (D6) has not run.
+met. The 0.6.0 release gate's A2 arm read GREEDY IDENTICAL for D27 against v0.5.5 on the 2026-12-31 gate binary;
+the final-binary rerun was pending at writing.
 
 D8 shipped on 2026-11-18: 262,144 tokens of context with MTP and vision on one 24 GB card, served as `--long-context`
 (rotated 4-bit K and V, the drafter's int8 ring over 32,768 cells), and standing order 8 made it the dense default the
@@ -112,7 +113,7 @@ request picks the profile by model name, and only one holds the card at a time.
   150.6 to 158.8 and 137K prose 102.8 to 145.2 t/s against floors of 118 and 93 (`evals/2026-11-18/halocline-s1c-ab`).
   The 262K profile with W22's kernel reads 81.5 / 74.0 / 63.5 t/s on prose and 152 / 147 / 129 on JSON at short / 36K /
   137K (`evals/2026-11-18/halocline-w22`); prose stays about a tenth under NInfer there.
-- Identity (D6): the state round trip passed on the real pack; the build-to-build greedy gate has not run.
+- Identity (D6): the state round trip passed on the real pack; A2 greedy identity against v0.5.5 read GREEDY IDENTICAL on the 2026-12-31 gate binary (final-binary rerun pending).
 - 262K fit (D8): probes in the same eval. Neither quant fits 262K at int8 or fp16 KV. Rotated 4-bit K and V with the
   drafter's int8 ring over 32,768 cells fits with 53 MiB to spare, and it is the default profile.
 - K8V4 KV (D8 item 1):

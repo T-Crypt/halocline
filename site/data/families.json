@@ -26,7 +26,7 @@
       "state": "supported today",
       "phase": "v0.6.0",
       "path": "new architecture adapter",
-      "note": "second model family, on main in v0.6.0"
+      "note": "second model family, on main in v0.6.0; 100-chunk gate measured against its self-reference"
     },
     "muse": {
       "family": "Muse-Glimmer-1.5",
@@ -62,7 +62,7 @@
     "engine.note": "plan: repo-description-draft.md (2026-12-31)",
     "engine.reference": "plan: repo-description-draft.md (2026-12-31)",
     "finetunes": "site: docs/roadmap.md 2026-12-31 family plan",
-    "mistral5.note": "site: release state v0.6.0 (docs/changelog/0.6.0.md)",
+    "mistral5.note": "site: release state v0.6.0 (docs/changelog/0.6.0.md) and gates/m5-v060.md",
     "mistral5.path": "plan: repo-description-draft.md (2026-12-31)",
     "mistral5.phase": "plan: mistral5-main-blueprint.md Multi-model maturity phases",
     "mistral5.state": "site: release state v0.6.0 (docs/changelog/0.6.0.md)",

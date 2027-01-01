@@ -48,23 +48,23 @@
     "commands": {
       "build": {
         "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
-        "line": 83
+        "line": 89
       },
       "test": {
         "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON\nninja -C build\npython3 -m venv .venv && .venv/bin/pip install -r requirements.txt\nctest --test-dir build -L cpu -j 16",
-        "line": 83
+        "line": 89
       },
       "convert": {
         "text": ".venv/bin/python tools/convert/convert.py --gguf Qwen3.8-27B-UD-Q4_K_XL.gguf \\\n    --mmproj mmproj-BF16.gguf --out Qwen3.8-27B-UD-Q4_K_XL-vision.halo",
-        "line": 92
+        "line": 98
       },
       "serve_dense": {
         "text": "build/bin/halocline serve Qwen3.8-27B-UD-Q4_K_XL-vision.halo --host 127.0.0.1 --port 8093 \\\n    --spec 8 --long-context --vision dynamic",
-        "line": 106
+        "line": 112
       },
       "quality": {
         "text": "build/bin/halocline-bench --model Qwen3.8-27B-UD-Q4_K_XL-vision.halo --quality 100 \\\n    --kld-base qwen38-27b-bf16-base.kld -- --kv int8",
-        "line": 99
+        "line": 105
       }
     },
     "platforms": {
@@ -79,19 +79,19 @@
     },
     "gates": {
       "build": {
-        "result": "Release build 364 targets, 0 warnings (-DWERROR=ON); test build 764 targets (2026-12-17)"
+        "result": "0.6.0 integration build: 948 of 948 targets (2026-12-31, CUDA 13.5, HALO_MODELS=all)"
       },
       "sass": {
-        "result": "107 objects, 2,758 functions (2026-12-17)"
+        "result": "Mistral 5 Gate 1: 107 identical / 0 differ / 0 gone / 41 new objects; 2,783 / 0 / 2,212 functions (2026-12-31, gates/sass-m5-compare*.txt)"
       },
       "cpu": {
-        "result": "104 registered, all pass (2026-12-17, tools/verify.sh)"
+        "result": "143 of 145 on omarchy (2 environment-only: convert_tests regex, platform_system_test install root); on the card 134 of 146 with staging gaps (2026-12-31)"
       },
       "gpu": {
-        "result": "129 tests: 125 passed, 4 skipped (2026-12-17); with HALO_QWEN35_PACK set the 27B round trip runs too"
+        "result": "0.6.0 registers 158 tests (23 mistral5_*); first A1 pass 152 passed, 1 skipped (window_gemm_two_gpu), 5 failed and their fixes are in 933ee6ea; rerun pending (2026-12-31)"
       },
       "python": {
-        "result": "1,116 test cases OK (2026-12-17, tools/verify.sh)"
+        "result": "1,275 test cases OK (2026-12-31, rel/0.6.0)"
       }
     },
     "formats": {
@@ -108,19 +108,19 @@
     }
   },
   "_sources": {
-    "commands.build.line": "README.md line 83",
-    "commands.build.text": "README.md line 83",
-    "commands.convert.line": "README.md line 92",
-    "commands.convert.text": "README.md line 92",
-    "commands.quality.line": "README.md line 99",
-    "commands.quality.text": "README.md line 99",
-    "commands.serve_dense.line": "README.md line 106",
-    "commands.serve_dense.text": "README.md line 106",
-    "commands.test.line": "README.md line 83",
-    "commands.test.text": "README.md line 83",
-    "credits.basalt_author": "README.md line 135",
-    "credits.infernix_author": "README.md line 135",
-    "credits.strata_author": "README.md line 135",
+    "commands.build.line": "README.md line 89",
+    "commands.build.text": "README.md line 89",
+    "commands.convert.line": "README.md line 98",
+    "commands.convert.text": "README.md line 98",
+    "commands.quality.line": "README.md line 105",
+    "commands.quality.text": "README.md line 105",
+    "commands.serve_dense.line": "README.md line 112",
+    "commands.serve_dense.text": "README.md line 112",
+    "commands.test.line": "README.md line 89",
+    "commands.test.text": "README.md line 89",
+    "credits.basalt_author": "README.md line 141",
+    "credits.infernix_author": "README.md line 141",
+    "credits.strata_author": "README.md line 141",
     "formats.bf16": "README.md line 29",
     "formats.q8_0": "evals/2026-11-17/halocline-dense-load/README.md line 23",
     "gates.build.result": "docs/testing.md line 10",

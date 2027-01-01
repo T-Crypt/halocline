@@ -1713,3 +1713,10 @@ divisible by 32 fails loudly. The planar set is 2,768,240,640 values: 5,536,481,
 2,854,748,160 B packed (2.659 GiB, 8.25 bpw), a 2,681,733,120 B (2.498 GiB) reduction. The runtime MXFP8 GDP and head
 kernels are separate work; this change only writes the pack and `meta.trunk` fields (`source_pairs`,
 `derived_matrices`, `derived_gdp_projections`, `derived_head`, `derived_rule`).
+
+## 2026-12-31 notes on main
+
+On main the `r6144t125` scheduler caps a scheduled prefill read at 6,144 rows while a decoder is active and gives
+that decoder a 12.5% decode slice; with no active decoder the full planned block applies. The prefill-first
+scheduler text above predates it. The 0.6.0 release gate's 100-chunk KLD and pinned greedy identity results are in
+`docs/models/mistral5.md` and `docs/precision/mistral5.md`.

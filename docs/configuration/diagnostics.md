@@ -103,7 +103,7 @@ projections still run the separate `bf16_proj` kernels.
 | `--hardware` | | Measure CPU, RAM and each GPU's link, then exit. |
 | `--community`, `--submitter NAME`, `--community-file PATH` | bench | The community preset and its row, which names the model ([community runs](../community.md)). |
 
-`build/bin/halocline-device` (built, not installed): `--list-devices`, `--link-rates`, `--selftest`.
+`build/bin/halocline-device` (installed beside the other binaries): `--list-devices`, `--link-rates`, `--selftest`.
 
 ## Experiment keys (`--exp`)
 
