@@ -169,4 +169,14 @@ BF16 matrices); they do not change the source-quantized trunk or the experts.
   rounding that builds up at depth. The 500K IQ3_S comparison above is the only depth check.
 - KV, GDP, prefill and expert summation orders can move deterministic logits; greedy identity has not run on `main`
   yet.
+- **Greedy determinism with drafting (2026-12-31, rel/0.6.0 B3).** With `--spec 4` (widened to a 6-row window by
+  the default `--suffix-draft 3`, `src/models/mistral5/adapter.cpp:151-153`) two starts of the same binary can
+  differ: `draft_costs` is forced to `measured` (`adapter.cpp:88`), so wall-clock round times pick the window width
+  and the verify shape moves with the clock (the #204 mechanism, `docs/changelog/0.5.3.md`; `docs/configuration/index.md`
+  says Mistral5 always measures round times). Drafting on against `--spec 0` also differs on short prompts because
+  `max_window() > 1` reads prompt spans up to `--short-read` through decode windows
+  (`src/program/serve/session_engine.cpp:1630,1655`) instead of prefill, and because row arithmetic depends on the
+  window width (FP8 attention split counts `src/models/mistral5/model.cpp:2974-2977`; MoE T=1 against T>1 dispatch
+  `src/models/mistral5/expert_group.hpp:386`). Pin the width with `--draft-window N --suffix-draft 0` and the prompt
+  path with `--short-read 0` before comparing greedy runs; the two-start `--spec 0` identity still holds.
 - The MXFP8 path is weight-only (arm W), and its decode kernel is scalar fp32.
