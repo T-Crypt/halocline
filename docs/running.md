@@ -28,8 +28,10 @@ at the non-drafting rate and output is unchanged.
 
 On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
 Each slot keeps its own position, cache and checkpoints. Mistral5 uses the planned prompt block, capped at 16,384 rows per pass.
-On Mistral5, scheduled prompt reads drain before decode windows. Decoding slots wait until all scheduled reads finish.
-See [prefill-first scheduling](mistral5-performance.md#prefill-first-scheduling).
+With an active decoder, the `r6144t125` scheduler bounds a scheduled prefill read to 6,144 rows (`kPrefillRowCap` in
+`src/program/serve/prompt_batch.hpp`) and gives the decoder a slice of 12.5% of that read's elapsed time
+(`kDecodeSlicePermille`); with no active decoder the full planned block applies. The earlier prefill-first description
+is in [prefill-first scheduling](mistral5-performance.md#prefill-first-scheduling).
 Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
 Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
 The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
@@ -38,7 +40,7 @@ After the last prompt block, `waiting` means the slot awaits its first output to
 The first decode window consumes the last prompt token.
 
 Solo cache continuations, media, control vectors and layer-major evaluation keep their inline paths.
-`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for `prefill_pending`, and it does not evict or preempt a decoding slot. This exception applies only to those short parts; it does not bound how long scheduled prompt reads delay decode.
+`--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for the scheduled prompt batch, and it does not evict or preempt a decoding slot. This exception applies only to those short parts.
 An inline text read can yield at a chunk boundary to a prompt at most half its size.
 This requires prompt caching and a free slot. Each read can yield twice.
 

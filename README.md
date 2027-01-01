@@ -37,10 +37,10 @@ positions where the pack picks the same token as the BF16 model. Every number na
 | Qwen3.8-Flash-Next | sparse | `qwen4exp` | Unsloth UD-IQ4_XS: 93,672,359,738 bytes of weights; 125B parameters with 6B active, a 51B n-gram embedding table and a 4B MTP layer | [Guide](docs/models/qwen38-flash-next.md), [Precision](docs/precision/qwen38-flash-next.md) |
 | Qwen4-35B-A3B | sparse | `qwen4exp` | Unsloth UD-Q8_K_XL (default), UD-Q6_K_XL or UD-IQ4_XS; Qwen4-35B-A3B: 35B, 3B active, 256 experts | [Guide](docs/models/qwen4-a3b.md) |
 | Qwen3.8-27B | dense | `qwen35` | Unsloth UD-Q4_K_XL or UD-IQ4_XS; 64 layers, no experts; stands in for Qwen4-27B until its weights exist; **262,144 served with q4_0 KV** | [Guide](docs/models/qwen38-27b.md), [Precision](docs/precision/qwen38-27b.md) |
-| Mistral 5 Nano 95B-A7B | sparse | `mistral5` | NemoChonk-Nano-95B-A7B-Preview; native MXFP4 experts with the BF16 trunk; flagship Unsloth UD-Q8_K_XL; optional MXFP8 trunk | [Guide](docs/models/mistral5.md), [Precision](docs/precision/mistral5.md) |
+| Mistral 5 Nano 95B-A7B | sparse | `mistral5` | NemoChonk-Nano-95B-A7B-Preview; exact MXFP4 experts with a near-BF16 trunk (1,041 BF16 tensors, 11 Q8_0); flagship Unsloth UD-Q8_K_XL; optional MXFP8 trunk | [Guide](docs/models/mistral5.md), [Precision](docs/precision/mistral5.md) |
 
-All four models serve images with `--vision dynamic`. Community fine-tunes of supported models, including uncensored
-variants, run through the same architecture adapters from their packs.
+Vision packs for all four models serve images with `--vision dynamic`. Community fine-tunes of supported models,
+including uncensored variants, run through the same architecture adapters from their packs.
 
 ## Releases
 
@@ -56,14 +56,20 @@ variants, run through the same architecture adapters from their packs.
   model-family roadmap.
 - Dropped: the `few_mmq` dense tile failed its GPU gate; the existing MMVQ path stays.
 
-The 0.6.0 GPU release gate on the reference card is pending ([gates/m5-v060.md](gates/m5-v060.md)); the changelog
-lists what is measured and what is not.
+The 0.6.0 GPU release gate on the reference card ([gates/m5-v060.md](gates/m5-v060.md); logs:
+`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic): the Mistral 5 section passed (23 of 23 GPU tests, the
+UD-Q8_K_XL serve smoke, pinned greedy identity, and the 100-chunk KLD against the BF16-trunk self-reference: 0.00119
+mean / 98.57% top-1 with BF16 KV, 0.00150 / 98.37% with FP8 KV). The Qwen regression and
+console sections were still running at this writing: A2 greedy identity read identical on QFN, A3B6, A3BB, A3B8 and
+D27; the A1 fixes are in `933ee6ea`; A1, A3, A4 and C results are pending. The changelog lists what is measured and
+what is not.
 
 **Next (0.6.1):** pending levers include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
 GDP mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, the DFlash2 drafter, #251,
-a 27B drafter, the A3B-Halo-24GB recipe and imatrix, and the Mistral KLD base with its 100-chunk gate. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense follows later on the 27B dense line. DeepSeek
-and NVIDIA model families are not planned for main soon, until they run reliably on our hardware. `main` is the
-supported branch; open work and branches are in [docs/roadmap.md](docs/roadmap.md).
+a 27B drafter, and the A3B-Halo-24GB recipe and imatrix. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense
+follows later on the 27B dense line. DeepSeek and NVIDIA model families are not planned for main soon, until they run
+reliably on our hardware. `main` is the supported branch; open work and branches are in
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 

@@ -1615,8 +1615,9 @@ def build_quantlab() -> Dataset:
 
 
 def build_mistral5() -> Dataset:
-    """Mistral 5 Nano Preview: architecture facts from the ported research docs on main and the verified converter
-    result from commit b8fee339. No GPU speed, KLD or full-pack bpw number exists yet, so those cells are sentinels."""
+    """Mistral 5 Nano Preview: architecture facts from the ported research docs on main, the verified converter
+    result from commit b8fee339 and the 0.6.0 release gate's measured section B numbers. Speed ABBA, full-pack bpw,
+    the MXFP8 trunk 100-chunk gate and the external reference are still open sentinels."""
     ds = Dataset("mistral5")
     readme_doc = "docs/internal/research/halo-mistral-2026-12/README.md"
     plan_doc = "docs/internal/research/halo-mistral-2026-12/PLAN.md"
@@ -1672,7 +1673,7 @@ def build_mistral5() -> Dataset:
     ds.add("model.license", "Mistral 5 Ecosystem Open-Weight License", br(29))
     ds.add("status.phase", "v0.6.0", "plan: mistral5-main-blueprint.md Multi-model maturity phases (Phase 1 v0.6.0: mistral5)")
     ds.add("status.on_main", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
-    ds.add("status.phase_note", "Mistral 5 Nano is on main in v0.6.0; its GPU gates (greedy identity, 100-chunk KLD, ABBA) are in gates/m5-v060.md and have not run yet.", "site: release state v0.6.0 and gates/m5-v060.md")
+    ds.add("status.phase_note", "Mistral 5 Nano is on main in v0.6.0. The 0.6.0 release gate measured its GPU tests, serve smoke, pinned greedy identity and 100-chunk KLD against the BF16-trunk self-reference; speed ABBA and the external reference remain open.", "site: release state v0.6.0 and gates/m5-v060.md")
     ds.add("status.tagline", "The second model family, on main in v0.6.0.", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("status.nav_note", "on main from v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("status.card", "A new architecture adapter on the single-GPU Ada path: 95.2B total, 6.7B active.", "plan: mistral5-main-blueprint.md objective")
@@ -1708,8 +1709,9 @@ def build_mistral5() -> Dataset:
     ds.add("pack.experts_name", "MXFP4 experts", nemo(12))
     ds.add("pack.experts_detail", "trained as MXFP4", nemo(12))
     ds.add("pack.experts_status", "ship as MXFP4", nemo(12))
-    ds.add("pack.default", "native MXFP4 experts with the BF16 trunk", line_with(root_readme, "native MXFP4 experts with the BF16 trunk"))
+    ds.add("pack.default", "exact MXFP4 experts with a near-BF16 trunk", line_with(root_readme, "exact MXFP4 experts with a near-BF16 trunk"))
     ds.add("pack.q8_name", "UD-Q8_K_XL", gate(63))
+    ds.add("pack.q8_size", 63082597226, line_with("docs/models/mistral5.md", "63,082,597,226 bytes"), "bytes")
     ds.add("pack.q8_role", "flagship, reference precision", "site: pack recommendation (reviews/iq3s-vs-q8-why.md, 2026-12-31; gates/m5-v060.md line 63)")
     ds.add("pack.q8_experts", "the exact MXFP4 blobs", gate(271))
     ds.add("pack.q8_trunk_count", "1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 B, 0.8% of tensor bytes)", gate(271))
@@ -1751,9 +1753,37 @@ def build_mistral5() -> Dataset:
     ds.add("kv.indexer_bytes", 132, fp8(12), "bytes")
     ds.add("kv.status", "BF16 default", fp8(3))
 
-    # quality screens recorded on the research branch; no 100-chunk gate on main yet
+    # 0.6.0 release gate (section B): measured on the reference card, 2026-12-31
+    prec = "docs/precision/mistral5.md"
+    mods = "docs/models/mistral5.md"
+    ds.add("gate.chunks", 100, gate(268), "int")
+    ds.add("gate.rows", 25500, line_with(prec, "25,500 rows"), "int")
+    ds.add("gate.hardware", "RTX 4090", line_with(prec, "on the RTX 4090"), "text")
+    ds.add("gate.power_w", 350, line_with(prec, "on the RTX 4090"), "int")
+    ds.add("gate.kv_bf16", "BF16 KV", "site: gate arm label")
+    ds.add("gate.kv_fp8", "FP8 KV", "site: gate arm label")
+    ds.add("gate.base_ppl", 6.9232, line_with(prec, "Arm (100 chunks"), "ppl")
+    ds.add("gate.bf16_kld", 0.00119, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "kld")
+    ds.add("gate.bf16_ci", "[0.00108, 0.00130]", line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "text")
+    ds.add("gate.bf16_top1", 98.57, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "pct")
+    ds.add("gate.bf16_ppl", 6.9265, line_with(prec, "| UD-Q8_K_XL, `--kv bf16` |"), "ppl")
+    ds.add("gate.fp8_kld", 0.00150, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "kld")
+    ds.add("gate.fp8_ci", "[0.00139, 0.00161]", line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "text")
+    ds.add("gate.fp8_top1", 98.37, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "pct")
+    ds.add("gate.fp8_ppl", 6.9307, line_with(prec, "| UD-Q8_K_XL, `--kv fp8` |"), "ppl")
+    ds.add("gate.basis", "BF16-trunk self-reference", line_with(prec, "The base is a BF16-trunk and MXFP4-expert self-reference"), "text")
+    ds.add("gate.ci_label", "95% interval", line_with(prec, "| Arm (100 chunks"), "text")
+    ds.add("gate.log", "/home/tcrypt/halo-gates/rel060/RESULT.md on aphotic", line_with(mods, "RESULT.md"), "text")
+    ds.add("gate.gpu", "23 of 23 mistral5_* GPU tests pass", line_with(mods, "23 of 23"), "text")
+    ds.add("gate.gpu_skip", "On the non-AVX-512 i9-14900K, mistral5_colmajor_down_test and mistral5_device_moe_gpu_test skip their CPU-pool sections and still run their GPU checks.", line_with(mods, "23 of 23"), "text")
+    ds.add("gate.smoke", "Serve smoke on UD-Q8_K_XL: the chat request answers \"Paris\" and the get_weather tool call returns {\"city\": \"Paris\"} with HTTP 200. A smoke test makes no speed claim.", line_with(mods, "Serve smoke on UD-Q8_K_XL"), "text")
+    ds.add("gate.identity", "two --spec 0 starts, two --spec 4 --draft-window 4 --suffix-draft 0 starts, and pinned --spec 4 against --spec 0 --short-read 0", line_with(prec, "two `--spec 0` starts, two `--spec 4"), "text")
+    ds.add("gate.identity_note", "The unpinned --spec 4 two-start arm still differs (struct token 243), so the invariant is greedy identity for a fixed execution configuration.", line_with(prec, "The unpinned `--spec 4` two-start arm still differs"), "text")
+    ds.add("gate.speed_pending", "No speed ABBA ran on the 0.6.0 build; B5 (UD-Q8_K_XL against IQ3_S) was skipped after the IQ3_S pack was withdrawn.", line_with(mods, "No speed ABBA ran on the 0.6.0 build"), "text")
+    ds.add("gate.note", "The gate scores the default engine path, including the tensor-core WY GDP scan and one-term grouped experts, against the self-reference; it does not isolate each rounding.", line_with(prec, "The gate scores the default engine path"), "text")
+
+    # 20-chunk screens recorded on the research branch
     ds.add("quality.chunks", 20, perf(8), "int")
-    ds.add("quality.gate_chunks", 100, gate(268), "int")
     ds.add("quality.hardware", "RTX 4090", perf(1))
     ds.add("quality.basis", "frozen BF16 self-reference", perf(960))
     ds.add("quality.note", "historical local development observations, not reproducible repository evidence or acceptance claims", perf(3))
@@ -1765,27 +1795,27 @@ def build_mistral5() -> Dataset:
     ds.add("quality.fp8kv_kld", 0.00140, perf(842), "kld")
     ds.add("quality.fp8kv_se", 0.00022, perf(842), "kld")
     ds.add("quality.fp8kv_top1", 98.65, perf(842), "pct")
-    ds.add("quality.not_gate", "not the 100-chunk gate", change(121))
-    ds.add("quality.gate_pending", "No 100-chunk KLD gate has run", models(28))
+    ds.add("quality.not_gate", "only a 20-chunk branch screen", line_with(prec, "The MXFP8 trunk has only its 20-chunk branch screen"), "text")
     ds.add("quality.base_kind", "BF16-trunk + MXFP4-expert control", gate(272))
     ds.add("quality.external_name", "jesdga/basalt-quality-v2", gate(356))
     ds.add("quality.external_status", "No scorer for it exists on rel/0.6.0", gate(358))
     ds.add("quality.external_rule", "do not invent a score", gate(359))
     ds.add("quality.external_model_note", "do not call it an external BF16 model", gate(273))
 
-    # sentinels: no Mistral 5 GPU numbers exist yet
-    sentinel = "site: sentinel (no Mistral 5 GPU gate, benchmark or KLD run exists on main)"
-    ds.add("pending.not_measured", "not yet measured", sentinel)
+    # open items: speed and full-pack bpw are still unmeasured on 0.6.0
+    sentinel = "site: sentinel (no Mistral 5 benchmark or full-pack bpw run exists on 0.6.0)"
     ds.add("pending.speed", "not yet measured", sentinel)
     ds.add("pending.prefill", "not yet measured", sentinel)
-    ds.add("pending.kld", "not yet measured", sentinel)
     ds.add("pending.bpw", "not yet measured", sentinel)
     ds.add("pending.runtime", "on main", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
-    ds.add("pending.note", "Mistral 5 Nano is on main from v0.6.0. Its GPU gates (greedy identity, 100-chunk KLD, ABBA) are in gates/m5-v060.md and have not run. Every speed, KLD and full-pack bits-per-weight cell in this table is a sentinel; the branch screens in the quality section are not the gate.", "site: pending sentinel note for the Mistral 5 page")
-    ds.add("pending.speed_note", "Decode and prefill wait on the v0.6.0 GPU gates in gates/m5-v060.md; no benchmark has run on the 0.6.0 engine.", "site: pending note for Mistral 5 speed")
+    ds.add("pending.note", "Mistral 5 Nano is on main from v0.6.0. The 0.6.0 release gate measured the GPU tests, serve smoke, pinned greedy identity and 100-chunk KLD; speed ABBA, the MXFP8 trunk's 100-chunk gate and the external reference are still open.", "site: open-items note for the Mistral 5 page")
+    ds.add("pending.speed_note", "No Mistral 5 speed ABBA ran on the 0.6.0 build; B5 was skipped after the IQ3_S pack was withdrawn. The serve smoke makes no speed claim.", "site: open note for Mistral 5 speed")
     ds.add("pending.kld_note", "no external BF16 KLD base exists for this model", br(214))
-    ds.add("pending.bpw_note", "Whole-pack bits per weight waits on the v0.6.0 GPU gate; the converter table shows only the verified derived MXFP8 set.", "site: pending note for Mistral 5 pack bpw")
+    ds.add("pending.bpw_note", "Whole-pack bits per weight waits on a measured pack run; the converter table shows only the verified derived MXFP8 set.", "site: open note for Mistral 5 pack bpw")
     ds.add("pending.converter_note", "The runtime MXFP8 GDP and head path is in the engine; the converter table records the pack change.", "site: converter note for the Mistral 5 page")
+    ds.add("pending.mxfp8", "not run", "site: the MXFP8 trunk has only a 20-chunk branch screen")
+    ds.add("pending.external", "no score", "site: external reference has no scorer on 0.6.0")
+    ds.add("pending.vision", "not run", "site: Mistral 5 vision parity has not run on the card")
 
     # doc paths shown on the page (all on main, ported from the halo-mistral research branch)
     ds.add("sources.readme", readme_doc, "site: Mistral 5 doc path on main")
@@ -1827,7 +1857,7 @@ def build_families() -> Dataset:
     ds.add("mistral5.state", "supported today", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
     ds.add("mistral5.phase", "v0.6.0", phase)
     ds.add("mistral5.path", "new architecture adapter", desc)
-    ds.add("mistral5.note", "second model family, on main in v0.6.0", "site: release state v0.6.0 (docs/changelog/0.6.0.md)")
+    ds.add("mistral5.note", "second model family, on main in v0.6.0; 100-chunk gate measured against its self-reference", "site: release state v0.6.0 (docs/changelog/0.6.0.md) and gates/m5-v060.md")
 
     policy = "site: docs/roadmap.md 2026-12-31 family plan"
     wave = "plan: halo-plan-2026-12-31/PLAN.md Update 11:56 MST"

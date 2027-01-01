@@ -10,16 +10,28 @@ is [Mistral 5 Nano](../models/mistral5.md).
 
 | Item | Value |
 |---|---|
-| Base file | `mistral5-bf16-trunk-base.kld`, expected 13,369,752,820 bytes |
-| Made by | 100 wikitext-2 chunks of 512 Tekken ids, BOS id 1, scored rows 256 to 510 (25,500 rows), stock `_logits_` header; built from a BF16-trunk and MXFP4-expert control pack with `--trunk bf16 --spec 0 --kv bf16 --expert-cache 4400 --adapt-swaps 0` |
-| Status | absent on aphotic at 0.6.0; [`gates/m5-v060.md`](../../gates/m5-v060.md) B4 generates it from the flagship UD-Q8_K_XL pack |
+| Base file | `mistral5-bf16-trunk-base.kld`, 13,369,752,820 bytes, sha256 `5aaa770c264c241bdc5ffb2db03779449c047044eaf376ebe67071079be8d3ee` |
+| Made by | 100 wikitext-2 chunks of 512 Tekken ids, BOS id 1, scored rows 256 to 510 (25,500 rows), stock `_logits_` header; built on 2026-12-31 from the flagship UD-Q8_K_XL pack with `--trunk bf16 --spec 0 --kv bf16 --expert-cache 4400 --adapt-swaps 0` ([`gates/m5-v060.md`](../../gates/m5-v060.md) B4) |
+| Status | generated on aphotic at `/mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld`; `depth_kld.py check` ok (100 chunks, n_vocab 262144) |
 | External reference | `jesdga/basalt-quality-v2` `mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors` (417 conversations, 491,059 assistant rows); no scorer on `rel/0.6.0` |
 
 This base is a self-reference, not a full BF16 model. llama.cpp has no Mistral 5 support, and no external BF16 KLD
 base exists on the reference machine. The routed experts were trained and released as MXFP4, so the source experts
 are exact; the base measures the trunk rounding and the engine arithmetic. The flagship UD-Q8_K_XL pack has the same
 exact MXFP4 expert blobs and a near-BF16 trunk: 1,041 BF16 tensors plus 11 Q8_0 tensors (82,305,024 bytes, 0.8% of
-tensor bytes). Against the base its BF16-KV arm is the near-zero anchor; the branch has not run that gate yet.
+tensor bytes). Against the base its BF16-KV arm is the near-zero anchor and its FP8 arm measures the cache cost. The
+0.6.0 release gate ran both arms at 100 chunks on the RTX 4090 at 350 W; logs are under
+`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic ([`gates/m5-v060.md`](../../gates/m5-v060.md) B4).
+
+| Arm (100 chunks, 25,500 rows) | Mean KLD | 95% interval | Same top-1 | PPL (base 6.9232) |
+|---|--:|--:|--:|--:|
+| UD-Q8_K_XL, `--kv bf16` | 0.00119 | [0.00108, 0.00130] | 98.57% | 6.9265 |
+| UD-Q8_K_XL, `--kv fp8` | 0.00150 | [0.00139, 0.00161] | 98.37% | 6.9307 |
+
+The gate scores the default engine path, including the tensor-core WY GDP scan and one-term grouped experts, against
+the self-reference; it does not isolate each rounding. The first pre-fix gate arms (0.00105 / 98.66% BF16 and 0.00146 /
+98.36% FP8) ran on an older binary that ignored serve-mode trunk and vision flags; do not mix them with the fixed-binary
+numbers above.
 
 ## Weights
 
@@ -139,14 +151,15 @@ The optional IQ3_S pack (`NemoChonk-Nano-95B-IQ3_S-vision.halo`) and its sources
 `--trunk bf16` and `--trunk bf16x` affect only stored BF16 matrices on the flagship pack (the host embedding and 134
 small BF16 matrices); they do not change the MXFP4 experts.
 
-## Pending gates
+## Gate results and pending gates
 
-- **100-chunk KLD for the flagship.** `gates/m5-v060.md` B4 builds `mistral5-bf16-trunk-base.kld` from the
-  flagship pack with `--trunk bf16 --spec 0 --kv bf16 --expert-cache 4400 --adapt-swaps 0`, then scores the pack
-  with `--kv bf16` (the near-zero anchor) and `--kv fp8` (expect the 0.00140 class).
-- **100-chunk KLD for the lossy options.** The MXFP8 trunk (0.00372 at 20 chunks) and FP8 KV (0.00140 at 20 chunks)
-  have only 20-chunk screens. No 100-chunk gate has run for the tensor-core WY GDP scan, one-term grouped experts or
-  the Q8_0 prefill defaults either.
+- **100-chunk KLD for the flagship: measured.** `--kv bf16` scored 0.00119 mean KLD / 98.57% top-1 (PPL 6.9265,
+  base 6.9232) and `--kv fp8` 0.00150 / 98.37% (PPL 6.9307) on the fixed 0.6.0 binary.
+- **100-chunk KLD for the lossy options.** The MXFP8 trunk has only its 20-chunk branch screen (0.00372 / 97.27%).
+  FP8 KV now has the 100-chunk row above. No separate 100-chunk gate isolates the tensor-core WY GDP scan, one-term
+  grouped experts or the Q8_0 prefill defaults; the flagship gate includes them in the default path.
+- **Speed ABBA.** Pending; `gates/m5-v060.md` B5 (UD-Q8_K_XL against IQ3_S) was skipped when the IQ3_S pack was
+  withdrawn.
 - **External reference.** `jesdga/basalt-quality-v2` `mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors`
   has 417 conversations and 491,059 assistant rows. No scorer exists on `rel/0.6.0`; `gates/m5-v060.md` B5.4 only
   checks whether it is reachable and records its size and SHA-256. No score is claimed.
@@ -156,8 +169,8 @@ small BF16 matrices); they do not change the MXFP4 experts.
 - The base is a BF16-trunk and MXFP4-expert self-reference; it is not an independent full-precision reference.
 - The 20-chunk screens are branch observations, not committed eval runs, and the 512-token chunks cannot see KV
   rounding that builds up at depth. The 500K IQ3_S comparison above is the only depth check.
-- KV, GDP, prefill and expert summation orders can move deterministic logits; greedy identity has not run on `main`
-  yet.
+- KV, GDP, prefill and expert summation orders can move deterministic logits; the measured greedy identity holds
+  for the pinned configurations below.
 - **Greedy determinism with drafting (2026-12-31, rel/0.6.0 B3).** With `--spec 4` (widened to a 6-row window by
   the default `--suffix-draft 3`, `src/models/mistral5/adapter.cpp:151-153`) two starts of the same binary can
   differ: `draft_costs` is forced to `measured` (`adapter.cpp:88`), so wall-clock round times pick the window width
@@ -166,6 +179,9 @@ small BF16 matrices); they do not change the MXFP4 experts.
   `max_window() > 1` reads prompt spans up to `--short-read` through decode windows
   (`src/program/serve/session_engine.cpp:1630,1655`) instead of prefill, and because row arithmetic depends on the
   window width (FP8 attention split counts `src/models/mistral5/model.cpp:2974-2977`; MoE T=1 against T>1 dispatch
-  `src/models/mistral5/expert_group.hpp:386`). Pin the width with `--draft-window N --suffix-draft 0` and the prompt
-  path with `--short-read 0` before comparing greedy runs; the two-start `--spec 0` identity still holds.
+  `src/models/mistral5/expert_group.hpp:386`). The corrected gate procedure pins the configuration and the measured
+  arms read GREEDY IDENTICAL: two `--spec 0` starts, two `--spec 4 --draft-window 4 --suffix-draft 0` starts, and
+  pinned `--spec 4` against `--spec 0 --short-read 0`. The unpinned `--spec 4` two-start arm still differs (struct
+  token 243), so the invariant is greedy identity for a fixed execution configuration. Pin the width with
+  `--draft-window N --suffix-draft 0` and the prompt path with `--short-read 0` before comparing greedy runs.
 - The MXFP8 path is weight-only (arm W), and its decode kernel is scalar fp32.

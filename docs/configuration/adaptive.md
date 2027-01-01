@@ -1,7 +1,9 @@
 # Adaptive expert tier
 
-Flash-Next only. The card holds part of the experts. The adaptive tier counts what the conversation routes to and, in
-rounds beside decode, moves the most used experts into VRAM. The dense path has no experts and no such tier.
+Flash-Next and Mistral5. The card holds part of the experts. The adaptive tier counts what the conversation routes to
+and, in rounds beside decode, moves the most used experts into VRAM. The dense path has no experts and no such tier.
+On Mistral5 the defaults are `adapt-swaps` 16 (Flash-Next: 96) and the same round and decay rules; on Mistral5 all
+target MoE layers rank together because the expert blobs are one size.
 
 ## How a round works
 
@@ -16,7 +18,7 @@ adaptation on is not bit-identical run to run.
 | Setting | Default | Trade-off |
 | --- | --- | --- |
 | `adapt-every` | 1 on a server, 4 outside `--serve` | Fewer, later rounds cost less link, but a topic change or a fresh engine waits N windows. |
-| `adapt-swaps` | 96 | Bigger rounds catch up faster and move more bytes. The RAM copy keeps four times N free places. |
+| `adapt-swaps` | 96 (Mistral5: 16) | Bigger rounds catch up faster and move more bytes. On Flash-Next the RAM copy keeps four times N free places. |
 | `adapt-decay` | 0.85 with the resident RAM copy (a server's default), 0.7 otherwise | Lower follows topic changes sooner. Higher keeps a long-run placement. |
 | `expert-profile-save` | off | Saves the placement; a continuing workload starts on it, a different one starts wrong. `--expert-profile-save-every` sets the period (default 10 minutes, 0 = on exit only). |
 

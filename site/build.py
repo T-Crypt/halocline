@@ -1401,7 +1401,7 @@ def build() -> int:
             "models/mistral5.html",
             page(
                 f"{v('mistral5.model.family')}: {v('mistral5.model.name')}",
-                f"{v('mistral5.model.name')} on Halocline: on main in {v('mistral5.status.phase')}. Architecture, pack options, branch quality screens and the pending GPU gates.",
+                f"{v('mistral5.model.name')} on Halocline: on main in {v('mistral5.status.phase')}. Architecture, pack options, the release gate's measured results against the self-reference, and what is still open.",
                 SITE_URL + "models/mistral5.html",
                 "../",
                 "page-model",

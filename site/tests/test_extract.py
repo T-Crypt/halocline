@@ -184,8 +184,11 @@ class DataFileTests(unittest.TestCase):
 
     def test_mistral5_pending_and_converter_result(self):
         data = extract.build_mistral5().as_json()["values"]
-        for key in ("speed", "prefill", "kld", "bpw"):
+        for key in ("speed", "prefill", "bpw"):
             self.assertEqual(data["pending"][key], "not yet measured")
+        self.assertEqual(data["pending"]["mxfp8"], "not run")
+        self.assertEqual(data["pending"]["external"], "no score")
+        self.assertEqual(data["pending"]["vision"], "not run")
         self.assertTrue(data["pending"]["kld_note"])
         self.assertEqual(data["pack"]["values"], 2768240640)
         self.assertEqual(data["pack"]["bf16_bytes"], 5536481280)
@@ -198,21 +201,36 @@ class DataFileTests(unittest.TestCase):
 
     def test_mistral5_packs_and_quality_screens(self):
         data = extract.build_mistral5().as_json()["values"]
-        self.assertEqual(data["pack"]["default"], "native MXFP4 experts with the BF16 trunk")
+        self.assertEqual(data["pack"]["default"], "exact MXFP4 experts with a near-BF16 trunk")
         self.assertEqual(data["pack"]["q8_name"], "UD-Q8_K_XL")
         self.assertEqual(data["pack"]["q8_experts"], "the exact MXFP4 blobs")
         self.assertEqual(data["pack"]["q8_bf16_share"], "99.2%")
+        self.assertEqual(data["pack"]["q8_size"], 63082597226)
         self.assertEqual(data["pack"]["iq3s_keep_rule"], "withdrawn 2026-12-31")
         self.assertTrue(data["pack"]["iq3s_role"].startswith("withdrawn"))
         self.assertEqual(data["quality"]["chunks"], 20)
-        self.assertEqual(data["quality"]["gate_chunks"], 100)
+        self.assertEqual(data["gate"]["chunks"], 100)
+        self.assertEqual(data["gate"]["rows"], 25500)
+        self.assertEqual(data["gate"]["hardware"], "RTX 4090")
+        self.assertEqual(data["gate"]["power_w"], 350)
+        self.assertAlmostEqual(data["gate"]["bf16_kld"], 0.00119, places=5)
+        self.assertAlmostEqual(data["gate"]["bf16_top1"], 98.57, places=2)
+        self.assertAlmostEqual(data["gate"]["bf16_ppl"], 6.9265, places=4)
+        self.assertAlmostEqual(data["gate"]["base_ppl"], 6.9232, places=4)
+        self.assertAlmostEqual(data["gate"]["fp8_kld"], 0.00150, places=5)
+        self.assertAlmostEqual(data["gate"]["fp8_top1"], 98.37, places=2)
+        self.assertAlmostEqual(data["gate"]["fp8_ppl"], 6.9307, places=4)
+        self.assertIn("23 of 23", data["gate"]["gpu"])
+        self.assertIn("get_weather", data["gate"]["smoke"])
+        self.assertIn("--draft-window 4", data["gate"]["identity"])
+        self.assertIn("ABBA", data["gate"]["speed_pending"])
         self.assertEqual(data["quality"]["hardware"], "RTX 4090")
         self.assertAlmostEqual(data["quality"]["mxfp8_kld"], 0.00372, places=5)
         self.assertAlmostEqual(data["quality"]["mxfp8_top1"], 97.27, places=2)
         self.assertAlmostEqual(data["quality"]["fp8kv_kld"], 0.00140, places=5)
         self.assertAlmostEqual(data["quality"]["fp8kv_se"], 0.00022, places=5)
         self.assertAlmostEqual(data["quality"]["fp8kv_top1"], 98.65, places=2)
-        self.assertEqual(data["quality"]["gate_pending"], "No 100-chunk KLD gate has run")
+        self.assertIn("20-chunk branch screen", data["quality"]["not_gate"])
         self.assertIn("basalt-quality-v2", data["quality"]["external_name"])
 
     def test_family_roadmap(self):

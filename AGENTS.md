@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Halocline is an inference engine for one card and one model family: NVIDIA Ada (sm_89) and the Qwen4 family. The C++
-and CUDA engine is in `src/` and `include/`, each model's code under `src/models/<model>`, and the Python server with an
-OpenAI-compatible API is in `serve/`.
+Halocline is a single-GPU inference engine for NVIDIA Ada (sm_89) cards and the supported model families (Qwen4 and
+Mistral 5). The C++ and CUDA engine is in `src/` and `include/`, each model's code under `src/models/<model>`, and the
+Python server with an OpenAI-compatible API is in `serve/`.
 
 ## Rules
 

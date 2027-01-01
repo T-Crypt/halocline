@@ -46,7 +46,7 @@ to switch, waits for ready, then goes to the engine, which speaks every API Halo
 its slots when it starts, so a value for a running model shows **Reload with 2**, and the page asks before it reloads.
 Running requests finish first. The conversations the engine held are read again.
 
-- **One load only.** A load from anywhere else (Overview, a request, Berth, a restart) starts the model's own arguments, one
+- **One load only.** A load from anywhere else (Fleet, a request, Berth, a restart) starts the model's own arguments, one
   request at a time. Nothing keeps the choice.
 - **Each request keeps the whole context.** The engine starts with `--parallel N --slot-full-context`. The extra KV cache
   comes out of the expert cache as the conversations grow, so list only values you tried on your card.
@@ -68,7 +68,7 @@ Without it the engine starts with one request at a time and the card says why.
 
 | Path | What |
 |---|---|
-| `GET /` | the page: Overview, Fleet, Engine, History, Hardware, Logs, Support |
+| `GET /` | the page: Command Deck, Fleet, Gates & KLD, History, Logs, Support (the earlier Overview, Engine and Hardware views are kept in the markup) |
 | `GET /api/state`, `/api/stream` | the fleet, the model on the card, its metrics and the host; the stream sends only what changed |
 | `GET /api/history?range=6h&model=` | samples in buckets, per-model stats, load and swap events (15m to 30d) |
 | `GET /api/requests`, `/api/logs` | stored request rows, engine logs |
@@ -192,13 +192,14 @@ the progress hook (plus one load per second in the idle sampler); the pack uses 
 arithmetic changed. Still dashes because the engine does not export them yet: per-position verify survival, NVMe
 checkpoint state, per-expert slot, DDR5 spill traffic, bytes per window, exact static-core and KV byte split.
 
-Tests: `python3 -m unittest console.tests.test_console` (50 tests OK; palette, XOR delta round trip, seqlock page
+Tests: `python3 -m unittest console.tests.test_console` (57 tests OK; palette, XOR delta round trip, seqlock page
 reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_shm_test` passes. Build on omarchy
 2026-12-31: `cmake -DHALO_MODELS="qwen4exp;qwen35"` (qwen4exp alone still fails on main's dense_kv_planner_test),
 `ninja -j 2` exit 0, `ctest -L cpu` 117/119 passed (platform_system_test out-of-tree install_root and convert_tests
-missing the Python `regex` module are pre-existing/environment). GPU gate request:
-`/home/tcrypt/halo-plan-2026-12-31/gates/console-telemetry.md` (greedy identity and ABBA on QFN and A3B with the
-viewer open and closed; expected 0 speed delta, KLD unchanged).
+missing the Python `regex` module are pre-existing/environment). The console telemetry GPU gate passed on 2026-12-31:
+`telemetry_shm_test` ok, shm page sanity ok, greedy identity and the open and closed ABBA arms PASS (the gate request
+is [gates/console-telemetry.md](../gates/console-telemetry.md); the combined request is section C of
+[gates/m5-v060.md](../gates/m5-v060.md)).
 2026-12-31: fused concept modes on the Command Deck (bp/ui-concepts). The existing five views keep their shape;
 the deck now has two modes. Command deck: the 24 GiB VMM arena ribbon with named proportional bands and hatched
 elastic tail, prompt loan and KV residual (static trunk, verify scratch and KV bytes stay dashes), the water column

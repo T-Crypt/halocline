@@ -23,8 +23,8 @@
         </li>
         <li>
           <span class="fact-label">Distance to the {{ v('machine.formats.bf16') }} base</span>
-          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} {{ v('qwen4.word.family') }}<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense<br>{{ v('mistral5.pending.kld') }} {{ v('mistral5.model.family') }}</span>
-          <span class="fact-sub">mean KLD, lower is closer</span>
+          <span class="fact-value">{{ m.num('sparse.quality.mean_kld') }} sparse<br>{{ m.num('qwen4.tiers.q8kxl.kld_mean') }} {{ v('qwen4.word.family') }}<br>{{ m.num('dense.quality.arms.halo_q4kxl_int8.quality.kld_mean') }} dense<br>{{ m.num('mistral5.gate.bf16_kld') }} {{ v('mistral5.model.family') }} ({{ v('mistral5.gate.basis') }})</span>
+          <span class="fact-sub">mean KLD, lower is closer; {{ v('mistral5.model.family') }} is against its own {{ v('mistral5.gate.basis') }}</span>
         </li>
       </ul>
     </div>
@@ -115,7 +115,7 @@
           <ul class="mini-list">
             <li>{{ m.num('mistral5.facts.total') }} total, {{ m.num('mistral5.facts.active') }} active</li>
             <li>{{ m.num('mistral5.facts.gdp_layers') }} Gated DeltaProduct mixers, {{ m.num('mistral5.facts.sparse_layers') }} sparse-MQA layers, {{ m.num('mistral5.facts.moe_layers') }} shortcut MoE layers</li>
-            <li>Mean KLD {{ v('mistral5.pending.kld') }}</li>
+            <li>Mean KLD {{ m.num('mistral5.gate.bf16_kld') }} ({{ v('mistral5.gate.kv_bf16') }}, {{ v('mistral5.gate.basis') }})</li>
           </ul>
           <a class="card-link" href="models/mistral5.html">The {{ v('mistral5.model.family') }} page</a>
         </article>

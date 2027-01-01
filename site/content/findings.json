@@ -320,6 +320,36 @@
         "docs/community/benchmarks.json",
         "docs/community.md"
       ]
+    },
+    {
+      "id": "mistral5-gate",
+      "title": "The second family against its own {basis}",
+      "claim": "On the {hardware} at {power} W, the flagship {pack} pack scores mean KLD {kld_bf16} with {kv_bf16} and {kld_fp8} with {kv_fp8} against the {basis}, over {chunks} chunks ({rows} scored rows). First-choice agreement is {top1_bf16} and {top1_fp8}; the first arm's PPL is {ppl_bf16} against base PPL {base_ppl}.",
+      "caveat": "The base is built from the same pack with the stored {bf16} trunk and the exact experts, not an independent full-precision model; no external reference has been scored. The gate includes the default WY GDP scan and one-term grouped experts as a whole. No speed ABBA ran on this release.",
+      "status": "measured",
+      "date": "2026-12-31",
+      "values": {
+        "basis": "mistral5.gate.basis",
+        "hardware": "mistral5.gate.hardware",
+        "power": "mistral5.gate.power_w",
+        "pack": "mistral5.pack.q8_name",
+        "kv_bf16": "mistral5.gate.kv_bf16",
+        "kv_fp8": "mistral5.gate.kv_fp8",
+        "kld_bf16": "mistral5.gate.bf16_kld",
+        "kld_fp8": "mistral5.gate.fp8_kld",
+        "top1_bf16": "mistral5.gate.bf16_top1",
+        "top1_fp8": "mistral5.gate.fp8_top1",
+        "ppl_bf16": "mistral5.gate.bf16_ppl",
+        "base_ppl": "mistral5.gate.base_ppl",
+        "chunks": "mistral5.gate.chunks",
+        "rows": "mistral5.gate.rows",
+        "bf16": "machine.formats.bf16"
+      },
+      "evals": [],
+      "docs": [
+        "docs/precision/mistral5.md",
+        "gates/m5-v060.md"
+      ]
     }
   ]
 }

@@ -18,8 +18,9 @@ the Halocline console, which starts and stops them and routes requests by name (
 
 - `models`: one entry with a `model` (relative to the file) and an optional `alias`, the name the API reports.
 - `engine`: engine settings the model takes. The entry's own value wins.
-- `server`: the server's own settings: `host`, `port`, `allowed-host`, `cors-origin`, `image-url-host`, `image-dir`,
-  `image-remote-only`, `max-payload-mib`, `lazy`, `open`, `debug`, `request-lines`.
+- `server`: the server's own settings: `host`, `port`, `api-key-file`, `no-api-key`, `allowed-host`, `cors-origin`,
+  `image-url-host`, `image-dir`, `image-remote-only`, `max-payload-mib`, `queue-limit`, `lazy`, `open`, `debug`,
+  `request-lines`.
 - An entry takes engine flags and these server options: `gpu`, `vision`, `parallel`, `slot-full-context`, `idle-sleep`,
   `idle-unload`, `min-free-vram-mib`, `fit-max-tokens`, `grammar`, `video-max-tokens`, the reasoning settings and the
   sampling defaults.
@@ -37,8 +38,8 @@ The entry is checked before anything loads, by the engine's own rules:
 | Value the model refuses (`max-context` past its maximum) | stops the start | stops the start |
 | Unknown name | stops the start | stops the start |
 
-`kv` takes the model's own values; both paths take `fp16`, `int8`, `q4_0` and `k8v4`, and another value stops the
-start.
+`kv` takes the model's own values: the Qwen4 sparse path and the dense path take `fp16`, `int8`, `q4_0` and `k8v4`;
+Mistral5 takes `bf16`, `fp16` and `fp8` and refuses `int8`. Another value stops the start.
 
 ## Requests
 

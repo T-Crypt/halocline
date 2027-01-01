@@ -113,34 +113,55 @@ current placement and routing heat on exit and periodically, and the next start 
 ## Quality against the self-reference
 
 There is no full BF16 reference for Mistral 5. llama.cpp has no Mistral 5 support, and no external BF16 KLD base
-exists on the reference machine. The branch reference is a frozen self-reference, `mistral5-bf16-trunk-base.kld`,
-built from a BF16-trunk and MXFP4-expert control pack with `--trunk bf16 --spec 0 --kv bf16`: 100 wikitext-2 chunks
-of 512 Tekken ids, BOS id 1, scored rows 256 to 510 (25,500 rows), expected 13,369,752,820 bytes
-([`gates/m5-v060.md`](../../gates/m5-v060.md) B4). The file is absent on aphotic at 0.6.0; the gate builds a
-substitute from the flagship UD-Q8_K_XL pack. Because the experts are MXFP4 as trained, this base is the closest
-available control, not an external full-precision model.
+exists on the reference machine. The reference is a frozen self-reference, `mistral5-bf16-trunk-base.kld`, built
+from the flagship UD-Q8_K_XL pack with `--trunk bf16 --spec 0 --kv bf16 --expert-cache 4400 --adapt-swaps 0`: 100
+wikitext-2 chunks of 512 Tekken ids, BOS id 1, scored rows 256 to 510 (25,500 rows), 13,369,752,820 bytes, SHA-256
+`5aaa770c264c241bdc5ffb2db03779449c047044eaf376ebe67071079be8d3ee` ([`gates/m5-v060.md`](../../gates/m5-v060.md) B4).
+Because the experts are MXFP4 as trained, this base is the closest available control, not an external full-precision
+model.
 
-The numbers below are 20-chunk screens recorded in [`docs/mistral5-performance.md`](../mistral5-performance.md) on
-the Mistral research branch. No committed eval directory for Mistral 5 exists on `rel/0.6.0`.
+The 100-chunk release gate ran on the RTX 4090 at 350 W against that base; the gate log is
+`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic. The 20-chunk rows are earlier branch screens, kept for the
+MXFP8 trunk and BF16X comparisons that the release gate did not repeat.
 
 | Weights and KV | Mean KLD | Same top-1 | Source |
 |---|--:|--:|---|
-| MXFP8 block-32 trunk (pack gate, 20 chunks) | 0.00372 | 97.27% | [`mistral5-performance.md`](../mistral5-performance.md) and [`gates/m5-v060.md`](../../gates/m5-v060.md) B4 |
-| `--kv fp8` with MXFP4 experts (20 chunks) | 0.00140 (SE 0.00022) | 98.65% | [`mistral5-performance.md`](../mistral5-performance.md#kv-format-comparison) |
+| UD-Q8_K_XL, `--kv bf16` (100-chunk gate) | 0.00119 | 98.57% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; gate log on aphotic |
+| UD-Q8_K_XL, `--kv fp8` (100-chunk gate) | 0.00150 | 98.37% | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4; gate log on aphotic |
+| MXFP8 block-32 trunk (pack gate, 20-chunk branch screen) | 0.00372 | 97.27% | [`mistral5-performance.md`](../mistral5-performance.md) |
+| `--kv fp8` with MXFP4 experts (20-chunk branch screen) | 0.00140 (SE 0.00022) | 98.65% | [`mistral5-performance.md`](../mistral5-performance.md#kv-format-comparison) |
 | `--trunk bf16x` against `bf16x-lossless` (4 wikitext chunks, 1,020 scored rows) | 0.00115 | 99.80% | [`mistral5-performance.md`](../mistral5-performance.md) |
-| Flagship UD-Q8_K_XL against the generated base (100 chunks) | pending | pending | [`gates/m5-v060.md`](../../gates/m5-v060.md) B4 |
 
-The FP8 KV screen also measured PPL 6.9281 against the 6.9246 BF16 control. The 100-chunk gate has not run for any
-Mistral 5 pack, and the MXFP8 trunk and FP8 KV numbers are branch screens, not gates. The external reference
-`jesdga/basalt-quality-v2` `mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors` (417 conversations,
-491,059 assistant rows) has no scorer on `rel/0.6.0`. The rule for each rounding is in
-[Mistral 5 precision](../precision/mistral5.md).
+The BF16-KV gate arm is the near-zero anchor: PPL 6.9265 against base PPL 6.9232, mean KLD 0.00119 (95% [0.00108,
+0.00130]). The FP8 arm measured PPL 6.9307 against 6.9232, mean KLD 0.00150 (95% [0.00139, 0.00161]). The 20-chunk
+FP8 screen also measured PPL 6.9281 against the 6.9246 BF16 control. The 100-chunk gate scores the default engine
+path, including the tensor-core WY GDP scan and one-term grouped experts, against the self-reference; it does not
+isolate each rounding. The MXFP8 trunk has only its 20-chunk screen. The external reference `jesdga/basalt-quality-v2`
+`mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors` (417 conversations, 491,059 assistant rows) has no
+scorer on `rel/0.6.0`. The rule for each rounding is in [Mistral 5 precision](../precision/mistral5.md).
+
+### 0.6.0 release gate
+
+The Mistral 5 part of [`gates/m5-v060.md`](../../gates/m5-v060.md) ran on the RTX 4090 at 350 W; logs are under
+`/home/tcrypt/halo-gates/rel060/RESULT.md` on aphotic.
+
+- 23 of 23 `mistral5_*` GPU tests pass. On the non-AVX-512 i9-14900K, `mistral5_colmajor_down_test` and
+  `mistral5_device_moe_gpu_test` skip their CPU-pool sections and still run their GPU checks.
+- Serve smoke on UD-Q8_K_XL: the chat request answers "Paris" and the `get_weather` tool call returns
+  `{"city": "Paris"}` with HTTP 200. A smoke test makes no speed claim.
+- Greedy identity: two `--spec 0` starts match; two starts with `--spec 4 --draft-window 4 --suffix-draft 0` match;
+  pinned `--spec 4` against `--spec 0 --short-read 0` matches. With unpinned `--spec 4` two starts can differ
+  because `draft_costs` is forced to `measured` (#204); the invariant is greedy identity for a fixed execution
+  configuration ([Mistral 5 precision](../precision/mistral5.md)).
+- No speed ABBA ran on the 0.6.0 build; B5 (UD-Q8_K_XL against IQ3_S) was skipped after the IQ3_S pack was
+  withdrawn.
 
 ## Speed
 
 Every speed number here is a historical local observation from
 [`docs/mistral5-performance.md`](../mistral5-performance.md), not a repository eval and not a measurement on the
-0.6.0 build. The local GPU results use one RTX 4090; the document tests use 450 W, fresh engine processes, a warm
+0.6.0 build. No Mistral 5 speed benchmark or ABBA has run on 0.6.0; the release gate's B5 arm was skipped when the
+IQ3_S pack was withdrawn. The local GPU results use one RTX 4090; the document tests use 450 W, fresh engine processes, a warm
 filesystem cache, mapped expert weights, zero prompt reuse and an empty GPU expert cache.
 
 Document prefill in tokens per second, exact control `934fbc0` against the final build `86b064b`:
@@ -196,13 +217,16 @@ tables, profiles, KV comparisons and roadmap are in
   into BF16 scratch before cuBLAS. Dynamic block-32 E4M3 activation quantization (arm WA) is not implemented.
 - **Prefill GDP fallback.** Blocks of at least 64 rows use the BF16 tensor-core WY GDP scan (state stays fp32;
   measured 0.00376 output and 0.00314 state relative L2 on the 1,025-row parity case). Blocks below 64 rows keep the
-  FP32 scan. A 100-chunk KLD gate has not run for the scan change.
+  FP32 scan. The 100-chunk gate scores the default path with this scan against the self-reference; it does not
+  isolate the scan's own rounding.
 - **Vision scope.** `--vision dynamic` is the only accepted mode; `--vision-external` is refused. The flagship
   UD-Q8_K_XL pack carries `vision/mmproj` (Pixtral 30-layer ViT, 276 BF16 tensors, 3.31 GB). The checkpoint
   converter packs it only with `--vision`; the GGUF converter with `--mmproj`. The research notes still list encoder
   parity and known-answer image checks as GPU validation to run, and no vision quality gate is recorded.
-- **No 100-chunk gate, greedy identity or ABBA on main yet.** [`gates/m5-v060.md`](../../gates/m5-v060.md) holds the
-  combined request. The KLD base is a self-reference, not a full BF16 model.
+- **100-chunk KLD and fixed-configuration greedy identity are measured; speed ABBA is not.** The 0.6.0 release gate
+  ([`gates/m5-v060.md`](../../gates/m5-v060.md) B) measured the 23 GPU tests, the serve smoke, pinned greedy identity
+  and the 100-chunk KLD. No ABBA speed run exists on the 0.6.0 build. The KLD base is a self-reference, not a full
+  BF16 model.
 - **`--kv int8` is refused**, `--shared-expert-arena` is not accepted, and the adaptive tier lacks QFN's dynamic
   resident spares ([QFN matrix](../mistral5-qfn-matrix.md)).
 - **`--prefill-tc` is opt-in and lossy.** It uses one-term BF16 projections; on a 512-token prompt the first scored
@@ -214,7 +238,7 @@ tables, profiles, KV comparisons and roadmap are in
 | Path | What |
 |---|---|
 | [`src/models/mistral5/`](../../src/models/mistral5/) | `adapter.cpp`, `model.cpp`, `cpu_expert.cpp`, `vision.cpp`, `vision_cuda.cu`, `bf16x.cpp`, `kernels/` (MXFP4, MXFP8, GDP, indexer, FP8 cache, Q8_0 prefill, projections, router, KV gather, native IQ, sampler rows), `prefill/` (private `mmq_m5` copy) |
-| [`src/models/mistral5/mistral5.cmake`](../../src/models/mistral5/mistral5.cmake) | `model_mistral5` and `mmq_m5` targets, 38 test targets; included only with `HALO_MODEL_MISTRAL5` |
+| [`src/models/mistral5/mistral5.cmake`](../../src/models/mistral5/mistral5.cmake) | `model_mistral5` and `mmq_m5` targets, 44 test targets; included only with `HALO_MODEL_MISTRAL5` |
 | [`include/halo/models/mistral5/`](../../include/halo/models/mistral5/) | `options.hpp`, `kernels.hpp`, `fp8_cache.hpp`, `bf16x.hpp` and the other adapter headers |
 | [`src/program/tokenizer/tekken.cpp`](../../src/program/tokenizer/tekken.cpp), [`pretok_mistral.cpp`](../../src/program/tokenizer/pretok_mistral.cpp) | Tekken v15 loader and Mistral pre-tokenizer |
 | [`serve/models/mistral5.py`](../../serve/models/mistral5.py) | v15 template, thinking split, `[TOOL_CALLS]name[ARGS]` parser, `[IMG]` expansion; tests in `serve/tests/test_mistral5_dialect.py` and `test_mistral5_parser.py` |
@@ -236,11 +260,9 @@ or test objects). Functions: 2,783 identical, 0 differ, 0 gone, 2,212 new. The r
 
 ## Not measured yet
 
-- A 100-chunk KLD gate for the flagship UD-Q8_K_XL pack, with BF16 and FP8 KV arms, and the generated base.
-- A 100-chunk KLD gate for the MXFP8 trunk (20-chunk screen only) and for the tensor-core WY GDP scan and one-term
-  grouped experts.
-- Greedy identity across two starts and with drafting on against off, and an ABBA speed run on the 0.6.0 build.
+- A 100-chunk KLD gate for the MXFP8 trunk (20-chunk screen only) and a gate that isolates the tensor-core WY GDP
+  scan and one-term grouped experts from the rest of the default path.
+- An ABBA speed run or any speed number on the 0.6.0 build; all numbers in `docs/mistral5-performance.md` are
+  historical local observations and their build IDs are listed there.
 - Scoring against the external `basalt-quality-v2` reference (no scorer on 0.6.0).
 - Vision encoder parity and known-answer image checks on the card.
-- Any speed number on the 0.6.0 build; all numbers in `docs/mistral5-performance.md` are historical local
-  observations and their build IDs are listed there.
