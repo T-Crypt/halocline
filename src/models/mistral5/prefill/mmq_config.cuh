@@ -7,6 +7,12 @@
 // means no configuration for that (type, J, fallback).
 
 static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_type type, int J, bool fallback) {
+    if (type == GGML_TYPE_MXFP4) {
+        // Both codebooks expand to 32 signed bytes and one scale per SRAM block.
+        auto config = ggml_cuda_mmq_get_config(GGML_TYPE_IQ4_NL, J, fallback);
+        if (config.type != GGML_TYPE_COUNT) config.type = type;
+        return config;
+    }
     CASE(GGML_TYPE_Q2_0, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
     CASE(GGML_TYPE_Q2_0, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
     CASE(GGML_TYPE_Q2_0, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);

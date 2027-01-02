@@ -1405,6 +1405,17 @@ static inline float ggml_ue4m3_to_fp32(uint8_t x) {
     return raw * 0.5f;
 }
 
+static void dequantize_row_mxfp4(const block_mxfp4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    assert(k % QK_MXFP4 == 0);
+    for (int64_t i = 0; i < k / QK_MXFP4; ++i) {
+        const float d = ldexpf(1.0f, (int) x[i].e - 128);
+        for (int j = 0; j < 16; ++j) {
+            y[32*i + j] = d * kvalues_fp4[x[i].qs[j] & 15];
+            y[32*i + j + 16] = d * kvalues_fp4[x[i].qs[j] >> 4];
+        }
+    }
+}
+
 void dequantize_row_nvfp4(const block_nvfp4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
     assert(k % QK_NVFP4 == 0);
     const int64_t nb = k / QK_NVFP4;
@@ -1502,6 +1513,7 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
     TYPE(GGML_TYPE_IQ4_XS, "iq4_xs", QK_K, block_iq4_xs, dequantize_row_iq4_xs, NULL),
     TYPE(GGML_TYPE_IQ1_S, "iq1_s", QK_K, block_iq1_s, dequantize_row_iq1_s, NULL),
     TYPE(GGML_TYPE_IQ1_M, "iq1_m", QK_K, block_iq1_m, dequantize_row_iq1_m, NULL),
+    TYPE(GGML_TYPE_MXFP4, "mxfp4", QK_MXFP4, block_mxfp4, dequantize_row_mxfp4, NULL),
     TYPE(GGML_TYPE_NVFP4, "nvfp4", QK_NVFP4, block_nvfp4, dequantize_row_nvfp4, quantize_row_nvfp4_ref),
 #undef TYPE
 };

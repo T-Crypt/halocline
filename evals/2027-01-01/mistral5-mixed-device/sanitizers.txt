@@ -1,0 +1,69 @@
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/mistral5_native_prompt_group_test
+========= COMPUTE-SANITIZER
+native prompt group: PASS (13 pairs)
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/mistral5_device_moe_gpu_test --native-iq
+========= COMPUTE-SANITIZER
+OK native IQ device plan
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/mistral5_fused_native_parity_test
+========= COMPUTE-SANITIZER
+wide_read_rms q8: ok
+wide_write_read q8: ok
+wide_write_read second norm (register path, q8 variants): ok
+wide_write_read second norm (register path, aliased add output): ok
+rmsnorm_rows q8: ok
+layernorm vec/rows q8: ok
+embed_rmsnorm2 f32 q8: ok
+rmsnorm_gated q8: ok
+clamped_relu2 q8: ok
+sparse_attn_dyn_k: ok
+iq_mmvq_batch mixed types T=1..8: ok
+native Q5_K vs iq_mmvq T=1..8: ok
+native Q6_K vs iq_mmvq T=1..8: ok
+bf16 MTP ring graph kernels: ok
+bf16_proj_batch T=1..8: ok
+fused native parity: PASS
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool initcheck --error-exitcode 99 PR/build/mistral5_colmajor_down_test
+========= COMPUTE-SANITIZER
+column-major W_down parity passed
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/mistral5_native_prompt_group_test
+========= COMPUTE-SANITIZER
+native prompt group: PASS (13 pairs)
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/mistral5_device_moe_gpu_test --native-iq
+========= COMPUTE-SANITIZER
+OK native IQ device plan
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/mistral5_fused_native_parity_test
+========= COMPUTE-SANITIZER
+wide_read_rms q8: ok
+wide_write_read q8: ok
+wide_write_read second norm (register path, q8 variants): ok
+wide_write_read second norm (register path, aliased add output): ok
+rmsnorm_rows q8: ok
+layernorm vec/rows q8: ok
+embed_rmsnorm2 f32 q8: ok
+rmsnorm_gated q8: ok
+clamped_relu2 q8: ok
+sparse_attn_dyn_k: ok
+iq_mmvq_batch mixed types T=1..8: ok
+native Q5_K vs iq_mmvq T=1..8: ok
+native Q6_K vs iq_mmvq T=1..8: ok
+bf16 MTP ring graph kernels: ok
+bf16_proj_batch T=1..8: ok
+fused native parity: PASS
+========= ERROR SUMMARY: 0 errors
+
+$ compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/mistral5_colmajor_down_test
+========= COMPUTE-SANITIZER
+column-major W_down parity passed
+========= ERROR SUMMARY: 0 errors

@@ -4,7 +4,7 @@
 #
 # Mistral 5's private copy of llama.cpp's MMQ under namespace halo::mistral5::mmq. It shares mmq_host.cu and
 # quantize.cu (global host symbols) with the shared mmq library, and leaves the shared mmq objects untouched.
-set(_m5_mmq_types q2_0 iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs q8_0 q5_0 q5_1 q2_k q3_k q4_k q5_k q6_k nvfp4)
+set(_m5_mmq_types q2_0 iq1_s iq1_m iq2_xxs iq2_xs iq2_s iq3_xxs iq3_s iq4_nl iq4_xs q8_0 q5_0 q5_1 q2_k q3_k q4_k q5_k q6_k mxfp4 nvfp4)
 add_library(mmq_m5 STATIC src/models/mistral5/prefill/moe_mmq_group.cu)
 foreach(_t IN LISTS _m5_mmq_types)
   target_sources(mmq_m5 PRIVATE src/models/mistral5/prefill/instances/mmq_m5_${_t}.cu)
@@ -42,6 +42,10 @@ if(BUILD_TESTING)
   target_link_libraries(mistral5_vision_decode_test PRIVATE model_mistral5 warnings)
   halo_cpu_test(NAME mistral5_vision_decode_test COMMAND mistral5_vision_decode_test)
   set_tests_properties(mistral5_vision_decode_test PROPERTIES TIMEOUT 60)
+
+  add_executable(mistral5_embedding_test tests/models/mistral5/embedding_test.cpp)
+  target_link_libraries(mistral5_embedding_test PRIVATE artifact ggml_quants warnings)
+  halo_cpu_test(NAME mistral5_embedding_test COMMAND mistral5_embedding_test)
 
   # --draft-vocab's file: strictly ascending int32 ids inside the vocabulary, every other shape a named refusal (host only)
   # --kv fp8 cache formats: E4M3 rounding, per-group power-of-two scales, 528/132-byte rows and byte math (host only)

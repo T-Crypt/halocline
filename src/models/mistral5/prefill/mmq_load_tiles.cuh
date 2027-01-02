@@ -547,10 +547,14 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
             i = min(i, i_max);
         }
 
-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbx;
-
-        const int aux_q4 = get_int_b2(bxi->qs, kqsx);
-        const int2 v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
+        int2 v;
+        if constexpr (type == GGML_TYPE_MXFP4) {
+            const auto* b = reinterpret_cast<const block_mxfp4*>(x) + kbx0 + i*stride + kbx;
+            v = get_int_from_table_16(::halo::mistral5::kernels::mxfp4_codes(b->qs, kqsx), kvalues_fp4);
+        } else {
+            const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbx;
+            v = get_int_from_table_16(get_int_b2(bxi->qs, kqsx), kvalues_iq4nl);
+        }
         const int k0 = kbx * (2 * QI4_NL) + kqsx;
 
         x_qs[i*sram_stride + k0 + 0]      = v.x;
@@ -569,9 +573,13 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
             i = min(i, i_max);
         }
 
-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbxd;
-
-        x_df[i*sram_stride                       + kbxd] = __half2float(bxi->d);
+        if constexpr (type == GGML_TYPE_MXFP4) {
+            const auto* b = reinterpret_cast<const block_mxfp4*>(x) + kbx0 + i*stride + kbxd;
+            x_df[i*sram_stride + kbxd] = ::halo::mistral5::kernels::mxfp4_half_scale(b->e);
+        } else {
+            const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbxd;
+            x_df[i*sram_stride + kbxd] = __half2float(bxi->d);
+        }
     }
 }
 

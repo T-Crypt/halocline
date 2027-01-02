@@ -144,6 +144,13 @@ typedef struct {
 } block_q2_0;
 static_assert(sizeof(block_q2_0) == sizeof(ggml_half) + QK2_0 / 4, "wrong q2_0 block size/padding");
 
+#define QK_MXFP4 32
+typedef struct {
+    uint8_t e;
+    uint8_t qs[QK_MXFP4 / 2];
+} block_mxfp4;
+static_assert(sizeof(block_mxfp4) == 17, "wrong MXFP4 block size/padding");
+
 // NVFP4: 64 values in four 16-value sub-blocks, each with a UE4M3 scale. Sub-block s keeps its E2M1 codes in
 // qs[8 s .. 8 s + 7]: byte j holds value j (low nibble) and value j + 8 (high nibble). The FP32 scale per
 // expert matrix is not part of the block; it multiplies the projection's output.

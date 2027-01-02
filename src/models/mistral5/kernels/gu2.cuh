@@ -274,6 +274,15 @@ template<> struct Fmt2<23> {   // IQ4_XS: 136-byte blocks of 256 values (d, scal
     }
 };
 
+template<> struct Fmt2<39> {
+    static constexpr int kGridWords = 0;
+    using W = Fmt<39>::W;
+    __device__ static W load(const uint8_t* row, int k, const uint32_t*) { return Fmt<39>::load(row, k, 0); }
+    __device__ static void apply(const W& w, const block_q8_1* x, float& d, float& f) {
+        Fmt<39>::apply_parts(w, x, d, f);
+    }
+};
+
 template<> struct Fmt2<42> {   // Q2_0: 18-byte blocks of 64 values, two calls a block; Split<42>'s words
     static constexpr int kGridWords = 4;   // no grid
     using W = Split<42>::W;
@@ -292,7 +301,7 @@ template<> struct Fmt2<42> {   // Q2_0: 18-byte blocks of 64 values, two calls a
 
 template<int TY>
 __device__ __forceinline__ const uint32_t* stage_grid(uint32_t* s, int tid) {
-    if constexpr (TY == 42 || TY == 23) {   // Q2_0 and IQ4_XS: no grid to stage
+    if constexpr (TY == 42 || TY == 23 || TY == 39) {
         return s;
     } else if constexpr (TY == 21) {
         for (int i = tid; i < 512; i += 256) s[i] = iq3s_grid[i];

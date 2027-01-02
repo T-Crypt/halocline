@@ -1,0 +1,78 @@
+Build base: 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+Engine SHA-256: 388712a6cb2dae7ddcf52d085b990295c9b47213df32ea4324ed6f8fa336aa10
+Build: Release, sm_89, GNU 16.2.1, CUDA 13.5.79, all models, BUILD_TESTING=ON
+CPU CTest: 147 passed, 0 failed, 0 skipped
+
+tools/verify.sh build (exit 1)
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+
+Selected CPU cases
+mistral5_embedding_test: PASS
+Q5_K host embedding: all BF16 rows match ggml
+mistral5_expert_slot_cache_test: PASS
+mistral5_expert_group_test: PASS
+file_expert_source_test: PASS
+mistral5_adapt_swap_test: PASS
+convert_tests: PASS
+Ran 262 tests in 27.790s
+OK (skipped=4)
+
+Tests against 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+FAIL: test_split_mixed_up_preserves_gguf_blocks (test_mistral5_gguf.SplitMxfp4Tests.test_split_mixed_up_preserves_gguf_blocks)
+AssertionError: mixed target projections rejected: 1 of 56 target expert matrices are MXFP4 and 55 are not (first: blk.4.ffn_up_exps.weight, IQ2_XS); the engine loads target layers that are all MXFP4 or all IQ
+FAIL: test_padded_mixed_experts (test_mistral5_gguf.TensorContractTests.test_padded_mixed_experts)
+AssertionError: valid padded GGUF rejected: token_embd.weight: type Q5_K, expected one of ['BF16']
+FAIL: test_half_retention_rounds_to_source_bf16 (test_mistral5_gguf.TransformTests.test_half_retention_rounds_to_source_bf16)
+AssertionError: rounded endpoint rejected: hyper-connection retention factor does not map to a finite logit
+Ran 3 tests in 0.031s
+FAILED (failures=3)
+
+Tests on this branch
+test_split_mixed_up_preserves_gguf_blocks (test_mistral5_gguf.SplitMxfp4Tests.test_split_mixed_up_preserves_gguf_blocks) ... ok
+test_invalid_padding_and_unsupported_down_projection (test_mistral5_gguf.TensorContractTests.test_invalid_padding_and_unsupported_down_projection) ... ok
+test_padded_mixed_experts (test_mistral5_gguf.TensorContractTests.test_padded_mixed_experts) ... ok
+test_half_retention_rounds_to_source_bf16 (test_mistral5_gguf.TransformTests.test_half_retention_rounds_to_source_bf16) ... ok
+Ran 60 tests in 15.744s
+OK
+column-major W_down CPU parity passed
+Q5_K host embedding: all BF16 rows match ggml
+
+Xylolabs payloads: name, bytes, SHA-256
+gguf 4909281280 947db28613aa2bca5d849d8b05152f62d75d20644af61e2073b96cd8356868ad
+experts 38151389184 4809befaef44117bf330f5534b41174ae6b68e11747c9b216d2efe7b53fb9ef3
+experts.layout 13661 685017e8c32f0f70dc1e567de25c8245910f10482801fc8924d7b5554948808e
+vision/mmproj 3339257984 b77f163dfc7e571bb775a9298aef556eb7af3f86cf05d60634fc5f59b8b50e4c
+tokenizer/tekken.json 11753193 9a8d9d1e8710727433eabf31557ce7dd22b0b6d46ca8f455a199469705505b7e
+tokenizer/vocab.json 5989252 cb401b7e22a897d8e449bc2b206fc0602baf8a52ba3c76209fc82c2c07e76946
+tokenizer/token_type.json 524289 29961f2f6a719d6eac5e915ba03f19c3a3ef7dcf11d5994ef3aa3d31aec20014
+tokenizer/tokenizer.json 952 73bcc45505e960475ab2313803b6719641b19f8e7cf96b36051584265a277d46
+tokenizer/chat_template.jinja 5216 a1b926c103d07566827200c62e8a52b9f8b77c33841e28a560a4541c43ba65a6
+metadata differences: []
+All sections and decoded metadata match the deployed Xylolabs pack. No model launch.
+
+SASS
+148 identical, 1 differ, 0 gone, 1 new
+4987 identical, 20 differ, 0 gone, 86 new
+
+Serial nvcc command: source, seconds, functions matching the build
+iq_native.cu 80.208 543
+moe_mmq_group.cu 2.999 10
+mmq_m5_mxfp4.cu 14.633 64

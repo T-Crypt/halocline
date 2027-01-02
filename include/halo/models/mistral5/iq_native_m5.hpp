@@ -67,7 +67,7 @@ void iq_clamped_relu2_quant(const float* in, int n, float* out, void* q8, void* 
 void iq_native_single_w2_grouped(int w2_type, size_t w2_row_bytes, size_t w1_bytes, const uint64_t* blob_ptrs,
                                  int entries, const void* hq_scratch, float* partials, void* stream);
 
-/// Whether both expert matrix types can use the device-planned grouped single-W kernels (16, 17, 18, 21 or 22).
+/// Both projections accept 16, 17, 18, 21 or 22. W1 also accepts MXFP4 (39).
 bool iq_native_device_plan_supported(int w1_type, int w2_type) noexcept;
 /// Device-planned form of iq_native_single_w1_grouped: task t has task_rows[t] resident entries at sorted plan
 /// positions [task_start[t], task_start[t] + task_rows[t]); token_rows[position] is the token row in xq_scratch.

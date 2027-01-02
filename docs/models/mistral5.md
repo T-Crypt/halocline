@@ -65,6 +65,11 @@ against 2.659 GiB packed at 8.25 bits per weight, a 2.498 GiB reduction. `tools/
 For a split GGUF, pass shard 1; the other shards are found beside it. Both companions are optional: without MTP,
 use `--spec 0`; without a projector, the pack is text only.
 
+For [Xylolabs IQ3_XXS](https://huggingface.co/Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/tree/4cbd4c25ac527ad3690c65b42f9c9e24bc73362f), use the same converter and a distinct output name.
+The [mixed layout](../precision/mistral5.md#mixed-gguf-experts) keeps the MXFP4 up blocks and IQ down blocks in their original encodings.
+The Q5_K embedding stays compressed in host RAM. The engine expands requested rows to BF16 during lookup.
+Use `--dry-run` to validate input types and `--verify` to check the written sections.
+
 The 0.6.0 flagship pack is the Unsloth UD-Q8_K_XL conversion
 `NemoChonk-Nano-95B-UD-Q8_K_XL-vision.halo`, 63,082,597,226 bytes
 ([`gates/m5-v060.md`](../../gates/m5-v060.md)). It carries the exact MXFP4 expert blobs (29 × 512, 46.22 GiB), a

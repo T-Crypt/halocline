@@ -1,5 +1,6 @@
 // tests/models/mistral5/native_prompt_group_test.cpp - native prompt expert parity.
 #include "halo/models/mistral5/iq_native_m5.hpp"
+#include "halo/artifact/dequant.hpp"
 #include "halo/models/mistral5/prefill_m5.hpp"
 #include "require_gpu.hpp"
 
@@ -87,7 +88,8 @@ int main() {
     }
     constexpr int kLatent = 768, kHidden = 4096, kMaxT = 16, kMaxRows = 2048;
     constexpr size_t kXqRow = (kLatent / 32) * 36, kHqRow = (kHidden / 32) * 36;
-    const int pairs[][2] = {{18, 18}, {17, 16}, {22, 17}, {21, 18}, {16, 22}, {18, 22}, {21, 22}, {18, 21}, {21, 21}};
+    const int pairs[][2] = {{18, 18}, {17, 16}, {22, 17}, {21, 18}, {16, 22}, {18, 22}, {21, 22}, {18, 21}, {21, 21},
+                           {39, 18}, {39, 17}, {21, 17}, {18, 17}};
     // Uneven tails and partial tiles exercise stream-K fixups. The last batch fills all 2048 rows.
     const std::vector<int> batches[] = {
         {1}, {19}, {9, 33}, {129, 17, 65},
@@ -124,6 +126,7 @@ int main() {
     for (const auto& pair : pairs) {
         const int w1 = pair[0], w2 = pair[1];
         if (!mmq::supported(w1) || !mmq::supported(w2) || !mmq::fits(w1, kHidden) || !mmq::fits(w2, kLatent)) {
+            check(w1 != 39, "missing MXFP4 prompt product");
             std::printf("skip MMQ pair %d/%d (unsupported on this device)\n", w1, w2);
             continue;
         }
@@ -147,9 +150,15 @@ int main() {
             }
         };
         mmq::MatrixGroup matrices{};
+        std::vector<uint8_t> first;
         for (int i = 0; i < mmq::kBlobGroupMax; ++i) {
             for (uint8_t& v : blob) v = (uint8_t) (rng() & 0xff);
-            finite_scales(0, w1_bytes, t1);
+            if (w1 == 39) {
+                for (size_t o = 0; o < w1_bytes; o += 17) blob[o] = (uint8_t) (117 + rng() % 7);
+                if (i == 0) first.assign(blob.begin(), blob.begin() + w1_bytes);
+            } else {
+                finite_scales(0, w1_bytes, t1);
+            }
             finite_scales(w1_bytes, w2_bytes, t2);
             const int slot = (10 + 7 * i) % mmq::kBlobGroupMax;
             auto* dst = scattered + slot * blob_bytes;
@@ -165,6 +174,25 @@ int main() {
             const size_t count = (size_t) n * kLatent;
             CHECK(cudaMemsetAsync(d_part, 0xff, count * sizeof(float), s));
             CHECK(k::iq_native_single_w1_grouped(w1, rb1, d_ptrs, d_rows, n, kMaxT, d_xq, d_h, s));
+            if (w1 == 39) {
+                const auto got = readback(d_h, (size_t) n * kHidden, s);
+                const auto xq = readback(d_xq, kMaxT * kXqRow, s);
+                for (int r = 0; r < kHidden; r += 97) {
+                    for (int t = 0; t < n; ++t) {
+                        double sum = 0;
+                        for (int b = 0; b < kLatent / 32; ++b) {
+                            float w[32];
+                            halo::dequantize_mxfp4(first.data() + r * rb1 + b * 17, w);
+                            const auto* q = xq.data() + rows[t] * kXqRow + b * 36;
+                            uint16_t scale;
+                            std::memcpy(&scale, q, sizeof(scale));
+                            for (int j = 0; j < 32; ++j)
+                                sum += (double) w[j] * halo::fp16_to_fp32(scale) * (int8_t) q[4 + j];
+                        }
+                        check(std::abs(got[t * kHidden + r] - sum) <= 2e-5 * (1 + std::abs(sum)), "MXFP4 decode dot");
+                    }
+                }
+            }
             CHECK(k::iq_native_act_quant_grouped(d_h, n, d_hq, s));
             CHECK(k::iq_native_single_w2_grouped(w2, rb2, w1_bytes, d_ptrs, n, d_hq, d_part, s));
             const auto grouped = readback(d_part, count, s);
@@ -191,6 +219,7 @@ int main() {
                 std::vector<uint8_t> hq;
                 std::vector<float> part;
             };
+            std::vector<uint8_t> prompt_q8;
             auto run = [&](bool direct) {
                 const int fill = direct ? 0 : 0xff;
                 CHECK(cudaMemsetAsync(d_h, fill, (size_t) total * kHidden * sizeof(float), s));
@@ -198,6 +227,7 @@ int main() {
                 // MMQ loads whole tiles. Vary the unused activation padding between the two layouts.
                 CHECK(cudaMemsetAsync(d_act, fill, act_bytes, s));
                 CHECK(mmq::quantize(d_x, nullptr, d_act, w1, kLatent, kLatent, total, s));
+                if (direct && w1 == 39) prompt_q8 = readback(d_act, (size_t) total * kXqRow, s);
                 mmq::Product p{};
                 if (!direct) {
                     p.w = strided;
@@ -240,6 +270,22 @@ int main() {
             const auto ref = run(false);
             const auto direct = run(true);
             check(same_rows(ref.h, direct.h, kHidden), "scattered MMQ W1");
+            if (w1 == 39) {
+                for (int r = 0; r < kHidden; r += 97) {
+                    double sum = 0;
+                    for (int b = 0; b < kLatent / 32; ++b) {
+                        float w[32];
+                        halo::dequantize_mxfp4(first.data() + r * rb1 + b * 17, w);
+                        // D4 groups four 32-value blocks, transposed over the input rows.
+                        const auto* group_q = prompt_q8.data() + (b / 4) * total * 144;
+                        float d;
+                        std::memcpy(&d, group_q + (b % 4) * sizeof(float), sizeof(d));
+                        const auto* x = group_q + 16 + (b % 4) * 32;
+                        for (int j = 0; j < 32; ++j) sum += (double) w[j] * (int8_t) x[j] * d;
+                    }
+                    check(std::abs(direct.h[r] - sum) <= 2e-5 * (1 + std::abs(sum)), "MXFP4 prefill dot");
+                }
+            }
             check(ref.hq == direct.hq && std::any_of(ref.hq.begin(), ref.hq.end(), [](uint8_t v) { return v != 0; }),
                   "scattered MMQ fused quantized H");
             check(same_rows(ref.part, direct.part, kLatent), "scattered MMQ W2");

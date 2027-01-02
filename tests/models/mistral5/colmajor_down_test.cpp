@@ -1,5 +1,6 @@
 // tests/models/mistral5/colmajor_down_test.cpp - column-major W_down parity for CPU, prompt and verify W2 kernels.
 #include "halo/models/mistral5/kernels.hpp"
+#include "halo/artifact/dequant.hpp"
 #include "halo/models/mistral5/iq_avx512_m5.hpp"
 #include "models/mistral5/cpu_expert.hpp"
 #include "require_gpu.hpp"
@@ -210,9 +211,10 @@ bool test_native_pool() {
         }
     }
     constexpr Pair pairs[] = {{18, 18, 98, 98}, {21, 21, 110, 110}, {21, 18, 110, 98}, {16, 22, 66, 82},
-                              {18, 22, 98, 82}, {18, 21, 98, 110}, {21, 22, 110, 82}};
+                              {18, 22, 98, 82}, {18, 21, 98, 110}, {21, 22, 110, 82},
+                              {39, 18, 136, 98}, {39, 17, 136, 74}};
     for (const auto& [up, down, up_block, down_block] : pairs) {
-        if (!cpu_native_iq_supported(up, down)) continue;
+        if (!cpu_native_iq_supported(up, down)) return fail("missing native expert pair");
         const size_t w1_rb = 3 * up_block, w2_rb = 16 * down_block;
         const size_t w1_bytes = w1_rb * kHidden, w2_bytes = w2_rb * kLatent;
         std::vector<uint8_t> blob(w1_bytes + w2_bytes);
@@ -220,6 +222,10 @@ bool test_native_pool() {
         for (size_t off : {(size_t) 0, w1_bytes}) {
             const size_t len = off == 0 ? w1_bytes : w2_bytes;
             const size_t bs = off == 0 ? up_block : down_block;
+            if (off == 0 && up == 39) {
+                for (size_t p = 0; p < len; p += 17) blob[p] = (uint8_t) (117 + rng() % 7);
+                continue;
+            }
             for (size_t p = off; p + bs <= off + len; p += bs) {
                 const uint16_t d = 0x3800;
                 std::memcpy(blob.data() + p, &d, 2);
@@ -244,6 +250,25 @@ bool test_native_pool() {
                 wp[t] = wrow.data() + (size_t) t * kHidden;
             }
             halo::mistral5::cpu::iq512_rows(up, blob.data(), w1_rb, kLatent, ap, nt, wp, 0, kHidden);
+            if (up == 39) {
+                for (int r = 0; r < kHidden; r += 127) {
+                    float w[kLatent];
+                    for (int b = 0; b < kLatent / 32; ++b)
+                        halo::dequantize_mxfp4(blob.data() + r * w1_rb + b * 17, w + 32 * b);
+                    for (int t = 0; t < nt; ++t) {
+                        double ref = 0;
+                        for (int b = 0; b < kLatent / 256; ++b) {
+                            const auto* q = static_cast<const uint8_t*>(ap[t]) + b * 292;
+                            float d;
+                            std::memcpy(&d, q, sizeof(d));
+                            for (int j = 0; j < 256; ++j)
+                                ref += (double) w[256 * b + j] * d * (int8_t) q[4 + j];
+                        }
+                        if (!(std::abs(wp[t][r] - ref) < 2e-5 * (1 + std::abs(ref))))
+                            return fail("MXFP4 x Q8_K reference");
+                    }
+                }
+            }
             for (int t = 0; t < nt; ++t) {
                 for (int r = 0; r < kHidden; r += 256) {
                     float* blk = wrow.data() + (size_t) t * kHidden + r;

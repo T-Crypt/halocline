@@ -1,0 +1,40 @@
+Device and model runs (UTC) 2027-01-01T16:12:22+00:00 to 2027-01-01T18:07:57+00:00
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7,10-15, GeForce RTX 4090, 450 W
+Ninja Release, GCC 16, CUDA 13.5.79, sm_89, BUILD_TESTING=ON, WERROR=OFF
+Candidate: default build exit 0, 270 executable targets present.
+Base: halocline and halocline-bench only. All timed runs use the candidate bench driver where applicable.
+See starts.jsonl for argv, load, power, timestamps, service start, restart counters and recovery by lease.
+See gpu.csv for the input hashes of each CTest command.
+
+Source commits (0.6.0)
+BASE 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+PR fba81f111cea9f5a21df7419be88d9dfb18baf4b
+FIXTURES Bacongineer/halocline 7e491bc7df18c5f1d6f7835fc13b46f50845bfc9
+
+SHA-256
+392638e4a72b5bf35bf549d1a9632b00970b306c9c94eee6e0384e5fd031c107  BASE/build/bin/halocline
+388712a6cb2dae7ddcf52d085b990295c9b47213df32ea4324ed6f8fa336aa10  PR/build/bin/halocline
+19dcf0eabfcac41e74af0f87d6d75bd54a48fcd94b9cb66ccd6e510a22fe32a7  PR/build/bin/halocline-bench
+6fbb41bb8045aaaf133cdb362ad89d497470657265f39b15cf7fe5496673eb70  PROFILE
+3642edb46c7bfad367e99751c422ca6b57977157b78f8f77ee4daa9498c002b5  PYTHON
+eefe08e03d2e4845c74f9d14babaca70dccb131036ae9b1df5eb16dcce5f38a1  compute-sanitizer
+0c3d755ec329bab519647078bd6b880892d5d52f131e1e118114819f2e3e9c62  /usr/bin/ctest
+444132339ee384a68a085d2d8f74c25f0991ae808703d753c5e10005ea43c13b  PRODUCT
+4ca847a8d3458fa2933eaec0a4f4994ac574191460398431d057a0c53cde3216  IDS/conv.ids
+4e3a92d524ca5639ab99ea0f2d1eb476eaf427da248edad485864903dee75c13  IDS/part0.i32
+928b3e36c934ab0df2f25dac950b6e8c3a63eb487bbe2b521385c05ccc57e583  IDS/part1.i32
+09c05b4c6678782622e934e2ce8f3cfe98f8e461354d1092cdb01a42f4617a7c  IDS/prose.ids
+0642df8a8461de6ba6fcc161d6e0e1fe1bd0207bd80c09f1ed81993fc083006a  IDS/struct.ids
+
+53d5964bc5eb9804059dc49a1120ac8c987a3c00e83767e33131f095e4c57178  ISTA  45021923566 B  NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo
+d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7  SPARSE  97645345643 B  QFN-UD-IQ4_XS-draft64.halo
+889b407aed314292db3512eb7106e8c8021cee483e3c596d21c506194b823dda  XYLO  46431209294 B  Xylolabs-NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.halo
+94c5108818988986db57e6ac996785135f426b6ac4054b14d79b6e61ccb8b235  DENSE  18622458969 B  qwen38-27b.halo
+f8b0e56bc3c4bb2bb6280259263a6c7eb7cdcf9309584725fa503dbe800b5b14  BASE_0  1651558020 B  base0.kld
+fba140e422e998602d7de30f7da3531332f310f878125d3e7c5c910782dabf65  BASE_1  1651558020 B  base1.kld
+
+Device suite (including the IQ fixture generator)
+158 selected, 156 passed, 2 skipped, 0 failed.
+Skipped: window_gemm_two_gpu (one GPU), generate_prompt_test (missing NVFP4 pack).
+Within passing cases: tied routes, two IQ3_S shapes, a multi-device section and nine optional glue paths did not run.
+Compute Sanitizer: 8 successful invocations. See sanitizers.txt.

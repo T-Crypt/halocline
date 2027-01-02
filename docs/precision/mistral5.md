@@ -45,6 +45,23 @@ the even input value. The converters copy these bytes as stored; this is the mod
 Halocline rounding step ([`PLAN.md`](../internal/research/halo-mistral-2026-12/PLAN.md),
 [`NEMOCHONK-4090.md`](../internal/research/halo-mistral-2026-12/NEMOCHONK-4090.md)).
 
+### Mixed GGUF experts
+
+Only uniform MXFP4 targets use the plane layout above. Mixed targets use `meta.native_experts` to describe each projection.
+An MXFP4 up projection can pair with `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ3_XXS` or `IQ3_S` down weights.
+Each raw MXFP4 block holds one exponent and 16 bytes of codes. The nibbles encode values 16 positions apart.
+The converter rejects MXFP4 down projections in mixed targets. The optional MTP layer keeps its uniform layout.
+
+The converter also accepts Q6_K projections, Q8_0 decay and beta weights, and diagonal FP16 hyper-connection matrices.
+It maps rounded FP16 retention factors to finite logits that reconstruct the source factors at BF16 precision.
+The engine decodes Q5_K embedding rows on demand and reuses the unmapped draft prefix when available.
+These formats do not change the default pack or the reference measurements below.
+
+The [mixed-pack comparison](../../evals/2027-01-01/mistral5-mixed-device/) used a separate BF16-trunk and MXFP4-expert reference.
+Across 100 local chunks, Xylolabs IQ3_XXS measured PPL 13.2196, mean KLD 0.03918 and 90.60% top-1 agreement.
+ISTA-DASLab IQ3_S measured 13.4069, 0.06139 and 87.51% on the same rows.
+These short chunks do not measure long-context quality. Do not compare them with the release WikiText scores.
+
 ### MXFP8 block-32 trunk rule
 
 The trunk has 112 matrices with a stored F32 `qscale_weight` tensor: attention `q`/`k`/`v`/`o` of the 8 sparse
@@ -97,8 +114,8 @@ differed by up to 0.58 from the different decode-kernel summation order and expe
 
 ## Decode and KV
 
-Decode experts run from the MXFP4 blobs as stored. Experts that do not fit the card are computed on the CPU pool
-when AVX-512 is present, or streamed over PCIe. `--kv bf16` is the default: 1,024-byte K/V rows and 256-byte indexer
+Decode experts use the stored projection formats. For experts outside VRAM, the engine uses the AVX-512 CPU pool or streams the weights over PCIe.
+`--kv bf16` is the default: 1,024-byte K/V rows and 256-byte indexer
 rows at full precision, with the MTP cache in BF16 too. `--kv fp8` is opt-in and matches the reference cache layout
 ([`FP8-CACHE.md`](../internal/research/halo-mistral-2026-12/FP8-CACHE.md)):
 

@@ -18,6 +18,7 @@
 #define GGML_COMMON_DECL_CUDA
 #define GGML_COMMON_IMPL_CUDA
 #include "halo/ggml/ggml_common.h"
+#include "halo/models/mistral5/mxfp4.cuh"
 
 #include <algorithm>
 #include <atomic>
@@ -679,6 +680,37 @@ template<> struct Fmt<6> { static constexpr int qk = 32, ipb = QI5_0 / VDR_Q5_0,
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_q5_0_q8_1(v, y, kbx, iqs); } };
 template<> struct Fmt<8> { static constexpr int qk = 32, ipb = QI8_0 / VDR_Q8_0, step = VDR_Q8_0;
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_q8_0_q8_1(v, y, kbx, iqs); } };
+template<> struct Fmt<39> {
+    static constexpr int qk = 32, ipb = 1, step = 1;
+    struct W { int2 v[4]; float d; };
+    template<bool = false>
+    __device__ static W load(const void* row, int k, int, const uint32_t* = nullptr) {
+        const auto& b = static_cast<const block_mxfp4*>(row)[k];
+        W r;
+        r.d = mxfp4_half_scale(b.e);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) r.v[j] = get_int_from_table_16(mxfp4_codes(b.qs, j), kvalues_fp4);
+        return r;
+    }
+    __device__ static void apply_parts(const W& r, const block_q8_1* x, float& d, float& f) {
+        int lo = 0, hi = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            lo = ggml_cuda_dp4a(r.v[j].x, get_int_b4(x->qs, j), lo);
+            hi = ggml_cuda_dp4a(r.v[j].y, get_int_b4(x->qs, j + 4), hi);
+        }
+        d = r.d * __low2float(x->ds);
+        f = (float) (lo + hi);
+    }
+    __device__ static float apply(const W& r, const block_q8_1* x, int) {
+        float d, f;
+        apply_parts(r, x, d, f);
+        return d * f;
+    }
+    __device__ static float dot(const void* row, const block_q8_1* x, int k, int iqs) {
+        return apply(load(row, k, iqs), x, iqs);
+    }
+};
 template<> struct Fmt<40> { static constexpr int qk = 64, ipb = 4, step = 1;
     __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_nvfp4_q8_1(v, y, kbx, iqs); } };
 
@@ -706,7 +738,7 @@ __device__ __forceinline__ void tail_scale(float (&s)[NC], float sc) {
 // entry is a kernel template for each CUDA architecture of the build, hence two lists rather than one.
 #define GU_FMTS(X) X(16) X(17) X(18) X(19) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(14) X(6) X(8) X(40)
 #define D_FMTS(X) X(10) X(11) X(12) X(14) X(16) X(17) X(18) X(19) X(20) X(22) X(23) X(29) X(42) X(7) X(6) X(8) X(40)
-#define MMVQ_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(7) X(6) X(8) X(40)
+#define MMVQ_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(14) X(7) X(6) X(8) X(40)
 
 __device__ __forceinline__ float warp_sum(float v) {
 #pragma unroll
@@ -1401,6 +1433,9 @@ template<> struct Split<8> {   // Q8_0
         return r.d * d8_1 * ((float) sumi);
     }
 };
+
+template<> inline constexpr bool kSplit<39> = true;
+template<> struct Split<39> : Fmt<39> {};
 
 template<> inline constexpr bool kSplit<40> = true;
 template<> struct Split<40> {   // NVFP4: vec_dot_nvfp4_q8_1 split; the per-expert FP32 scale is the kernels' (tail_scale)
@@ -3471,6 +3506,7 @@ size_t iq_row_bytes(int t, int64_t n) noexcept {
         case 12: return (size_t) (n / 256) * sizeof(block_q4_K);
         case 13: return (size_t) (n / 256) * sizeof(block_q5_K);
         case 14: return (size_t) (n / 256) * sizeof(block_q6_K);
+        case 39: return (size_t) (n / 32) * sizeof(block_mxfp4);
         case 7: return (size_t) (n / 32) * sizeof(block_q5_1);
         case 6: return (size_t) (n / 32) * sizeof(block_q5_0);
         case 8: return (size_t) (n / 32) * sizeof(block_q8_0);
@@ -3518,6 +3554,7 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
     switch (t) {
 #define MMVQ_CASE(T) case T: launch_mmvq<T>(W, rb, X, y, n_in, n_out, ncols, s); break;
         MMVQ_FMTS(MMVQ_CASE)
+        MMVQ_CASE(39)
 #undef MMVQ_CASE
         default: halo::log::error("halo", "iq_mmvq: type %d is not supported", t); std::exit(1);
     }
@@ -3544,6 +3581,7 @@ int batch_qk(int t) noexcept {
         case 11:
         case 12:
         case 13:
+        case 14:
         case 40: return 256;
         default: return 0;
     }
@@ -3644,6 +3682,7 @@ void iq_native_single_w1_grouped(int w1_type, size_t w1_row_bytes, const uint64_
         SINGLE_W1_CASE(18)
         SINGLE_W1_CASE(21)
         SINGLE_W1_CASE(22)
+        SINGLE_W1_CASE(39)
 #undef SINGLE_W1_CASE
         default: halo::log::error("halo", "iq_native_single_w1_grouped: type %d is not supported", w1_type); std::exit(1);
     }
@@ -3758,7 +3797,7 @@ bool launch_native_expert_dev(int type, size_t row_bytes, size_t offset, const u
                               const int32_t* task_start, const int32_t* task_rows, const int32_t* token_rows,
                               const int32_t* count_dev, int max_tasks, int max_entries, const void* xq,
                               float* dst, void* stream) {
-    if (max_tasks <= 0 || max_entries <= 0) return native_single_supported(type);
+    if (max_tasks <= 0 || max_entries <= 0) return native_single_supported(type) || (W1 && type == 39);
     if (row_bytes == 0 || count_dev == nullptr) return false;
     auto launch = [&]<int TY>() {
         constexpr size_t smem = gu2::Fmt2<TY>::kGridWords * sizeof(uint32_t);
@@ -3772,6 +3811,10 @@ bool launch_native_expert_dev(int type, size_t row_bytes, size_t offset, const u
         case 18: launch.template operator()<18>(); break;
         case 21: launch.template operator()<21>(); break;
         case 22: launch.template operator()<22>(); break;
+        case 39:
+            if constexpr (W1) launch.template operator()<39>();
+            else return false;
+            break;
         default: return false;
     }
     check(W1 ? "iq_native_single_w1_grouped_dev" : "iq_native_single_w2_grouped_dev");
@@ -3781,7 +3824,7 @@ bool launch_native_expert_dev(int type, size_t row_bytes, size_t offset, const u
 }  // namespace
 
 bool iq_native_device_plan_supported(int w1_type, int w2_type) noexcept {
-    return native_single_supported(w1_type) && native_single_supported(w2_type);
+    return (w1_type == 39 || native_single_supported(w1_type)) && native_single_supported(w2_type);
 }
 
 bool iq_native_single_w1_grouped_dev(int w1_type, size_t w1_row_bytes, const uint64_t* task_blob,

@@ -355,6 +355,21 @@ class TransformTests(unittest.TestCase):
         np.testing.assert_allclose(M._hyper_retention(np.array([0.95])), [0.0], atol=1e-12)
         self.assertEqual(M._ssm_a_to_log(np.array([-1.0])).tolist(), [0.0])
 
+    def test_half_retention_rounds_to_source_bf16(self):
+        start, end = np.array([0.9, 1.0], dtype='<f2').view('<u2')
+        values = np.arange(start, end + 1, dtype='<u2').view('<f2')
+        try:
+            logits = M._hyper_retention(values)
+        except M.ConvertError as error:
+            self.fail(f'rounded endpoint rejected: {error}')
+        self.assertTrue(np.isfinite(logits).all())
+        stored = (np.frombuffer(M._bf16_bytes(logits), '<u2').astype(np.uint32) << 16).view(np.float32)
+        self.assertEqual(M._bf16_bytes(1 - 0.1 / (1 + np.exp(stored))),
+                         M._bf16_bytes(values.astype(np.float32)))
+        for v in (0.899, 1.01, np.nan):
+            with self.assertRaises(M.ConvertError):
+                M._hyper_retention(np.array([v], dtype='<f2'))
+
     def test_saturated_hyperconnection_factors(self):
         self.assertEqual(M._hyper_read(np.array([1.0])).tolist(), [16.75])
         self.assertEqual(M._hyper_write(np.array([2.0])).tolist(), [16.75])
@@ -789,7 +804,7 @@ class PlanFixtureBase(unittest.TestCase):
         plan.mtp_expert = None
         plan.meta = meta
         plan.blocks, plan.pattern = M.blocks_from_metadata(_blocks_metadata())
-        plan.src = src
+        plan.src = M._by_name(src.values())
         plan.tensors = []
         plan.by_name = {}
         plan.experts = []
@@ -800,6 +815,46 @@ class PlanFixtureBase(unittest.TestCase):
 
 
 class TensorContractTests(PlanFixtureBase):
+    def test_padded_mixed_experts(self):
+        src = _source_tensors()
+        for key, dtype in {
+            'token_embd.weight': 'Q5_K', 'output.weight': 'Q6_K',
+            'blk.0.hc_attn_mix.weight': 'F16', 'blk.0.attn_k.weight': 'Q6_K',
+            'blk.0.ssm_alpha.weight': 'Q8_0', 'blk.0.ssm_beta.weight': 'Q8_0',
+            'blk.3.ffn_up_exps.weight': 'MXFP4', 'blk.3.ffn_down_exps.weight': 'IQ2_XS',
+        }.items():
+            src[key] = _tensor(key, src[key].shape, dtype)
+        for t in src.values():
+            t.shape.extend([1] * (4 - len(t.shape)))
+        try:
+            plan = self.make_plan(src)
+        except M.ConvertError as error:
+            self.fail(f'valid padded GGUF rejected: {error}')
+        for name, typ, shape in [('tok_embeddings.weight', 'Q5_K', [3072, 262144]),
+                                 ('output.weight', 'Q6_K', [3072, 262144]),
+                                 ('layers.0.attention.wk.weight', 'Q6_K', [3072, 9216]),
+                                 ('layers.0.attention.w_decay.weight', 'Q8_0', [3072, 24]),
+                                 ('layers.0.attention.w_beta.weight', 'Q8_0', [3072, 72])]:
+            spec = plan.by_name[name]
+            self.assertEqual((spec.type_name, spec.shape), (typ, shape))
+        e = plan.experts[0]
+        self.assertEqual((e.up_type_id, e.up_bytes, e.down_type_id, e.down_bytes),
+                         (39, 24 * 17 * 4096, 17, 16 * 74 * 768))
+        mix = np.diag(np.array([0.92, 0.95, 0.98], dtype='<f2'))
+        plan.gguf_path.write_bytes(mix.tobytes())
+        spec = plan.by_name['layers.0.attention_connection.writer.discount.retention_logit']
+        self.assertEqual(b''.join(plan.tensor_chunks(spec)),
+                         M._bf16_bytes(M._hyper_retention(np.diag(mix))))
+
+    def test_invalid_padding_and_unsupported_down_projection(self):
+        for key, shape, dtype in [('token_embd.weight', [3072, 262144, 1, 2], 'Q5_K'),
+                                  ('output.weight', [3072, 262144, 1, 1, 1], 'Q6_K'),
+                                  ('blk.3.ffn_down_exps.weight', [4096, 768, 512, 1], 'MXFP4')]:
+            src = _source_tensors()
+            src[key] = _tensor(key, shape, dtype)
+            with self.subTest(key=key), self.assertRaisesRegex(M.ConvertError, key):
+                self.make_plan(src)
+
     def test_head_factors_become_logits_in_both_source_types(self):
         factors = np.array([0.25, 0.5, 0.75], dtype='<f4')
         logits = M._bf16_bytes(np.array([-np.log(3), 0, np.log(3)]))
@@ -911,17 +966,17 @@ class TensorContractTests(PlanFixtureBase):
                          ("raw", "IQ3_XXS", 18))
         self.assertEqual(spec.source_names, ("blk.3.indexer.attn_k.weight",))
 
-    def test_bf16_only_and_non_matrix_types_rejected(self):
+    def test_unsupported_tensor_types_rejected(self):
         base = _source_tensors()
         cases = [
-            ("token embedding must be BF16", "token_embd.weight",
+            ("unsupported embedding", "token_embd.weight",
              [3072, 262144], "IQ3_XXS"),
-            ("decay matrix is BF16-only", "blk.0.ssm_alpha.weight",
+            ("unsupported decay matrix", "blk.0.ssm_alpha.weight",
              [3072, 24], "IQ3_XXS"),
-            ("beta matrix is BF16-only", "blk.0.ssm_beta.weight",
+            ("unsupported beta matrix", "blk.0.ssm_beta.weight",
              [3072, 72], "IQ3_XXS"),
             ("norm source must be F32", "blk.0.attn_norm.weight", [3072], "BF16"),
-            ("hyper mix must be F32", "blk.0.hc_attn_mix.weight", [3, 3], "BF16"),
+            ("unsupported hyper mix", "blk.0.hc_attn_mix.weight", [3, 3], "BF16"),
             ("readout must be F32 or BF16", "hc_head_read.weight", [3], "IQ3_XXS"),
             ("router bias must be F32", "blk.3.exp_probs_b.bias", [512], "BF16"),
             ("gate source must be F32", "blk.3.ffn_gate_inp.weight",
@@ -1674,6 +1729,30 @@ class SplitMxfp4Tests(unittest.TestCase):
         self.shard(1).rename(renamed)
         with self.assertRaisesRegex(M.ConvertError, "shard 1 of 2"):
             M.Plan(renamed)
+
+    def test_split_mixed_up_preserves_gguf_blocks(self):
+        src = _source_tensors()
+        up, down = ('blk.3.ffn_' + n + '_exps.weight' for n in ('up', 'down'))
+        src[up] = _tensor(up, src[up].shape, 'MXFP4')
+        tensors = list(src.values())
+        cut = list(src).index(down)
+        data = {name: self.random_matrix(src[name]) for name in (up, down)}
+        for i, part in enumerate((tensors[:cut], tensors[cut:])):
+            md = _full_metadata() if i == 0 else {}
+            md.update({'split.no': i, 'split.count': 2, 'split.tensors.count': len(tensors)})
+            _write_gguf(self.shard(i+1), md, part, data)
+        try:
+            plan = M.Plan(self.shard(1))
+        except M.ConvertError as error:
+            self.fail(f'mixed target projections rejected: {error}')
+        self.assertFalse(plan.uniform_mxfp4)
+        self.assertEqual(self.meta(plan)['native_experts'][0]['w1_type_id'], 39)
+        first = plan.experts[0]
+        with mock.patch.object(M, 'EXPECTED_N_EXPERT', 2):
+            chunks = plan.experts_chunks()
+            self.assertEqual(next(chunks), data[up][:first.up_bytes])
+            self.assertEqual(next(chunks), data[down][:first.down_bytes])
+            chunks.close()
 
     def test_mixed_target_expert_formats_rejected(self):
         for name in ("blk.3.ffn_up_exps.weight", "blk.3.ffn_down_exps.weight", "blk.37.ffn_down_exps.weight"):

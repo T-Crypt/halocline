@@ -10,6 +10,7 @@
 //
 // Both XXS formats unpack 32 sign indices at once. IQ3 and paired IQ2_S rows decode 64 grid indices with VBMI.
 #include "halo/models/mistral5/iq_avx512_m5.hpp"
+#include "halo/artifact/dequant.hpp"
 
 #define GGML_COMMON_DECL_CPP
 #define GGML_COMMON_IMPL_CPP
@@ -628,15 +629,51 @@ void dot_rows_batch(const uint8_t* w, size_t row_bytes, int nblocks, const void*
     }
 }
 
+// Two consecutive E2M1 blocks fill one VNNI vector. Keep the Q8_K magnitude
+// unsigned: its most negative value (-128) cannot be negated in signed bytes.
+template <int NT>
+void mxfp4_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act, float* const* out, int r0, int r1) {
+    const __m512i lut = _mm512_broadcast_i32x4(_mm_loadu_si128((const __m128i*) ::kvalues_fp4));
+    const __m512i zero = _mm512_setzero_si512();
+    const __m512i shift = _mm512_mask_set1_epi32(zero, 0xf0f0, 4);
+    for (int r = r0; r < r1; ++r) {
+        const auto* blocks = reinterpret_cast<const block_mxfp4*>(w + (size_t) r * row_bytes);
+        __m512 acc[NT] = {};
+        for (int i = 0; i < n / QK_K; ++i) {
+            for (int j = 0; j < 8; j += 2) {
+                const auto* pair = blocks + 8 * i + j;
+                const __m512i lo = _mm512_broadcast_i32x4(_mm_loadu_si128((const __m128i*) pair[0].qs));
+                const __m512i packed = _mm512_mask_broadcast_i32x4(lo, 0xff00, _mm_loadu_si128((const __m128i*) pair[1].qs));
+                const __m512i codes = _mm512_and_si512(_mm512_srlv_epi32(packed, shift), _mm512_set1_epi8(15));
+                const __m512i weights = _mm512_shuffle_epi8(lut, codes);
+                const __m512 scales = _mm512_mask_blend_ps(0xff00, _mm512_set1_ps(e8m0_to_fp32_half(pair[0].e)),
+                                                           _mm512_set1_ps(e8m0_to_fp32_half(pair[1].e)));
+                for (int t = 0; t < NT; ++t) {
+                    const auto& a = static_cast<const block_q8_K*>(act[t])[i];
+                    const __m512i q = _mm512_loadu_si512(a.qs + 32 * j);
+                    const __m512i signed_w = _mm512_mask_sub_epi8(weights, _mm512_movepi8_mask(q), zero, weights);
+                    const __m512i dp = _mm512_dpbusd_epi32(zero, _mm512_abs_epi8(q), signed_w);
+                    acc[t] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(dp), _mm512_mul_ps(scales, _mm512_set1_ps(a.d)), acc[t]);
+                }
+            }
+        }
+        for (int t = 0; t < NT; ++t) out[t][r] = _mm512_reduce_add_ps(acc[t]);
+    }
+}
+
 // two rows per pass share the activation loads and the decode loop, with the same per-row arithmetic
 // (five to eight token accumulators fill the register file, so those rows stay single-row and only lose the split)
 template <int TY, int NT>
 void dot_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act, float* const* out, int r0, int r1) {
-    constexpr int R = NT <= 4 ? 2 : 1;
-    const int nb = n / QK_K;
-    const int rend = r0 + (r1 - r0) / R * R;
-    if (r0 < rend) dot_rows_batch<TY, NT, R>(w, row_bytes, nb, act, out, r0, rend);
-    if (rend < r1) dot_rows_batch<TY, NT, 1>(w, row_bytes, nb, act, out, rend, r1);
+    if constexpr (TY == 39) {
+        mxfp4_rows<NT>(w, row_bytes, n, act, out, r0, r1);
+    } else {
+        constexpr int R = NT <= 4 ? 2 : 1;
+        const int nb = n / QK_K;
+        const int rend = r0 + (r1 - r0) / R * R;
+        if (r0 < rend) dot_rows_batch<TY, NT, R>(w, row_bytes, nb, act, out, r0, rend);
+        if (rend < r1) dot_rows_batch<TY, NT, 1>(w, row_bytes, nb, act, out, rend, r1);
+    }
 }
 
 template <int TY>
@@ -838,6 +875,7 @@ void iq512_rows(int type, const uint8_t* w, size_t row_bytes, int n, const void*
         case 18: dot_rows_nt<18>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 21: dot_rows_nt<21>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 22: dot_rows_nt<22>(nt, w, row_bytes, n, act, out, r0, r1); break;
+        case 39: dot_rows_nt<39>(nt, w, row_bytes, n, act, out, r0, r1); break;
         default: break;
     }
 }

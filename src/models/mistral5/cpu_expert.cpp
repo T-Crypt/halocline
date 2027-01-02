@@ -1537,7 +1537,7 @@ void CpuExpertPool::set_active_workers(int workers) {
 bool cpu_expert_usable() { return host_avx512_ok(); }
 
 bool cpu_native_iq_supported(int w1_type, int w2_type) {
-    return halo::kernels::cpu::cpu_avx512_ok() && halo::mistral5::cpu::iq512_supported(w1_type) &&
+    return halo::kernels::cpu::cpu_avx512_ok() && (w1_type == 39 || halo::mistral5::cpu::iq512_supported(w1_type)) &&
            halo::mistral5::cpu::iq512_supported(w2_type);
 }
 

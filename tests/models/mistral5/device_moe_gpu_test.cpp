@@ -26,6 +26,7 @@ namespace {
 using namespace halo::models::mistral5;
 using namespace halo::models::mistral5::kernels;
 namespace hk = ::halo::kernels;
+namespace m5k = ::halo::mistral5::kernels;
 
 constexpr int kBlob = 3342336;
 constexpr int kLatent = 768;
@@ -208,7 +209,11 @@ std::vector<uint8_t> make_native_iq_blob(int w1_type, int w2_type, size_t w1_byt
     std::vector<uint8_t> b(w1_bytes + w2_bytes);
     for (uint8_t& v : b) v = (uint8_t) (rng() & 0xff);
     const auto finite_scales = [&](size_t off, size_t bytes, int type) {
-        const size_t bs = hk::iq_row_bytes(type, 256);
+        if (type == 39) {
+            for (size_t o = off; o < off + bytes; o += 17) b[o] = (uint8_t) (117 + rng() % 7);
+            return;
+        }
+        const size_t bs = m5k::iq_row_bytes(type, 256);
         for (size_t o = off; o + 2 <= off + bytes; o += bs) {
             const uint16_t d = (uint16_t) (((2 + rng() % 5) << 10) | (rng() & 0x3ff));
             std::memcpy(&b[o], &d, 2);
@@ -241,8 +246,8 @@ bool device_bytes_equal_value(const void* base, size_t offset, size_t bytes, uin
 void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng) {
     constexpr int kNRes = 4;
     constexpr int kMaxEntries = kMaxT * kTopk;
-    const size_t rb1 = hk::iq_row_bytes(w1_type, kLatent);
-    const size_t rb2 = hk::iq_row_bytes(w2_type, kHidden);
+    const size_t rb1 = m5k::iq_row_bytes(w1_type, kLatent);
+    const size_t rb2 = m5k::iq_row_bytes(w2_type, kHidden);
     const size_t w1_bytes = rb1 * (size_t) kHidden;
     const size_t w2_bytes = rb2 * (size_t) kLatent;
     const size_t blob_bytes = w1_bytes + w2_bytes;
@@ -301,6 +306,8 @@ void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng
                   cudaMemcpy(f.x_dev, x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess &&
                   cudaMemcpy(f.w_dev, w.data(), w.size() * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess,
               "native IQ test inputs");
+        // The readback copies the entire plan, including padding and inactive task slots.
+        check(cudaMemset(f.plan, 0x5A, sizeof(*f.plan)) == cudaSuccess, "native IQ plan poison");
         mxfp4_device_plan(f.ids_dev, T, kTopk, kNRes, 1, f.res_dev, f.slot_ptrs, kNRes, f.plan, f.mb_d, f.x_dev,
                           kLatent, nullptr);
         check(cudaDeviceSynchronize() == cudaSuccess, "native IQ plan sync");
@@ -340,19 +347,19 @@ void test_native_iq_pair(Fixture& f, int w1_type, int w2_type, std::mt19937& rng
               "native IQ reference arrays");
 
         hk::quantize_q8_1_rows(f.x_dev, T, kLatent, xq_dev, nullptr);
-        ::halo::mistral5::kernels::iq_native_single_w1_grouped(w1_type, rb1, ref_blob_dev, ref_rows_dev, entries, T, xq_dev, h_ref, nullptr);
-        ::halo::mistral5::kernels::iq_native_act_quant_grouped(h_ref, entries, hq_ref, nullptr);
-        ::halo::mistral5::kernels::iq_native_single_w2_grouped(w2_type, rb2, w1_bytes, ref_blob_dev, entries, hq_ref, partials_ref,
+        m5k::iq_native_single_w1_grouped(w1_type, rb1, ref_blob_dev, ref_rows_dev, entries, T, xq_dev, h_ref, nullptr);
+        m5k::iq_native_act_quant_grouped(h_ref, entries, hq_ref, nullptr);
+        m5k::iq_native_single_w2_grouped(w2_type, rb2, w1_bytes, ref_blob_dev, entries, hq_ref, partials_ref,
                                         nullptr);
 
         check(cudaMemset(h_dev, 0xA5, h_bytes) == cudaSuccess && cudaMemset(hq_dev, 0xA5, hq_bytes) == cudaSuccess &&
                   cudaMemset(partials_dev, 0xA5, p_bytes) == cudaSuccess,
               "native IQ devplan poison");
-        const bool w1_ok = ::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(
+        const bool w1_ok = m5k::iq_native_single_w1_grouped_dev(
             w1_type, rb1, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, f.plan->vram_rows,
             &f.plan->n_vram_tasks, entries, xq_dev, h_dev, entries, nullptr);
-        const bool aq_ok = ::halo::mistral5::kernels::iq_native_act_quant_grouped_dev(h_dev, &f.plan->n_vram, entries, hq_dev, nullptr);
-        const bool w2_ok = ::halo::mistral5::kernels::iq_native_single_w2_grouped_dev(
+        const bool aq_ok = m5k::iq_native_act_quant_grouped_dev(h_dev, &f.plan->n_vram, entries, hq_dev, nullptr);
+        const bool w2_ok = m5k::iq_native_single_w2_grouped_dev(
             w2_type, rb2, w1_bytes, f.plan->vram_blobs, f.plan->vram_start, f.plan->vram_count, &f.plan->n_vram_tasks,
             entries, hq_dev, partials_dev, entries, nullptr);
         check(w1_ok && aq_ok && w2_ok, "native IQ devplan calls");
@@ -905,16 +912,7 @@ void test_combined_wait_combine(Fixture& f, std::mt19937& rng) {
     cudaFree(w_d);
 }
 
-}  // namespace
-
-int main() {
-    if (const int status = halo::test::require_gpu()) return status;
-    Fixture f;
-    if (!setup(f)) {
-        std::printf("FAIL fixture setup\n");
-        return 1;
-    }
-    std::mt19937 rng(321);
+void test_mailbox_and_graphs(Fixture& f, std::mt19937& rng) {
     std::vector<uint8_t> blobs((size_t) kExperts * kBlob);
     for (uint8_t& v : blobs) v = (uint8_t) (rng() & 0xff);
     for (int e = 0; e < kExperts; ++e) {
@@ -1373,31 +1371,56 @@ int main() {
         cudaFree(kv_h_new); cudaFree(raw); cudaFree(k); cudaFree(v); cudaFree(sc_old); cudaFree(sc_new);
         cudaFree(nw); cudaFree(nb); cudaFree(cell_dev); cudaFree(idx_old); cudaFree(idx_new); cudaFree(q); cudaFree(w);
     }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    // A sanitizer can serialize the device wait with the host code that acknowledges its mailbox.
+    const bool native_only = argc == 2 && std::strcmp(argv[1], "--native-iq") == 0;
+    if (argc != 1 && !native_only) {
+        std::printf("usage: mistral5_device_moe_gpu_test [--native-iq]\n");
+        return 2;
+    }
+    if (const int status = halo::test::require_gpu()) return status;
+    Fixture f;
+    if (!setup(f)) {
+        std::printf("FAIL fixture setup\n");
+        return 1;
+    }
+    std::mt19937 rng(321);
+    if (!native_only) test_mailbox_and_graphs(f, rng);
     // Native IQ device-planned MoE kernels: plan task ordering, duplicate expert rows, bounds and bitwise parity with
     // the existing grouped single-W path for every supported type pair.
     {
         std::mt19937 iq_rng(777);
-        check(::halo::mistral5::kernels::iq_native_device_plan_supported(16, 16) && ::halo::mistral5::kernels::iq_native_device_plan_supported(17, 16) &&
-                  ::halo::mistral5::kernels::iq_native_device_plan_supported(18, 18) && ::halo::mistral5::kernels::iq_native_device_plan_supported(21, 21) &&
-                  ::halo::mistral5::kernels::iq_native_device_plan_supported(22, 22),
+        check(m5k::iq_native_device_plan_supported(16, 16) && m5k::iq_native_device_plan_supported(17, 16) &&
+                  m5k::iq_native_device_plan_supported(18, 18) && m5k::iq_native_device_plan_supported(21, 21) &&
+                  m5k::iq_native_device_plan_supported(22, 22) && m5k::iq_native_device_plan_supported(39, 18) &&
+                  m5k::iq_native_device_plan_supported(39, 17) && !m5k::iq_native_device_plan_supported(18, 39),
               "native IQ device-plan supported types");
-        check(!::halo::mistral5::kernels::iq_native_device_plan_supported(23, 23) && !::halo::mistral5::kernels::iq_native_device_plan_supported(16, 20) &&
-                  !::halo::mistral5::kernels::iq_native_device_plan_supported(40, 40),
+        check(!m5k::iq_native_device_plan_supported(23, 23) && !m5k::iq_native_device_plan_supported(16, 20) &&
+                  !m5k::iq_native_device_plan_supported(40, 40),
               "native IQ device-plan rejects unsupported types");
-        check(!::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(23, hk::iq_row_bytes(23, kLatent), nullptr, nullptr, nullptr,
+        check(!m5k::iq_native_single_w1_grouped_dev(23, m5k::iq_row_bytes(23, kLatent), nullptr, nullptr, nullptr,
                                                    nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w1 rejects unsupported type");
-        check(!::halo::mistral5::kernels::iq_native_single_w2_grouped_dev(20, hk::iq_row_bytes(20, kHidden), 0, nullptr, nullptr, nullptr,
+        check(!m5k::iq_native_single_w2_grouped_dev(20, m5k::iq_row_bytes(20, kHidden), 0, nullptr, nullptr, nullptr,
                                                    nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w2 rejects unsupported type");
-        check(::halo::mistral5::kernels::iq_native_single_w1_grouped_dev(16, hk::iq_row_bytes(16, kLatent), nullptr, nullptr, nullptr,
+        check(m5k::iq_native_single_w1_grouped_dev(16, m5k::iq_row_bytes(16, kLatent), nullptr, nullptr, nullptr,
                                                   nullptr, nullptr, 0, nullptr, nullptr, 0, nullptr),
               "native IQ devplan w1 no-op");
-        check(::halo::mistral5::kernels::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
+        check(m5k::iq_native_act_quant_grouped_dev(nullptr, nullptr, 0, nullptr, nullptr),
               "native IQ devplan act-quant no-op");
-        for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16}}) {
+        for (auto [w1, w2] : {std::pair<int, int>{16, 16}, {17, 17}, {18, 18}, {21, 21}, {22, 22}, {17, 16},
+                              {39, 18}, {39, 17}, {18, 17}, {21, 17}}) {
             test_native_iq_pair(f, w1, w2, iq_rng);
         }
+    }
+    if (native_only) {
+        if (failures == 0) std::printf("OK native IQ device plan\n");
+        return failures == 0 ? 0 : 1;
     }
     test_plan_parity_all_T(f);
     test_combine_parity_all_T(f, rng);

@@ -489,45 +489,57 @@ int main() {
         }
     }
 
-    {
-        constexpr int n_in = 768, n_out = 64;
-        const size_t rb = halo::kernels::iq_row_bytes(13, n_in);
+    for (const int type : {13, 14}) {
+        const int n_in = type == 13 ? 768 : 3072;
+        constexpr int n_out = 64, max_rows = 8;
+        const size_t rb = halo::kernels::iq_row_bytes(type, n_in);
         std::mt19937 rng(97);
         std::vector<uint8_t> wh(rb * n_out);
         for (auto& b : wh)
             b = (uint8_t) (rng() & 0xff);
         for (int row = 0; row < n_out; ++row)
             for (int blk = 0; blk < n_in / 256; ++blk) {
-                const size_t at = (size_t) row * rb + (size_t) blk * 176;
+                const size_t at = (size_t) row * rb + (size_t) blk * (type == 13 ? 176 : 210);
                 const uint16_t d = (uint16_t) (0x2000u + (rng() & 0x1ffu));
                 const uint16_t m = (uint16_t) (0x2000u + (rng() & 0x1ffu));
-                std::memcpy(&wh[at], &d, 2);
-                std::memcpy(&wh[at + 2], &m, 2);
+                std::memcpy(&wh[at + (type == 13 ? 0 : 208)], &d, 2);
+                if (type == 13) std::memcpy(&wh[at + 2], &m, 2);
             }
-        std::vector<float> xh((size_t) 4 * n_in);
+        std::vector<float> xh((size_t) max_rows * n_in);
         std::normal_distribution<float> nd(0.0f, 1.0f);
         for (auto& v : xh) v = nd(rng);
         uint8_t* dw = dev_alloc(wh);
         float* dx = dev_alloc(xh);
         uint8_t* dxq = nullptr;
         float *dy_ref = nullptr, *dy_nat = nullptr;
-        CK(cudaMalloc((void**) &dxq, (size_t) 4 * (n_in / 32) * 36));
-        CK(cudaMalloc((void**) &dy_ref, (size_t) 4 * n_out * sizeof(float)));
-        CK(cudaMalloc((void**) &dy_nat, (size_t) 4 * n_out * sizeof(float)));
+        CK(cudaMalloc((void**) &dxq, (size_t) max_rows * (n_in / 32) * 36));
+        CK(cudaMalloc((void**) &dy_ref, (size_t) max_rows * n_out * sizeof(float)));
+        CK(cudaMalloc((void**) &dy_nat, (size_t) max_rows * n_out * sizeof(float)));
         cudaStream_t s = nullptr;
         CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
-        halo::kernels::quantize_q8_1_rows(dx, 4, n_in, dxq, s);
+        halo::kernels::quantize_q8_1_rows(dx, max_rows, n_in, dxq, s);
         bool good = true;
-        for (int T = 1; T <= 4 && good; ++T) {
-            halo::kernels::iq_mmvq(13, dw, dxq, dy_ref, n_in, n_out, T, s);
-            halo::kernels::native_q5_k_mmvq(dw, dxq, dy_nat, n_in, n_out, T, s);
+        for (int T = 1; T <= max_rows && good; ++T) {
+            ::halo::mistral5::kernels::iq_mmvq(type, dw, dxq, dy_ref, n_in, n_out, T, s);
+            if (type == 13) halo::kernels::native_q5_k_mmvq(dw, dxq, dy_nat, n_in, n_out, T, s);
+            else halo::kernels::native_q6_k_mmvq(dw, dxq, dy_nat, n_in, n_out, T, s, false);
             CK(cudaStreamSynchronize(s));
             std::vector<float> a((size_t) T * n_out), b(a.size());
             CK(cudaMemcpy(a.data(), dy_ref, a.size() * sizeof(float), cudaMemcpyDeviceToHost));
             CK(cudaMemcpy(b.data(), dy_nat, b.size() * sizeof(float), cudaMemcpyDeviceToHost));
-            good = same_bits(a, b);
+            if (type == 13) good = same_bits(a, b);
+            else {
+                // The Q6_K head partitions one row over multiple warps.
+                for (size_t i = 0; i < a.size(); ++i)
+                    good &= std::abs(a[i] - b[i]) < 0.002f * (1 + std::abs(a[i]));
+                const ::halo::mistral5::kernels::MmvqBatchDesc batch{dw, dy_nat, type, n_out};
+                good &= ::halo::mistral5::kernels::iq_mmvq_batch(dxq, n_in, T, &batch, 1, s);
+                CK(cudaStreamSynchronize(s));
+                CK(cudaMemcpy(b.data(), dy_nat, b.size() * sizeof(float), cudaMemcpyDeviceToHost));
+                good &= same_bits(a, b);
+            }
         }
-        std::printf("native Q5_K vs iq_mmvq T=1..4: %s\n", good ? "ok" : "MISMATCH");
+        std::printf("native Q%d_K vs iq_mmvq T=1..%d: %s\n", type - 8, max_rows, good ? "ok" : "MISMATCH");
         ok = ok && good;
         cudaStreamDestroy(s);
         cudaFree(dw); cudaFree(dx); cudaFree(dxq); cudaFree(dy_ref); cudaFree(dy_nat);

@@ -9,8 +9,8 @@ experts to MXFP4 slots.
 
 A GGUF whose 28 target layers are all MXFP4 becomes a uniform MXFP4 pack, the expert section that
 mistral5.py writes from the checkpoint: every blob is 3,342,336 bytes in the plane layout, and
-`meta.native_experts` is absent.  The loader takes MXFP4 beside IQ only for the MTP layer, so a mix in
-the target layers is refused.  For a split GGUF pass shard 1; the other shards are found beside it.
+`meta.native_experts` is absent. Mixed packs keep the original GGUF blocks for MXFP4 up and IQ down projections.
+For a split GGUF, pass shard 1. The converter finds the other shards beside it.
 
     python3 tools/convert/mistral5_gguf.py --gguf MODEL.gguf --mtp-source MTP.gguf \
         --mmproj MMPROJ.gguf --out PACK.halo
@@ -75,7 +75,7 @@ MXFP4_BYTE_ORDER = ["w1.weight", "w1.weight_scale", "w2.weight", "w2.weight_scal
 # GGUF quantized matrix encodings the runtime's iq_mmvq + MMQ path reads.
 TRUNK_QUANT_TYPES = {
     "IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_NL", "IQ4_XS",
-    "Q2_0", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q5_0", "Q5_1", "Q8_0", "NVFP4",
+    "Q2_0", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q5_0", "Q5_1", "Q8_0", "NVFP4",
 }
 HEAD, HOUSE = 24, 3
 USER_DEFINED_SPECIALS = {"[THINK]", "[/THINK]"}
@@ -283,6 +283,8 @@ def _by_name(tensors) -> dict[str, object]:
     """name -> tensor, its shape without the trailing 1s that some writers pad every tensor to four dimensions with."""
     out = {}
     for t in tensors:
+        if len(t.shape) > 4:
+            raise ConvertError(f"{t.name}: a GGUF tensor cannot have more than four dimensions")
         while len(t.shape) > 1 and t.shape[-1] == 1:
             t.shape.pop()
         out[t.name] = t
@@ -319,8 +321,16 @@ def _hyper_write(q: np.ndarray) -> np.ndarray:
 
 def _hyper_retention(diag: np.ndarray) -> np.ndarray:
     d = diag.astype(np.float64)
+    if diag.dtype == np.float16:
+        if not np.all((d >= np.float16(0.9)) & (d <= 1)):
+            raise ConvertError("FP16 hyper-connection retention factor outside [0.9, 1]")
+        # The kernel rounds the reconstructed factor to BF16. Target the center
+        # of its bin so rounding the stored logit cannot flip an FP16 midpoint.
+        d = np.rint(d * 256) / 256
+        eps = np.finfo(np.float32).eps
+        d = np.clip(d, 0.9 + eps, 1.0 - eps)
     s = (1.0 - d) / 0.1
-    if np.any(s <= 0.0) or np.any(s >= 1.0):
+    if not np.all((s > 0.0) & (s < 1.0)):
         raise ConvertError("hyper-connection retention factor does not map to a finite logit")
     return -np.log(s / (1.0 - s)).astype(np.float32)
 
@@ -949,21 +959,22 @@ class Plan:
         return self._add(out_name, t, op, shape=list(t.shape))
 
     def _hyper(self, out_prefix: str, mix_name: str, read_name: str, write_name: str):
-        mt = self._check(mix_name, [3, 3], {F32})
-        diag = np.frombuffer(_read_bytes(*self.source.abs_range(mix_name)), dtype="<f4").reshape(3, 3)
-        if np.max(np.abs(diag - np.diag(np.diag(diag)))) > 1e-7:
+        mt = self._check(mix_name, [3, 3], {F32, "F16"})
+        dtype = "<f2" if mt.type_name == "F16" else "<f4"
+        diag = np.frombuffer(_read_bytes(*self.source.abs_range(mix_name)), dtype=dtype).reshape(3, 3)
+        if not np.isfinite(diag).all() or np.max(np.abs(diag - np.diag(np.diag(diag)))) > 1e-7:
             raise ConvertError(f"{mix_name}: non-zero off-diagonal hyper-connection mixing is not supported")
         for src, suffix, op in (
             (read_name, "reader.read_logit", "hyper_read"),
             (write_name, "writer.write_logit", "hyper_write"),
             (mix_name, "writer.discount.retention_logit", "hyper_retention"),
         ):
-            t = self._check(src, [3, 3] if src == mix_name else [3], {F32})
+            t = mt if src == mix_name else self._check(src, [3], {F32})
             self._add(out_prefix + suffix, t, op, shape=[3])
 
     def _build(self) -> None:
         matrix_types = {BF16} | TRUNK_QUANT_TYPES
-        self._raw("token_embd.weight", "tok_embeddings.weight", [3072, 262144], {BF16})
+        self._raw("token_embd.weight", "tok_embeddings.weight", [3072, 262144], {BF16, "Q5_K"})
         self._raw("output.weight", "output.weight", [3072, 262144], matrix_types)
         self._f32_bf16("output_norm.weight", "norm.weight", shape=[3072])
         t = self._check("hc_head_read.weight", [3], {F32, BF16})
@@ -983,8 +994,8 @@ class Plan:
                 self._raw_permuted(p + "attn_v.weight", ap + "attention.wv.weight", 64, [3072, 4608], matrix_types)
                 self._raw(p + "attn_gate.weight", ap + "attention.wo_gate.weight", [3072, 1536], matrix_types)
                 self._raw(p + "attn_output.weight", ap + "attention.wo.weight", [1536, 3072], matrix_types)
-                self._raw(p + "ssm_alpha.weight", ap + "attention.w_decay.weight", [3072, 24], {BF16})
-                self._raw_permuted(p + "ssm_beta.weight", ap + "attention.w_beta.weight", 1, [3072, 72], {BF16})
+                self._raw(p + "ssm_alpha.weight", ap + "attention.w_decay.weight", [3072, 24], {BF16, "Q8_0"})
+                self._raw_permuted(p + "ssm_beta.weight", ap + "attention.w_beta.weight", 1, [3072, 72], {BF16, "Q8_0"})
                 self._add(ap + "attention.decay.A_log", self._check(p + "ssm_a.weight", [24], {F32}),
                           "ssm_a_to_log", shape=[24])
                 self._f32_bf16(p + "ssm_dt.bias", ap + "attention.decay.dt_bias", shape=[24])
@@ -1066,9 +1077,11 @@ class Plan:
         matrices = [(e.up_name, e.up_type) for e in self.experts] + [(e.down_name, e.down_type) for e in self.experts]
         other = [(name, kind) for name, kind in matrices if kind != "MXFP4"]
         if other and len(other) != len(matrices):
-            raise ConvertError(f"{len(matrices) - len(other)} of {len(matrices)} target expert matrices are MXFP4 and "
-                               f"{len(other)} are not (first: {other[0][0]}, {other[0][1]}); the engine loads target "
-                               "layers that are all MXFP4 or all IQ")
+            for e in self.experts:
+                if e.down_type == 'MXFP4' or (e.up_type == 'MXFP4' and e.down_type == 'IQ4_XS'):
+                    raise ConvertError(f"{len(matrices) - len(other)} of {len(matrices)} target expert matrices are MXFP4. "
+                                       f"First non-MXFP4: {other[0][0]}. Unsupported pair for {e.down_name}: "
+                                       f"{e.up_type}/{e.down_type}")
 
     def _build_mtp(self) -> None:
         assert self.mtp is not None and self.mtp_path is not None
@@ -1236,8 +1249,7 @@ class Plan:
 
     @property
     def uniform_mxfp4(self) -> bool:
-        """Every target layer is MXFP4 (_build refuses a mix)."""
-        return bool(self.experts) and self.experts[0].up_type == "MXFP4"
+        return bool(self.experts) and all(e.up_type == e.down_type == 'MXFP4' for e in self.experts)
 
     def tensor_chunks(self, spec: OutTensor):
         is_mtp = spec.source_file == "mtp"
@@ -1280,7 +1292,7 @@ class Plan:
         elif spec.op == "hyper_write":
             yield _bf16_bytes(_hyper_write(np.frombuffer(raw, dtype="<f4")))
         elif spec.op == "hyper_retention":
-            vals = np.frombuffer(raw, dtype="<f4").reshape(3, 3)
+            vals = np.frombuffer(raw, dtype="<f2" if t.type_name == "F16" else "<f4").reshape(3, 3)
             yield _bf16_bytes(_hyper_retention(np.diag(vals)))
         elif spec.op == "ssm_a_to_log":
             yield _bf16_bytes(_ssm_a_to_log(np.frombuffer(raw, dtype="<f4")))
@@ -1290,10 +1302,11 @@ class Plan:
             raise ConvertError(f"unknown conversion op {spec.op!r}")
 
     def experts_chunks(self):
+        uniform = self.uniform_mxfp4
         for layer in self.experts:
             up_path, up_off, _ = self.source.abs_range(layer.up_name)
             dn_path, dn_off, _ = self.source.abs_range(layer.down_name)
-            if layer.up_type == "MXFP4":
+            if uniform:
                 yield from _mxfp4_layer_chunks((up_path, up_off), (dn_path, dn_off))
                 continue
             with open(up_path, "rb") as up_fh, open(dn_path, "rb") as dn_fh:
@@ -1464,8 +1477,7 @@ def _new_meta(plan: Plan, gguf_offsets: list[int], gguf_bytes: int, name: str,
                "blob_bytes": mtp.blob_bytes}] if mtp is not None else []),
     }
     if plan.uniform_mxfp4:
-        # The loader reads a pack without native_experts as one 3,342,336-byte blob size for every layer, the MTP
-        # layer included, and refuses an MXFP4 target entry in the list.
+        # The uniform path stores separate code and scale planes for every layer, including MTP.
         del meta["native_experts"]
         meta["experts"]["blob_bytes"] = MXFP4_BLOB_BYTES
         if not any(t.type_name in TRUNK_QUANT_TYPES for t in plan.tensors if t.source_file == "main"):
