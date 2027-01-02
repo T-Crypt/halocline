@@ -95,7 +95,6 @@ Limits: one card, one pack, one fixed prompt and spec-0 correctness comparison; 
 ended with a Berth drain, not a natural stop for requests 27-29. Requests 12-15 of the earlier parallel test failed on
 an older mid-run binary and are not counted here.
 
-Later branch commits after `ac7e849d` through `d0a7ff12` changed only tests and evals; the proof is
-`git diff --stat ac7e849d..d0a7ff12 -- src include serve` (empty). Merging origin/main afterwards adds only commits
-already on origin/main: serve #279, #280, #281 and the GDP kernel fix #285 (origin/main `25b88c58`). The swap-fix
-source and the measured model/swapper code are unchanged from the `ac7e849d` binary.
+Later commits after `ac7e849d` through `d0a7ff12` changed only tests and evals; the proof is
+`git diff --stat ac7e849d..d0a7ff12 -- src include serve` (empty). The merge of origin/main `49f49358` then adds only
+origin/main's serve changes (#279, #281) under `src include serve`; the engine binary sources are unchanged.
