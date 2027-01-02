@@ -1,0 +1,32 @@
+{
+  "repetition": 1,
+  "test": "tg struct",
+  "tok_s": 98.6982,
+  "tokens": 2445,
+  "decode_ms": 24772.5,
+  "drafted": 4515,
+  "accepted": 940,
+  "acceptance_pct": 20.8195,
+  "tokens_per_pass": 1.62458,
+  "mean_draft_len": 2.99801,
+  "finish": "stop",
+  "hit_pct": 50.8167,
+  "hits": 879652,
+  "lookups": 1731030,
+  "windows": 1506,
+  "mean_t": 3.99801,
+  "tokens_per_window": 1.62417,
+  "ms_per_window": 16.4492,
+  "passes_per_s": 60.7932,
+  "mix_verify_ms": 14.8163,
+  "verify_ms_by_t": {
+    "1": 10.705,
+    "4": 14.819
+  },
+  "window_share_by_t": {
+    "1": 0.000664011,
+    "4": 0.999336
+  },
+  "sm_mhz_after": 2715,
+  "mem_mhz_after": 10251
+}

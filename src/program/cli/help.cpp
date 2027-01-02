@@ -134,6 +134,8 @@ void usage() {
                  "                       With --kv-resident and --kv fp16 or int8, each slot streams K/V from RAM.\n"
                  "                       FP16 uses roughly twice as much pinned RAM for K/V as INT8.\n"
                  "                       Batched reads can delay replies and widen streaming gaps.\n"
+                 "                       With two decoders, Mistral5 can draft for one at a time.\n"
+                 "                       Rejected drafts cost time. Three or more decoders skip drafting.\n"
                  "  --prompt-cache-every N  --serve: also checkpoint every N fresh prompt tokens (default 16384, 0 = off)\n"
                  "  --turn-token ID      --serve: the token that opens a chat turn (default the pack's)\n"
                  "  --tail-role-token ID --serve: a turn of this role right before the last turn is left out of\n"

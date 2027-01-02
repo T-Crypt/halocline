@@ -176,13 +176,15 @@ small BF16 matrices); they do not change the MXFP4 experts.
   the default `--suffix-draft 3`, `src/models/mistral5/adapter.cpp:151-153`) two starts of the same binary can
   differ: `draft_costs` is forced to `measured` (`adapter.cpp:88`), so wall-clock round times pick the window width
   and the verify shape moves with the clock (the #204 mechanism, `docs/changelog/0.5.3.md`; `docs/configuration/index.md`
-  says Mistral5 always measures round times). Drafting on against `--spec 0` also differs on short prompts because
-  `max_window() > 1` reads prompt spans up to `--short-read` through decode windows
-  (`src/program/serve/session_engine.cpp:1630,1655`) instead of prefill, and because row arithmetic depends on the
-  window width (FP8 attention split counts `src/models/mistral5/model.cpp:2974-2977`; MoE T=1 against T>1 dispatch
-  `src/models/mistral5/expert_group.hpp:386`). The corrected gate procedure pins the configuration and the measured
+  says Mistral5 always measures round times). Drafting can also differ from `--spec 0` on short prompts.
+  With `max_window() > 1`, `SessionRequest::read_short_span` uses decode windows up to `--short-read` instead of prefill.
+  Width affects FP8 attention splits (`src/models/mistral5/model.cpp:2974-2977`) and single-row versus multi-row
+  expert dispatch (`src/models/mistral5/expert_group.hpp:386`).
+  The corrected gate procedure pins the configuration and the measured
   arms read GREEDY IDENTICAL: two `--spec 0` starts, two `--spec 4 --draft-window 4 --suffix-draft 0` starts, and
   pinned `--spec 4` against `--spec 0 --short-read 0`. The unpinned `--spec 4` two-start arm still differs (struct
   token 243), so the invariant is greedy identity for a fixed execution configuration. Pin the width with
   `--draft-window N --suffix-draft 0` and the prompt path with `--short-read 0` before comparing greedy runs.
 - The MXFP8 path is weight-only (arm W), and its decode kernel is scalar fp32.
+- [Paired decoding](../../evals/2027-01-02/paired-mtp/) changes verification width, not the target acceptance rule.
+  A different width can change rounding. Pinned solo identity does not establish identical replies at different batch widths.

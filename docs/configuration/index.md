@@ -191,7 +191,8 @@ Grouped prompt experts use one BF16 activation term by default, and `--diag-mist
 
 ## Drafting
 
-Unless `relaxed-drafting` is on, output is exactly plain decoding's.
+Unless `relaxed-drafting` is on, the target verifies each draft. On Mistral5, different window widths can
+change [floating-point rounding](../precision/mistral5.md).
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
@@ -205,9 +206,11 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 | `route-tail-skip` | engine (`[R]`) | `true` or 1 to 9 | off | Flash-Next only. **Changes output.** Skips experts no GPU holds when they rank R or lower in every window entry. Needs the device MoE tail. |
 | `route-prior` | engine (`[LAMBDA]`) | `true` or 0 to 16 | off | Flash-Next only. **Changes output.** Adds LAMBDA to held experts' router logits. Needs the device MoE tail. |
 
-Mistral5 drafts with MTP when one slot is active and the policy predicts a gain. With two or more active slots,
-verification rows compete with fresh batch rows for MoE misses, so the batch path leaves MTP idle and keeps the
-non-drafting rate. Output is unchanged either way.
+Mistral5 counts slots that are decoding, not idle slots or prompt reads. A single decoder uses its usual window policy.
+With two decoders, one can draft while both keep a target row. The scheduler gives priority to the eligible decoder
+that has waited longer. It tracks the fraction of generated drafts that survive, including predictions discarded before verification.
+Below half, a slot waits at least 16 paired rounds between attempts. With three or more decoders, MTP keeps its history but
+does not draft. Verification can slow both replies when few predictions survive. See [paired decoding](../../evals/2027-01-02/paired-mtp/).
 
 ## Parallel slots
 

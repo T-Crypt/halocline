@@ -1,0 +1,82 @@
+CPU: ctest -L cpu
+147 passed, including paired_draft_test
+
+tools/verify.sh build (exit 1)
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+
+Unmodified upstream platform check:
+platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
+platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
+platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
+
+server suite
+Ran 1275 tests in 495.348s
+
+OK (skipped=8)
+
+tool tests
+Ran 106 tests in 4.600s
+
+OK (skipped=1)
+
+converter tests
+Ran 258 tests in 20.732s
+
+OK (skipped=4)
+
+migration tests
+Ran 9 tests in 0.021s
+
+OK
+
+long-context gate tests
+Ran 23 tests in 1.937s
+
+OK
+
+depth KLD tests
+Ran 10 tests in 0.001s
+
+OK
+
+console, console page and figures
+Ran 77 tests in 77.057s
+OK
+
+site/extract.py --check
+data current: 14 files, 1551 sourced values
+
+site tests before the site build
+test_every_line_source_states_its_value (test_extract.DataFileTests.test_every_line_source_states_its_value) ... ok
+Ran 45 tests in 0.522s
+OK (skipped=3)
+
+site/build.py
+built 9 pages from 1551 sourced values
+
+site tests after the site build
+Ran 45 tests in 0.591s
+OK
+
+Supplemental console tests emitted ResourceWarning messages for open resources.

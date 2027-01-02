@@ -1,0 +1,8 @@
+mistral5_mtp_history_rows_parity_test memcheck exit 0: ERROR SUMMARY: 0 errors
+mistral5_mtp_history_rows_parity_test initcheck exit 0: ERROR SUMMARY: 0 errors
+mistral5_gdp_window_test memcheck exit 0: ERROR SUMMARY: 0 errors
+mistral5_gdp_window_test initcheck exit 99: ERROR SUMMARY: 27072 errors
+Base and candidate executable: 160653496bd57f15368d6874ba531739b899a80f2324729fc63f80d6ccaff664
+========= Uninitialized __global__ memory read of size 16 bytes
+=========     at halo::models::mistral5::kernels::<unnamed>::gdp_tc_stage_b_kernel(const halo::models::mistral5::kernels::<unnamed>::PackedPre *, const float *, const float *, float *, int, int, float *)+0x3080
+=========     by thread (272,0,0) in block (0,0,0)

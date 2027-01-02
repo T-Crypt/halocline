@@ -665,10 +665,10 @@ keeps the borrowed slots as free slots and decode admits needed experts lazily f
 2.1 GiB refill or synchronous RAM-home compaction runs inside decode. With `--spec 0` the loader skips every
 `mtp_*` tensor and maps only the 28 target expert layers. With `--spec 4` it maps the MTP layer and its initial
 64-slot draft quota. Server mode applies the adaptive expert tier every decode window with up to 16 swaps and decay
-0.85; the saved expert-profile file is loaded on start when present. MTP drafts when one slot is active; with two
-or more active slots verification rows compete with fresh batch rows, so the server leaves MTP idle and preserves
-the non-drafting rate. Drafter history stays current through those windows, so drafting resumes when one slot is
-active again.
+0.85. The server loads the saved expert profile on startup when present.
+In this earlier run, only a single active slot used MTP. With multiple active slots, verification rows competed
+with fresh batch rows for the same experts. The server skipped drafting but kept the history current until
+a single decoder remained.
 
 Live compact-pack measurements after the native-expert grouped/CPU/stream/MTP-tail fixes: a 26-token prompt
 streamed 128 tokens at 181.5 tok/s on a warm repeat (127.5 tok/s cold first request) with 54/102 MTP drafts
@@ -810,9 +810,9 @@ The earlier 60 GB MXFP4-pack deployment selected
 `--draft-vocab DRAFT_VOCAB.bin`,
 `--expert-profile-save PROFILE.prof`, and
 `--gpu 0`. The default `--trunk bf16x` keeps near-lossless 11.5 bpw blocks of the stored BF16 trunk; `--trunk bf16` keeps the stored weights unchanged and `--trunk mxfp8` is an opt-in lossy runtime quantization path.
-MTP drafts when one slot is active; with two or more active slots verification rows compete with fresh batch rows,
-so the server leaves MTP idle and preserves the non-drafting rate. Drafter history stays current through those
-windows, so drafting resumes when one slot is active again. It does not select `vision-weights` or `prefill-cpu-share`. At startup the engine reports split-BF16 plus Q8_0 MMQ tensor
+In this earlier run, MTP kept its history current but drafted only for a single decoder.
+The command does not select `vision-weights` or `prefill-cpu-share`.
+At startup the engine reports split-BF16 plus Q8_0 MMQ tensor
 prefill, the resident RAM mode, `kv=fp8`, `kv-resident=5120`, `indexer elastic floor 4096
 cells`, `prefill block: 16384 rows (auto)`, `borrowed prefill scratch 4395.5 MiB`, an expert cache of
 4,813 slots (14.98 GiB), and 11 CPU expert workers. With `--spec 0` the loader
@@ -1402,7 +1402,9 @@ The model rejects batches that exceed the verification budget before changing se
 If another verification starts before settlement, the model copies the pending rollback rows to private device memory.
 `verify_state_bytes` gives 30.1875 MiB per pending row, up to 211.3125 MiB for an unresolved eight-row window.
 Sequential verification needs no copy.
-MTP drafting runs only with one active slot. Batch decode maintains draft history for the return to one slot.
+MTP drafting previously ran only with one active slot. [Paired decoding](../evals/2027-01-02/paired-mtp/) reserves
+space for one draft chain before starting it. The other decoder retains its target row. Larger batches keep the
+drafter history without generating drafts.
 A completed admission discards its stop request. A continuing batch retains the prompt checkpoint even before its first token.
 For windows with at least 32 entries, grouped MXFP4 shares a repeated expert blob across up to 4 rows.
 Small projection windows reuse one activation load across two or four output rows per warp.

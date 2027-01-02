@@ -1,0 +1,66 @@
+Base: 107ff0c6954ec1885970a2fda50bfec1cc302f5d
+Candidate native changes from that base (SHA-256):
+381688a136191a264baf2aaceaaeb4d9c7bf46886bd78451e68c00923d99a9c1  CMakeLists.txt
+63c5ccd730ae3c00e0227c4c63c85d5f9e64dfd978e850d99e5aeb2e17898a08  src/program/cli/help.cpp
+fc1592b360972de507c9e307c2800bc28481bddc52e5cf8fb465f6b857d19397  src/program/serve/session_engine.cpp
+90a7c4bf9a25d3c33aac7a5813c125858975c077a4f614ea3b4f078b25146b0c  tests/program/paired_draft_test.cpp
+Release sm_89, all adapters, BUILD_TESTING=ON, WERROR=OFF
+Linux x86_64, Ryzen 9 7950X3D, RTX 4090 at 450 W, CUDA 13.5, GCC 16.2.1
+Service before ABBA: Fri 2027-01-01 20:29:22 EST NRestarts=12
+Mistral 5 pack: NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.halo SHA-256 53d5964bc5eb9804059dc49a1120ac8c987a3c00e83767e33131f095e4c57178
+Base engine: a858f1fd7c8969d7e11de41f5aeb2c651f73d0ee590fe1692544888c34fee158
+Candidate engine: bc0a34bb0befa3b676232fa00e24b046b7ebeaeb92edd99f0538ffc00978b13a
+Candidate bench: 017d22494be81789273b1e7610ba7c4377994ff744591c6e925c5dcbb74f7479
+Expert profile SHA-256: 6fbb41bb8045aaaf133cdb362ad89d497470657265f39b15cf7fe5496673eb70
+ABBA flags after --expert-profile PROFILE: --resident-experts --expert-cache 6300 --adapt-swaps 0 --trunk bf16 --max-context 8192 --kv bf16 --prefill 512 --short-read 0 --batch 4 --spec 3 --suffix-draft 0 --prompt-cache 0
+CPU IDs: 2,3,4,5,6,7,10,11,12,13,14,15
+
+Ninja: all targets, exit 0, 16 incremental steps
+CUDA objects: 149 byte-identical, no changed GPU code
+Engine .nv_fatbin: c53781d665f810862462b12089fb027e1a739ae0720c60891b363ff685d6b8ae
+
+first
+Service before ABBA: Fri 2027-01-01 20:29:22 EST NRestarts=12
+A1 2027-01-02T01:31:38.672956+00:00 load [1.923828125, 2.03271484375, 1.6943359375]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 10.7 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+B1 2027-01-02T01:32:14.841654+00:00 load [3.3857421875, 2.35302734375, 1.8134765625]
+PCIe probe: 11.9 GB/s, pcie_frac 0.33
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 7.7 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+B2 2027-01-02T01:32:47.180045+00:00 load [3.7529296875, 2.52880859375, 1.88916015625]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 7.5 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+A2 2027-01-02T01:33:16.620616+00:00 load [3.47802734375, 2.5615234375, 1.9189453125]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 9.2 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+
+second
+Service before ABBA: Fri 2027-01-01 20:39:26 EST NRestarts=15
+A1 2027-01-02T01:41:40.664737+00:00 load [2.462890625, 2.4814453125, 2.13720703125]
+PCIe probe: 6.8 GB/s, pcie_frac 0.19
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 10.9 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+B1 2027-01-02T01:42:16.939441+00:00 load [3.79052734375, 2.78369140625, 2.2490234375]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 8.1 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+B2 2027-01-02T01:42:46.636162+00:00 load [3.5009765625, 2.79248046875, 2.26708984375]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 7.7 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache
+A2 2027-01-02T01:43:17.112666+00:00 load [3.814453125, 2.92626953125, 2.32763671875]
+PCIe probe: 26.8 GB/s, pcie_frac 0.55
+halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64, shared by 4 sessions
+halo mistral5: profile: pre-filled 6300 slots in 10.4 s; slot verified
+halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache

@@ -22,9 +22,9 @@ A prompt is read on its own thread beside the decoding slots. A waiting request 
 read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
 reserved slot.
 
-Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or more active slots it skips MTP
-drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
-at the non-drafting rate and output is unchanged.
+Mistral5 uses MTP with one decoder. With two decoders, it can draft for one request at a time.
+This can speed up predictable replies, but rejected drafts cost time for both requests.
+Three or more decoders skip drafting. See the [scheduling rule](configuration/index.md#drafting).
 
 On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
 Each slot keeps its own position, cache and checkpoints. Mistral5 uses the planned prompt block, capped at 16,384 rows per pass.

@@ -1,0 +1,18 @@
+red paired_draft_test
+FAIL reserve one three-row window before drafting
+FAIL both nonadjacent decoders use the budget
+FAIL both nonadjacent decoders use the budget
+FAIL pause after rejected drafts
+FAIL retry both decoders after the pause
+FAIL a new request does not inherit a pause
+FAIL pause after unused drafts
+FAIL retry both decoders after the pause
+FAIL a new request does not inherit a pause
+FAIL respect row, state, MTP, context and output limits at draft start
+FAIL respect row, state, MTP, context and output limits at draft start
+FAIL respect row, state, MTP, context and output limits at draft start
+FAIL respect row, state, MTP, context and output limits at draft start
+FAIL respect row, state, MTP, context and output limits at draft start
+paired_draft_test: 14 failures
+green paired_draft_test
+paired_draft_test: 0 failures
