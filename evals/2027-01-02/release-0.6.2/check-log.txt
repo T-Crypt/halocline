@@ -1,0 +1,40 @@
+bundle verified 2346796dc5fd
+berth: waiting: next in line: waiting for m5-repro [foreground, releasing] to free memory
+berth: granted night-gates-1428
+[00] long 0 status=200 prompt=31719 out=402 ok=True dt=64.61
+[00] long 1 status=200 prompt=31615 out=311 ok=True dt=10.85
+[00] long 2 status=200 prompt=31705 out=357 ok=True dt=12.03
+[00] long 3 status=200 prompt=31574 out=286 ok=True dt=10.73
+[00] long 4 status=200 prompt=31548 out=293 ok=True dt=10.87
+[00] long 5 status=200 prompt=31715 out=419 ok=True dt=12.51
+[00] long 6 status=200 prompt=31715 out=258 ok=True dt=10.3
+[00] long 7 status=200 prompt=31645 out=213 ok=True dt=9.71
+[00] long 8 status=200 prompt=31575 out=286 ok=True dt=10.88
+[00] long 9 status=200 prompt=31693 out=340 ok=True dt=11.73
+[00] two-session 0 peak=2 A=True B=True
+[00] two-session 1 peak=2 A=True B=True
+[00] two-session 2 peak=2 A=True B=True
+[00] two-session 3 peak=2 A=True B=True
+[00] two-session 4 peak=2 A=True B=True
+[00] cold-B 0 decoded=True a_alive=True A=True B=True B_dt=8.08
+[00] cold-B 1 decoded=True a_alive=True A=True B=True B_dt=8.11
+[00] cold-B 2 decoded=True a_alive=True A=True B=True B_dt=8.15
+[00] cold-B 3 decoded=True a_alive=True A=True B=True B_dt=8.28
+[00] cold-B 4 decoded=True a_alive=True A=True B=True B_dt=8.14
+[00] cold-B 5 decoded=True a_alive=True A=True B=True B_dt=8.26
+[00] cold-B 6 decoded=True a_alive=True A=True B=True B_dt=8.27
+[00] cold-B 7 decoded=True a_alive=True A=True B=True B_dt=8.37
+[00] cold-B 8 decoded=True a_alive=True A=True B=True B_dt=8.33
+[00] cold-B 9 decoded=True a_alive=True A=True B=True B_dt=8.34
+[00] cold-B 10 decoded=True a_alive=True A=True B=True B_dt=8.24
+[00] cold-B 11 decoded=True a_alive=True A=True B=True B_dt=8.27
+[00] cold-B 12 decoded=True a_alive=True A=True B=True B_dt=8.25
+[00] cold-B 13 decoded=True a_alive=True A=True B=True B_dt=8.34
+[00] cold-B 14 decoded=True a_alive=True A=True B=True B_dt=8.27
+[00] cold-B 15 decoded=True a_alive=True A=True B=True B_dt=8.38
+[00] cold-B 16 decoded=True a_alive=True A=True B=True B_dt=8.24
+[00] cold-B 17 decoded=True a_alive=True A=True B=True B_dt=8.39
+[00] cold-B 18 decoded=True a_alive=True A=True B=True B_dt=8.36
+[00] cold-B 19 decoded=True a_alive=True A=True B=True B_dt=8.43
+[00] greedy_256={'ok': True, 'tokens': 256, 'recorded_tokens': 256, 'first_diff': None, 'ids_head': [117667, 1398, 1398, 1398, 3559, 1587, 1046, 117667], 'recorded_head': [117667, 1398, 1398, 1398, 3559, 1587, 1046, 117667], 'record': '/home/tcrypt/halo-gates/m5-reliability/runs/correct-fix-on/result.json'}
+[00] RESULT all_pass=True results=/home/tcrypt/halo-gates/rc062c-check/bin/results.json

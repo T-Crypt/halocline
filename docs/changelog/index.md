@@ -8,6 +8,7 @@ Releases, newest first. Versions are 0.x: a minor release adds a model or anothe
 
 | Release | Date | Summary |
 | --- | --- | --- |
+| [0.6.2](0.6.2.md) | 2027-01-02 | Mistral 5 adaptive expert swap reliability (#276, #287) and glass-box water column (#286, #288); server fixes (#279, #280, #281); GDP prefill vector (#285). |
 | [0.6.1](0.6.1.md) | 2027-01-01 | Console patch: the glass-box water column survives a torn telemetry read or a skipped frame, and empty states name why no page is shown. |
 | [0.6.0](0.6.0.md) | 2026-12-31 | Mistral 5 Nano joins `main` with its own adapter; a glass-box console telemetry page and Halocline column; exact speculative sampling and drawn drafts on the sparse path; prefill workspace sharing; the mixed mid-chain triple; A3B MoE tail at n_ff 512 including UD-IQ4_XS; the server batch (#260-#274). |
 | [0.5.5](0.5.5.md) | 2026-12-29 | Repeated greedy requests give the same answer by default on the 27B; small tool schemas can no longer hold the engine; retries on the 27B reuse more of the conversation; less VRAM beside the experts on the sparse models. |

@@ -7,7 +7,7 @@
   It runs sparse and dense model families and records the measured cost of every compression step.
 </p>
 <p align="center">
-  <code>status: pre-alpha</code> &nbsp; <code>version: 0.6.1</code> &nbsp; <code>target: Ada sm_89, one GPU</code> &nbsp; <code>models: Qwen4, Mistral 5</code> &nbsp; <code>licence: MIT</code>
+  <code>status: pre-alpha</code> &nbsp; <code>version: 0.6.2</code> &nbsp; <code>target: Ada sm_89, one GPU</code> &nbsp; <code>models: Qwen4, Mistral 5</code> &nbsp; <code>licence: MIT</code>
 </p>
 <p align="center">
   <a href="https://github.com/sponsors/T-Crypt"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
@@ -44,6 +44,16 @@ including uncensored variants, run through the same architecture adapters from t
 
 ## Releases
 
+**0.6.2** (2027-01-02): Mistral 5 adaptive expert swap reliability and the Mistral 5 glass-box water column, with
+server fixes and a GDP prefill initialization fix; the full entry is [docs/changelog/0.6.2.md](docs/changelog/0.6.2.md).
+
+- Adaptive expert swaps no longer keep stale slot mappings after a VRAM shrink and regrowth: wrong expert bytes and
+  the `cannot keep an evicted expert in RAM` failure are fixed (#276, #287).
+- The console shows the Mistral 5 glass-box water column; the shared telemetry mapping uses the platform boundary
+  (#286, #288).
+- Buffered and streaming tool progress in `/slots`, less repeated prompt and stream work, recent session slots
+  protected on reuse, and the GDP prefill vector initialized (#279, #280, #281, #285).
+
 **0.6.1** (2027-01-01): a console patch release; the full entry is [docs/changelog/0.6.1.md](docs/changelog/0.6.1.md).
 
 - The glass-box water column stays live after a torn telemetry read or a skipped stream frame, and empty states name
@@ -74,7 +84,7 @@ BF16 KV, 0.00150 / 98.37% with FP8 KV. Section A (Qwen regression against v0.5.5
 24,576 nonzero cells). The spec-stack `sampling_dist` arms and the prefill-stack extra runs are still finishing. The
 changelog lists what is measured and what is not.
 
-**Pending levers (after 0.6.1):** include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
+**Pending levers (after 0.6.2):** include the 2-bit head shortlist, dual-stream overlap, weighted per-layer `.prof`,
 GDP mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, the DFlash2 drafter, #251,
 a 27B drafter, and the A3B-Halo-24GB recipe and imatrix. Mistral 5 is the new family in 0.6.0. Muse-Glimmer-1.5 dense
 follows later on the 27B dense line. DeepSeek and NVIDIA model families are not planned for main soon, until they run
