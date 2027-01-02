@@ -1,0 +1,160 @@
+{
+ "done": [
+  5
+ ],
+ "results": {
+  "1": {
+   "a1": {
+    "status": 503,
+    "dt": 22.5,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "b1": {
+    "status": 503,
+    "dt": 22.5,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": false
+  },
+  "2": {
+   "a1": {
+    "status": 200,
+    "dt": 58.1,
+    "prompt_tokens": 31669,
+    "completion_tokens": 202,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words without a clear request. What would you like me to do wit",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 58.5,
+    "prompt_tokens": 31649,
+    "completion_tokens": 243,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long passage of largely random word sequences, but there\u2019s no specific question. What would y",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": false
+  },
+  "3": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 503,
+    "dt": 59.4,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "b1": {
+    "status": 503,
+    "dt": 14.9,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": false
+  },
+  "4": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 503,
+    "dt": 59.8,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "b1": {
+    "status": 503,
+    "dt": 15.6,
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "finish_reason": null,
+    "content_head": "",
+    "ok": false,
+    "error": "{\"error\": {\"message\": \"the engine stopped unexpectedly (exit code 1); the next request restarts it\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": false
+  },
+  "5": {
+   "a1": {
+    "status": 200,
+    "dt": 44.6,
+    "prompt_tokens": 682,
+    "completion_tokens": 187,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a string of unrelated words. What would you like me to do with it\u2014clean it up, summarize it, tu",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 45.6,
+    "prompt_tokens": 693,
+    "completion_tokens": 251,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message contains randomly assembled words rather than a clear request. What would you like me to do w",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  }
+ }
+}

@@ -1,0 +1,6 @@
+ready
+commit ac7e849d591dd536b6877f8cb60e443b6eb50dbf
+branch fix/m5-reliability
+build /mnt/build/m5-fix (Ninja, Release, HALO_PORTABLE=ON, sm_89, mistral5;qwen4exp;qwen35)
+halocline /mnt/build/m5-fix/bin/halocline sha256 80339c241d918b393c8ed40317d0d415907cdf5d0a40969074fe42f762ee69f1
+halocline-bench /mnt/build/m5-fix/bin/halocline-bench sha256 a0d0d1275bde9523baa592c6fc5eec9e75229c7c68d9a8f42590215d9b55ce5b

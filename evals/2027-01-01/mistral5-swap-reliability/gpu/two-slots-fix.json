@@ -1,0 +1,611 @@
+{
+ "done": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20
+ ],
+ "results": {
+  "1": {
+   "b1": {
+    "status": 200,
+    "dt": 21.7,
+    "prompt_tokens": 31650,
+    "completion_tokens": 279,
+    "finish_reason": "stop",
+    "content_head": "It looks like a long passage of mostly random words, with no clear question or request. What would you like me to do wit",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 22.1,
+    "prompt_tokens": 31728,
+    "completion_tokens": 286,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words rather than a clear request or question.\n\nWhat would you ",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "2": {
+   "b1": {
+    "status": 200,
+    "dt": 19.7,
+    "prompt_tokens": 31649,
+    "completion_tokens": 276,
+    "finish_reason": "stop",
+    "content_head": "It looks like the message is mostly random word salad, with no clear question or instruction. What would you like me to ",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 20.3,
+    "prompt_tokens": 31669,
+    "completion_tokens": 285,
+    "finish_reason": "stop",
+    "content_head": "I see a very long passage of mostly random or placeholder words, but no specific request. What would you like me to do w",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "3": {
+   "a1": {
+    "status": 200,
+    "dt": 20.7,
+    "prompt_tokens": 31526,
+    "completion_tokens": 320,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long passage of mostly random or machine-generated words, but there\u2019s no clear question or in",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 20.9,
+    "prompt_tokens": 31731,
+    "completion_tokens": 321,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a very long string of unrelated words rather than a coherent question or passage. What would yo",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "4": {
+   "a1": {
+    "status": 200,
+    "dt": 19.4,
+    "prompt_tokens": 31738,
+    "completion_tokens": 253,
+    "finish_reason": "stop",
+    "content_head": "This appears to be a very long passage of randomly generated words rather than coherent prose, and there\u2019s no clear requ",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 20.1,
+    "prompt_tokens": 31723,
+    "completion_tokens": 286,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words rather than a clear question or coherent text. What would",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "5": {
+   "b1": {
+    "status": 200,
+    "dt": 20.0,
+    "prompt_tokens": 31621,
+    "completion_tokens": 271,
+    "finish_reason": "stop",
+    "content_head": "I\u2019m not sure what you\u2019d like me to do with this. It appears to be a long sequence of unrelated words rather than a clear",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 20.6,
+    "prompt_tokens": 31648,
+    "completion_tokens": 300,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long block of unrelated words rather than a clear question. What would you like me to do with",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "6": {
+   "b1": {
+    "status": 200,
+    "dt": 21.1,
+    "prompt_tokens": 31703,
+    "completion_tokens": 316,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long, repetitive string of mostly unrelated words and doesn\u2019t include a clear question. ",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 21.3,
+    "prompt_tokens": 31650,
+    "completion_tokens": 305,
+    "finish_reason": "stop",
+    "content_head": "It looks like this is mostly random word salad rather than a clear request. What would you like me to do with it\u2014summari",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "7": {
+   "a1": {
+    "status": 200,
+    "dt": 19.5,
+    "prompt_tokens": 31608,
+    "completion_tokens": 254,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a very long passage of mostly random words, but there\u2019s no clear question or request. What woul",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 20.0,
+    "prompt_tokens": 31599,
+    "completion_tokens": 273,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long string of unrelated words rather than a clear question. What would you like me to do wit",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "8": {
+   "b1": {
+    "status": 200,
+    "dt": 18.7,
+    "prompt_tokens": 31672,
+    "completion_tokens": 180,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words rather than a clear question. What would you like me to d",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 21.1,
+    "prompt_tokens": 31573,
+    "completion_tokens": 401,
+    "finish_reason": "stop",
+    "content_head": "It looks like the message is mostly garbled or randomly generated word sequences rather than coherent prose.\n\nWhat would",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "9": {
+   "a1": {
+    "status": 200,
+    "dt": 19.5,
+    "prompt_tokens": 31630,
+    "completion_tokens": 251,
+    "finish_reason": "stop",
+    "content_head": "I\u2019m not sure what you\u2019d like me to do with this text. It appears to be random, repetitive word sequences rather than a c",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 20.0,
+    "prompt_tokens": 31682,
+    "completion_tokens": 259,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a stream of unrelated words rather than a clear question or request. What would you like m",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "10": {
+   "b1": {
+    "status": 200,
+    "dt": 21.3,
+    "prompt_tokens": 31676,
+    "completion_tokens": 336,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long passage of random, ungrammatical words, but there isn\u2019t a clear question or request in i",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 22.1,
+    "prompt_tokens": 31668,
+    "completion_tokens": 370,
+    "finish_reason": "stop",
+    "content_head": "I received the text, but it appears to be a long sequence of unrelated words rather than a coherent passage, and there\u2019s",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "11": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 20.0,
+    "prompt_tokens": 31576,
+    "completion_tokens": 280,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words rather than a clear request. What would you like me to do",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 13.3,
+    "prompt_tokens": 31695,
+    "completion_tokens": 275,
+    "finish_reason": "stop",
+    "content_head": "It looks like a long passage of random or corrupted word sequences, with no clear question or coherent narrative.\n\nWhat ",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "12": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 21.2,
+    "prompt_tokens": 31704,
+    "completion_tokens": 322,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long block of random or garbled words without a clear request. What would you like me to do w",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 16.4,
+    "prompt_tokens": 31650,
+    "completion_tokens": 442,
+    "finish_reason": "stop",
+    "content_head": "It looks like you've pasted a block of text that appears to be randomly generated or incoherent\u2014it consists of common En",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "13": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 19.2,
+    "prompt_tokens": 31674,
+    "completion_tokens": 243,
+    "finish_reason": "stop",
+    "content_head": "It looks like a long sequence of unrelated words rather than a clear request. What would you like me to do with it\u2014summa",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 12.9,
+    "prompt_tokens": 31612,
+    "completion_tokens": 278,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message contains a long string of unrelated words and no clear request. Was it pasted by mistake, or ",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "14": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 19.4,
+    "prompt_tokens": 31642,
+    "completion_tokens": 251,
+    "finish_reason": "stop",
+    "content_head": "It looks like the text is mostly random word salad, with no clear question or request. What would you like me to do with",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 12.8,
+    "prompt_tokens": 31695,
+    "completion_tokens": 266,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is mostly random word salad and doesn\u2019t include a clear question or request. What would you l",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "15": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 20.6,
+    "prompt_tokens": 31684,
+    "completion_tokens": 290,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a long string of unrelated words rather than a coherent request. What would you like me to",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 14.2,
+    "prompt_tokens": 31689,
+    "completion_tokens": 312,
+    "finish_reason": "stop",
+    "content_head": "This appears to be randomly generated, repetitive \u201cword salad\u201d rather than coherent prose. What would you like me to do ",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "16": {
+   "b1": {
+    "status": 200,
+    "dt": 5.9,
+    "prompt_tokens": 695,
+    "completion_tokens": 219,
+    "finish_reason": "stop",
+    "content_head": "It looks like a random collection of words, and I\u2019m not sure what you\u2019d like me to do with it. Could you clarify whether",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 6.6,
+    "prompt_tokens": 693,
+    "completion_tokens": 283,
+    "finish_reason": "stop",
+    "content_head": "It looks like garbled or randomly generated text rather than a clear request. What would you like me to do with it\u2014summa",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "17": {
+   "a1": {
+    "status": 200,
+    "dt": 5.5,
+    "prompt_tokens": 684,
+    "completion_tokens": 208,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long sequence of unrelated words, but there\u2019s no clear instruction. What would you like me to",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 6.0,
+    "prompt_tokens": 682,
+    "completion_tokens": 255,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long passage of mostly random words rather than coherent prose. What would you like me to do ",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "18": {
+   "b1": {
+    "status": 200,
+    "dt": 5.6,
+    "prompt_tokens": 703,
+    "completion_tokens": 214,
+    "finish_reason": "stop",
+    "content_head": "This looks like a string of unrelated words rather than a clear request. Could you rephrase your question or tell me whe",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 5.9,
+    "prompt_tokens": 697,
+    "completion_tokens": 245,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a block of random or garbled text. What would you like me to do with it\u2014summarize it, clean it ",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "19": {
+   "b1": {
+    "status": 200,
+    "dt": 5.5,
+    "prompt_tokens": 681,
+    "completion_tokens": 207,
+    "finish_reason": "stop",
+    "content_head": "It looks like a random string of words rather than a coherent passage, and I\u2019m not sure what you\u2019d like me to do with it",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 5.6,
+    "prompt_tokens": 679,
+    "completion_tokens": 218,
+    "finish_reason": "stop",
+    "content_head": "I\u2019m not sure what you\u2019d like me to do with this text\u2014it appears to be a random sequence of words. Please clarify whether",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "20": {
+   "a1": {
+    "status": 200,
+    "dt": 6.3,
+    "prompt_tokens": 690,
+    "completion_tokens": 252,
+    "finish_reason": "stop",
+    "content_head": "It looks like a string of random words rather than a clear question or request. What would you like me to do with it\u2014sum",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 7.6,
+    "prompt_tokens": 679,
+    "completion_tokens": 359,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long sequence of mostly unrelated English words rather than a coherent passage. What would yo",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  }
+ }
+}

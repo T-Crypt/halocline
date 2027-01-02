@@ -1,0 +1,29 @@
+{
+ "done": [
+  0,
+  1
+ ],
+ "results": {
+  "0": {
+   "kind": "single",
+   "status": 200,
+   "dt": 13.7,
+   "prompt_tokens": 31685,
+   "completion_tokens": 326,
+   "finish_reason": "stop",
+   "ok": true
+  },
+  "1": {
+   "kind": "single",
+   "status": 500,
+   "dt": 7.9,
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "finish_reason": null,
+   "ok": false,
+   "body_head": "{\"error\": {\"message\": \"mistral5: adaptive expert swap failed: cannot keep an evicted expert in RAM\", \"type\": \"server_error\", \"param\": null, \"code\": \"server_error\"}}"
+  }
+ },
+ "complete": true,
+ "failed": true
+}

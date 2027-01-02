@@ -1,0 +1,158 @@
+{
+ "done": [
+  1,
+  2,
+  3,
+  4,
+  5
+ ],
+ "results": {
+  "1": {
+   "a1": {
+    "status": 200,
+    "dt": 29.3,
+    "prompt_tokens": 31728,
+    "completion_tokens": 254,
+    "finish_reason": "stop",
+    "content_head": "This appears to be a long passage of random or nonsensical word salad rather than coherent text. What would you like me ",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 33.6,
+    "prompt_tokens": 31650,
+    "completion_tokens": 349,
+    "finish_reason": "stop",
+    "content_head": "It looks like a very long passage of mostly random, grammatically incoherent words\u2014\u201cword salad\u201d\u2014with no clear question o",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "2": {
+   "a1": {
+    "status": 200,
+    "dt": 26.6,
+    "prompt_tokens": 31669,
+    "completion_tokens": 212,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long block of random word salad rather than a question. What would you like me to do with it\u2014",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 31.6,
+    "prompt_tokens": 31649,
+    "completion_tokens": 338,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long sequence of unrelated words rather than a specific question. What would you like me to d",
+    "ok": true
+   },
+   "type": "LL",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "3": {
+   "second_arrived_while_decoding": true,
+   "a1": {
+    "status": 200,
+    "dt": 29.3,
+    "prompt_tokens": 31526,
+    "completion_tokens": 256,
+    "finish_reason": "stop",
+    "content_head": "This passage appears to be randomly generated word salad rather than a coherent request. What would you like me to do wi",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 24.2,
+    "prompt_tokens": 31731,
+    "completion_tokens": 270,
+    "finish_reason": "stop",
+    "content_head": "It looks like the pasted text is randomly generated or corrupted\u2014there\u2019s no coherent question or passage to respond to.\n",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "4": {
+   "second_arrived_while_decoding": true,
+   "b1": {
+    "status": 200,
+    "dt": 23.1,
+    "prompt_tokens": 31723,
+    "completion_tokens": 233,
+    "finish_reason": "stop",
+    "content_head": "This looks like a long sequence of unrelated words rather than a coherent passage, and there\u2019s no clear question or requ",
+    "ok": true
+   },
+   "a1": {
+    "status": 200,
+    "dt": 32.3,
+    "prompt_tokens": 31738,
+    "completion_tokens": 333,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a long block of random or generated words rather than a clear request. What would you like me t",
+    "ok": true
+   },
+   "type": "LD",
+   "simultaneous": false,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  },
+  "5": {
+   "a1": {
+    "status": 200,
+    "dt": 17.8,
+    "prompt_tokens": 682,
+    "completion_tokens": 246,
+    "finish_reason": "stop",
+    "content_head": "It looks like you pasted a passage of random word salad rather than a question. What would you like me to do with it\u2014sum",
+    "ok": true
+   },
+   "b1": {
+    "status": 200,
+    "dt": 21.2,
+    "prompt_tokens": 693,
+    "completion_tokens": 338,
+    "finish_reason": "stop",
+    "content_head": "It looks like your message is a string of unrelated words, and I\u2019m not sure what you\u2019d like me to do with it. Could you ",
+    "ok": true
+   },
+   "type": "SS",
+   "simultaneous": true,
+   "max_active_slots": 2,
+   "both_active_observed": true,
+   "active_slot_ids": [
+    0,
+    1
+   ],
+   "ok": true
+  }
+ }
+}

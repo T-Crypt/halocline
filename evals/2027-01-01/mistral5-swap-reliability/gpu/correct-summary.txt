@@ -1,0 +1,15 @@
+Correctness comparison: greedy token IDs, fixed prompt, --spec 0, --kv bf16
+Normal repeat difference first (same arm, same server, repeat vs repeat 0):
+  fix-on fresh: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+  fix-on post: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+  fix-adapt0 fresh: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+  fix-adapt0 post: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+  old-adapt0 fresh: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+  old-adapt0 post: repeats=3 diff_tokens=[0, 0] length_delta=[0, 0] first_diff=[None, None]
+Cross-arm comparison (repeat 0 each):
+  fresh fix-on vs fix-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
+  post fix-on vs fix-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
+  fresh fix-on vs old-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
+  post fix-on vs old-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
+  fresh fix-adapt0 vs old-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
+  post fix-adapt0 vs old-adapt0: diff_tokens=0 length_delta=0 first_diff=None a_at_first=None b_at_first=None
