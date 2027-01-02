@@ -163,6 +163,9 @@ cudaError_t cudaStreamWaitEvent(cudaStream_t, void*, unsigned) { return cudaSucc
 cudaError_t cudaGetLastError() { return cudaSuccess; }
 const char* cudaGetErrorString(cudaError_t) { return "copy error"; }
 cudaError_t cudaMemGetInfo(size_t* f, size_t* t) { *f = 1 << 20; *t = 2 << 20; return cudaSuccess; }
+bool home_reader_pending = false;
+int home_release_unsynced = 0;
+cudaError_t cudaDeviceSynchronize() { home_reader_pending = false; return cudaSuccess; }
 
 namespace halo::core {
 static constexpr int64_t kSlotBytes = 64;
@@ -225,6 +228,7 @@ struct StubSource {
     const uint8_t* blob(int32_t l, int32_t e) { return file[l][e]; }
     bool home_release(int32_t l, int32_t e) {
         if (!has_resident(l, e)) return false;
+        if (home_reader_pending) ++home_release_unsynced;
         held[l][e] = false;
         place_off[l][e] = 0;
         return true;
@@ -509,6 +513,16 @@ int main() {
                   "repeated shrink and regrowth");
             check(usable() == 3, "repeated regrowth keeps all free slots usable");
         }
+    }
+    {
+        Model r;
+        r.expert_source.held[0][0] = true;
+        home_reader_pending = true;
+        home_release_unsynced = 0;
+        std::string e2;
+        check(r.shrink_expert_cache(4 * 64, e2), "shrink with an in-flight home reader");
+        check(!home_reader_pending && home_release_unsynced == 0,
+              "shrink waits for all home readers before releasing a RAM home");
     }
     if (!failures) std::puts("PASS: shrink, regrow and swap sequence");
     return failures != 0;
