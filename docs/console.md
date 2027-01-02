@@ -261,11 +261,12 @@ inside the 28672-cell page and 24576-bit prior map), tiers from VRAM slots and `
 `expert_usage`, and header fields `flags` bit 0 (Mistral 5 layout), `mtp_layer`, `slots_inflight` and
 `inflight_cell[252]` for slots marked `kPendingExpertSlot`. Fields with no Mistral 5 meaning stay zero (loaned bytes, KV
 cells, SSD spill, xq counters, QSA fields, draft window/policy/costs); the deck shows them as not available and overlays
-in-flight target cells. Thread safety: the decode thread copies fixed-size state into a mutex-guarded snapshot at a
-decode boundary under `run_mu` with `try_lock` (it skips when the sampler holds the snapshot and never waits); the
-sampler thread copies only that snapshot and never reads the model's resizable containers. Unwatched cost is one
-relaxed `viewer_ns` load at the boundary. `probe_adapt`, `save_expert_profile` and `restore_cells` now also take
-`run_mu`. Platform code for the shared page lives in `halo::platform::map_shared_page` /
+in-flight target cells. Thread safety: fixed-size state is copied into a mutex-guarded snapshot under `run_mu`: the decode thread at a decode
+boundary and the idle sampler under `run_mu` `try_lock`, so a viewer opening while idle sees current state. Both use
+`try_lock` on the snapshot mutex and skip when busy; the sampler reads live model state only while holding `run_mu`
+(longest hold: one capture, measured host cost ~36 us median / 64 us max with 29x512 arrays and 14848 slots). The
+sampler copies only the snapshot for packing and never reads the model's containers; `Session::init`, `probe_adapt`,
+`save_expert_profile` and `restore_cells` also take `run_mu`. Unwatched cost is one relaxed `viewer_ns` load. Platform code for the shared page lives in `halo::platform::map_shared_page` /
 `unmap_shared_page`, so the platform boundary check passes. qwen4exp keeps
 its behavior through the same `TelemWriter`. Host tests: `telemetry_shm_test` and new `telemetry_m5_test` ok, both also
 clean under ThreadSanitizer with a two-thread real `TelemWriter` test; console tests 61 OK. No GPU run in this change: the live Mistral 5 check belongs to m5-gpu.

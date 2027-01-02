@@ -938,10 +938,11 @@ struct Model {
     uint64_t use_clock = 0;
     std::unique_ptr<CpuExpertPool> cpu_pool;
     std::mutex run_mu;
-    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>).  The decode thread publishes fixed-size state
-    // at a decode boundary under run_mu into a mutex-guarded snapshot (try_lock: it skips when the lock is busy and
-    // never waits for the sampler).  The sampler thread copies only that snapshot and never reads the model's
-    // resizable containers.  With no viewer: one relaxed viewer_ns load at the boundary.
+    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>).  Fixed-size state is published into a
+    // mutex-guarded snapshot under run_mu: the decode thread at a decode boundary and the idle sampler under
+    // run_mu try_lock (so a viewer joining while idle sees current state).  Both use try_lock on the snapshot
+    // mutex and skip when busy, never waiting; the sampler reads live model state only while holding run_mu.
+    // With no viewer: one relaxed viewer_ns load.
     halo::core::TelemWriter telem_{};
     std::mutex telem_snap_mu_;
     TelemSnapshot telem_snap_{};
@@ -1357,7 +1358,13 @@ void Model::telem_init() {
     g_m5_telem_model = this;
     halo::core::progress_hook_fn().store(&m5_telem_progress_hook, std::memory_order_release);
     telem_capture_snapshot(true);   // initial state before the sampler thread starts
-    telem_.start([this] { telem_poll(); });
+    telem_.start([this] {
+        {
+            std::unique_lock<std::mutex> lk(run_mu, std::try_to_lock);
+            if (lk.owns_lock()) telem_capture_snapshot(false);
+        }
+        telem_poll();
+    });
 }
 
 void Model::telem_close() {
@@ -4211,6 +4218,7 @@ public:
     }
 
     bool init(std::string& err) {
+        std::lock_guard<std::mutex> lock(m_->run_mu);
         if (cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking) != cudaSuccess) {
             err = "mistral5: cannot create a CUDA stream";
             return false;

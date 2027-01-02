@@ -5,7 +5,9 @@
 #include "halo/core/telemetry_writer.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -234,11 +236,197 @@ static void test_writer_two_threads() {
     ::unsetenv("HALO_TELEM_PORT");
 }
 
+
+static void telem_capture_into(TelemSnapshot& sn, int state, const std::vector<float>& usage,
+                               const std::vector<uint8_t>& ram, const std::vector<int32_t>& res) {
+    sn.res.fill(-1);
+    sn.at_start.fill(-1);
+    sn.usage.fill(0.0f);
+    sn.ram.fill(0);
+    sn.inflight.fill(0);
+    sn.inflight_count = 0;
+    sn.n_layers = state == 0 ? 28 : 29;
+    sn.n_experts = kTelemExperts;
+    sn.n_routed = 10;
+    sn.mtp_layer = state == 0 ? kTelemNoMtpLayer : 28;
+    const size_t cells = (size_t) sn.n_layers * kTelemExperts;
+    for (size_t i = 0; i < cells; ++i) {
+        sn.res[i] = res[i];
+        sn.usage[i] = usage[i];
+        sn.ram[i] = ram[i];
+        sn.at_start[i] = res[i] >= 0 ? 1 : -1;
+    }
+}
+
+static void test_idle_viewer_sees_current_state() {
+    const int port = 59000 + test_port_offset();
+    const std::string path = telem_path(port);
+    std::remove(path.c_str());
+    const std::string port_text = std::to_string(port);
+    ::setenv("HALO_TELEM_PORT", port_text.c_str(), 1);
+    const size_t cells = (size_t) kTelemCells;
+    std::vector<float> usage(cells, 0.0f);
+    std::vector<uint8_t> ram(cells, 0);
+    std::vector<int32_t> res(cells, -1);
+    res[0] = 0;
+    ram[1] = 1;
+    usage[1] = 3.0f;
+
+    // A stand-in for Model: run_mu serializes state changes, snap_mu guards the finished snapshot, and the
+    // sampler takes run_mu with try_lock exactly as Model::telem_init does.
+    std::mutex run_mu;
+    std::mutex snap_mu;
+    TelemSnapshot snap;
+    TelemSnapshot read;
+    int state = 0;
+
+    TelemWriter w;
+    CHECK(w.open());
+    HaloTelemShm* page = w.page();
+    CHECK(page != nullptr);
+    std::atomic<int> live_captures{0};
+    // Assumes run_mu is held, like Model::telem_capture_snapshot under its callers.
+    const auto capture = [&](bool force) {
+        if (!force) {
+            const uint64_t v = __atomic_load_n(&page->header.viewer_ns, __ATOMIC_RELAXED);
+            if (v == 0) return;   // no viewer: the one relaxed load
+            const uint64_t now = telem_now_ns();
+            if (now < v || now - v > kHaloTelemViewerMaxAgeNs) return;
+            live_captures.fetch_add(1, std::memory_order_relaxed);
+        }
+        std::unique_lock<std::mutex> slk(snap_mu, std::try_to_lock);
+        if (!slk.owns_lock()) return;
+        telem_capture_into(snap, state, usage, ram, res);
+    };
+
+    // Startup snapshot (state 0), before any viewer; force capture like telem_init under run_mu.
+    {
+        std::lock_guard<std::mutex> lk(run_mu);
+        capture(true);
+    }
+    {
+        std::lock_guard<std::mutex> lk(snap_mu);
+        read = snap;
+    }
+    TelemRuntime rt;
+    rt.stage_age_ms = -1;
+    telem_pack_snapshot(*page, read, rt);
+    std::atomic<int> published_layers{0};
+    const auto poll = [&] {
+        HaloTelemShm* p = w.page();
+        if (p == nullptr) return;
+        uint64_t now = 0;
+        if (!w.begin_pack(now)) return;
+        {
+            std::lock_guard<std::mutex> lk(snap_mu);
+            read = snap;
+        }
+        telem_pack_snapshot(*p, read, rt);
+        w.end_pack(now);
+        published_layers.store(read.n_layers, std::memory_order_relaxed);
+    };
+    w.start([&] {
+        {
+            std::unique_lock<std::mutex> lk(run_mu, std::try_to_lock);
+            if (lk.owns_lock()) capture(false);
+        }
+        poll();
+    });
+
+    // Requests run with no viewer: state moves to layer count 29, but no capture happens.
+    {
+        std::lock_guard<std::mutex> lk(run_mu);
+        state = 1;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(live_captures.load(std::memory_order_relaxed) == 0);
+    CHECK(published_layers.load(std::memory_order_relaxed) == 0);
+
+    // A viewer opens while the engine is idle: the sampler captures the current state under run_mu try_lock.
+    for (int i = 0; i < 600 && published_layers.load(std::memory_order_relaxed) != 29; ++i) {
+        __atomic_store_n(&page->header.viewer_ns, telem_now_ns(), __ATOMIC_RELAXED);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(live_captures.load(std::memory_order_relaxed) >= 1);
+    CHECK(published_layers.load(std::memory_order_relaxed) == 29);
+    w.close();
+    // Map the finished page once more and check what it holds.
+    int fd = -1;
+    HaloTelemShm* final_page = telem_map(path.c_str(), fd, false);
+    CHECK(final_page != nullptr);
+    if (final_page != nullptr) {
+        CHECK(final_page->header.n_layers == 29);
+        CHECK(final_page->header.mtp_layer == 28);
+        CHECK((final_page->header.flags & kHaloTelemFlagMistral5) != 0);
+        telem_unmap(final_page, fd);
+    }
+    std::remove(path.c_str());
+    ::unsetenv("HALO_TELEM_PORT");
+}
+
+static bool bench_has_resident(const uint8_t* table, size_t cells, int layer, int expert) {
+    const size_t i = (size_t) layer * kTelemExperts + (size_t) expert;
+    return i < cells && table[i] != 0;
+}
+
+static bool bench_slot_backed(const uint8_t* backed, size_t slots, int32_t slot) {
+    return slot >= 0 && (size_t) slot < slots && backed[slot] != 0;
+}
+
+static void test_capture_cost_full_size() {
+    // Worst-case CPU cost of one capture with the full Mistral 5 arrays: 29 x 512 cells and 14848 slots,
+    // calling the per-cell and per-slot checks through volatile function pointers so they are not inlined.
+    const size_t cells = (size_t) kTelemCells;
+    std::vector<float> usage(cells, 1.5f);
+    std::vector<uint8_t> has_resident(cells, 1);
+    std::vector<int32_t> slot_expert(cells, 7);
+    std::vector<int32_t> slot_layer(cells, 28);
+    std::vector<uint8_t> slot_backed(cells, 1);
+    bool (*const ram_fn)(const uint8_t*, size_t, int, int) = &bench_has_resident;
+    bool (*const backed_fn)(const uint8_t*, size_t, int32_t) = &bench_slot_backed;
+    volatile bool sink = false;
+    TelemSnapshot snap;
+    std::vector<double> us;
+    us.reserve(201);
+    for (int it = 0; it < 201; ++it) {
+        const auto t0 = std::chrono::steady_clock::now();
+        snap.res.fill(-1);
+        snap.at_start.fill(-1);
+        snap.usage.fill(0.0f);
+        snap.ram.fill(0);
+        snap.inflight.fill(0);
+        for (size_t s = 0; s < slot_expert.size(); ++s) {
+            const int32_t l = slot_layer[s], e = slot_expert[s];
+            if (!backed_fn(slot_backed.data(), slot_backed.size(), (int32_t) s)) continue;
+            if (l >= 0 && l < 29 && e >= 0 && e < 512) snap.res[(size_t) l * 512 + (size_t) e] = (int32_t) s;
+        }
+        for (int l = 0; l < 29; ++l) {
+            for (int e = 0; e < 512; ++e) {
+                const size_t i = (size_t) l * 512 + (size_t) e;
+                snap.usage[i] = usage[i];
+                const bool r = ram_fn(has_resident.data(), has_resident.size(), l, e);
+                snap.ram[i] = r ? 1 : 0;
+                snap.at_start[i] = r ? 1 : -1;
+                sink = sink ^ r;
+            }
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        if (it > 0) us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+    }
+    std::sort(us.begin(), us.end());
+    const double median = us[us.size() / 2], p99 = us[us.size() * 99 / 100], max = us.back();
+    std::printf("capture cost: median %.0f us, p99 %.0f us, max %.0f us (29x512, %zu slots)\n", median, p99, max,
+                slot_expert.size());
+    (void) sink;
+}
+
 int main() {
     test_mistralpad_snapshot_pack();
     test_inflight_clamped_to_header_capacity();
     test_writer_gate_and_lifecycle();
     test_writer_two_threads();
+    test_idle_viewer_sees_current_state();
+    test_capture_cost_full_size();
     if (failures) {
         std::fprintf(stderr, "telemetry_m5_test: %d failure(s)\n", failures);
         return 1;
