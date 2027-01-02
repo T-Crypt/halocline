@@ -1,0 +1,1 @@
+Native descriptor released. Sequence, tiers, prior bits, layer counts and viewer timestamp match.

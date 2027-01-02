@@ -1,0 +1,32 @@
+Base native test with the descriptor arguments restored:
+FAIL line 143: telem_map(link.c_str(), second, true) == nullptr
+FAIL line 145: halo::platform::file_size(file, bytes) && bytes == 1
+FAIL line 149: created
+FAIL line 179: viewer == nullptr
+FAIL line 181: page->header.version == kHaloTelemVersion + 1 && telem_viewer_load(page->header) == 888ull
+FAIL line 186: page != nullptr && created
+telemetry_shm_test: 6 failure(s)
+
+Base console tests:
+FAIL: test_short_page_reports_actual_size (test_console.TelemetryDeltaCase.test_short_page_reports_actual_size) (size=0)
+AssertionError: "short page \(0 bytes\)" does not match "cannot mmap an empty file"
+FAIL: test_short_page_reports_actual_size (test_console.TelemetryDeltaCase.test_short_page_reports_actual_size) (size=5)
+AssertionError: "short page \(5 bytes\)" does not match "TEMP/page: short page (0 bytes)"
+FAIL: test_viewer_refuses_symlink (test_console.TelemetryDeltaCase.test_viewer_refuses_symlink)
+AssertionError: OSError not raised
+Ran 2 tests in 0.001s
+FAILED (failures=3)
+
+Candidate:
+platform boundary: ok
+10: telemetry_shm_test: ok
+Native descriptor released. Sequence, tiers, prior bits, layer counts and viewer timestamp match.
+test_bad_magic_is_rejected (console.tests.test_console.TelemetryDeltaCase.test_bad_magic_is_rejected) ... ok
+test_collector_only_touches_page_with_a_viewer (console.tests.test_console.TelemetryDeltaCase.test_collector_only_touches_page_with_a_viewer) ... ok
+test_collector_survives_a_torn_read_and_keeps_the_basis (console.tests.test_console.TelemetryDeltaCase.test_collector_survives_a_torn_read_and_keeps_the_basis) ... ok
+test_short_page_reports_actual_size (console.tests.test_console.TelemetryDeltaCase.test_short_page_reports_actual_size) ... ok
+test_stream_telem_rebuilds_a_full_frame_for_a_skipped_base (console.tests.test_console.TelemetryDeltaCase.test_stream_telem_rebuilds_a_full_frame_for_a_skipped_base) ... ok
+test_viewer_refuses_symlink (console.tests.test_console.TelemetryDeltaCase.test_viewer_refuses_symlink) ... ok
+test_xor_delta_round_trip_and_seqlock (console.tests.test_console.TelemetryDeltaCase.test_xor_delta_round_trip_and_seqlock) ... ok
+Ran 7 tests in 0.009s
+OK

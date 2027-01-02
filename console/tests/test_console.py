@@ -974,6 +974,27 @@ class EngineKeyCase(unittest.TestCase):
 class TelemetryDeltaCase(unittest.TestCase):
     """The binary delta frame, seqlock reader and viewer_ns handshake of the /dev/shm telemetry page."""
 
+    def test_short_page_reports_actual_size(self):
+        from console.telemetry import TelemetryPage
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "page"
+            for payload in (b"", b"short"):
+                with self.subTest(size=len(payload)):
+                    path.write_bytes(payload)
+                    with self.assertRaisesRegex(ValueError, rf"short page \({len(payload)} bytes\)"):
+                        TelemetryPage(1, str(path))
+                    self.assertEqual(path.read_bytes(), payload)
+
+    def test_viewer_refuses_symlink(self):
+        from console.telemetry import TelemetryPage
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "page"
+            link = Path(d) / "link"
+            self.make_page(path)
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                TelemetryPage(1, str(link)).close()
+
     def make_page(self, path, *, n_layers=4, n_experts=8, seq=2, cells=None, vram=None):
         import struct
         from console import telemetry as t

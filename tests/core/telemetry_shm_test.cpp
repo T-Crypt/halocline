@@ -1,10 +1,12 @@
 // tests/core/telemetry_shm_test.cpp - CPU test: the glass-box telemetry page layout, seqlock round trip and viewer gate.
 #include "halo/core/telemetry_shm.hpp"
+#include "halo/platform/file.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -119,16 +121,32 @@ static void test_viewer_gate() {
 }
 
 static void test_map_round_trip() {
-#if defined(__linux__)
-    char path[] = "/tmp/halo-telem-test-XXXXXX";
-    const int tmpfd = mkstemp(path);
-    CHECK(tmpfd >= 0);
-    if (tmpfd >= 0) close(tmpfd);
-    int fd = -1;
+    const auto dir = halo::platform::temp_dir() + "/halo-telem-" + std::to_string(telem_now_ns());
+    const bool owner = std::filesystem::create_directory(dir);
+    CHECK(owner);
+    if (!owner) return;
+    const auto file = dir + "/page";
+    const char* path = file.c_str();
+    CHECK(telem_map(path, false) == nullptr);
+    uint64_t bytes = 0;
+    CHECK(!halo::platform::file_size(file, bytes));
+    auto* short_file = halo::platform::open_file_utf8(file, "wb");
+    CHECK(short_file != nullptr);
+    if (short_file) {
+        CHECK(std::fputc(1, short_file) == 1);
+        CHECK(std::fclose(short_file) == 0);
+    }
+    CHECK(telem_map(path, false) == nullptr);
+    const auto link = dir + "/link";
+    std::filesystem::create_symlink(file, link);
+    CHECK(telem_map(link.c_str(), true) == nullptr);
+    CHECK(halo::platform::remove_file(link));
+    CHECK(halo::platform::file_size(file, bytes) && bytes == 1);
     bool created = false;
-    HaloTelemShm* page = telem_map(path, fd, true, &created);
+    HaloTelemShm* page = telem_map(path, true, &created);
     CHECK(page != nullptr);
     CHECK(created);
+    CHECK(halo::platform::file_size(file, bytes) && bytes == sizeof(HaloTelemShm));
     if (page != nullptr) {
         CHECK(page->header.magic == kHaloTelemMagic);
         HaloTelemScalars s{};
@@ -141,18 +159,37 @@ static void test_map_round_trip() {
         uint64_t seq = 0;
         CHECK(telem_begin_read(*page, seq) && telem_end_read(*page, seq));
         CHECK(page->header.vram_per_layer[0] == 1);
-        telem_unmap(page, fd);
-        // reopening keeps the page and its viewer word
-        page = telem_map(path, fd, false, &created);
+        HaloTelemShm* viewer = telem_map(path, false);
+        CHECK(viewer != nullptr);
+        if (viewer) {
+            CHECK(telem_seq_load(viewer->header) == 2);
+            __atomic_store_n(&viewer->header.viewer_ns, 888ull, __ATOMIC_RELAXED);
+            telem_unmap(viewer);
+            CHECK(telem_viewer_load(page->header) == 888ull);
+        }
+        telem_unmap(page);
+        page = telem_map(path, false, &created);
         CHECK(page != nullptr && !created);
         if (page != nullptr) {
-            CHECK(telem_viewer_load(page->header) == 777ull);
+            CHECK(telem_viewer_load(page->header) == 888ull);
             CHECK(telem_seq_load(page->header) == 2);
-            telem_unmap(page, fd);
+            ++page->header.version;
+            viewer = telem_map(path, false);
+            CHECK(viewer == nullptr);
+            telem_unmap(viewer);
+            CHECK(page->header.version == kHaloTelemVersion + 1 && telem_viewer_load(page->header) == 888ull);
+            telem_unmap(page);
         }
-        std::remove(path);
     }
-#endif
+    page = telem_map(path, true, &created);
+    CHECK(page != nullptr && created);
+    if (page) {
+        CHECK(page->header.version == kHaloTelemVersion && telem_seq_load(page->header) == 0);
+        CHECK(telem_viewer_load(page->header) == 0);
+        telem_unmap(page);
+    }
+    CHECK(halo::platform::remove_file(file));
+    CHECK(std::filesystem::remove(dir));
 }
 
 int main() {

@@ -254,8 +254,6 @@ private:
     // Console glass-box telemetry page (/dev/shm/halo-telem-<port>, see core/telemetry_shm.hpp).  The poll runs on
     // progress_at: one relaxed viewer load and return when nobody watches; packs host state while a viewer does.
     halo::core::HaloTelemShm* telem_page_{};
-    int telem_fd_{-1};
-    bool telem_hook_{};
     std::atomic<uint64_t> telem_stale_v_{0};
     std::atomic<uint64_t> telem_last_pack_ns_{0};
     std::atomic_flag telem_busy_ = ATOMIC_FLAG_INIT;

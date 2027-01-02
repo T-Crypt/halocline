@@ -192,6 +192,10 @@ the progress hook (plus one load per second in the idle sampler); the pack uses 
 arithmetic changed. Still dashes because the engine does not export them yet: per-position verify survival, NVMe
 checkpoint state, per-expert slot, DDR5 spill traffic, bytes per window, exact static-core and KV byte split.
 
+Use a regular file for the telemetry page. The engine and console reject symbolic links.
+Only the creator can extend a short page or initialize an incompatible header. A valid page keeps its viewer timestamp
+and sequence number when reopened. See the [mapping checks](../evals/2027-01-02/telemetry-mapping/).
+
 Tests: `python3 -m unittest console.tests.test_console` (57 tests OK; palette, XOR delta round trip, seqlock page
 reader, collector viewer gate, card ingest, Berth pills). CPU test `telemetry_shm_test` passes. Build on omarchy
 2026-12-31: `cmake -DHALO_MODELS="qwen4exp;qwen35"` (qwen4exp alone still fails on main's dense_kv_planner_test),

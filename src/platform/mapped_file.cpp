@@ -2,7 +2,9 @@
 #include "halo/platform/mapped_file.hpp"
 
 #include "halo/platform/file.hpp"
+#include "halo/platform/shared_file.hpp"
 
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -10,6 +12,28 @@
 namespace halo::platform {
 
 // --------------------------------------------------------------------------------------------- Linux
+
+void* map_shared_file(const char* path, size_t bytes, bool create, bool& extended) {
+    extended = false;
+    if (bytes == 0 || bytes > INT64_MAX) return nullptr;
+    const int fd = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW | (create ? O_CREAT : 0), 0644);
+    if (fd < 0) return nullptr;
+    struct stat st{};
+    void* p = MAP_FAILED;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        const auto length = static_cast<off_t>(bytes);
+        if (st.st_size >= length || (create && ftruncate(fd, length) == 0)) {
+            p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            extended = p != MAP_FAILED && st.st_size < length;
+        }
+    }
+    close_fd(fd);  // The mapping keeps the file alive.
+    return p == MAP_FAILED ? nullptr : p;
+}
+
+void unmap_shared_file(void* ptr, size_t bytes) {
+    if (ptr != nullptr) munmap(ptr, bytes);
+}
 
 std::optional<MappedFile> MappedFile::open_ro(const std::string& path, std::string* err, const MapOptions& opt) {
     auto fail = [&](const std::string& why) -> std::optional<MappedFile> {

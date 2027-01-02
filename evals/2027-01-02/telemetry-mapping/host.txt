@@ -1,0 +1,63 @@
+Release, sm_89, all targets, BUILD_TESTING=ON, WERROR=OFF.
+Ninja exit 0: [26/26] incremental steps.
+ctest -L cpu: 146 passed.
+telemetry_shm_test: ok
+
+tools/verify.sh build, exit 0
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+
+Server
+Ran 1275 tests in 495.453s
+
+OK (skipped=8)
+
+Tools
+Ran 106 tests in 3.703s
+
+OK (skipped=1)
+
+Converter
+Ran 258 tests in 18.792s
+
+OK (skipped=4)
+
+Migration
+Ran 9 tests in 0.018s
+
+OK
+
+Long-context
+Ran 23 tests in 1.994s
+
+OK
+
+Depth KLD
+Ran 10 tests in 0.001s
+
+OK
+
+Console, console page and figures
+Ran 79 tests in 76.786s
+
+OK
+The console suite also printed resource warnings for open test files, sockets and SQLite connections.
+
+Site tests after site build
+Ran 45 tests in 0.529s
+
+OK
+
+data current: 14 files, 1551 sourced values
+built 9 pages from 1551 sourced values

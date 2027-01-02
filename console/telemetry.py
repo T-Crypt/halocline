@@ -110,17 +110,14 @@ class TelemetryPage:
     def __init__(self, port: int, path: str | None = None):
         self.port = int(port)
         self.path = path or page_path(self.port)
-        self._fh = None
-        self._mm = None
+        fd = os.open(self.path, os.O_RDWR | os.O_NOFOLLOW)
         try:
-            self._fh = open(self.path, "r+b")
-            self._mm = mmap.mmap(self._fh.fileno(), 0)
-        except (OSError, ValueError):
-            self.close()
-            raise
-        if len(self._mm) < PAGE_SIZE:
-            self.close()
-            raise ValueError(f"{self.path}: short page ({len(self._mm) if self._mm else 0} bytes)")
+            size = os.fstat(fd).st_size
+            if size < PAGE_SIZE:
+                raise ValueError(f"{self.path}: short page ({size} bytes)")
+            self._mm = mmap.mmap(fd, PAGE_SIZE)
+        finally:
+            os.close(fd)
 
     def close(self) -> None:
         if self._mm is not None:
@@ -129,12 +126,6 @@ class TelemetryPage:
             except (OSError, ValueError):
                 pass
             self._mm = None
-        if self._fh is not None:
-            try:
-                self._fh.close()
-            except OSError:
-                pass
-            self._fh = None
 
     def awake(self) -> bool:
         return self._mm is not None

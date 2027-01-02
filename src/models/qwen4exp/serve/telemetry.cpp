@@ -24,21 +24,14 @@ void telem_progress_hook() {
 QfnRuntime::~QfnRuntime() { telem_close(); }
 
 void QfnRuntime::telem_init() {
-#if defined(__linux__)
     if (telem_page_ != nullptr) return;
     const char* env = std::getenv("HALO_TELEM_PORT");
     if (env == nullptr || *env == '\0') return;
     const int port = std::atoi(env);
     if (port <= 0 || port > 65535) return;
     const std::string path = halo::core::telem_path(port);
-    bool created = false;
-    int fd = -1;
-    halo::core::HaloTelemShm* page = halo::core::telem_map(path.c_str(), fd, true, &created);
-    if (page == nullptr) return;
-    (void) created;
-    telem_page_ = page;
-    telem_fd_ = fd;
-    telem_hook_ = true;
+    telem_page_ = halo::core::telem_map(path.c_str(), true);
+    if (!telem_page_) return;
     g_telem_runtime = this;
     halo::core::progress_hook_fn().store(&telem_progress_hook, std::memory_order_release);
     telem_stop_.store(false, std::memory_order_relaxed);
@@ -51,23 +44,18 @@ void QfnRuntime::telem_init() {
             std::this_thread::sleep_for(std::chrono::milliseconds(fresh ? 100 : 1000));
         }
     });
-#endif
 }
 
 void QfnRuntime::telem_close() {
-#if defined(__linux__)
     if (telem_page_ == nullptr) return;
     telem_stop_.store(true, std::memory_order_relaxed);
     if (telem_thread_.joinable()) telem_thread_.join();
-    if (telem_hook_) {
+    if (g_telem_runtime == this) {
         halo::core::progress_hook_fn().store(nullptr, std::memory_order_release);
-        if (g_telem_runtime == this) g_telem_runtime = nullptr;
-        telem_hook_ = false;
+        g_telem_runtime = nullptr;
     }
-    halo::core::telem_unmap(telem_page_, telem_fd_);
+    halo::core::telem_unmap(telem_page_);
     telem_page_ = nullptr;
-    telem_fd_ = -1;
-#endif
 }
 
 void QfnRuntime::telem_poll() {

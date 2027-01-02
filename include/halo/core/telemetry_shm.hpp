@@ -16,6 +16,8 @@
 // in the writer.
 #pragma once
 
+#include "halo/platform/shared_file.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -23,13 +25,6 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-
-#if defined(__linux__)
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace halo::core {
 
@@ -272,23 +267,21 @@ inline void telem_write(HaloTelemShm& page, const HaloTelemScalars& s, const Hal
     __atomic_store_n(&h.seq, s0 + 2u, __ATOMIC_RELEASE);   // even: consistent
 }
 
-#if defined(__linux__)
-/// Opens/maps the page (creating and zeroing it when asked and absent or not ours).  Returns nullptr on failure.
-inline HaloTelemShm* telem_map(const char* path, int& fd_out, bool create, bool* created_out = nullptr) {
-    fd_out = -1;
-    const int fd = open(path, O_RDWR | (create ? O_CREAT : 0), 0644);
-    if (fd < 0) return nullptr;
-    struct stat st{};
-    if (fstat(fd, &st) != 0) { close(fd); return nullptr; }
-    const bool short_file = st.st_size < (off_t) sizeof(HaloTelemShm);
-    if (short_file) {
-        if (!create || ftruncate(fd, (off_t) sizeof(HaloTelemShm)) != 0) { close(fd); return nullptr; }
-    }
-    void* p = mmap(nullptr, sizeof(HaloTelemShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) { close(fd); return nullptr; }
-    HaloTelemShm* page = (HaloTelemShm*) p;
-    bool fresh = short_file || page->header.magic != kHaloTelemMagic || page->header.version != kHaloTelemVersion;
+inline void telem_unmap(HaloTelemShm* page) {
+    platform::unmap_shared_file(page, sizeof(HaloTelemShm));
+}
+
+/// Only the creator may initialize a short or incompatible page.
+inline HaloTelemShm* telem_map(const char* path, bool create, bool* created_out = nullptr) {
+    bool extended = false;
+    auto* page = static_cast<HaloTelemShm*>(platform::map_shared_file(path, sizeof(HaloTelemShm), create, extended));
+    if (!page) return nullptr;
+    const bool fresh = extended || page->header.magic != kHaloTelemMagic || page->header.version != kHaloTelemVersion;
     if (fresh) {
+        if (!create) {
+            telem_unmap(page);
+            return nullptr;
+        }
         std::memset(page, 0, sizeof(HaloTelemShm));
         page->header.magic = kHaloTelemMagic;
         page->header.version = kHaloTelemVersion;
@@ -296,13 +289,7 @@ inline HaloTelemShm* telem_map(const char* path, int& fd_out, bool create, bool*
         __atomic_store_n(&page->header.viewer_ns, 0u, __ATOMIC_RELEASE);
     }
     if (created_out) *created_out = fresh;
-    fd_out = fd;
     return page;
 }
-inline void telem_unmap(HaloTelemShm* page, int fd) {
-    if (page != nullptr) munmap(page, sizeof(HaloTelemShm));
-    if (fd >= 0) close(fd);
-}
-#endif
 
 }  // namespace halo::core
