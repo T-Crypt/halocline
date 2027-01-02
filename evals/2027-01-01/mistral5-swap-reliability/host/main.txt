@@ -1,0 +1,25 @@
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+FAIL: shrink clears the reverse mapping of unbacked slots
+FAIL: lazy regrowth restores layer ownership without experts
+FAIL: one victim for the cold expert after regrowth
+FAIL: swap completes after shrink and regrowth
+FAIL: swap settled without error
+  error: mistral5: adaptive expert swap failed: cannot keep an evicted expert in RAM
+FAIL: duplicate old save reports an error
+FAIL: duplicate old save drops both places and still places the incoming expert
+FAIL: failed placement leaves no pending reverse entry
+FAIL: an incoming RAM place that appeared before completion is released
+FAIL: a failed new copy keeps the old cache mapping and releases the spare
+FAIL: a failed spare release does not fail the admission after the copy landed
+FAIL: a failed spare release publishes the new mapping and keeps the safe duplicate
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+FAIL: saved expert RAM copy matches the file bytes
+FAIL: failed exchange clears the slot reverse entry
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+FAIL: first regrowth recovers two usable slots
+halo mistral5: VRAM: 1 experts moved from the cache to RAM (0 MiB held)
+FAIL: second regrowth recovers the third usable slot
+FAIL: repeated regrowth keeps all free slots usable
+FAIL: repeated regrowth keeps all free slots usable
+FAIL: repeated regrowth keeps all free slots usable
+FAIL: repeated regrowth keeps all free slots usable

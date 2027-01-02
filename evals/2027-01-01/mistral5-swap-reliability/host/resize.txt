@@ -1,0 +1,5 @@
+case=0 removed=2 queued=2 PASS
+case=1 removed=0 queued=0 PASS
+case=2 removed=1 queued=1 PASS
+case=3 removed=1 queued=1 PASS
+lazy growth: unchanged, partial, full and empty slot reuse PASS

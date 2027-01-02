@@ -1,0 +1,13 @@
+origin/main source 107ff0c6: python3 -m unittest serve.tests.test_documents serve.tests.test_detok serve.tests.test_quoted_tool_tags -q
+----------------------------------------------------------------------
+Ran 40 tests in 1.701s
+
+FAILED (failures=6, errors=21, skipped=2)
+origin/main source 107ff0c6: python3 -m unittest serve.tests.test_server.LiteralControlTokens serve.tests.test_server.LiteralThinkTags serve.tests.test_quoted_tool_tags -q
+Ran 12 tests in 0.090s
+
+FAILED (errors=4)
+origin/main source 107ff0c6: python3 -m unittest tools.convert.test_mistral5_gguf -q
+Ran 1 test in 0.000s
+
+FAILED (errors=1)

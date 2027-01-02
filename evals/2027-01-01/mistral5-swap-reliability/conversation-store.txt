@@ -1,0 +1,7 @@
+head ac7e849d: TMPDIR=/dev/shm/m5-conv-tmp CUDA_VISIBLE_DEVICES=-1 ./mistral5_conversation_store_test
+mistral5_conversation_store_test: PASSED (1924 checks)
+head exit 0 in 49 s
+origin/main 107ff0c6: TMPDIR=/dev/shm/conv-main CUDA_VISIBLE_DEVICES=-1 /mnt/build/rel061-release/mistral5_conversation_store_test
+mistral5_conversation_store_test: PASSED (1924 checks)
+origin/main exit 0 (passed)
+Full ctest with TMPDIR=/mnt/build/m5-fix/verify-tmp (slow disk): timeout 180.41 s

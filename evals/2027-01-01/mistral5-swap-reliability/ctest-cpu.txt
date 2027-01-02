@@ -1,0 +1,1123 @@
+Test project /mnt/build/m5-fix
+        Start  65: mistral5_adapt_swap_test
+        Start   2: qwen35_linear_types_test
+        Start   3: dense_profile_test
+        Start   4: qwen35_mtp_levers_test
+        Start   6: qwen35_draft_vocab_test
+        Start   8: gguf_reader_test
+        Start   9: gguf_split_test
+        Start  10: telemetry_shm_test
+  1/146 Test   #2: qwen35_linear_types_test .............   Passed    0.13 sec
+  2/146 Test   #3: dense_profile_test ...................   Passed    0.12 sec
+        Start  11: adapter_registry_test
+        Start  12: start_refusal_test
+  3/146 Test   #8: gguf_reader_test .....................   Passed    0.07 sec
+  4/146 Test  #10: telemetry_shm_test ...................   Passed    0.05 sec
+        Start  14: stage_rates_test
+        Start  15: qsa_needs_index_query_test
+  5/146 Test   #9: gguf_split_test ......................   Passed    0.07 sec
+        Start  16: mtp_router_test
+  6/146 Test  #12: start_refusal_test ...................   Passed    0.05 sec
+  7/146 Test  #14: stage_rates_test .....................   Passed    0.04 sec
+        Start  17: model_layering
+        Start  18: logit_bias_test
+  8/146 Test  #15: qsa_needs_index_query_test ...........   Passed    0.05 sec
+  9/146 Test  #11: adapter_registry_test ................   Passed    0.08 sec
+        Start  21: mistral5_vision_decode_test
+        Start  22: mistral5_fp8_cache_test
+ 10/146 Test  #16: mtp_router_test ......................   Passed    0.07 sec
+ 11/146 Test  #18: logit_bias_test ......................   Passed    0.03 sec
+        Start  23: mistral5_host_kv_test
+        Start  24: mistral5_draft_vocab_test
+ 12/146 Test  #22: mistral5_fp8_cache_test ..............   Passed    0.03 sec
+ 13/146 Test  #23: mistral5_host_kv_test ................   Passed    0.01 sec
+        Start  25: mistral5_expert_slot_cache_test
+        Start  26: mistral5_verify_state_test
+ 14/146 Test  #24: mistral5_draft_vocab_test ............   Passed    0.02 sec
+        Start  28: mistral5_parked_cells_test
+ 15/146 Test  #25: mistral5_expert_slot_cache_test ......   Passed    0.02 sec
+        Start  29: mistral5_conversation_store_test
+ 16/146 Test  #28: mistral5_parked_cells_test ...........   Passed    0.03 sec
+        Start  31: mistral5_draft_log_flag_test
+ 17/146 Test  #26: mistral5_verify_state_test ...........   Passed    0.19 sec
+        Start  33: mistral5_adapter_vision_test
+ 18/146 Test  #33: mistral5_adapter_vision_test .........   Passed    6.34 sec
+        Start  35: mistral5_gdp_window_guard_test
+ 19/146 Test   #4: qwen35_mtp_levers_test ...............   Passed    7.11 sec
+ 20/146 Test   #6: qwen35_draft_vocab_test ..............   Passed    7.16 sec
+ 21/146 Test  #21: mistral5_vision_decode_test ..........   Passed    6.99 sec
+ 22/146 Test  #31: mistral5_draft_log_flag_test .........   Passed    6.94 sec
+        Start  38: mistral5_expert_group_test
+        Start  39: mistral5_graph_plan_test
+        Start  40: mistral5_batch_logits_view_test
+        Start  41: mistral5_grouped_moe_parity_test
+ 23/146 Test  #38: mistral5_expert_group_test ...........   Passed    0.02 sec
+ 24/146 Test  #39: mistral5_graph_plan_test .............   Passed    0.01 sec
+ 25/146 Test  #40: mistral5_batch_logits_view_test ......   Passed    0.01 sec
+        Start  42: mistral5_topk_key_test
+        Start  43: mistral5_mxfp4_decoder_test
+        Start  44: mistral5_sparse_bypass_test
+ 26/146 Test  #41: mistral5_grouped_moe_parity_test .....   Passed    0.02 sec
+        Start  53: mistral5_mxfp8_pack_test
+ 27/146 Test  #44: mistral5_sparse_bypass_test ..........   Passed    0.02 sec
+        Start  57: mistral5_shared_kv_cpu_test
+ 28/146 Test  #43: mistral5_mxfp4_decoder_test ..........   Passed    0.03 sec
+        Start  66: file_expert_source_test
+ 29/146 Test  #53: mistral5_mxfp8_pack_test .............   Passed    0.01 sec
+ 30/146 Test  #57: mistral5_shared_kv_cpu_test ..........   Passed    0.01 sec
+        Start  69: expert_profile_save_test
+        Start  70: layout_check_test
+ 31/146 Test  #69: expert_profile_save_test .............   Passed    0.02 sec
+        Start  71: gdn_buffers_test
+ 32/146 Test  #42: mistral5_topk_key_test ...............   Passed    0.09 sec
+        Start  72: qsa_stream_split_test
+ 33/146 Test  #66: file_expert_source_test ..............   Passed    0.07 sec
+        Start  73: mtp_vocab_test
+ 34/146 Test  #70: layout_check_test ....................   Passed    0.09 sec
+        Start  74: expert_layout_test
+ 35/146 Test  #73: mtp_vocab_test .......................   Passed    0.01 sec
+        Start  75: conversation_cache_test
+ 36/146 Test  #74: expert_layout_test ...................   Passed    0.03 sec
+        Start  76: conversation_memory_test
+ 37/146 Test  #71: gdn_buffers_test .....................   Passed    0.14 sec
+        Start  78: conversation_validation_test
+ 38/146 Test  #75: conversation_cache_test ..............   Passed    0.06 sec
+ 39/146 Test  #76: conversation_memory_test .............   Passed    0.03 sec
+        Start  79: conversation_store_test
+        Start  80: conversation_transfer_test
+ 40/146 Test  #72: qsa_stream_split_test ................   Passed    0.14 sec
+        Start  81: full_replay_test
+ 41/146 Test  #17: model_layering .......................   Passed    7.38 sec
+        Start  83: model_file_test
+ 42/146 Test  #78: conversation_validation_test .........   Passed    0.20 sec
+        Start  90: tokenizer_test
+ 43/146 Test  #83: model_file_test ......................   Passed    0.11 sec
+        Start  91: vision_preprocess_test
+ 44/146 Test  #90: tokenizer_test .......................   Passed    0.05 sec
+        Start  92: vision_resize_test
+ 45/146 Test  #80: conversation_transfer_test ...........   Passed    0.24 sec
+        Start  93: ffmpeg_load_test
+ 46/146 Test  #91: vision_preprocess_test ...............   Passed    0.04 sec
+ 47/146 Test  #92: vision_resize_test ...................   Passed    0.03 sec
+        Start  94: video_test
+        Start  95: mrope_positions_test
+ 48/146 Test  #95: mrope_positions_test .................   Passed    0.01 sec
+        Start  96: vision_mapped_identity_test
+ 49/146 Test  #93: ffmpeg_load_test .....................   Passed    3.26 sec
+        Start  97: ffmpeg_abi_test
+ 50/146 Test  #94: video_test ...........................   Passed    3.27 sec
+        Start  98: cli_version_test
+ 51/146 Test  #97: ffmpeg_abi_test ......................   Passed    0.04 sec
+        Start 108: community_row_test
+ 52/146 Test #108: community_row_test ...................   Passed    0.04 sec
+        Start 110: community_row_fix_test
+ 53/146 Test  #96: vision_mapped_identity_test ..........   Passed    5.71 sec
+        Start 111: protocol_test
+ 54/146 Test #111: protocol_test ........................   Passed    0.09 sec
+        Start 112: iq_parity_fixtures
+ 55/146 Test #112: iq_parity_fixtures ...................   Passed    1.21 sec
+        Start 114: convert_tests
+ 56/146 Test #110: community_row_fix_test ...............   Passed    5.66 sec
+        Start 115: depth_kld_tests
+ 57/146 Test  #98: cli_version_test .....................   Passed    5.88 sec
+        Start 116: sampling_dist_tests
+ 58/146 Test  #81: full_replay_test .....................   Passed    9.45 sec
+        Start 117: abba_gate_tests
+ 59/146 Test #115: depth_kld_tests ......................   Passed    0.23 sec
+        Start 118: draft_vocab_tests
+ 60/146 Test #118: draft_vocab_tests ....................   Passed    0.38 sec
+        Start 119: tool_calls_tests
+ 61/146 Test  #79: conversation_store_test ..............   Passed   10.10 sec
+        Start 120: migration_tests
+ 62/146 Test #120: migration_tests ......................   Passed    0.49 sec
+        Start 164: qsa_indexer_16x256_ref_test
+ 63/146 Test #164: qsa_indexer_16x256_ref_test ..........   Passed    0.01 sec
+        Start 186: platform_memory_test
+ 64/146 Test #119: tool_calls_tests .....................   Passed    0.74 sec
+        Start 187: pin_room_test
+ 65/146 Test #187: pin_room_test ........................   Passed    0.01 sec
+        Start 188: path_utf8_test
+ 66/146 Test #188: path_utf8_test .......................   Passed    0.01 sec
+        Start 189: mapped_file_test
+ 67/146 Test #189: mapped_file_test .....................   Passed    0.02 sec
+        Start 190: mapped_file_large_test
+ 68/146 Test #190: mapped_file_large_test ...............   Passed    0.02 sec
+        Start 191: platform_cpu_test
+ 69/146 Test #191: platform_cpu_test ....................   Passed    0.01 sec
+        Start 192: platform_compiler_test
+ 70/146 Test #192: platform_compiler_test ...............   Passed    0.02 sec
+        Start 193: platform_region_test
+ 71/146 Test #193: platform_region_test .................   Passed    0.02 sec
+        Start 194: platform_process_pipe_test
+ 72/146 Test #194: platform_process_pipe_test ...........   Passed    0.08 sec
+        Start 195: platform_system_test
+ 73/146 Test #195: platform_system_test .................   Passed    0.64 sec
+        Start 196: platform_file_write_test
+ 74/146 Test #196: platform_file_write_test .............   Passed    0.17 sec
+        Start 197: load_summary_test
+ 75/146 Test #197: load_summary_test ....................   Passed    0.02 sec
+        Start 198: engine_session_test
+ 76/146 Test #117: abba_gate_tests ......................   Passed    3.30 sec
+        Start 199: log_test
+ 77/146 Test #199: log_test .............................   Passed    0.03 sec
+        Start 200: probe_report_test
+ 78/146 Test #198: engine_session_test ..................   Passed    0.08 sec
+        Start 201: gpu_select_test
+ 79/146 Test #200: probe_report_test ....................   Passed    0.04 sec
+        Start 202: ppl_gate_test
+ 80/146 Test #201: gpu_select_test ......................   Passed    0.04 sec
+        Start 203: prompt_chunks_test
+ 81/146 Test #203: prompt_chunks_test ...................   Passed    0.03 sec
+        Start 204: probe_derive_test
+ 82/146 Test #202: ppl_gate_test ........................   Passed    0.05 sec
+        Start 205: image_loan_test
+ 83/146 Test #204: probe_derive_test ....................   Passed    0.00 sec
+        Start 206: loan_moves_test
+ 84/146 Test #205: image_loan_test ......................   Passed    0.01 sec
+        Start 207: placement_rank_test
+ 85/146 Test #207: placement_rank_test ..................   Passed    0.01 sec
+        Start 208: pcie_probe_test
+ 86/146 Test #206: loan_moves_test ......................   Passed    0.03 sec
+        Start 209: reply_rows_test
+ 87/146 Test #208: pcie_probe_test ......................   Passed    0.01 sec
+        Start 210: logprobs_test
+ 88/146 Test #210: logprobs_test ........................   Passed    0.00 sec
+        Start 211: protocol_lines_test
+ 89/146 Test #211: protocol_lines_test ..................   Passed    0.00 sec
+        Start 212: auto_plan_test
+ 90/146 Test #212: auto_plan_test .......................   Passed    0.00 sec
+        Start 213: grammar_test
+ 91/146 Test #213: grammar_test .........................   Passed    0.01 sec
+        Start 214: grammar_guard_test
+ 92/146 Test #209: reply_rows_test ......................   Passed    0.04 sec
+        Start 215: grammar_schema_test
+ 93/146 Test #214: grammar_guard_test ...................   Passed    0.02 sec
+        Start 216: grammar_llama_parser_test
+ 94/146 Test #216: grammar_llama_parser_test ............   Passed    0.02 sec
+        Start 217: grammar_llama_state_test
+ 95/146 Test #217: grammar_llama_state_test .............   Passed    0.01 sec
+        Start 218: grammar_llama_accept_test
+ 96/146 Test #218: grammar_llama_accept_test ............   Passed    0.08 sec
+        Start 219: grammar_llama_schema_test
+ 97/146 Test #219: grammar_llama_schema_test ............   Passed    0.08 sec
+        Start 220: pinned_shared_test
+ 98/146 Test #220: pinned_shared_test ...................   Passed    0.04 sec
+        Start 221: ram_load_test
+ 99/146 Test #215: grammar_schema_test ..................   Passed    1.12 sec
+        Start 223: shipped_profiles_test
+100/146 Test #223: shipped_profiles_test ................   Passed    0.33 sec
+        Start 226: suffix_drafter_test
+101/146 Test #226: suffix_drafter_test ..................   Passed    0.06 sec
+        Start 227: controller_test
+102/146 Test #227: controller_test ......................   Passed    0.01 sec
+        Start 228: draft_policy_test
+103/146 Test #228: draft_policy_test ....................   Passed    0.04 sec
+        Start 229: spec_sampling_law_test
+104/146 Test #186: platform_memory_test .................   Passed    4.08 sec
+        Start 230: mtp_drawn_law_test
+105/146 Test #116: sampling_dist_tests ..................   Passed    5.64 sec
+        Start 231: draft_draw_test
+106/146 Test #229: spec_sampling_law_test ...............   Passed    0.66 sec
+        Start 232: draft_window_law_test
+107/146 Test #231: draft_draw_test ......................   Passed    0.10 sec
+        Start 233: conv_cache_test
+108/146 Test #233: conv_cache_test ......................   Passed    0.00 sec
+        Start 234: gpu_memory_plan_test
+109/146 Test #221: ram_load_test ........................   Passed    2.63 sec
+        Start 235: prefix_anchor_test
+110/146 Test #235: prefix_anchor_test ...................   Passed    0.02 sec
+        Start 236: vram_verdict_test
+111/146 Test #236: vram_verdict_test ....................   Passed    0.00 sec
+        Start 237: prompt_match_test
+112/146 Test #237: prompt_match_test ....................   Passed    0.03 sec
+        Start 238: prompt_parts_test
+113/146 Test #238: prompt_parts_test ....................   Passed    0.00 sec
+        Start 239: batch_plan_test
+114/146 Test #239: batch_plan_test ......................   Passed    0.01 sec
+        Start 240: batch_draft_budget_test
+115/146 Test #234: gpu_memory_plan_test .................   Passed    0.68 sec
+        Start 241: bf16_bits_test
+116/146 Test #232: draft_window_law_test ................   Passed    0.84 sec
+        Start 242: kv_q4_layout_test
+117/146 Test #242: kv_q4_layout_test ....................   Passed    0.14 sec
+        Start 243: dense_kv_planner_test
+118/146 Test #230: mtp_drawn_law_test ...................   Passed    1.74 sec
+        Start 252: prefill_gather_schedule_test
+119/146 Test #241: bf16_bits_test .......................   Passed    1.27 sec
+        Start 253: prefill_weight_scratch
+120/146 Test #253: prefill_weight_scratch ...............   Passed    3.30 sec
+        Start 254: prefill_ple_fixture
+121/146 Test #243: dense_kv_planner_test ................   Passed    4.33 sec
+        Start 265: nvfp4_format_test
+122/146 Test #265: nvfp4_format_test ....................   Passed    0.03 sec
+        Start 270: iq1s_parity_cpu
+123/146 Test #254: prefill_ple_fixture ..................   Passed    0.31 sec
+        Start 274: dec_moe_coverage_a3b
+124/146 Test #274: dec_moe_coverage_a3b .................   Passed    0.04 sec
+        Start 284: native_expert_parity_cpu_q6_K_q8_0
+125/146 Test #284: native_expert_parity_cpu_q6_K_q8_0 ...   Passed    1.04 sec
+        Start 285: native_expert_parity_cpu_q2_K_q8_0
+126/146 Test #240: batch_draft_budget_test ..............   Passed    6.68 sec
+        Start 286: native_expert_parity_cpu_q3_K_q8_0
+127/146 Test #285: native_expert_parity_cpu_q2_K_q8_0 ...   Passed    0.40 sec
+        Start 289: native_expert_parity_q8k_quant
+128/146 Test #286: native_expert_parity_cpu_q3_K_q8_0 ...   Passed    0.17 sec
+        Start 294: ple_bf16_parity
+129/146 Test  #35: mistral5_gdp_window_guard_test .......   Passed   24.28 sec
+        Start 295: cpu_quota_test
+130/146 Test #295: cpu_quota_test .......................   Passed    0.01 sec
+        Start 296: pool_affinity_test
+131/146 Test #296: pool_affinity_test ...................   Passed    0.02 sec
+        Start 297: nvfp4_cpu_rows_test
+132/146 Test #297: nvfp4_cpu_rows_test ..................   Passed    0.20 sec
+        Start 298: pool_stress
+133/146 Test #294: ple_bf16_parity ......................   Passed    1.47 sec
+        Start 299: pool_native_test
+134/146 Test #252: prefill_gather_schedule_test .........   Passed    7.82 sec
+        Start 300: iq_avx2_test
+135/146 Test #300: iq_avx2_test .........................   Passed    2.08 sec
+        Start 301: mmvf_multi_if_guard_test
+136/146 Test #301: mmvf_multi_if_guard_test .............   Passed    0.03 sec
+        Start 302: iq4nl_evex_test
+137/146 Test #302: iq4nl_evex_test ......................   Passed    0.21 sec
+        Start 303: iq_avx512_test
+138/146 Test #303: iq_avx512_test .......................   Passed    0.02 sec
+        Start 304: direct_file_async_test
+139/146 Test #304: direct_file_async_test ...............   Passed    0.87 sec
+140/146 Test #270: iq1s_parity_cpu ......................   Passed   12.84 sec
+141/146 Test #289: native_expert_parity_q8k_quant .......   Passed   15.70 sec
+142/146 Test #298: pool_stress ..........................   Passed   21.36 sec
+143/146 Test  #65: mistral5_adapt_swap_test .............   Passed   59.99 sec
+144/146 Test #114: convert_tests ........................***Failed   93.07 sec
+.................EE........E.....reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        19 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         8 MB/s
+..done: 10 sections, 0.020 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpk_6yyiht/license.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         1 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+..done: 13 sections, 0.025 GiB, 1.0 s -> /mnt/build/m5-fix/verify-tmp/tmpc0m2erix/out.halo
+reading the source GGUFs ...
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB         9 MB/s
+.done: 10 sections, 0.020 GiB, 0.4 s -> /mnt/build/m5-fix/verify-tmp/tmpa721ip1s/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  gguf                                             0.000 GiB        33 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         8 MB/s
+  meta                                             0.000 GiB        15 MB/s
+.done: 10 sections, 0.020 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmppwj62iq6/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB        52 MB/s
+  gguf                                             0.000 GiB       139 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         9 MB/s
+  meta                                             0.000 GiB        12 MB/s
+.done: 10 sections, 0.018 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpi87mse_o/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+reading the source GGUFs ...
+reading the source GGUFs ...
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  gguf                                             0.000 GiB        22 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB         9 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpsvivxg7s/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        22 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB         8 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpsvivxg7s/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        17 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB        10 MB/s
+..done: 10 sections, 0.020 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpsvivxg7s/out.halo
+reading the source GGUFs ...
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         3 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        34 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         7 MB/s
+.done: 13 sections, 0.025 GiB, 0.3 s -> /mnt/build/m5-fix/verify-tmp/tmpp9yc059i/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         5 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        12 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         5 MB/s
+.done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp_kn0d9oi/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         3 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        36 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  vision/mmproj                                    0.000 GiB         5 MB/s
+  meta                                             0.000 GiB         8 MB/s
+.done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp1n_dhvee/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         3 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        32 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  vision/mmproj                                    0.000 GiB         5 MB/s
+  meta                                             0.000 GiB         8 MB/s
+..done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp44x6eugi/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+.done: 13 sections, 0.025 GiB, 2.4 s -> /mnt/build/m5-fix/verify-tmp/tmpw30me9vq/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         5 MB/s
+  hc8                                              0.000 GiB         1 MB/s
+  meta                                             0.000 GiB         8 MB/s
+done: 12 sections, 0.023 GiB, 0.4 s -> /mnt/build/m5-fix/verify-tmp/tmpc5qqnt9n/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         4 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        36 MB/s
+  hc8                                              0.000 GiB         1 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         5 MB/s
+..done: 13 sections, 0.025 GiB, 0.4 s -> /mnt/build/m5-fix/verify-tmp/tmpc5qqnt9n/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         2 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        24 MB/s
+  hc8                                              0.000 GiB         2 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         4 MB/s
+.done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp3oi2ojgp/out.halo
+reading the source GGUFs ...
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         1 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 10 sections, 0.020 GiB, 0.2 s -> /mnt/build/m5-fix/verify-tmp/tmphmjujos7/ple-ok.halo
+reading the source GGUFs ...
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+.reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         2 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+.done: 13 sections, 0.025 GiB, 0.2 s -> /mnt/build/m5-fix/verify-tmp/tmpa9aio5_5/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         2 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+note: vision section vision/mmproj already written, skipped
+  vision/text_vocab                                0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 14 sections, 0.027 GiB, 0.2 s -> /mnt/build/m5-fix/verify-tmp/tmpw_u6xv9c/base.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         2 MB/s
+  vision/mmproj                                    0.000 GiB         2 MB/s
+  vision/text_vocab                                0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         2 MB/s
+.done: 14 sections, 0.027 GiB, 0.4 s -> /mnt/build/m5-fix/verify-tmp/tmpw_u6xv9c/new.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        14 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         5 MB/s
+..done: 12 sections, 0.023 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmplmggckrn/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         2 MB/s
+  gguf                                             0.000 GiB        77 MB/s
+  hc8                                              0.000 GiB         5 MB/s
+  meta                                             0.000 GiB        10 MB/s
+.done: 9 sections, 0.018 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpuij_51pq/synth.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.021 GiB         7 MB/s
+  dense.index                                      0.000 GiB         8 MB/s
+  experts                                          0.366 GiB        60 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.022 GiB        47 MB/s
+  hc8                                              0.000 GiB         1 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 11 sections, 0.428 GiB, 10.5 s -> /mnt/build/m5-fix/verify-tmp/tmpg3f5319c/tmpu18ju195/pack.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.073 GiB        26 MB/s
+  dense.index                                      0.000 GiB         4 MB/s
+  experts                                          0.092 GiB        45 MB/s
+  experts.layout                                   0.000 GiB         1 MB/s
+  gguf                                             0.074 GiB       796 MB/s
+  hc8                                              0.039 GiB        45 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 11 sections, 0.295 GiB, 7.2 s -> /mnt/build/m5-fix/verify-tmp/tmpg3f5319c/tmp75i4769l/pack.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB        29 MB/s
+  dense.index                                      0.000 GiB         5 MB/s
+  experts                                          0.073 GiB        65 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        56 MB/s
+  hc8                                              0.000 GiB         6 MB/s
+  meta                                             0.000 GiB         0 MB/s
+.done: 11 sections, 0.094 GiB, 1.8 s -> /mnt/build/m5-fix/verify-tmp/tmpg3f5319c/tmp6kp4gb7p/pack.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         6 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        76 MB/s
+  hc8                                              0.000 GiB         6 MB/s
+  vision/mmproj                                    0.000 GiB        11 MB/s
+  meta                                             0.000 GiB        15 MB/s
+.done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpgnm4u2ie/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         4 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        50 MB/s
+  hc8                                              0.000 GiB         4 MB/s
+  vision/mmproj                                    0.000 GiB         7 MB/s
+  vision/a                                         0.000 GiB         0 MB/s
+  vision/b                                         0.000 GiB         0 MB/s
+  meta                                             0.000 GiB        10 MB/s
+.done: 15 sections, 0.029 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpgn0c9hbw/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         4 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        90 MB/s
+  hc8                                              0.000 GiB         6 MB/s
+  vision/mmproj                                    0.000 GiB        11 MB/s
+  meta                                             0.000 GiB        17 MB/s
+......done: 13 sections, 0.025 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp1uw5bfib/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         1 MB/s
+  mtp/dense                                        0.000 GiB         0 MB/s
+  mtp/dense.index                                  0.000 GiB         0 MB/s
+  mtp/experts                                      0.000 GiB         0 MB/s
+  mtp/draft_vocab                                  0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         1 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         5 MB/s
+done: 17 sections, 0.033 GiB, 0.5 s -> /mnt/build/m5-fix/verify-tmp/tmpgvlipoy6/out.halo
+reading the source GGUFs ...
+..reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  mtp/dense                                        0.000 GiB         0 MB/s
+  mtp/dense.index                                  0.000 GiB         0 MB/s
+  mtp/experts                                      0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 16 sections, 0.031 GiB, 0.9 s -> /mnt/build/m5-fix/verify-tmp/tmp27oqey7x/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         2 MB/s
+.......  dense                                            0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+................done: 4 sections, 1 tensors to Q6_K, 0.008 GiB, max BF16-to-Q8_0 distance 0.000 steps -> /mnt/build/m5-fix/verify-tmp/tmpi4apakjm/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB         8 MB/s
+  meta                                             0.000 GiB         1 MB/s
+.done: 3 sections, 0.008 GiB, 0.4 s -> /mnt/build/m5-fix/verify-tmp/tmp47phleuf/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       326 MB/s
+  meta                                             0.000 GiB        10 MB/s
+...done: 3 sections, 0.008 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmporgptrvw/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       341 MB/s
+  meta                                             0.000 GiB         6 MB/s
+.done: 3 sections, 0.008 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp_jefpzl7/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 56 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  56 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       179 MB/s
+  meta                                             0.000 GiB        18 MB/s
+............done: 3 sections, 0.006 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmplvezno4d/out.halo
+ck: 2 shards, 81 tensors; gguf 56 tensors (0.000 GiB, trunk mxfp8), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision packed 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         1 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         5 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 10 sections, 0.020 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpk67yge3i/mxvis.halo
+..ck: 2 shards, 81 tensors; gguf 56 tensors (0.000 GiB, trunk mxfp8), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision skipped 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        18 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         3 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 9 sections, 0.018 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpk67yge3i/mx.halo
+........ck: 2 shards, 81 tensors; gguf 52 tensors (0.000 GiB, trunk bf16), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision packed 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         1 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB       107 MB/s
+  vision/mmproj                                    0.000 GiB        10 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         6 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpk67yge3i/vis.halo
+.......note: mistral_common is not installed; tokenizer/chat_template.jinja is not written (pass --chat-template FILE to include it)
+ck: 1 shards, 9 tensors; gguf 1 tensors (0.000 GiB, trunk bf16), experts 2 layers x 1 x 3342336 bytes (0.006 GiB), vision skipped 0 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00001.safetensors: 6,685,692 bytes sha256 206ced67ea6526c8ac24aefd1580aa776b958ef865e89e3ad3bbba885e401106 (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  experts layer  1/2 ordinal  0 kind target layer  1 0.003 GiB (0.0 s elapsed)
+  experts layer  2/2 ordinal  1 kind mtp    layer  0 0.003 GiB (0.0 s elapsed)
+  experts                                          0.006 GiB       310 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 8 sections, 0.021 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpdpxsdi9p/realblob.halo
+..E............ssssssss.tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       143 MB/s
+  meta                                             0.000 GiB         1 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmptkape70m/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        53 MB/s
+  meta                                             0.000 GiB         2 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpxdc7xf0l/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        51 MB/s
+  meta                                             0.000 GiB         2 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmp_5e9p3k6/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.1 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        44 MB/s
+  meta                                             0.000 GiB         6 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmptv3wbjs4/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        35 MB/s
+  meta                                             0.000 GiB         8 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpodqnesu6/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        24 MB/s
+  meta                                             0.000 GiB         4 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmph8jxbkr9/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        98 MB/s
+  meta                                             0.000 GiB        13 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmp9mzzsbm9/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       163 MB/s
+  meta                                             0.000 GiB         6 MB/s
+.done: 3 sections, 0.008 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmp8bargxxb/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       350 MB/s
+  meta                                             0.000 GiB        10 MB/s
+.done: 3 sections, 0.008 GiB, 0.0 s -> /mnt/build/m5-fix/verify-tmp/tmpqhaicist/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       194 MB/s
+  meta                                             0.000 GiB         1 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmpwo8zfggq/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        50 MB/s
+  meta                                             0.000 GiB        11 MB/s
+done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmp633tu3e4/a.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        40 MB/s
+  meta                                             0.000 GiB         8 MB/s
+.done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmp633tu3e4/b.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB        52 MB/s
+  meta                                             0.000 GiB         7 MB/s
+......s.................
+======================================================================
+ERROR: setUpClass (test_checkpoint_qwen35.Qwen35CompressedTensorsTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/test_checkpoint_qwen35.py", line 532, in setUpClass
+    raise RuntimeError(r.stdout + r.stderr)
+RuntimeError: Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 916, in <module>
+    main()
+    ~~~~^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 890, in main
+    Q.build(a, Job, fingerprint, die)
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/checkpoint_qwen35.py", line 737, in build
+    import tokenizer
+  File "/home/tcrypt/wt-m5-fix/tools/tokenizer.py", line 17, in <module>
+    import regex
+ModuleNotFoundError: No module named 'regex'
+
+
+======================================================================
+ERROR: setUpClass (test_checkpoint_qwen35.Qwen35Fp8HeadTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/test_checkpoint_qwen35.py", line 621, in setUpClass
+    raise RuntimeError(r.stdout + r.stderr)
+RuntimeError: Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 916, in <module>
+    main()
+    ~~~~^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 890, in main
+    Q.build(a, Job, fingerprint, die)
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/checkpoint_qwen35.py", line 737, in build
+    import tokenizer
+  File "/home/tcrypt/wt-m5-fix/tools/tokenizer.py", line 17, in <module>
+    import regex
+ModuleNotFoundError: No module named 'regex'
+
+
+======================================================================
+ERROR: setUpClass (test_checkpoint_qwen35.Qwen35Test)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/test_checkpoint_qwen35.py", line 263, in setUpClass
+    raise RuntimeError(r.stdout + r.stderr)
+RuntimeError: Traceback (most recent call last):
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 916, in <module>
+    main()
+    ~~~~^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/convert.py", line 890, in main
+    Q.build(a, Job, fingerprint, die)
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/checkpoint_qwen35.py", line 737, in build
+    import tokenizer
+  File "/home/tcrypt/wt-m5-fix/tools/tokenizer.py", line 17, in <module>
+    import regex
+ModuleNotFoundError: No module named 'regex'
+
+
+======================================================================
+ERROR: test_mistral5_gguf (unittest.loader._FailedTest.test_mistral5_gguf)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_mistral5_gguf
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/unittest/loader.py", line 433, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/usr/lib/python3.14/unittest/loader.py", line 374, in _get_module_from_name
+    __import__(name)
+    ~~~~~~~~~~^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/test_mistral5_gguf.py", line 26, in <module>
+    import mistral5_gguf as M  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/convert/mistral5_gguf.py", line 49, in <module>
+    import tokenizer as tokmod  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/tcrypt/wt-m5-fix/tools/tokenizer.py", line 17, in <module>
+    import regex
+ModuleNotFoundError: No module named 'regex'
+
+
+----------------------------------------------------------------------
+Ran 186 tests in 86.319s
+
+FAILED (errors=4, skipped=9)
+done: 3 sections, 0.008 GiB, 0.1 s -> /mnt/build/m5-fix/verify-tmp/tmp9j4iqeqj/out.halo
+
+145/146 Test  #29: mistral5_conversation_store_test .....***Timeout 180.41 sec
+
+146/146 Test #299: pool_native_test .....................   Passed  290.41 sec
+
+99% tests passed, 2 tests failed out of 146
+
+Label Time Summary:
+avx2      =   0.20 sec*proc (1 test)
+avx512    =   0.02 sec*proc (1 test)
+cpu       = 842.41 sec*proc (146 tests)
+
+Total Test time (real) = 322.33 sec
+
+The following tests FAILED:
+	 29 - mistral5_conversation_store_test (Timeout)        cpu
+	114 - convert_tests (Failed)                            cpu
+Errors while running CTest

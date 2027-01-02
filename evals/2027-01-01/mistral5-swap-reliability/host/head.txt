@@ -1,0 +1,5 @@
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+halo mistral5: VRAM: 2 experts moved from the cache to RAM (0 MiB held)
+halo mistral5: VRAM: 1 experts moved from the cache to RAM (0 MiB held)
+PASS: shrink, regrow and swap sequence
