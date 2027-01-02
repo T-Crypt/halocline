@@ -531,7 +531,7 @@ console 57 and site 45 tests OK. Baseline correction: the v0.5.5 release gate re
 90.62% top-1 and decode 146.2 / 281.8 / 147.0 tok/s at `--draft-costs fixed`; the 0.08195 / 90.45% and 131.8 / 264.6 /
 133.7 figures are the earlier `halocline-kv-kld` baseline.
 
-**Pending levers (after 0.6.1):** the 2-bit head shortlist, dual-stream graph overlap, weighted per-layer `.prof`, GDP
+**Pending levers (after 0.6.2):** the 2-bit head shortlist, dual-stream graph overlap, weighted per-layer `.prof`, GDP
 mid-chain fusion, tensor-core-fast `mxfp8_proj`, an AVX2-VNNI MXFP4 CPU expert kernel, DFlash2 drafter work, packed
 prompt reads (#251), the 27B drafter, a Mistral 5 speed ABBA, and the A3B-Halo-24GB recipe and imatrix. The IQ3_S
 pack was withdrawn and removed on 2026-12-31, and the QFN-Abliterated pack was removed the same day.
