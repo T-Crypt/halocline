@@ -423,6 +423,8 @@ def make_handler(target: Service | Router):
                 shown = router.shown()
                 with shown.status_lock:
                     s = dict(shown.status)
+                    if "tail" in s:
+                        s["tail"] = "".join(s["tail"])
                 now = time.time()
                 if s.get("busy"):
                     s["elapsed_s"] = round(now - s["started"], 1)

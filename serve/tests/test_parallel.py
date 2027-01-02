@@ -753,6 +753,16 @@ class ParallelService(unittest.TestCase):
     def test_a_window_gives_several_tokens_in_one_line(self):
         self.several(4)
 
+    def test_plain_batch_windows_skip_logprob_conversion(self):
+        from serve.engine import process
+        self.start(2, slot0_solo=True, multi=4)
+        with mock.patch.object(process, "logprob_token", wraps=process.logprob_token) as wrap:
+            reply = self.chat("hello")["choices"][0]
+        self.assertEqual((reply["finish_reason"], reply["message"]["content"]), ("stop", "ok, done."))
+        wrap.assert_not_called()
+        # The admission token precedes three windows of four, four and one (the stop token).
+        self.assertEqual(self.svc.history[-1]["draft_len"], 3.0)
+
     def test_a_window_gives_one_token_in_a_line(self):
         self.several(1)
 

@@ -105,6 +105,9 @@ Three quiet figures sit in it, each from `/metrics`:
   and decode time since the server started; the rest in the tooltip).
 - The header word reads `Thinking`, `Answering` or `Tool call` (`live.phase`) while exactly one request runs.
 
+`/slots` samples `draft_len` once per 100 ms interval with output, so the live value can lag generation.
+The server reads the final window counts again for the request history, including a window containing only the stop token.
+
 The log panel shows the engine's long cache lines short (`cache: restored 187k tokens in 912 ms`); the log and `/api/logs`
 keep the raw line.
 

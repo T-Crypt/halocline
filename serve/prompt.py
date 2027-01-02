@@ -99,11 +99,22 @@ class PromptText(PromptBudget):
         return max(1, len(self.text) // 4)     # not yet counted: a display estimate
 
     def __add__(self, other):
-        return self.ids() + list(other)
+        return self.ids() + (other if isinstance(other, list) else list(other))
 
     def byte_spans(self) -> list[tuple[int, int]]:
         """The plain spans as byte offsets into the UTF-8 text."""
-        return [(len(self.body[:a].encode("utf-8")), len(self.body[:b].encode("utf-8"))) for a, b in self.plain]
+        spans = []
+        pos = offset = 0
+        for a, b in self.plain:
+            if not pos <= a <= b <= len(self.body):
+                # Overlapping or out-of-order spans still use Python's original slice bounds.
+                spans.append((len(self.body[:a].encode()), len(self.body[:b].encode())))
+                continue
+            start = offset + len(self.body[pos:a].encode())
+            offset = start + len(self.body[a:b].encode())
+            spans.append((start, offset))
+            pos = b
+        return spans
 
     def set_counted(self, n: int, max_new: int, physical: int | None = None, answer: int | None = None) -> None:
         self.n, self.max_new = n, max_new
