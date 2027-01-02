@@ -7820,6 +7820,8 @@ private:
             if (ev.layer == layer) resident[(size_t) ev.expert] = 0;
         for (const auto& job : m_->adapt_jobs_)
             if (job.layer == layer) resident[(size_t) job.expert] = 0;
+        for (const auto& job : m_->adapt_jobs_)
+            if (job.old_layer == layer && job.old_expert >= 0) resident[(size_t) job.old_expert] = 0;
 
         // Cache hit counters for this block (cache contents before this block's expert loads).
         for (size_t g = 0; g < plan.group_expert.size(); ++g) {
