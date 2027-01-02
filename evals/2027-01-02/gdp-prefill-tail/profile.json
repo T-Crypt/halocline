@@ -1,0 +1,466 @@
+[
+  {
+    "series": "profile",
+    "arm": "A1",
+    "power_w": 450,
+    "pcie_probe_gbps": null,
+    "placement": [],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 99.1717,
+        "tokens": 2445,
+        "decode_ms": 24654.2,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.3707,
+        "passes_per_s": 61.0849,
+        "mix_verify_ms": 14.7518,
+        "verify_ms_by_t": {
+          "1": 11.474,
+          "4": 14.754
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4755.6,
+        "wall_s": 5.03549,
+        "first_token_s": 4.76693,
+        "wall_tok_s": 3498.27,
+        "engine_tok_s": 3506.6,
+        "sm_mhz_after": 2715,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "profile",
+    "arm": "B1",
+    "power_w": 450,
+    "pcie_probe_gbps": null,
+    "placement": [],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 98.939,
+        "tokens": 2445,
+        "decode_ms": 24712.2,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.4092,
+        "passes_per_s": 60.9416,
+        "mix_verify_ms": 14.7948,
+        "verify_ms_by_t": {
+          "1": 11.527,
+          "4": 14.797
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2715,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4798.9,
+        "wall_s": 5.04473,
+        "first_token_s": 4.81045,
+        "wall_tok_s": 3466.62,
+        "engine_tok_s": 3474.96,
+        "sm_mhz_after": 2715,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "profile",
+    "arm": "B2",
+    "power_w": 450,
+    "pcie_probe_gbps": null,
+    "placement": [],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 98.1333,
+        "tokens": 2445,
+        "decode_ms": 24915.1,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.5439,
+        "passes_per_s": 60.4453,
+        "mix_verify_ms": 14.8346,
+        "verify_ms_by_t": {
+          "1": 11.227,
+          "4": 14.837
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4770.5,
+        "wall_s": 5.00711,
+        "first_token_s": 4.78157,
+        "wall_tok_s": 3487.55,
+        "engine_tok_s": 3495.65,
+        "sm_mhz_after": 2715,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "profile",
+    "arm": "A2",
+    "power_w": 450,
+    "pcie_probe_gbps": null,
+    "placement": [],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 99.046,
+        "tokens": 2445,
+        "decode_ms": 24685.5,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.3914,
+        "passes_per_s": 61.0075,
+        "mix_verify_ms": 14.8062,
+        "verify_ms_by_t": {
+          "1": 12.088,
+          "4": 14.808
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4767.2,
+        "wall_s": 5.02034,
+        "first_token_s": 4.77868,
+        "wall_tok_s": 3489.66,
+        "engine_tok_s": 3498.07,
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "retained",
+    "arm": "A1",
+    "power_w": 450,
+    "pcie_probe_gbps": 26.8,
+    "placement": [
+      "halo mistral5: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 8.2[5.0x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)",
+      "halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64",
+      "halo mistral5: adaptive expert tier: off (placement stays as loaded)",
+      "halo mistral5: profile: pre-filled 6300 slots in 10.8 s; slot verified",
+      "halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache"
+    ],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 98.9454,
+        "tokens": 2445,
+        "decode_ms": 24710.6,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.4081,
+        "passes_per_s": 60.9455,
+        "mix_verify_ms": 14.7942,
+        "verify_ms_by_t": {
+          "1": 12.112,
+          "4": 14.796
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4778,
+        "wall_s": 4.96328,
+        "first_token_s": 4.78942,
+        "wall_tok_s": 3481.84,
+        "engine_tok_s": 3490.16,
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "retained",
+    "arm": "B1",
+    "power_w": 450,
+    "pcie_probe_gbps": 26.8,
+    "placement": [
+      "halo mistral5: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)",
+      "halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64",
+      "halo mistral5: adaptive expert tier: off (placement stays as loaded)",
+      "halo mistral5: profile: pre-filled 6300 slots in 9.3 s; slot verified",
+      "halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache"
+    ],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 98.9915,
+        "tokens": 2445,
+        "decode_ms": 24699.1,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.4005,
+        "passes_per_s": 60.9739,
+        "mix_verify_ms": 14.7896,
+        "verify_ms_by_t": {
+          "1": 11.127,
+          "4": 14.792
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4765.9,
+        "wall_s": 5.04512,
+        "first_token_s": 4.77737,
+        "wall_tok_s": 3490.62,
+        "engine_tok_s": 3499.02,
+        "sm_mhz_after": 2715,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "retained",
+    "arm": "B2",
+    "power_w": 450,
+    "pcie_probe_gbps": 26.8,
+    "placement": [
+      "halo mistral5: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)",
+      "halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64",
+      "halo mistral5: adaptive expert tier: off (placement stays as loaded)",
+      "halo mistral5: profile: pre-filled 6300 slots in 9.3 s; slot verified",
+      "halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache"
+    ],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 99.0448,
+        "tokens": 2445,
+        "decode_ms": 24685.8,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.3916,
+        "passes_per_s": 61.0067,
+        "mix_verify_ms": 14.7379,
+        "verify_ms_by_t": {
+          "1": 11.618,
+          "4": 14.74
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4769.6,
+        "wall_s": 5.00854,
+        "first_token_s": 4.78079,
+        "wall_tok_s": 3488.12,
+        "engine_tok_s": 3496.31,
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      }
+    ]
+  },
+  {
+    "series": "retained",
+    "arm": "A2",
+    "power_w": 450,
+    "pcie_probe_gbps": 26.8,
+    "placement": [
+      "halo mistral5: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)",
+      "halo mistral5: expert cache: 6300 slots (14.51 GiB), first layer 349, last 189, draft 64",
+      "halo mistral5: adaptive expert tier: off (placement stays as loaded)",
+      "halo mistral5: profile: pre-filled 6300 slots in 7.6 s; slot verified",
+      "halo mistral5: resident RAM mode: 20.45 GiB of experts in RAM (page-locked), 6300 in the GPU cache"
+    ],
+    "results": [
+      {
+        "repetition": 1,
+        "test": "tg struct",
+        "tok_s": 98.9931,
+        "tokens": 2445,
+        "decode_ms": 24698.7,
+        "drafted": 4515,
+        "accepted": 940,
+        "acceptance_pct": 20.8195,
+        "tokens_per_pass": 1.62458,
+        "mean_draft_len": 2.99801,
+        "finish": "stop",
+        "hit_pct": 50.8167,
+        "hits": 879652,
+        "lookups": 1731030,
+        "windows": 1506,
+        "mean_t": 3.99801,
+        "tokens_per_window": 1.62417,
+        "ms_per_window": 16.4002,
+        "passes_per_s": 60.9749,
+        "mix_verify_ms": 14.7704,
+        "verify_ms_by_t": {
+          "1": 12.421,
+          "4": 14.772
+        },
+        "window_share_by_t": {
+          "1": 0.000664011,
+          "4": 0.999336
+        },
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      },
+      {
+        "repetition": 1,
+        "test": "pp16384",
+        "depth_tokens": 16384,
+        "prompt_tokens": 16676,
+        "reused_tokens": 0,
+        "prompt_ms": 4785.4,
+        "wall_s": 5.02648,
+        "first_token_s": 4.79708,
+        "wall_tok_s": 3476.28,
+        "engine_tok_s": 3484.77,
+        "sm_mhz_after": 2730,
+        "mem_mhz_after": 10251
+      }
+    ]
+  }
+]

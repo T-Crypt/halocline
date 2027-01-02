@@ -2,7 +2,7 @@
 
 Base: `6bc28489` (origin/main after #279 and #281). Branch: `fix/m5-reliability`.
 Sam's #276 commits (`4506d08a` through `4fa1066a`) are followed by `ab82528e`, `c27d1ac3`, `83210dde`, `ac7e849d`,
-`bdbb89d8`, `7cf5e402`, `70ac4060`, `d0a7ff12` and the origin/main merge `49f49358`.
+`bdbb89d8`, `7cf5e402`, `70ac4060`, `d0a7ff12` and the origin/main merges `49f49358`, `26b9cf6c` and `c1612010` (origin/main `25b88c58`).
 The [model diff](model-fix.diff) is `git diff 107ff0c6..ac7e849d -- src/models/mistral5/model.cpp`.
 
 `m5-gpu` reproduced the live failure on v0.6.0: request 3, a 31670-token prompt, `mistral5: adaptive expert swap failed:
@@ -95,6 +95,7 @@ Limits: one card, one pack, one fixed prompt and spec-0 correctness comparison; 
 ended with a Berth drain, not a natural stop for requests 27-29. Requests 12-15 of the earlier parallel test failed on
 an older mid-run binary and are not counted here.
 
-Later commits after `ac7e849d` through `d0a7ff12` changed only tests and evals; the proof is
-`git diff --stat ac7e849d..d0a7ff12 -- src include serve` (empty). The merge of origin/main `49f49358` then adds only
-origin/main's serve changes (#279, #281) under `src include serve`; the engine binary sources are unchanged.
+Later branch commits after `ac7e849d` through `d0a7ff12` changed only tests and evals; the proof is
+`git diff --stat ac7e849d..d0a7ff12 -- src include serve` (empty). Merging origin/main afterwards adds only commits
+already on origin/main: serve #279, #280, #281 and the GDP kernel fix #285 (origin/main `25b88c58`). The swap-fix
+source and the measured model/swapper code are unchanged from the `ac7e849d` binary.

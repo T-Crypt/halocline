@@ -1,0 +1,69 @@
+Release, sm_89, all targets, BUILD_TESTING=ON, WERROR=OFF.
+Ninja exit 0: [33/33] incremental steps.
+ctest -L cpu: 146 passed.
+telemetry_shm_test: ok
+
+tools/verify.sh build, exit 1
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+
+Server
+Ran 1275 tests in 495.664s
+
+OK (skipped=8)
+
+Tools
+Ran 106 tests in 3.773s
+
+OK (skipped=1)
+
+Converter
+Ran 258 tests in 11.482s
+
+OK (skipped=4)
+
+Migration
+Ran 9 tests in 0.017s
+
+OK
+
+Long-context
+Ran 23 tests in 1.921s
+
+OK
+
+Depth KLD
+Ran 10 tests in 0.001s
+
+OK
+
+Console, console page and figures
+Ran 77 tests in 77.031s
+
+OK
+The console suite also printed resource warnings for open test files, sockets and SQLite connections.
+
+Site tests after site build
+Ran 45 tests in 0.537s
+
+OK
+
+data current: 14 files, 1551 sourced values
+built 9 pages from 1551 sourced values

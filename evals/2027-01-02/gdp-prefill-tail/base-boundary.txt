@@ -1,0 +1,6 @@
+platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
+platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
+platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+  Move the call behind src/platform (see CONTRIBUTING.md).
