@@ -1,0 +1,50 @@
+Base: 107ff0c6954ec1885970a2fda50bfec1cc302f5d with these tests
+test_buffered_arguments_count_characters_and_clear_only_the_active_slot (serve.tests.test_slot_tools.SlotTools.test_buffered_arguments_count_characters_and_clear_only_the_active_slot) ... FAIL
+test_streamed_arguments_reset_between_calls_and_on_disconnect (serve.tests.test_slot_tools.SlotTools.test_streamed_arguments_reset_between_calls_and_on_disconnect) ... FAIL
+
+======================================================================
+FAIL: test_buffered_arguments_count_characters_and_clear_only_the_active_slot (serve.tests.test_slot_tools.SlotTools.test_buffered_arguments_count_characters_and_clear_only_the_active_slot)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_slot_tools.py", line 39, in test_buffered_arguments_count_characters_and_clear_only_the_active_slot
+    self.assertEqual((active["state"], active.get("parser_state"), active.get("tool"), active.get("tool_argument_chars")),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     ("decoding", "call", "edit", len(args)))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: ('decoding', None, None, None) != ('decoding', 'call', 'edit', 14)
+
+First differing element 1:
+None
+'call'
+
+- ('decoding', None, None, None)
++ ('decoding', 'call', 'edit', 14)
+
+======================================================================
+FAIL: test_streamed_arguments_reset_between_calls_and_on_disconnect (serve.tests.test_slot_tools.SlotTools.test_streamed_arguments_reset_between_calls_and_on_disconnect)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_slot_tools.py", line 64, in test_streamed_arguments_reset_between_calls_and_on_disconnect
+    self.assertEqual((row.get("parser_state"), row.get("tool")), ("call", "edit"))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (None, None) != ('call', 'edit')
+
+First differing element 0:
+None
+'call'
+
+- (None, None)
++ ('call', 'edit')
+
+----------------------------------------------------------------------
+Ran 2 tests in 1.082s
+
+FAILED (failures=2)
+Candidate
+test_buffered_arguments_count_characters_and_clear_only_the_active_slot (serve.tests.test_slot_tools.SlotTools.test_buffered_arguments_count_characters_and_clear_only_the_active_slot) ... ok
+test_streamed_arguments_reset_between_calls_and_on_disconnect (serve.tests.test_slot_tools.SlotTools.test_streamed_arguments_reset_between_calls_and_on_disconnect) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 1.087s
+
+OK

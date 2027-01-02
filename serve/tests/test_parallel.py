@@ -1014,6 +1014,26 @@ class ParallelService(unittest.TestCase):
                          sorted(((s, k) for k, s in first.items())))
         self.assertFalse(any(self.engine.slot_busy))
 
+    def test_sessionless_admission_rechecks_an_idle_slot_without_a_notification(self):
+        self.start(2, slot0_solo=True, slot_cache=True)
+        e = self.engine
+        with e.slot_cv:
+            for slot in (0, 1):
+                e.claim_slot(slot, f"s{slot}")
+                e.slot_used[slot] = time.monotonic()
+
+        def expire(timeout):
+            self.assertFalse(e.ctl.locked())
+            self.assertTrue(0 < timeout <= 5)
+            e.slot_used[1] -= 5
+
+        with mock.patch.object(e.slot_cv, "wait", side_effect=expire) as wait:
+            list(e.generate_batched([1, 2, 3], 4, {}, threading.Event()))
+        wait.assert_called_once()
+        self.assertEqual(e.slot_owner, {0: "s0"})
+        self.assertEqual(e.session_slot, {"s0": 0})
+        self.assertEqual(e.queue_depth(), 0)
+
     def test_a_per_request_id_is_not_a_session(self):
         """x-client-request-id names one request, so pinning a slot with it would give every turn a slot of its own."""
         self.start(3)
@@ -1148,6 +1168,60 @@ class SessionAffinity(PickSlot):
         e.claim_slot(2, "s1")            # the same session moved
         self.assertEqual(e.session_slot, {"s1": 2})
         self.assertEqual(e.slot_owner, {2: "s1"})   # slot 0 is free of the stale claim
+
+    def test_grace_starts_after_the_cancelled_slot_drains(self):
+        e = self.engine(1)
+        e.claim_slot(0, "a")
+        e.slot_busy[0] = True
+        e.slot_used[0] = 90.0
+        e.slot_q = [mock.Mock()]
+        e.slot_q[0].get.return_value = "BDONE 0 2 cancel 1.0 1 2"
+        with mock.patch.object(e, "_send"), mock.patch("serve.engine.process.time.monotonic", return_value=100):
+            e._release_slot_when_done(0, 4, wait_s=1)
+            self.assertEqual((e.slot_busy, e.slot_held, e.slot_drafts[0][:2]), ([False], [3], (1, 2)))
+            self.assertEqual(e.slot_used[0], 100)
+            self.assertIsNone(e.pick_slot([3]))
+
+    def test_late_drain_leaves_replacement_slots_untouched(self):
+        e = self.engine(1)
+        e.slot_busy[0] = True
+        e.slot_q = [mock.Mock()]
+
+        def restart(timeout):
+            e.slot_busy = [True]
+            e.slot_held = [30]
+            e.slot_used = [42.0]
+            e.slot_drafts = {}
+            return "BDONE 0 2 cancel 1.0 1 2"
+
+        e.slot_q[0].get.side_effect = restart
+        with mock.patch.object(e, "_send"):
+            e._release_slot_when_done(0, 4, wait_s=1)
+        self.assertEqual((e.slot_busy, e.slot_held, e.slot_used, e.slot_epoch), ([True], [30], [42.0], [0]))
+        self.assertEqual(e.slot_drafts, {})
+
+    def test_recent_slots_wait_only_for_requests_without_a_session(self):
+        e = self.engine(2)
+        e.claim_slot(0, "a")
+        e.claim_slot(1, "b")
+        e.slot_used = [100.0, 99.0]
+        with mock.patch("serve.engine.process.time.monotonic", return_value=103.99) as clock:
+            self.assertIsNone(e.pick_slot([8, 2]))
+            self.assertEqual(e.pick_slot([8, 2], "b"), 1)
+            self.assertEqual(e.pick_slot([8, 2], "c"), 0)
+            clock.return_value = 104.0
+            self.assertEqual(e.pick_slot([8, 2]), 1)
+            clock.return_value = 105.0
+            self.assertEqual(e.pick_slot([8, 2]), 0)
+
+    def test_sessionless_claim_detaches_both_sides_of_the_previous_binding(self):
+        e = self.engine(2)
+        e.claim_slot(0, "a")
+        e.claim_slot(1, "b")
+        e.claim_slot(0, None)
+        self.assertEqual(e.slot_owner, {1: "b"})
+        self.assertEqual(e.session_slot, {"b": 1})
+        self.assertEqual(e.pick_slot([1, 10]), 0)
 
     def test_no_session_behaves_exactly_as_before(self):
         e = self.engine(3)

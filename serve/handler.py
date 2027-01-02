@@ -429,7 +429,7 @@ def make_handler(target: Service | Router):
                     if s.get("first_token"):
                         s["tokens_per_s"] = round(shown._tok_s(), 1)
                         s["tokens_per_s_mean"] = round(shown._tok_s_mean(), 1)
-                for k in ("started", "first_token"):
+                for k in ("started", "first_token", "parser_state", "tool_argument_chars"):
                     s.pop(k, None)
                 self._json(200, s)
             elif path in ("/v1/models", "/models"):

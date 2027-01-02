@@ -52,10 +52,13 @@ measured burst.
 
 With `--parallel`, a request that names its session goes to the slot that session last used, so the next turn continues the K/V already
 there. The session is the first of these headers that is set, then the request body's `session_id`: `x-llm-flow-id`,
-`x-claude-code-session-id`, `x-session-id`, `x-session-affinity`. A request with none picks a slot by the longest shared prefix, then
-the least recently used. When the session's slot is busy, the request takes that normal pick and the session's slot becomes the new
-one. Claude Code sends one `x-claude-code-session-id` for a session and its parallel subagents, so their overlapping requests spread
-over slots.
+`x-claude-code-session-id`, `x-session-id`, `x-session-affinity`.
+
+If the session has no free slot, the server prefers an unowned slot.
+A request without a session can take an owned slot only after five seconds of inactivity.
+This protects the cached conversation between turns but can delay admission even when a slot is idle.
+The server prefers the longest matching prefix among eligible slots, then an empty slot, then the least recently used slot.
+A new claim clears the previous owner. Overlapping requests from one session can use different slots.
 
 For text, a slot can reuse different token IDs that encode the same bytes through a complete token boundary.
 If the last reply changes, the engine also checks resident turn checkpoints.
@@ -86,6 +89,12 @@ read the vision projector inside it.
 
 The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
 RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
+
+`GET /slots` reports `parser_state` during generation (`reasoning`, `content` or `call`). Otherwise it returns `null`.
+During a call, `tool` shows the declared name when available. `tool_argument_chars` counts JSON characters so far.
+The count includes punctuation. It can advance even when the client receives no argument chunks.
+Authorized readers can see the tool name and argument length, but this route never returns the arguments.
+Outside a call, the name is `null` and the count is zero.
 
 Three quiet figures sit in it, each from `/metrics`:
 

@@ -785,6 +785,7 @@ class Service:
             if bd and bd[2] >= held.get("at", 0):      # a batch slot's own counts, when newer than a solo request's
                 held.update(accepted=bd[0], offered=bd[1])
             row = {"id": i, "n_ctx": self.engine.max_context, "is_processing": i in by_slot, "state": "idle",
+                   "parser_state": None, "tool": None, "tool_argument_chars": 0,
                    "api": None, "model": None, "tok_s": 0.0, "generated": 0, "max_tokens": None, "prompt_tokens": 0,
                    "prefill_done": 0, "reused": None, "ttft_s": None, "draft_len": None,
                    "ctx_used": held.get("ctx", 0), "drafts_offered": held.get("offered"),
@@ -793,6 +794,8 @@ class Service:
                 row["ctx_used"] = view[i]["held"]
             if i in by_slot:
                 st, rate = by_slot[i]
+                row.update(parser_state=st.get("parser_state"), tool=st.get("tool"),
+                           tool_argument_chars=st.get("tool_argument_chars", 0))
                 prompt, gen = int(st.get("prompt_tokens") or 0), int(st.get("generated") or 0)
                 decoding = st.get("first_token") is not None
                 done = prompt if decoding else (min(progress[0], prompt) if progress and reading == [i] else None)
@@ -1262,9 +1265,19 @@ class Service:
             max_new = max(1, room)          # fit_max_tokens: shorten rather than 400
         return ids, kwargs.get("enable_thinking", True) is not False, max_new
 
-    def _note(self, n, evs, st=None, rate=None):
+    def _note(self, parser, n, evs, s, rate=None):
         with self.status_lock:
-            s = self.status if st is None else st
+            # A parser can buffer a whole call without emitting argument events.
+            if parser.state == "call":
+                name = parser.tool_name
+                if s.get("parser_state") != "call" or s["tool"] != name:
+                    s["phase"] = f"writing a tool call: {name}" if name else "writing a tool call"
+                s["tool"] = name
+                s["tool_argument_chars"] = parser.argument_chars
+            elif s.get("parser_state") == "call":
+                s["tool"] = None
+                s["tool_argument_chars"] = 0
+            s["parser_state"] = parser.state
             s["generated"] = n
             windows = getattr(self.engine, "window_stats", None)
             if windows is not None:
@@ -1273,13 +1286,11 @@ class Service:
                 s["first_token"] = time.time()
             (self.rate if rate is None else rate).append((time.time(), n))   # live rate window
             for ev in evs:
-                if ev.kind == "reasoning":
+                if ev.kind == "reasoning" and parser.state != "call":
                     s["phase"] = "thinking"
-                elif ev.kind == "content":
+                elif ev.kind == "content" and parser.state != "call":
                     s["phase"] = "answering"
-                elif ev.kind == "tool_start":
-                    s["phase"], s["tool"] = f"writing a tool call: {ev.call.name}", ev.call.name
-                elif ev.kind == "tool_call":
+                elif ev.kind == "tool_call" and parser.state != "call":
                     s["phase"] = "tool call complete"
                 s["tail"] = ((s.get("tail") or "") + (ev.text or ""))[-600:]
 
@@ -1599,7 +1610,7 @@ class Service:
                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
                                     for item in lp_channels.token(lp, state0, parser.state, evs):
                                         yield "logprobs", item
-                                self._note(n, evs, st, rate)
+                                self._note(parser, n, evs, st, rate)
                                 if st.get("reused") is None:    # the prefix reuse, once the engine reports it
                                     run_last = getattr(self.engine, "last", None)
                                     if isinstance(run_last, dict) and run_last is not engine_last0 \
@@ -1742,7 +1753,7 @@ class Service:
                             if lp_channels is not None:       # written by the server: no entry of its own
                                 for item in lp_channels.token(None, state0, parser.state, evs):
                                     yield "logprobs", item
-                            self._note(n, evs, st, rate)
+                            self._note(parser, n, evs, st, rate)
                             for ev in evs:
                                 yield "event", ev
                         if live is not None:
@@ -1838,6 +1849,8 @@ class Service:
                         st["busy"] = False
                         st.pop("tail", None)                     # drop the tail once done
                         st.pop("tool", None)
+                        st.pop("parser_state", None)
+                        st.pop("tool_argument_chars", None)
                         if par:
                             self.live_reqs.pop(id(st), None)
                             if self.live_reqs:              # the newest request still running
@@ -1846,6 +1859,8 @@ class Service:
                                 self.status.update(busy=False)
                                 self.status.pop("tail", None)
                                 self.status.pop("tool", None)
+                                self.status.pop("parser_state", None)
+                                self.status.pop("tool_argument_chars", None)
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)

@@ -531,6 +531,7 @@ def video_tokens(text: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog="/slots reports tool names and argument lengths to authorized readers, not argument text.",
                                  allow_abbrev=False)
     ap.add_argument("--mock-engine", action="store_true",
                     help="run a scripted engine instead of the model, for clients and tests (no --model needed)")
@@ -538,8 +539,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--engine-bin", help=argparse.SUPPRESS)      # set by `halocline serve`
     ap.add_argument("--alias", help="the model name the API reports (default: the name stored in the model file)")
     ap.add_argument("--parallel", type=parallel_count, metavar="N",
-                    help=f"requests served at once, 1..{PARALLEL_MAX} (default 1: one at a time); more requests wait "
-                         "their turn. --max-context is shared: each slot holds that divided by N (so 4 slots of 262144 "
+                    help=f"requests served at once, 1..{PARALLEL_MAX} (default 1). Extra requests wait. "
+                         "Requests without a session can reuse an owned slot only after five idle seconds. "
+                         "--max-context is shared: each slot holds that divided by N (so 4 slots of 262144 "
                          "need --max-context 1048576, or --slot-full-context). The slots' KV cache comes out of the "
                          "expert cache")
     ap.add_argument("--slot-full-context", action="store_true",

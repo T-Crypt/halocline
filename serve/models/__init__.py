@@ -47,7 +47,8 @@ class Dialect:
 
     def parser(self, thinking: bool, tools: list[dict] | None, stream_tools: bool = True):
         """An incremental output parser: `feed(text)` and `finish()` return events; `state` and `buf` tell the
-        server where it is."""
+        server where it is. During a call, `tool_name` gives the declared name or None.
+        `argument_chars` counts the current call's JSON characters, not bytes or tokens."""
         raise NotImplementedError
 
     def literal_tags(self, controls) -> dict[str, str]:

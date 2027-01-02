@@ -911,7 +911,12 @@ class OutputParser:
         """The text so far leaves the next character inside a code fence or inline code."""
         return bool(self.fence) or (self.ticks + self.line.count("`")) % 2 == 1
 
+    @property
+    def tool_name(self):
+        return self.scall.name if self.scall and self.scall.name in self.schemas else None
+
     def _reset_scan(self):
+        self.argument_chars = 0
         self.sp = 0                  # consumed part of self.buf (the call body)
         self.ss = "name"             # name -> between -> str|raw -> ... -> done
         self.scall = None            # the ToolCall being streamed
@@ -927,6 +932,7 @@ class OutputParser:
 
         def args(s):
             if s:
+                self.argument_chars += len(s)
                 out.append(Event("tool_args", s, call=self.scall))
         while True:
             rest = self.buf[self.sp:]
@@ -1019,6 +1025,7 @@ class OutputParser:
         elif self.ss == "raw":
             tail += json.dumps(self.buf[self.sp:].strip("\n"))
         tail += "}"
+        self.argument_chars += len(tail)
         out.append(Event("tool_args", tail, call=self.scall))
         self.ss = "done"
         return out
