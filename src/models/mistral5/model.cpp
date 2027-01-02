@@ -1895,8 +1895,13 @@ bool Model::finish_adapt_swaps(std::string& err, bool wait) {
     for (const AdaptJob& job : adapt_jobs_) {
         if (job.save_old && job.old_layer >= 0 && job.old_expert >= 0) {
             if (expert_source.has_resident(job.old_layer, job.old_expert)) {
-                // Another job or a re-admission already kept the expert; this place is spare again.
+                // A second save for one expert means the slot table is inconsistent again. Neither place can
+                // be trusted, so drop both and let later reads use the file, then fail loudly.
+                const bool discarded = expert_source.spare_release(job.old_layer, job.old_expert);
                 expert_source.spare_return(job.old_layer, job.old_off);
+                detail = discarded ? "a duplicate save for an evicted expert"
+                                   : "a duplicate save and the RAM place could not be discarded";
+                ok = false;
             } else if (!expert_source.spare_land(job.old_layer, job.old_expert, job.old_off)) {
                 expert_source.spare_return(job.old_layer, job.old_off);
                 detail = "cannot keep an evicted expert in RAM";
