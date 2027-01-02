@@ -157,8 +157,8 @@ small BF16 matrices); they do not change the MXFP4 experts.
 - **100-chunk KLD for the flagship: measured.** `--kv bf16` scored 0.00119 mean KLD / 98.57% top-1 (PPL 6.9265,
   base 6.9232) and `--kv fp8` 0.00150 / 98.37% (PPL 6.9307) on the fixed 0.6.0 binary.
 - **100-chunk KLD for the lossy options.** The MXFP8 trunk has only its 20-chunk branch screen (0.00372 / 97.27%).
-  FP8 KV now has the 100-chunk row above. No separate 100-chunk gate isolates the tensor-core WY GDP scan, one-term
-  grouped experts or the Q8_0 prefill defaults; the flagship gate includes them in the default path.
+  FP8 KV has the 100-chunk row above. The flagship gate includes the [tensor-core WY GDP scan](../../evals/2027-01-02/gdp-prefill-tail/),
+  one-term grouped experts and Q8_0 prefill defaults. No separate 100-chunk gate isolates them.
 - **Speed ABBA.** Pending; `gates/m5-v060.md` B5 (UD-Q8_K_XL against IQ3_S) was skipped when the IQ3_S pack was
   withdrawn.
 - **External reference.** `jesdga/basalt-quality-v2` `mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors`

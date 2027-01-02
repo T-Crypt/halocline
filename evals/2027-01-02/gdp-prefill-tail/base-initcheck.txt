@@ -1,0 +1,17 @@
+Unmodified 107ff0c6954ec1885970a2fda50bfec1cc302f5d: mistral5_gdp_window_test
+SHA-256 160653496bd57f15368d6874ba531739b899a80f2324729fc63f80d6ccaff664
+compute-sanitizer --tool initcheck --error-exitcode 99 build/mistral5_gdp_window_test
+Exit 99. First report and final summary:
+========= COMPUTE-SANITIZER
+========= Uninitialized __global__ memory read of size 16 bytes
+=========     at halo::models::mistral5::kernels::<unnamed>::gdp_tc_stage_b_kernel(const halo::models::mistral5::kernels::<unnamed>::PackedPre *, const float *, const float *, float *, int, int, float *)+0x3080
+=========     by thread (272,0,0) in block (0,0,0)
+=========     Address 0x1000e805300
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: bool halo::models::mistral5::kernels::(anonymous namespace)::gdp_scan_tc_run<float>(float const*, float const*, float const*, float const*, float const*, float*, float*, int, float*, void*, void*) [0x2ee3e] in mistral5_gdp_window_test
+=========         Host Frame: halo::models::mistral5::kernels::gdp_prefill(float*, float*, float const*, float*, float*, unsigned short const*, unsigned short const*, float*, int, float*, void*, void*) [0x2b4c8] in mistral5_gdp_window_test
+=========         Host Frame: main [0xd589] in mistral5_gdp_window_test
+...
+all gdp window parity tests passed
+========= ERROR SUMMARY: 27072 errors
+========= ERROR SUMMARY: 26972 errors were not printed. Use --print-limit option to adjust the number of printed errors

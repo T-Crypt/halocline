@@ -108,8 +108,7 @@ struct alignas(16) PackedPre {
     __nv_bfloat16 QK[kGdpTcC][kGdpTcM];
     float eg[kGdpTcC];
     float beta[kGdpTcM];
-    float g_end;
-    float pad[3];
+    float4 g_end;  // Stage B copies the entire final 16-byte vector with cp.async.
 };
 static_assert(sizeof(PackedPre) == 21264 && sizeof(PackedPre) % 16 == 0, "PackedPre must be 16B aligned");
 
@@ -406,7 +405,7 @@ gdp_tc_stage_a_kernel(const QkT* __restrict__ q, const QkT* __restrict__ k, cons
         for (int i = tid; i < (kGdpTcC * kGdpTcM) / 8; i += 256) dqk[i] = sqk[i];
         if (tid < kGdpTcC) dst.eg[tid] = sm.eg[tid];
         if (tid < kGdpTcM) dst.beta[tid] = sm.beta[tid];
-        if (tid == 0) dst.g_end = sm.g_end;
+        if (tid == 0) dst.g_end = make_float4(sm.g_end, 0.f, 0.f, 0.f);
     }
 }
 
@@ -613,7 +612,7 @@ gdp_tc_stage_b_kernel(const PackedPre* __restrict__ pre, const float* __restrict
         }
         consumer_sync();
 
-        const float ge = in.pre.g_end;
+        const float ge = in.pre.g_end.x;
         s0[0] *= ge; s0[1] *= ge; s0[2] *= ge; s0[3] *= ge;
         s1[0] *= ge; s1[1] *= ge; s1[2] *= ge; s1[3] *= ge;
 #pragma unroll

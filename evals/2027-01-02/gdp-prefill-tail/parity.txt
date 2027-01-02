@@ -1,0 +1,21 @@
+parallel scan outputs relative L2: 2.47373e-07
+parallel scan final state relative L2: 5.7802e-08
+conv q vs double: max abs 1.58609456e-07 max rel (floor 1e-12) 0.000103564608
+conv k vs double: max abs 1.92967504e-07 max rel (floor 1e-12) 0.00107185111
+conv v vs double: max abs 2.18695739e-07 max rel (floor 1e-12) 0.000137422139
+recurrence vs double: max abs 2.12566847e-08 max rel (floor 1e-12) 0.00070725
+state vs double: max abs 1.10107879e-07 max rel (floor 1e-12) 0.0153587473
+gated norm vs double: max abs 1.00449537e-06 max rel (floor 1e-12) 0.000707218429
+tensor-core scan outputs relative L2: 0.00375515
+tensor-core scan final state relative L2: 0.00313642
+tensor-core normalized outputs relative L2: 0.00351791
+tensor-core normalized final state relative L2: 0.00296492
+microbench GDP scan: 1024 rows, 181.22 us/call, 180.2 GB/s of packed writes
+BF16 conv+norm -> gdp_prefill_normalized_bf16 parity: rows=64
+BF16 conv+norm -> gdp_prefill_normalized_bf16 parity: rows=100
+BF16 conv+norm -> gdp_prefill_normalized_bf16 parity: rows=1025
+microbench geometry: T=4 heads=24 kdim=128 vdim=64 house=3; CUDA events, warmup 10, reps 200
+microbench conv: 6.85 us/call, 246.5 GB/s; per-token: 18.22 us/call
+microbench gdp_recurrence_and_gate: 14.74 us/call, 290.4 GB/s; per-token: 214.49 us/call
+microbench gated_norm: 1.88 us/call, 40.9 GB/s; per-token: 7.39 us/call
+all gdp window parity tests passed

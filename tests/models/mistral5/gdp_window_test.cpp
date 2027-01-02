@@ -1223,6 +1223,27 @@ int main(int argc, char** argv) {
         const double norm_state_err = rel(s0, s1, kGdpLayer, "tensor-core normalized final state");
         check(norm_out_err < 1e-2, "tensor-core normalized outputs within 1e-2 relative L2");
         check(norm_state_err < 1e-2, "tensor-core normalized final state within 1e-2 relative L2");
+
+        // Stage B copies every byte of a full strip, including the end of each packed record.
+        // Leave the earlier calls on fresh allocations for initcheck.
+        constexpr int strip = 1024;
+        const size_t bytes = gdp_scan_tc_scratch_bytes();
+        auto scan = [&](float* out) {
+            check(gdp_scan_tc(q1, k1, v1, d1, b1, s0, s1, strip, out, scratch, nullptr), "full strip scan");
+        };
+        check(cudaMemset(scratch, 0xa5, bytes) == cudaSuccess, "first scratch fill");
+        scan(o0);
+        const auto first = download(static_cast<const uint8_t*>(scratch), bytes, "first packed strip");
+        check(cudaMemset(scratch, 0x5a, bytes) == cudaSuccess, "second scratch fill");
+        scan(o1);
+        check(download(static_cast<const uint8_t*>(scratch), bytes, "second packed strip") == first,
+              "packed GDP records must not retain previous scratch bytes");
+        expect_bits_device(o0, o1, (size_t) strip * kOutStride, "full strip output independent of scratch");
+
+        double us = 0;
+        if (micro_time([&] { scan(o1); }, us) && us > 0)
+            std::printf("microbench GDP scan: %d rows, %.2f us/call, %.1f GB/s of packed writes\n",
+                        strip, us, (double) bytes / (us * 1000.0));
         cudaFree(q0); cudaFree(k0); cudaFree(v0); cudaFree(d0); cudaFree(b0); cudaFree(s0);
         cudaFree(q1); cudaFree(k1); cudaFree(v1); cudaFree(d1); cudaFree(b1); cudaFree(s1);
         cudaFree(o0); cudaFree(o1); cudaFree(da); cudaFree(dt); cudaFree(scratch);
