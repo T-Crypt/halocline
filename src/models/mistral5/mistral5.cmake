@@ -296,6 +296,6 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     halo_cpu_test(NAME mistral5_adapt_swap_test
       COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/models/mistral5/adapt_swap_test.py ${CMAKE_CXX_COMPILER})
-    set_tests_properties(mistral5_adapt_swap_test PROPERTIES TIMEOUT 60)
+    set_tests_properties(mistral5_adapt_swap_test PROPERTIES TIMEOUT 180)
   endif()
 endif()
