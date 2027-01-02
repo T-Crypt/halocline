@@ -261,8 +261,11 @@ inside the 28672-cell page and 24576-bit prior map), tiers from VRAM slots and `
 `expert_usage`, and header fields `flags` bit 0 (Mistral 5 layout), `mtp_layer`, `slots_inflight` and
 `inflight_cell[252]` for slots marked `kPendingExpertSlot`. Fields with no Mistral 5 meaning stay zero (loaned bytes, KV
 cells, SSD spill, xq counters, QSA fields, draft window/policy/costs); the deck shows them as not available and overlays
-in-flight target cells. Thread safety: the decode thread copies fixed-size state into a seqlock snapshot at a decode
-boundary under `run_mu`, and the sampler thread reads only that snapshot (or takes `run_mu` with `try_lock`); it never
-reads the model's resizable containers. Unwatched cost is one relaxed `viewer_ns` load at the boundary. qwen4exp keeps
-its behavior through the same `TelemWriter`. Host tests: `telemetry_shm_test` and new `telemetry_m5_test` ok; console
-tests updated for the extended header. No GPU run in this change: the live Mistral 5 check belongs to m5-gpu.
+in-flight target cells. Thread safety: the decode thread copies fixed-size state into a mutex-guarded snapshot at a
+decode boundary under `run_mu` with `try_lock` (it skips when the sampler holds the snapshot and never waits); the
+sampler thread copies only that snapshot and never reads the model's resizable containers. Unwatched cost is one
+relaxed `viewer_ns` load at the boundary. `probe_adapt`, `save_expert_profile` and `restore_cells` now also take
+`run_mu`. Platform code for the shared page lives in `halo::platform::map_shared_page` /
+`unmap_shared_page`, so the platform boundary check passes. qwen4exp keeps
+its behavior through the same `TelemWriter`. Host tests: `telemetry_shm_test` and new `telemetry_m5_test` ok, both also
+clean under ThreadSanitizer with a two-thread real `TelemWriter` test; console tests 61 OK. No GPU run in this change: the live Mistral 5 check belongs to m5-gpu.

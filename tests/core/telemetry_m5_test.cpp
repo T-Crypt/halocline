@@ -137,9 +137,15 @@ static void test_inflight_clamped_to_header_capacity() {
     CHECK(page.header.inflight_cell[kHaloTelemInflightMax - 1] == 2);
 }
 
+static int test_port_offset() {
+    uint64_t salt = 0;
+    salt = (uint64_t) reinterpret_cast<uintptr_t>(&salt) ^
+           (uint64_t) std::chrono::steady_clock::now().time_since_epoch().count();
+    return (int) (salt % 5000);
+}
+
 static void test_writer_gate_and_lifecycle() {
-#if defined(__linux__)
-    const int port = 52000 + (int) (getpid() % 5000);
+    const int port = 52000 + test_port_offset();
     const std::string path = telem_path(port);
     std::remove(path.c_str());
     ::unsetenv("HALO_TELEM_PORT");
@@ -177,13 +183,62 @@ static void test_writer_gate_and_lifecycle() {
     w.close();                  // idempotent
     std::remove(path.c_str());
     ::unsetenv("HALO_TELEM_PORT");
-#endif
+}
+
+static void test_writer_two_threads() {
+    const int port = 57000 + test_port_offset();
+    const std::string path = telem_path(port);
+    std::remove(path.c_str());
+    const std::string port_text = std::to_string(port);
+    ::setenv("HALO_TELEM_PORT", port_text.c_str(), 1);
+    TelemWriter w;
+    CHECK(w.open());
+    HaloTelemShm* page = w.page();
+    CHECK(page != nullptr);
+    __atomic_store_n(&page->header.viewer_ns, telem_now_ns(), __ATOMIC_RELAXED);
+    std::atomic<int> packs{0};
+    w.start([&] {
+        HaloTelemShm* p = w.page();
+        if (p == nullptr) return;
+        uint64_t now = 0;
+        if (!w.begin_pack(now)) return;
+        HaloTelemScalars s{};
+        s.n_layers = 2;
+        s.n_experts = 2;
+        s.n_routed = 1;
+        s.slots_live = 4;
+        s.slots_full = 4;
+        int32_t res[4] = {0, -1, 1, -1};
+        int32_t start[4] = {0, -1, 1, -1};
+        float usage[4] = {1.0f, 0.0f, 2.0f, 0.0f};
+        uint8_t ram[4] = {1, 1, 0, 1};
+        HaloTelemArrays a{};
+        a.host_res = res;
+        a.res_at_start = start;
+        a.usage = usage;
+        a.ram_resident = ram;
+        a.n_cells = 4;
+        telem_write(*p, s, a);
+        w.end_pack(now);
+        packs.fetch_add(1, std::memory_order_relaxed);
+    });
+    for (int i = 0; i < 300 && packs.load(std::memory_order_relaxed) == 0; ++i) {
+        HaloTelemShm* p = w.page();
+        if (p != nullptr) __atomic_store_n(&p->header.viewer_ns, telem_now_ns(), __ATOMIC_RELAXED);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(packs.load(std::memory_order_relaxed) >= 1);
+    w.close();
+    CHECK(!w.active());
+    std::remove(path.c_str());
+    ::unsetenv("HALO_TELEM_PORT");
 }
 
 int main() {
     test_mistralpad_snapshot_pack();
     test_inflight_clamped_to_header_capacity();
     test_writer_gate_and_lifecycle();
+    test_writer_two_threads();
     if (failures) {
         std::fprintf(stderr, "telemetry_m5_test: %d failure(s)\n", failures);
         return 1;

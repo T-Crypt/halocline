@@ -938,11 +938,12 @@ struct Model {
     uint64_t use_clock = 0;
     std::unique_ptr<CpuExpertPool> cpu_pool;
     std::mutex run_mu;
-    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>).  The decode thread copies fixed-size state at
-    // a decode boundary under run_mu; the sampler thread reads only that snapshot under a seqlock and never the
-    // model's resizable containers.  With no viewer: one relaxed viewer_ns load at the boundary.
+    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>).  The decode thread publishes fixed-size state
+    // at a decode boundary under run_mu into a mutex-guarded snapshot (try_lock: it skips when the lock is busy and
+    // never waits for the sampler).  The sampler thread copies only that snapshot and never reads the model's
+    // resizable containers.  With no viewer: one relaxed viewer_ns load at the boundary.
     halo::core::TelemWriter telem_{};
-    std::atomic<uint64_t> telem_snap_seq_{0};
+    std::mutex telem_snap_mu_;
     TelemSnapshot telem_snap_{};
     TelemSnapshot telem_read_{};
     std::array<uint8_t, (size_t) kTelemCells> telem_start_{};
@@ -1280,7 +1281,6 @@ void Model::telem_fill_start_mask() {
 }
 
 void Model::telem_capture_snapshot(bool force) {
-#if defined(__linux__)
     halo::core::HaloTelemShm* page = telem_.page();
     if (page == nullptr) return;
     uint64_t now = 0;
@@ -1292,10 +1292,10 @@ void Model::telem_capture_snapshot(bool force) {
         if (telem_last_capture_ns_ != 0 && now - telem_last_capture_ns_ < 50000000ull) return;
         telem_last_capture_ns_ = now;
     }
+    std::unique_lock<std::mutex> lk(telem_snap_mu_, std::try_to_lock);
+    if (!lk.owns_lock()) return;   // the sampler holds the snapshot: skip, never wait for it
     const int layers = std::clamp(expert_layers, 0, kTelemMaxLayers);
     TelemSnapshot& sn = telem_snap_;
-    const uint64_t s0 = telem_snap_seq_.load(std::memory_order_relaxed) & ~1ull;
-    telem_snap_seq_.store(s0 + 1u, std::memory_order_release);
     sn.res.fill(-1);
     sn.at_start.fill(-1);
     sn.usage.fill(0.0f);
@@ -1348,28 +1348,16 @@ void Model::telem_capture_snapshot(bool force) {
         sn.at_start[i] = telem_start_[i] ? 1 : -1;
     }
     for (size_t i = cells; i < (size_t) kTelemCells; ++i) sn.at_start[i] = -1;
-    telem_snap_seq_.store(s0 + 2u, std::memory_order_release);
-#else
-    (void) force;
-#endif
 }
 
 void Model::telem_init() {
-#if defined(__linux__)
     if (telem_.active()) return;
     if (!telem_.open("HALO_TELEM_PORT")) return;
     telem_hook_ = true;
     g_m5_telem_model = this;
     halo::core::progress_hook_fn().store(&m5_telem_progress_hook, std::memory_order_release);
     telem_capture_snapshot(true);   // initial state before the sampler thread starts
-    telem_.start([this] {
-        {
-            std::unique_lock<std::mutex> lk(run_mu, std::try_to_lock);
-            if (lk.owns_lock()) telem_capture_snapshot(false);
-        }
-        telem_poll();
-    });
-#endif
+    telem_.start([this] { telem_poll(); });
 }
 
 void Model::telem_close() {
@@ -1388,17 +1376,9 @@ void Model::telem_poll() {
     uint64_t now = 0;
     if (!telem_.begin_pack(now)) return;
     TelemSnapshot& rd = telem_read_;
-    bool consistent = false;
-    for (int tries = 0; tries < 4; ++tries) {
-        const uint64_t s1 = telem_snap_seq_.load(std::memory_order_acquire);
-        if (s1 & 1u) continue;
+    {
+        std::lock_guard<std::mutex> lk(telem_snap_mu_);
         rd = telem_snap_;
-        const uint64_t s2 = telem_snap_seq_.load(std::memory_order_acquire);
-        if (s1 == s2) { consistent = true; break; }
-    }
-    if (!consistent) {
-        telem_.abort_pack();
-        return;
     }
     TelemRuntime rt{};
     const halo::core::Progress& pr = halo::core::progress();
@@ -5982,6 +5962,7 @@ public:
         return {};
     }
     Result probe_adapt(const std::string& cmd, std::string& reply) override {
+        std::lock_guard<std::mutex> lock(m_->run_mu);
         const auto t0 = std::chrono::steady_clock::now();
         int every = m_->adapt_every;
         int swaps_n = m_->adapt_swaps;
@@ -6109,6 +6090,7 @@ public:
         return {};
     }
     Result save_expert_profile(const std::string& path) override {
+        std::lock_guard<std::mutex> lock(m_->run_mu);
         if (!m_->cache_ready || m_->expert_heat.empty()) return fail("mistral5: no expert heat to save");
         {
             std::string e;
@@ -6482,6 +6464,7 @@ private:
     }
 
     Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) override {
+        std::lock_guard<std::mutex> lock(m_->run_mu);
         if (!parks_cells()) return fail("mistral5: this cache has no parked-cell image");
         const int expected = kSparseLayers + (draft_ ? 1 : 0);
         if ((int) kv.size() != expected)

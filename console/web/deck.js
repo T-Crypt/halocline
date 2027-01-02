@@ -196,7 +196,7 @@
     return x.charAt(0).toUpperCase() + x.slice(1);
   }
 
-  // Which engines write the glass-box page: the qwen4exp engine only in 0.6.0 (docs/console.md).
+  // Which engines write the glass-box page: qwen4exp and mistral5 (flags bit 0, docs/console.md).
   function telemWritten(s) {
     const key = archInfo(s).key;
     return key === "qwen4exp" || key === "mistral5" || key === "unknown";
