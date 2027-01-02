@@ -1,0 +1,11 @@
+head rel/0.6.2 7b4c3c04: python3 -m unittest console.tests.test_console -q
+full suite under load: Ran 61 tests in 100.377s, FAILED (failures=1)
+FAIL: FailedStartCase.test_the_card_names_the_engines_reason: 'exited with code None' != 'exited with code 78: needs 24310 MiB'
+same test alone on rel/0.6.2:
+Ran 1 test in 1.270s
+
+OK
+same test alone on origin/main 107ff0c6:
+Ran 1 test in 0.577s
+
+OK

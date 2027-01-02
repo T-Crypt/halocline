@@ -1,0 +1,60 @@
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 410: 'Gone'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 501: "Unsupported method ('GET')">
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/socket.py:716: ResourceWarning: unclosed file <_io.FileIO name=13 mode='rb' closefd=True>
+  def readinto(self, b):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed <socket.socket fd=24, family=2, type=1, proto=0, laddr=('127.0.0.1', 46005)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/http/client.py:1474: ResourceWarning: unclosed <socket.socket fd=17, family=2, type=1, proto=0, laddr=('127.0.0.1', 41061)>
+  response = self.response_class(self.sock, method=self._method)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/http/client.py:1474: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7fa07f8d8c70>
+  response = self.response_class(self.sock, method=self._method)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed <socket.socket fd=27, family=2, type=1, proto=0, laddr=('127.0.0.1', 35325)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed <socket.socket fd=27, family=2, type=1, proto=0, laddr=('127.0.0.1', 39251)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 409: 'Conflict'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+/usr/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed <socket.socket fd=31, family=2, type=1, proto=0, laddr=('127.0.0.1', 48201)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/tcrypt/wt-rel062/console/supervisor.py:447: ResourceWarning: unclosed file <_io.BufferedReader name=35>
+  self.runs[name] = run
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/tcrypt/wt-rel062/console/supervisor.py:447: ResourceWarning: unclosed file <_io.BufferedReader name=37>
+  self.runs[name] = run
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.14/unittest/case.py:704: ResourceWarning: unclosed <socket.socket fd=33, family=2, type=1, proto=0, laddr=('127.0.0.1', 56991)>
+  function, args, kwargs = self._cleanups.pop()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+======================================================================
+FAIL: test_the_card_names_the_engines_reason (console.tests.test_console.FailedStartCase.test_the_card_names_the_engines_reason)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/tcrypt/wt-rel062/console/tests/test_console.py", line 720, in test_the_card_names_the_engines_reason
+    self.assertEqual(sup.errors.get("A"), "exited with code 78: needs 24310 MiB")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'exited with code None' != 'exited with code 78: needs 24310 MiB'
+- exited with code None
++ exited with code 78: needs 24310 MiB
+
+
+----------------------------------------------------------------------
+Ran 61 tests in 100.377s
+
+FAILED (failures=1)

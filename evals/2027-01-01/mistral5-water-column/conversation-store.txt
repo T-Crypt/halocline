@@ -1,0 +1,2 @@
+rel/0.6.2 7b4c3c04 mistral5_conversation_store_test, TMPDIR=/dev/shm/rc062-conv, CUDA_VISIBLE_DEVICES=-1
+mistral5_conversation_store_test: PASSED (1924 checks)

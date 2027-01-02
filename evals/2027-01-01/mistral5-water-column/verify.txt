@@ -1,0 +1,33 @@
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+FAIL  cpu suite (ctest -L cpu)
+      142/147 Test  #98: ffmpeg_abi_test ......................   Passed    0.00 sec
+      143/147 Test #197: platform_file_write_test .............   Passed    0.05 sec
+      144/147 Test  #66: mistral5_adapt_swap_test .............   Passed   51.02 sec
+      145/147 Test #115: convert_tests ........................   Passed  167.63 sec
+      146/147 Test  #30: mistral5_conversation_store_test .....***Timeout 180.38 sec
+      
+      147/147 Test #300: pool_native_test .....................   Passed  495.72 sec
+      
+      99% tests passed, 1 tests failed out of 147
+      
+      Label Time Summary:
+      avx2      =   0.27 sec*proc (1 test)
+      avx512    =   0.06 sec*proc (1 test)
+      cpu       = 1255.39 sec*proc (147 tests)
+      
+      Total Test time (real) = 495.93 sec
+      
+      The following tests FAILED:
+      	 30 - mistral5_conversation_store_test (Timeout)        cpu
+      Errors while running CTest
+verify: 1 failed: cpu suite (ctest -L cpu)

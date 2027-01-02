@@ -1,0 +1,150 @@
+[1/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/expert_dispatch.cpp.o
+[2/148] Building CXX object CMakeFiles/model.dir/src/model/registry.cpp.o
+[3/148] Linking CXX static library libmodel.a
+[4/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/native_dense.cpp.o
+[5/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/batch_capture.cpp.o
+[6/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/native_head.cpp.o
+[7/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/batch_execution.cpp.o
+[8/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/batch_sessions.cpp.o
+[9/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/capture.cpp.o
+[10/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/diagnostics.cpp.o
+[11/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/execution.cpp.o
+[12/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/expert_execution.cpp.o
+[13/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/expert_plan.cpp.o
+[14/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/expert_resources.cpp.o
+[15/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/hc8.cpp.o
+[16/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/commit.cpp.o
+[17/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/cpu_warm.cpp.o
+[18/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/lifecycle.cpp.o
+[19/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/projection.cpp.o
+[20/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/profile.cpp.o
+[21/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record.cpp.o
+[22/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_gdn.cpp.o
+[23/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_head.cpp.o
+[24/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_inputs.cpp.o
+[25/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_layer.cpp.o
+[26/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_qsa.cpp.o
+[27/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/sampling.cpp.o
+[28/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/verify/record_moe.cpp.o
+[29/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/helpers.cpp.o
+[30/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/lifecycle.cpp.o
+[31/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/tensors.cpp.o
+[32/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/head.cpp.o
+[33/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/load.cpp.o
+[34/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/graphs.cpp.o
+[35/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/forward.cpp.o
+[36/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/branches.cpp.o
+[37/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/context.cpp.o
+[38/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/prefill.cpp.o
+[39/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/conditional.cpp.o
+[40/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/batching.cpp.o
+[41/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/stores.cpp.o
+[42/148] Building CXX object CMakeFiles/model_qwen4exp_engine.dir/src/models/qwen4exp/decode/mtp/draft.cpp.o
+[43/148] Building CXX object CMakeFiles/tokenizer.dir/src/program/tokenizer/pretok_qwen35.cpp.o
+[44/148] Building CXX object CMakeFiles/dense.dir/src/dense/forward.cpp.o
+[45/148] Building CXX object CMakeFiles/dense.dir/src/dense/model.cpp.o
+[46/148] Building CXX object CMakeFiles/dense.dir/src/dense/session.cpp.o
+[47/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/lifecycle.cpp.o
+[48/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/layout.cpp.o
+/home/tcrypt/wt-rel062/src/models/qwen4exp/prefill/layout.cpp: In function ‘halo::prefill::detail::MoeBytes halo::prefill::detail::moe_set_bytes(size_t, int64_t, const MoeBufs&)’:
+/home/tcrypt/wt-rel062/src/models/qwen4exp/prefill/layout.cpp:213:42: warning: unused parameter ‘n_expert’ [-Wunused-parameter]
+  213 | MoeBytes moe_set_bytes(size_t T, int64_t n_expert, const MoeBufs& mb) {
+      |                                  ~~~~~~~~^~~~~~~~
+[49/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/projection.cpp.o
+[50/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/draft_kv.cpp.o
+[51/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/pipeline.cpp.o
+[52/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/statistics.cpp.o
+[53/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/run.cpp.o
+[54/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/inputs.cpp.o
+[55/148] Building CUDA object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/kernels.cu.o
+[56/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/ahead.cpp.o
+[57/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/ple.cpp.o
+[58/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/stream.cpp.o
+[59/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/gdn.cpp.o
+[60/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/layer.cpp.o
+[61/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/qsa.cpp.o
+[62/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/routing.cpp.o
+[63/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/shared_expert.cpp.o
+[64/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/cpu_experts.cpp.o
+[65/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/expert_fused.cpp.o
+[66/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/experts.cpp.o
+[67/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/expert_mmq.cpp.o
+[68/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/expert_fp16.cpp.o
+[69/148] Building CXX object CMakeFiles/tiers.dir/src/core/expert_source.cpp.o
+[70/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/expert_stream.cpp.o
+[71/148] Linking CXX static library libtiers.a
+[72/148] Linking CXX static library libmodel_qwen4exp_engine.a
+[73/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/combine.cpp.o
+[74/148] Building CXX object CMakeFiles/model_qwen4exp_prefill.dir/src/models/qwen4exp/prefill/handoff.cpp.o
+[75/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request.cpp.o
+[76/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/commands.cpp.o
+[77/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_finish.cpp.o
+[78/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_image.cpp.o
+[79/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_parse.cpp.o
+[80/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_prefill.cpp.o
+[81/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_restore.cpp.o
+[82/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/prompt_handles.cpp.o
+[83/148] Linking CXX static library libtokenizer.a
+[84/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/session_engine.cpp.o
+[85/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/flags.cpp.o
+[86/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/engine_local.cpp.o
+[87/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/helpers.cpp.o
+[88/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/model.cpp.o
+[89/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/layer_plan.cpp.o
+[90/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/weights.cpp.o
+[91/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/vision.cpp.o
+[92/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/sessions.cpp.o
+[93/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/sources.cpp.o
+[94/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/cache_size.cpp.o
+[95/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/cache_fill.cpp.o
+[96/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/token_path.cpp.o
+[97/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/runtime.cpp.o
+[98/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/resident_load.cpp.o
+[99/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/dispatch.cpp.o
+[100/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/prefill.cpp.o
+[101/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/decode.cpp.o
+[102/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/batch.cpp.o
+[103/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_commands.cpp.o
+[104/148] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/protocol.cpp.o
+[105/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_image.cpp.o
+[106/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_prompt.cpp.o
+[107/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_finish.cpp.o
+[108/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/conversation.cpp.o
+[109/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/kv.cpp.o
+[110/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/loans.cpp.o
+[111/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/memory.cpp.o
+[112/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/prompt.cpp.o
+[113/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/prompt_read.cpp.o
+[114/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/prompt_windows.cpp.o
+[115/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_decode.cpp.o
+[116/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/slots.cpp.o
+[117/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/tier_profile.cpp.o
+[118/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/tiers.cpp.o
+[119/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/resident_plan.cpp.o
+[120/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/verify.cpp.o
+[121/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/telemetry.cpp.o
+[122/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/vision.cpp.o
+[123/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/cli/report.cpp.o
+[124/148] Linking CXX static library libdense.a
+[125/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/load/qfn_run.cpp.o
+[126/148] Linking CXX static library libmodel_qwen4exp_prefill.a
+[127/148] Building CXX object CMakeFiles/model_qwen35.dir/src/models/qwen35/adapter.cpp.o
+[128/148] Building CXX object CMakeFiles/model_mistral5.dir/src/models/mistral5/adapter.cpp.o
+[129/148] Linking CXX static library libserve_shared.a
+[130/148] Linking CXX static library libmodel_qwen35.a
+[131/148] Building CXX object CMakeFiles/models.dir/src/models/builtin.cpp.o
+[132/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/serve/qfn_restore.cpp.o
+[133/148] Building CXX object CMakeFiles/model_qwen4exp.dir/src/models/qwen4exp/adapter.cpp.o
+[134/148] Linking CXX static library libmodel_qwen4exp.a
+[135/148] Building CXX object CMakeFiles/halocline.dir/src/program/generate/configure.cpp.o
+[136/148] Building CXX object CMakeFiles/halocline.dir/src/program/cli/arguments.cpp.o
+[137/148] Building CXX object CMakeFiles/halocline.dir/src/program/cli/startup.cpp.o
+[138/148] Refreshing the commit stamp
+[139/146] Building CXX object CMakeFiles/halocline.dir/src/program/generate/adapter.cpp.o
+[140/146] Building CXX object CMakeFiles/halocline.dir/src/program/cli/gpu.cpp.o
+[141/146] Building CXX object CMakeFiles/halocline-gguf.dir/src/artifact/gguf_reader.cpp.o
+[142/146] Building CXX object CMakeFiles/model_mistral5.dir/src/models/mistral5/model.cpp.o
+[143/146] Linking CXX static library libmodel_mistral5.a
+[144/146] Linking CXX static library libmodels.a
+[145/146] Linking CXX executable bin/halocline
+[146/146] Linking CXX executable halocline-gguf

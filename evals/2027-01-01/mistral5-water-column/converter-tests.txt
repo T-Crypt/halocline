@@ -1,0 +1,846 @@
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        10 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         4 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmpz4gjzdck/license.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         1 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 13 sections, 0.025 GiB, 2.0 s -> /var/tmp/tmpbe8w3yy0/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        17 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         4 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmpzedobetv/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         1 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         6 MB/s
+done: 10 sections, 0.020 GiB, 0.1 s -> /var/tmp/tmp18w6wlvj/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB        52 MB/s
+  gguf                                             0.000 GiB       113 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB         7 MB/s
+done: 10 sections, 0.018 GiB, 0.0 s -> /var/tmp/tmpsd069kcs/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+reading the source GGUFs ...
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        18 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         4 MB/s
+  meta                                             0.000 GiB         6 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmptmjk1k6d/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        15 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 10 sections, 0.020 GiB, 0.1 s -> /var/tmp/tmptmjk1k6d/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         2 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  gguf                                             0.000 GiB        48 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB        12 MB/s
+  meta                                             0.000 GiB        21 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmptmjk1k6d/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         3 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        50 MB/s
+  hc8                                              0.000 GiB         4 MB/s
+  vision/mmproj                                    0.000 GiB         5 MB/s
+  meta                                             0.000 GiB         9 MB/s
+done: 13 sections, 0.025 GiB, 0.6 s -> /var/tmp/tmp0u2z0pxf/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB        15 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        27 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB        11 MB/s
+  meta                                             0.000 GiB        13 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmpt6thonvu/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         6 MB/s
+  dense.index                                      0.000 GiB         2 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        77 MB/s
+  hc8                                              0.000 GiB         5 MB/s
+  vision/mmproj                                    0.000 GiB        10 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmpi77vefkk/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         6 MB/s
+  dense.index                                      0.000 GiB         2 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        88 MB/s
+  hc8                                              0.000 GiB         5 MB/s
+  vision/mmproj                                    0.000 GiB        10 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmpj53imfs4/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         7 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        10 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         4 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmp_ocg8_v7/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         4 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        46 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  meta                                             0.000 GiB         5 MB/s
+done: 12 sections, 0.023 GiB, 0.0 s -> /var/tmp/tmpi1cgaay8/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         2 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        64 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 13 sections, 0.025 GiB, 0.3 s -> /var/tmp/tmpi1cgaay8/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        74 MB/s
+  hc8                                              0.000 GiB         4 MB/s
+  vision/mmproj                                    0.000 GiB         3 MB/s
+  meta                                             0.000 GiB        16 MB/s
+done: 13 sections, 0.025 GiB, 1.3 s -> /var/tmp/tmpea_xv14j/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  gguf                                             0.000 GiB        31 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB        11 MB/s
+  meta                                             0.000 GiB        16 MB/s
+done: 10 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmp3ards23p/ple-ok.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         7 MB/s
+  dense.index                                      0.000 GiB         2 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        65 MB/s
+  hc8                                              0.000 GiB         6 MB/s
+  vision/mmproj                                    0.000 GiB        12 MB/s
+  meta                                             0.000 GiB        20 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmp1w2b_5du/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         6 MB/s
+  dense.index                                      0.000 GiB         2 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        93 MB/s
+  hc8                                              0.000 GiB         7 MB/s
+  vision/mmproj                                    0.000 GiB        12 MB/s
+note: vision section vision/mmproj already written, skipped
+  vision/text_vocab                                0.000 GiB         1 MB/s
+  meta                                             0.000 GiB        18 MB/s
+done: 14 sections, 0.027 GiB, 0.0 s -> /var/tmp/tmp6oqg9xlv/base.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  vision/text_vocab                                0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 14 sections, 0.027 GiB, 0.8 s -> /var/tmp/tmp6oqg9xlv/new.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        51 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  vision/mmproj                                    0.000 GiB         7 MB/s
+  meta                                             0.000 GiB        16 MB/s
+done: 12 sections, 0.023 GiB, 0.1 s -> /var/tmp/tmpdprlezdh/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         6 MB/s
+  gguf                                             0.000 GiB        79 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 9 sections, 0.018 GiB, 0.3 s -> /var/tmp/tmpmdcmbo77/synth.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.021 GiB        11 MB/s
+  dense.index                                      0.000 GiB        12 MB/s
+  experts                                          0.366 GiB        58 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.022 GiB       137 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         1 MB/s
+done: 11 sections, 0.428 GiB, 10.2 s -> /var/tmp/tmp9r9qx8f9/tmpc28bo19c/pack.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.073 GiB        24 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.092 GiB       177 MB/s
+  experts.layout                                   0.000 GiB         1 MB/s
+  gguf                                             0.074 GiB        25 MB/s
+  hc8                                              0.039 GiB        46 MB/s
+  meta                                             0.000 GiB        12 MB/s
+done: 11 sections, 0.295 GiB, 7.9 s -> /var/tmp/tmp9r9qx8f9/tmpb1gb9a24/pack.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  dense.index                                      0.000 GiB         3 MB/s
+  experts                                          0.073 GiB       290 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        31 MB/s
+  hc8                                              0.000 GiB         0 MB/s
+  meta                                             0.000 GiB        23 MB/s
+done: 11 sections, 0.094 GiB, 1.0 s -> /var/tmp/tmp9r9qx8f9/tmpgrjbf5k6/pack.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         2 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        67 MB/s
+  hc8                                              0.000 GiB         2 MB/s
+  vision/mmproj                                    0.000 GiB         9 MB/s
+  meta                                             0.000 GiB        13 MB/s
+done: 13 sections, 0.025 GiB, 0.7 s -> /var/tmp/tmpjujp99gk/out.halo
+reading the source GGUFs ...
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         3 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        45 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  vision/a                                         0.000 GiB         0 MB/s
+  vision/b                                         0.000 GiB         0 MB/s
+  meta                                             0.000 GiB        13 MB/s
+done: 15 sections, 0.029 GiB, 0.0 s -> /var/tmp/tmp9xzfetd2/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         2 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        40 MB/s
+  hc8                                              0.000 GiB         3 MB/s
+  vision/mmproj                                    0.000 GiB         5 MB/s
+  meta                                             0.000 GiB         9 MB/s
+done: 13 sections, 0.025 GiB, 0.0 s -> /var/tmp/tmpveyp7i4a/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         4 MB/s
+  dense.index                                      0.000 GiB         1 MB/s
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        70 MB/s
+  mtp/dense                                        0.000 GiB         1 MB/s
+  mtp/dense.index                                  0.000 GiB         0 MB/s
+  mtp/experts                                      0.000 GiB         1 MB/s
+  mtp/draft_vocab                                  0.000 GiB         0 MB/s
+  hc8                                              0.000 GiB         2 MB/s
+  vision/mmproj                                    0.000 GiB         6 MB/s
+  meta                                             0.000 GiB        10 MB/s
+done: 17 sections, 0.033 GiB, 0.0 s -> /var/tmp/tmpz63x5t8m/out.halo
+reading the source GGUFs ...
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         7 MB/s
+  mtp/dense                                        0.000 GiB         0 MB/s
+  mtp/dense.index                                  0.000 GiB         0 MB/s
+  mtp/experts                                      0.000 GiB         1 MB/s
+  hc8                                              0.000 GiB         2 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         1 MB/s
+done: 16 sections, 0.031 GiB, 0.1 s -> /var/tmp/tmpxtkggehu/out.halo
+reading the source GGUFs ...
+note: pack_vision.py (vision_sections) not found; only vision/mmproj is written
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  dense                                            0.000 GiB         1 MB/s
+  dense.index                                      0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB        25 MB/s
+  dense                                            0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  experts                                          0.000 GiB         0 MB/s
+  meta                                             0.000 GiB         0 MB/s
+done: 4 sections, 1 tensors to Q6_K, 0.008 GiB, max BF16-to-Q8_0 distance 0.000 steps -> /var/tmp/tmpbdvpa8gj/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       226 MB/s
+  meta                                             0.000 GiB         7 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp88_hz7hk/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       278 MB/s
+  meta                                             0.000 GiB         8 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp_8n10hh3/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       283 MB/s
+  meta                                             0.000 GiB        11 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmprv5gz0_z/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 56 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  56 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       260 MB/s
+  meta                                             0.000 GiB        45 MB/s
+done: 3 sections, 0.006 GiB, 0.0 s -> /var/tmp/tmpzj3741wm/out.halo
+ck: 2 shards, 81 tensors; gguf 56 tensors (0.000 GiB, trunk mxfp8), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision packed 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         4 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 10 sections, 0.020 GiB, 0.4 s -> /var/tmp/tmpp5g1l4ez/mxvis.halo
+ck: 2 shards, 81 tensors; gguf 56 tensors (0.000 GiB, trunk mxfp8), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision skipped 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         5 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         0 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 9 sections, 0.018 GiB, 0.3 s -> /var/tmp/tmpp5g1l4ez/mx.halo
+ck: 2 shards, 81 tensors; gguf 52 tensors (0.000 GiB, trunk bf16), experts 3 layers x 2 x 2176 bytes (0.000 GiB), vision packed 5 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00002.safetensors: 101,130 bytes sha256 92ab192910e2977b0b2e53d37dd16104d36b809ca73021e83d02a29f54663245 (0.0 s)
+  consolidated-00002-of-00002.safetensors: 71,987 bytes sha256 498af77fad6827b2500ec34e15cc8ba798268fd76cf9b121fdc9bab84616577e (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  gguf                                             0.000 GiB         6 MB/s
+  vision/mmproj                                    0.000 GiB         2 MB/s
+  experts layer  1/3 ordinal  0 kind target layer  3 0.000 GiB (0.0 s elapsed)
+  experts layer  2/3 ordinal  1 kind target layer  5 0.000 GiB (0.0 s elapsed)
+  experts layer  3/3 ordinal  2 kind mtp    layer  0 0.000 GiB (0.0 s elapsed)
+  experts                                          0.000 GiB         1 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 10 sections, 0.020 GiB, 0.1 s -> /var/tmp/tmpp5g1l4ez/vis.halo
+note: mistral_common is not installed; tokenizer/chat_template.jinja is not written (pass --chat-template FILE to include it)
+ck: 1 shards, 9 tensors; gguf 1 tensors (0.000 GiB, trunk bf16), experts 2 layers x 1 x 3342336 bytes (0.006 GiB), vision skipped 0 tensors (0.000 GiB)
+hashing source shards ...
+  consolidated-00001-of-00001.safetensors: 6,685,692 bytes sha256 206ced67ea6526c8ac24aefd1580aa776b958ef865e89e3ad3bbba885e401106 (0.0 s)
+writing sections:
+  tokenizer/tekken.json                            0.000 GiB         1 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         1 MB/s
+  gguf                                             0.000 GiB         0 MB/s
+  experts layer  1/2 ordinal  0 kind target layer  1 0.003 GiB (0.0 s elapsed)
+  experts layer  2/2 ordinal  1 kind mtp    layer  0 0.003 GiB (0.0 s elapsed)
+  experts                                          0.006 GiB       398 MB/s
+  experts.layout                                   0.000 GiB       inf MB/s
+  meta                                             0.000 GiB       inf MB/s
+done: 8 sections, 0.021 GiB, 0.0 s -> /var/tmp/tmpaj07grp6/realblob.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       343 MB/s
+  meta                                             0.000 GiB         9 MB/s
+done: 7 sections, 0.016 GiB, 0.1 s -> /var/tmp/tmp6bdcg92x/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB         8 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  vision/text_vocab                                0.000 GiB         1 MB/s
+  meta                                             0.000 GiB        19 MB/s
+done: 9 sections, 0.020 GiB, 0.4 s -> /var/tmp/tmphlb9_ls3/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       412 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  vision/text_vocab                                0.000 GiB         1 MB/s
+  meta                                             0.000 GiB        14 MB/s
+done: 9 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmpfs4nhitj/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       483 MB/s
+  meta                                             0.000 GiB        24 MB/s
+done: 7 sections, 0.016 GiB, 0.0 s -> /var/tmp/tmp_309qf4r/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       526 MB/s
+  meta                                             0.000 GiB        20 MB/s
+done: 7 sections, 0.016 GiB, 0.0 s -> /var/tmp/tmpgqyej2vh/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         1 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       525 MB/s
+  meta                                             0.000 GiB        16 MB/s
+done: 7 sections, 0.016 GiB, 0.0 s -> /var/tmp/tmpathys8ie/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       479 MB/s
+  meta                                             0.000 GiB        18 MB/s
+done: 7 sections, 0.016 GiB, 0.0 s -> /var/tmp/tmp7vt1nl0g/a.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       519 MB/s
+  meta                                             0.000 GiB        20 MB/s
+done: 7 sections, 0.016 GiB, 0.0 s -> /var/tmp/tmp7vt1nl0g/b.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/chat_template.jinja                    0.000 GiB         0 MB/s
+  tokenizer/merges.txt                             0.000 GiB         0 MB/s
+  tokenizer/token_type.json                        0.000 GiB         0 MB/s
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  tokenizer/vocab.json                             0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       413 MB/s
+  vision/mmproj                                    0.000 GiB         0 MB/s
+  vision/text_vocab                                0.000 GiB         1 MB/s
+  meta                                             0.000 GiB        13 MB/s
+done: 9 sections, 0.020 GiB, 0.0 s -> /var/tmp/tmpiys51e5y/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       481 MB/s
+  meta                                             0.000 GiB        18 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmptg00l3hg/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       496 MB/s
+  meta                                             0.000 GiB        19 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp7hwjj2gr/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       496 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp3elba1dx/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       314 MB/s
+  meta                                             0.000 GiB        12 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpj7vmj2qq/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       371 MB/s
+  meta                                             0.000 GiB        18 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpd0crg9yp/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       523 MB/s
+  meta                                             0.000 GiB        18 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp6ijr03xb/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       513 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpaieo_bfh/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       278 MB/s
+  meta                                             0.000 GiB        10 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpvpbg82wm/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       308 MB/s
+  meta                                             0.000 GiB        14 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpqwtnmywr/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       447 MB/s
+  meta                                             0.000 GiB        15 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmpbu9y6_yg/out.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       451 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmppdudp204/a.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       495 MB/s
+  meta                                             0.000 GiB        17 MB/s
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmppdudp204/b.halo
+tiny-UD-IQ4_XS.gguf: 4 layers, 71 tensors, 0.002 GiB, copied as stored
+hashing the source tensors ...
+  71 tensors in 0.0 s
+writing sections:
+  tokenizer/tokenizer.json                         0.000 GiB         0 MB/s
+  gguf                                             0.002 GiB       449 MB/s
+  meta                                             0.000 GiB        15 MB/s
+----------------------------------------------------------------------
+Ran 258 tests in 119.355s
+
+OK (skipped=1)
+done: 3 sections, 0.008 GiB, 0.0 s -> /var/tmp/tmp62ab1fy6/out.halo

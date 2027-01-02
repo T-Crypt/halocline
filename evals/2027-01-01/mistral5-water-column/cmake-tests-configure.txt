@@ -1,0 +1,5 @@
+-- halo: CUDA arch 89
+-- halo: models mistral5;qwen4exp;qwen35
+-- Configuring done (1.5s)
+-- Generating done (1.7s)
+-- Build files have been written to: /mnt/build/rc062

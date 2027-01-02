@@ -1,0 +1,2 @@
+capture cost: median 47 us, p99 80 us, max 86 us (29x512, 14848 slots)
+telemetry_m5_test: ok
