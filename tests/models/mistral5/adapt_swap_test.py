@@ -194,24 +194,39 @@ struct StubCache {
     void evict(int32_t l, int32_t e) {
         if (l >= 0 && l < 3 && e >= 0 && e < 2) res[l][e] = -1;
     }
+    bool fail_place = false;
     bool place_global(int32_t l, int32_t s, int32_t e) {
-        if (l < 0 || l >= 3 || e < 0 || e >= 2 || !slot_backed(s)) return false;
+        if (fail_place || l < 0 || l >= 3 || e < 0 || e >= 2 || !slot_backed(s)) return false;
         res[l][e] = s;
         return true;
     }
 };
 struct StubSource {
     bool held[3][2] = {};
+    uint64_t place_off[3][2] = {};
     std::vector<std::pair<uint64_t, uint64_t>> free;
     uint64_t next = 0;
     uint8_t ram[1 << 16] = {};
     uint8_t file[3][2][64] = {};
+    StubSource() {
+        for (int l = 0; l < 3; ++l)
+            for (int e = 0; e < 2; ++e)
+                for (int k = 0; k < 64; ++k) file[l][e][k] = (uint8_t) (1 + l * 41 + e * 13 + k);
+    }
+    const uint8_t* ram_place(int32_t l, int32_t e) const {
+        return has_resident(l, e) ? ram + place_off[l][e] : nullptr;
+    }
+    bool equals_file(int32_t l, int32_t e, const uint8_t* bytes) const {
+        return l >= 0 && l < 3 && e >= 0 && e < 2 && bytes != nullptr &&
+               std::memcmp(file[l][e], bytes, 64) == 0;
+    }
     bool complement_ready() const { return true; }
     bool has_resident(int32_t l, int32_t e) const { return l >= 0 && l < 3 && e >= 0 && e < 2 && held[l][e]; }
     const uint8_t* blob(int32_t l, int32_t e) { return file[l][e]; }
     bool home_release(int32_t l, int32_t e) {
         if (!has_resident(l, e)) return false;
         held[l][e] = false;
+        place_off[l][e] = 0;
         return true;
     }
     uint64_t homes_bytes() const {
@@ -234,9 +249,10 @@ struct StubSource {
         next += kSlotBytes;
         return ram + off;
     }
-    bool spare_land(int32_t l, int32_t out, uint64_t) {
+    bool spare_land(int32_t l, int32_t out, uint64_t off) {
         if (l < 0 || l >= 3 || out < 0 || out >= 2 || has_resident(l, out)) return false;
         held[l][out] = true;
+        place_off[l][out] = off;
         return true;
     }
     bool fail_release = false;
@@ -244,6 +260,7 @@ struct StubSource {
         if (!has_resident(l, in)) return false;
         if (fail_release) return false;
         held[l][in] = false;
+        place_off[l][in] = 0;
         return true;
     }
     void spare_return(int32_t, uint64_t off) { free.emplace_back(off, (uint64_t) kSlotBytes); }
@@ -351,9 +368,10 @@ int main() {
         d.expert_source.held[0][0] = true;
         d.adapt_jobs_.push_back({0, 1, 2, 0, 0, 1, true, false});
         std::string e2;
-        check(d.finish_adapt_swaps(e2, true) && e2.empty(), "duplicate old save returns the spare instead of failing");
-        check(d.expert_source.has_resident(0, 0) && d.slot_expert[2] == 1 && d.expert_cache.slot_of(0, 1) == 2,
-              "duplicate old save still places the incoming expert");
+        check(!d.finish_adapt_swaps(e2, true) && e2.find("duplicate save") != std::string::npos,
+              "duplicate old save reports an error");
+        check(!d.expert_source.has_resident(0, 0) && d.slot_expert[2] == 1 && d.expert_cache.slot_of(0, 1) == 2,
+              "duplicate old save drops both places and still places the incoming expert");
     }
     {
         Model d;
@@ -405,6 +423,68 @@ int main() {
               y.expert_source.has_resident(0, 1),
               "a failed spare release publishes the new mapping and keeps the safe duplicate");
     }
+    {
+        Model w;
+        w.expert_usage.assign(6, 0.0f);
+        for (int s = 0; s < 6; ++s) {
+            const int l = (int) w.slot_layer[(size_t) s], e = (int) w.slot_expert[(size_t) s];
+            std::memcpy(w.expert_cache.data[s], w.expert_source.file[l][e], 64);
+        }
+        std::string e2;
+        check(w.shrink_expert_cache(4 * 64, e2) && w.grow_expert_cache_to_free(e2, LAZY_CALL),
+              "regrowth before the stale-slot byte check");
+        std::memset(w.expert_cache.data[4], 0xEE, 64);
+        std::memset(w.expert_cache.data[5], 0xEE, 64);
+        check(w.expert_cache.place_global(2, 4, 1), "re-admit (2,1) at slot 4");
+        std::memcpy(w.expert_cache.data[4], w.expert_source.file[2][1], 64);
+        w.slot_expert[4] = 1;
+        w.slot_layer[4] = 2;
+        w.slot_stamp[4] = 5;
+        w.slot_stamp[5] = 0;
+        check(w.expert_source.home_release(2, 1), "release the duplicate RAM home");
+        for (float& u : w.expert_usage) u = 10.0f;
+        w.expert_usage[5] = 0.0f;
+        CONFIGURE_VICTIMS_W
+        w.adapt_swaps = 1;
+        w.adapt_swaps_left_ = 1;
+        w.queue_proactive_swaps();
+        check(w.finish_adapt_swaps(e2, true), "swap finishes with the re-admitted expert");
+        const uint8_t* place = w.expert_source.ram_place(2, 1);
+        check(place != nullptr && w.expert_source.equals_file(2, 1, place),
+              "saved expert RAM copy matches the file bytes");
+    }
+    {
+        Model x;
+        x.expert_cache.res[0][1] = -1;
+        x.slot_expert[0] = 0;
+        x.slot_layer[0] = 0;
+        std::memcpy(x.expert_cache.data[0], x.expert_source.file[0][0], 64);
+        x.expert_source.held[0][1] = true;
+        x.expert_cache.fail_place = true;
+        bool copied = false, queued = false;
+        check(!x.admit_exchanged_slot(0, 0, 1, 0, 0, copied, &stream, &stream, nullptr, true, queued),
+              "failed placement rejects the exchange");
+        check(x.expert_cache.slot_of(0, 0) < 0 && x.slot_expert[0] == -1 && x.slot_layer[0] == -1,
+              "failed exchange clears the slot reverse entry");
+        const uint8_t* old_place = x.expert_source.ram_place(0, 0);
+        check(old_place != nullptr && x.expert_source.equals_file(0, 0, old_place),
+              "old expert keeps a valid RAM copy after failed placement");
+    }
+    {
+        Model x;
+        x.expert_cache.res[0][1] = -1;
+        x.slot_expert[0] = 0;
+        x.slot_layer[0] = 0;
+        x.expert_cache.fail_place = true;
+        bool copied = false, queued = false;
+        check(!x.admit_exchanged_slot(0, 0, 1, 0, 0, copied, &stream, &stream, nullptr, true, queued),
+              "failed placement rejects the non-resident exchange");
+        check(x.expert_cache.slot_of(0, 0) < 0 && !x.expert_source.has_resident(0, 0),
+              "old expert has no slot and no RAM copy after failed placement");
+        const uint8_t* file = x.expert_source.blob(0, 0);
+        check(file != nullptr && x.expert_source.equals_file(0, 0, file),
+              "old expert stays readable from the file source");
+    }
     if (!failures) std::puts("PASS: shrink, regrow and swap sequence");
     return failures != 0;
 }
@@ -450,10 +530,12 @@ def run_resize():
     if base:
         fixture = fixture.replace('GROW_LAZY_PARAM', 'bool async_refill, bool lazy_refill')
         cases = cases.replace('LAZY_CALL', 'false, true')
+        cases = cases.replace('CONFIGURE_VICTIMS_W', '')
         cases = cases.replace('CONFIGURE_VICTIMS', '')
     else:
         fixture = fixture.replace('GROW_LAZY_PARAM', 'bool lazy_refill = false')
         cases = cases.replace('LAZY_CALL', 'true')
+        cases = cases.replace('CONFIGURE_VICTIMS_W', 'w.adapt_victim_buf.configure({64, 64, 64});')
         cases = cases.replace('CONFIGURE_VICTIMS', 'm.adapt_victim_buf.configure({64, 64, 64});')
     body = (fixture + section('bool Model::shrink_expert_cache(', 'size_t Model::release_resident_homes()')
             + section('bool Model::grow_expert_cache_to_free(', 'void Model::queue_proactive_swaps()')
