@@ -2,7 +2,7 @@
 
 Base: `6bc28489` (origin/main after #279 and #281). Branch: `fix/m5-reliability`.
 Sam's #276 commits (`4506d08a` through `4fa1066a`) are followed by `ab82528e`, `c27d1ac3`, `83210dde`, `ac7e849d`,
-`bdbb89d8`, `7cf5e402`, `70ac4060`, `d0a7ff12` and the origin/main merges `49f49358` and `26b9cf6c`.
+`bdbb89d8`, `7cf5e402`, `70ac4060`, `d0a7ff12` and the origin/main merges `49f49358`, `26b9cf6c` and `c1612010` (origin/main `25b88c58`).
 The [model diff](model-fix.diff) is `git diff 107ff0c6..ac7e849d -- src/models/mistral5/model.cpp`.
 
 `m5-gpu` reproduced the live failure on v0.6.0: request 3, a 31670-token prompt, `mistral5: adaptive expert swap failed:
