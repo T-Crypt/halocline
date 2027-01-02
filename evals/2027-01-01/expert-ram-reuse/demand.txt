@@ -1,0 +1,6 @@
+Base 107ff0c6954ec1885970a2fda50bfec1cc302f5d
+small spare cannot satisfy large home: wrong homes at home_experts
+large spare cannot satisfy small home: wrong homes at home_experts
+
+Candidate
+RAM demand fixture PASS

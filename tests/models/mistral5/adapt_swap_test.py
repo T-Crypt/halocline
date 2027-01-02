@@ -264,6 +264,11 @@ struct StubSource {
         return true;
     }
     void spare_return(int32_t, uint64_t off) { free.emplace_back(off, (uint64_t) kSlotBytes); }
+    size_t free_home_places(uint64_t bytes) const {
+        return std::count_if(free.begin(), free.end(), [&](const auto& place) {
+            return place.second == bytes;
+        });
+    }
 };
 bool home_experts(StubSource& source, const StubCache&, const std::vector<ExpertHomePlace>& places,
                   const std::function<uint64_t(int32_t)>&, size_t* moved, std::string&) {

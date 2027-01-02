@@ -1,0 +1,71 @@
+Base 107ff0c6954ec1885970a2fda50bfec1cc302f5d
+cycles=64 reserved=0 first_bytes=156288 final_bytes=5071104
+cycles=64 reserved=64 first_bytes=156288 final_bytes=5071104
+halo: FileExpertSource: allocating 0.00 GiB pageable resident cache complement
+halo load: plan ram 156288
+halo load: ram 0 156288
+halo load: ram 16512 156288
+halo load: ram 36672 156288
+halo load: ram 51648 156288
+halo load: ram 69312 156288
+halo load: ram 87744 156288
+halo load: ram 107712 156288
+halo load: ram 133824 156288
+halo load: ram 156288 156288
+halo: FileExpertSource: copied cache complement through layer 8/8 (0.00 GiB, 0 s)
+halo load: ram 156288 156288
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (0.15 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.00 GiB, pinned 0.00 GiB in 0 s
+halo: FileExpertSource: allocating 0.00 GiB pageable resident cache complement
+halo load: plan ram 156288
+halo load: ram 0 156288
+halo load: ram 14976 156288
+halo load: ram 35136 156288
+halo load: ram 52800 156288
+halo load: ram 69312 156288
+halo load: ram 87744 156288
+halo load: ram 107712 156288
+halo load: ram 130176 156288
+halo load: ram 156288 156288
+halo: FileExpertSource: copied cache complement through layer 8/8 (0.00 GiB, 0 s)
+halo load: ram 156288 156288
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (0.20 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: 64 free places for the adaptive swaps (8 blob sizes, 1 MiB)
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.00 GiB, pinned 0.00 GiB in 0 s
+FAIL: repeated equal-size loans grew allocated homes
+
+Candidate
+cycles=64 reserved=0 first_bytes=156288 final_bytes=156288
+cycles=64 reserved=64 first_bytes=156288 final_bytes=156288
+PASS: retained bytes, placement and swap reserve
+halo: FileExpertSource: allocating 0.00 GiB pageable resident cache complement
+halo load: plan ram 156288
+halo load: ram 0 156288
+halo load: ram 16512 156288
+halo load: ram 36672 156288
+halo load: ram 54336 156288
+halo load: ram 69312 156288
+halo load: ram 87744 156288
+halo load: ram 107712 156288
+halo load: ram 130176 156288
+halo load: ram 156288 156288
+halo: FileExpertSource: copied cache complement through layer 8/8 (0.00 GiB, 0 s)
+halo load: ram 156288 156288
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (0.14 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.00 GiB, pinned 0.00 GiB in 0 s
+halo: FileExpertSource: allocating 0.00 GiB pageable resident cache complement
+halo load: plan ram 156288
+halo load: ram 0 156288
+halo load: ram 16512 156288
+halo load: ram 34176 156288
+halo load: ram 54336 156288
+halo load: ram 69312 156288
+halo load: ram 87744 156288
+halo load: ram 110208 156288
+halo load: ram 130176 156288
+halo load: ram 156288 156288
+halo: FileExpertSource: copied cache complement through layer 8/8 (0.00 GiB, 0 s)
+halo load: ram 156288 156288
+halo: FileExpertSource: cache complement: allocation 0.0 s, read 0.0 s (0.30 GB/s, 100.0% unbuffered), registration 0.0 s
+halo: FileExpertSource: 64 free places for the adaptive swaps (8 blob sizes, 1 MiB)
+halo: FileExpertSource: pageable resident cache complement ready: resident 0.00 GiB, pinned 0.00 GiB in 0 s

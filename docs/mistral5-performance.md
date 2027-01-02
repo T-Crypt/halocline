@@ -963,6 +963,13 @@ distribution shift recorded against the frozen BF16 self-reference in the histor
 Decode throughput depends on depth: short prompts keep most drafts accepted, while a longer
 prefix makes the indexer score more keys and lowers draft acceptance.
 
+### RAM homes during cache shrink
+
+[RAM home reuse (2027-01-01)](../evals/2027-01-01/expert-ram-reuse/): a warm prompt can retain duplicate RAM copies when GPU slots return.
+Before shrinking the cache, Mistral5 releases these copies only to cover a shortage of places of the same size.
+`FileExpertSource` reuses free places in home regions before requesting more RAM. The RAM reserve applies to new allocations.
+The `MiB held` log value includes unused space in allocated regions. It does not count live experts.
+
 ### QFN shared options and code paths
 
 Mistral5 now uses the shared `FileExpertSource`, `ExpertCache`, `read_expert_profile`,

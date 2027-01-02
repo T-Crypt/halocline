@@ -1788,14 +1788,28 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
     const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
     std::vector<core::ExpertHomePlace> places;
     std::vector<uint8_t> had_home;
+    std::map<uint64_t, size_t> demand;
     for (int l = 0; l < planned_cache_layers; ++l)
         for (int e = 0; e < kExperts; ++e) {
             const int32_t slot = expert_cache.slot_of(l, e);
-            if (slot >= 0 && !expert_cache.slot_backed_within(slot, live)) {
-                places.push_back({l, e, slot});
-                had_home.push_back(expert_source.has_resident(l, e) ? 1 : 0);
+            if (slot < 0 || expert_cache.slot_backed_within(slot, live)) continue;
+            places.push_back({l, e, slot});
+            had_home.push_back(expert_source.has_resident(l, e) ? 1 : 0);
+            if (!had_home.back()) ++demand[expert_blob_bytes(l)];
+        }
+    // A later shrink can remove a retained slot. Keep its RAM copy unless another expert needs that place now.
+    if (expert_source.homes_bytes() && !demand.empty()) {
+        for (auto& [size, count] : demand) count -= std::min(count, expert_source.free_home_places(size));
+        for (int l = 0; l < planned_cache_layers; ++l) {
+            auto it = demand.find(expert_blob_bytes(l));
+            if (it == demand.end()) continue;
+            for (int e = 0; e < kExperts && it->second; ++e) {
+                const int32_t slot = expert_cache.slot_of(l, e);
+                if (slot >= 0 && expert_cache.slot_backed_within(slot, live) && expert_source.home_release(l, e))
+                    --it->second;
             }
         }
+    }
     size_t moved = 0;
     const auto bytes = [this](int32_t layer) { return (uint64_t) expert_blob_bytes(layer); };
     if (!core::home_experts(expert_source, expert_cache, places, bytes, &moved, err)) {

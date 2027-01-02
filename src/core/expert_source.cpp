@@ -407,6 +407,14 @@ bool FileExpertSource::open_geometry(const FileRange& experts, int64_t n_layers,
     return true;
 }
 
+static void free_home_region(const detail::HomeRegion& r) {
+    if (r.pinned) (void) cudaFreeHost(r.arena);
+    else {
+        if (r.locked > 0) halo::platform::unlock_resident(r.arena, r.locked);
+        std::free(r.arena);
+    }
+}
+
 void FileExpertSource::close() {
     repin_join();
     if (complement_arena_ != nullptr) {
@@ -427,13 +435,7 @@ void FileExpertSource::close() {
             std::free(top_arena_);
         }
     }
-    for (const detail::HomeRegion& r : homes_) {
-        if (r.pinned) (void) cudaFreeHost(r.arena);
-        else {
-            if (r.locked > 0) halo::platform::unlock_resident(r.arena, r.locked);
-            std::free(r.arena);
-        }
-    }
+    for (const auto& r : homes_) free_home_region(r);
     homes_.clear();
     homes_pending_.clear();
     homes_next_ = 0;
@@ -1225,49 +1227,94 @@ const uint8_t* FileExpertSource::host_at(uint64_t off, uint64_t bytes) const {
 // thread reads blob() or the offsets then.  Regions are appended in the offset space (homes_next_ only grows).
 bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err,
                                   std::vector<uint8_t*>& dst) {
+    return homes_take_impl(experts, err, dst, true);
+}
+
+bool FileExpertSource::homes_take_impl(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err,
+                                       std::vector<uint8_t*>& dst, bool reuse_homes) {
     err.clear();
     dst.clear();
     if (!complement_ready_ || !homes_pending_.empty()) { err = "no resident copy to give homes to"; return false; }
     if (!staged_.empty()) { err = "an exchange is in flight"; return false; }
+    if (experts.empty()) return true;
+    std::vector<PendingHome> pending;
+    pending.reserve(experts.size());
+    std::vector<uint8_t> seen(complement_offsets_.size());
+    std::map<uint64_t, std::vector<size_t>> requests;
     uint64_t total = 0;
     for (const auto& [l, e] : experts) {
         if (l < 0 || e < 0 || l >= n_layers_ || e >= n_expert_) { err = "an expert outside the model"; return false; }
+        const size_t i = (size_t) l * (size_t) n_expert_ + (size_t) e;
+        if (seen[i] || (reuse_homes && complement_offsets_[i] != kNoComplement)) {
+            err = "an expert already has a RAM place";
+            return false;
+        }
+        seen[i] = 1;
         const uint64_t bytes = layer_blob_bytes_[(size_t) l];
         if (bytes > std::numeric_limits<uint64_t>::max() - total) {
             err = "the experts the cache gives back overflow the byte count";
             return false;
         }
         total += bytes;
+        if (reuse_homes) requests[bytes].push_back(pending.size());
+        pending.push_back({i});
     }
-    if (total == 0) return true;
-    // the RAM left over keeps the homes reserve free above the reserve (what the guard stops a request at)
-    const uint64_t budget = halo::platform::ram_budget();
-    if (total > budget || homes_reserve_ > budget - total) {
-        const uint64_t room = budget > homes_reserve_ ? budget - homes_reserve_ : 0;
-        err = "the experts the cache gives back need " + std::to_string((total + (1u << 20) - 1) >> 20) +
-              " MiB of RAM, and " + std::to_string(room >> 20) + " MiB are free above the RAM floor";
-        return false;
+    // Leave the complement and top-up spares available for adaptive exchanges.
+    std::vector<size_t> borrowed;
+    for (size_t j = spare_free_.size(); j-- > 0 && !requests.empty();) {
+        const auto& [off, bytes] = spare_free_[j];
+        if (off < homes_start()) continue;
+        const auto it = requests.find(bytes);
+        if (it == requests.end()) continue;
+        auto& place = pending[it->second.back()];
+        place.offset = off;
+        place.borrowed = true;
+        borrowed.push_back(j);
+        total -= bytes;
+        it->second.pop_back();
+        if (it->second.empty()) requests.erase(it);
     }
-    // regions of a bounded size: one that no expert uses any more can then be returned on its own
-    constexpr uint64_t kRegionBytes = 96ull << 20;
-    if (homes_next_ < homes_start()) homes_next_ = homes_start();
-    size_t k = 0;
-    while (k < experts.size()) {
-        uint64_t bytes = 0;
-        size_t n = 0;
-        while (k + n < experts.size() && (n == 0 || bytes < kRegionBytes))
-            bytes += layer_blob_bytes_[(size_t) experts[k + n++].first];
-        if (homes_next_ > std::numeric_limits<uint64_t>::max() - bytes) {
-            err = "the RAM homes overflow the offset space";
-            dst.clear();
-            homes_abort();
+    if (total > 0) {
+        const uint64_t budget = halo::platform::ram_budget();
+        if (total > budget || homes_reserve_ > budget - total) {
+            const uint64_t room = budget > homes_reserve_ ? budget - homes_reserve_ : 0;
+            const uint64_t mib = 1 + ((total - 1) >> 20);
+            err = "the experts the cache gives back need " + std::to_string(mib) +
+                  " MiB of RAM, and " + std::to_string(room >> 20) + " MiB are free above the RAM floor";
             return false;
         }
+    }
+    homes_next_ = std::max(homes_next_, homes_start());
+    if (total > std::numeric_limits<uint64_t>::max() - homes_next_) {
+        err = "the RAM homes overflow the offset space";
+        return false;
+    }
+    dst.resize(experts.size());
+    std::vector<size_t> fresh;
+    fresh.reserve(experts.size() - borrowed.size());
+    for (size_t k = 0; k < pending.size(); ++k) {
+        if (!pending[k].borrowed) {
+            fresh.push_back(k);
+            continue;
+        }
+        dst[k] = (uint8_t*) host_at(pending[k].offset, layer_blob_bytes_[(size_t) experts[k].first]);
+        if (!dst[k]) { dst.clear(); err = "a free RAM home is not addressable"; return false; }
+    }
+    // Indices decrease, so swap removal cannot change a later reservation.
+    for (size_t j : borrowed) {
+        spare_free_[j] = spare_free_.back();
+        spare_free_.pop_back();
+    }
+    homes_pending_ = std::move(pending);
+    constexpr uint64_t kRegionBytes = 96ull << 20;
+    for (size_t k = 0; k < fresh.size();) {
         detail::HomeRegion r;
-        r.bytes = bytes;
+        const size_t first = k;
+        while (k < fresh.size() && r.bytes < kRegionBytes)
+            r.bytes += layer_blob_bytes_[(size_t) experts[fresh[k++]].first];
         if (complement_pinned_ || top_pinned_) {
             void* arena = nullptr;
-            if (cudaHostAlloc(&arena, (size_t) bytes, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) {
+            if (cudaHostAlloc(&arena, (size_t) r.bytes, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) {
                 void* alias = nullptr;
                 if (cudaHostGetDevicePointer(&alias, arena, 0) == cudaSuccess && alias != nullptr) {
                     r.arena = arena;
@@ -1280,7 +1327,7 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
             (void) cudaGetLastError();
         }
         if (r.arena == nullptr) {
-            r.arena = std::malloc((size_t) bytes);
+            r.arena = std::malloc((size_t) r.bytes);
             if (r.arena == nullptr) {
                 err = "the RAM for the experts the cache gives back could not be allocated";
                 dst.clear();
@@ -1288,33 +1335,39 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
                 return false;
             }
             if (complement_locked_ > 0 || top_locked_ > 0)
-                r.locked = halo::platform::lock_resident_bounded(r.arena, bytes, "expert_source homes").locked_bytes;
+                r.locked = halo::platform::lock_resident_bounded(r.arena, r.bytes, "expert_source homes").locked_bytes;
         }
         r.base = homes_next_;
-        homes_next_ += bytes;
+        homes_next_ += r.bytes;
         homes_.push_back(r);
         uint64_t at = 0;
-        for (size_t m = 0; m < n; ++m) {
-            const auto& [l, e] = experts[k + m];
-            homes_pending_.emplace_back((size_t) l * (size_t) n_expert_ + (size_t) e, r.base + at);
-            dst.push_back((uint8_t*) r.arena + (size_t) at);
-            at += layer_blob_bytes_[(size_t) l];
+        for (size_t j = first; j < k; ++j) {
+            const size_t i = fresh[j];
+            homes_pending_[i].offset = r.base + at;
+            dst[i] = (uint8_t*) r.arena + at;
+            at += layer_blob_bytes_[(size_t) experts[i].first];
         }
-        k += n;
     }
     return true;
 }
 
 void FileExpertSource::homes_commit() {
-    for (const auto& [i, off] : homes_pending_)
-        if (i < complement_offsets_.size()) complement_offsets_[i] = off;
+    for (const auto& p : homes_pending_) complement_offsets_[p.index] = p.offset;
     homes_pending_.clear();
     ++places_gen_;
 }
 
 void FileExpertSource::homes_abort() {
+    uint64_t first_new = kNoComplement;
+    for (const auto& p : homes_pending_) {
+        if (p.borrowed) spare_free_.emplace_back(p.offset, layer_blob_bytes_[p.index / (size_t) n_expert_]);
+        else first_new = std::min(first_new, p.offset);
+    }
+    while (!homes_.empty() && homes_.back().base >= first_new) {
+        free_home_region(homes_.back());
+        homes_.pop_back();
+    }
     homes_pending_.clear();
-    (void) homes_reclaim();
 }
 
 bool FileExpertSource::home_release(int64_t layer, int64_t expert) {
@@ -1328,24 +1381,26 @@ bool FileExpertSource::home_release(int64_t layer, int64_t expert) {
     return true;
 }
 
+size_t FileExpertSource::free_home_places(uint64_t bytes) const {
+    return std::count_if(spare_free_.begin(), spare_free_.end(), [&](const auto& place) {
+        return place.first >= homes_start() && place.second == bytes;
+    });
+}
+
 uint64_t FileExpertSource::homes_reclaim() {
     uint64_t freed = 0;
     for (size_t k = homes_.size(); k-- > 0;) {
         const detail::HomeRegion r = homes_[k];
         if (detail::home_region_used(r, complement_offsets_)) continue;
         bool pending = false;
-        for (const auto& p : homes_pending_) pending = pending || (p.second >= r.base && p.second - r.base < r.bytes);
+        for (const auto& p : homes_pending_) pending = pending || (p.offset >= r.base && p.offset - r.base < r.bytes);
         if (pending) continue;
         spare_free_.erase(std::remove_if(spare_free_.begin(), spare_free_.end(),
                                          [&](const std::pair<uint64_t, uint64_t>& f) {
                                              return f.first >= r.base && f.first - r.base < r.bytes;
                                          }),
                           spare_free_.end());
-        if (r.pinned) (void) cudaFreeHost(r.arena);
-        else {
-            if (r.locked > 0) halo::platform::unlock_resident(r.arena, r.locked);
-            std::free(r.arena);
-        }
+        free_home_region(r);
         freed += r.bytes;
         homes_.erase(homes_.begin() + (ptrdiff_t) k);
     }
@@ -1354,25 +1409,42 @@ uint64_t FileExpertSource::homes_reclaim() {
 
 uint64_t FileExpertSource::homes_compact() {
     if (!complement_ready_ || homes_.empty() || !homes_pending_.empty() || !staged_.empty() || exchange_live()) return 0;
+    std::vector<uint64_t> region_used(homes_.size(), 0);
     std::vector<std::pair<int32_t, int32_t>> live;
+    std::vector<size_t> live_region;
     uint64_t used = 0;
     for (size_t i = 0; i < complement_offsets_.size(); ++i) {
-        if (complement_offsets_[i] == kNoComplement || complement_offsets_[i] < homes_start()) continue;
+        const uint64_t off = complement_offsets_[i];
+        if (off == kNoComplement || off < homes_start()) continue;
         const int32_t l = (int32_t) (i / (size_t) n_expert_);
-        live.emplace_back(l, (int32_t) (i % (size_t) n_expert_));
-        used += layer_blob_bytes_[(size_t) l];
+        const int32_t e = (int32_t) (i % (size_t) n_expert_);
+        const uint64_t bytes = layer_blob_bytes_[(size_t) l];
+        const int r = detail::home_region_find(homes_, off, bytes);
+        if (r < 0 || bytes > homes_[(size_t) r].bytes - region_used[(size_t) r]) return 0;
+        used += bytes;
+        region_used[(size_t) r] += bytes;
+        live.emplace_back(l, e);
+        live_region.push_back((size_t) r);
     }
     constexpr uint64_t kSlackBytes = 96ull << 20;   // one region of slack is not worth a copy
     const uint64_t held = homes_bytes();
-    if (held < used + kSlackBytes) return 0;
-    if (live.empty()) return homes_reclaim();
+    if (held - used < kSlackBytes) return 0;
+
+    // A full region has no free bytes. Leave its places and addresses untouched.
+    std::vector<std::pair<int32_t, int32_t>> compact;
+    for (size_t k = 0; k < live.size(); ++k) {
+        const size_t r = live_region[k];
+        if (region_used[r] < homes_[r].bytes) compact.push_back(live[k]);
+    }
+    if (compact.empty()) return homes_reclaim();
     std::string err;
     std::vector<uint8_t*> dst;
-    if (!homes_take(live, err, dst)) return 0;
+    // Never borrow a source region: the copies must remain valid until the commit.
+    if (!homes_take_impl(compact, err, dst, false)) return 0;
     // the copies are made from the old places; the offsets move only at the commit
-    for (size_t k = 0; k < live.size(); ++k) {
-        const size_t i = (size_t) live[k].first * (size_t) n_expert_ + (size_t) live[k].second;
-        const uint64_t bytes = layer_blob_bytes_[(size_t) live[k].first];
+    for (size_t k = 0; k < compact.size(); ++k) {
+        const size_t i = (size_t) compact[k].first * (size_t) n_expert_ + (size_t) compact[k].second;
+        const uint64_t bytes = layer_blob_bytes_[(size_t) compact[k].first];
         const uint8_t* from = host_at(complement_offsets_[i], bytes);
         if (from == nullptr) { homes_abort(); return 0; }
         std::memcpy(dst[k], from, (size_t) bytes);
