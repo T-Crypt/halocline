@@ -379,14 +379,13 @@ static void test_idle_viewer_sees_current_state() {
     CHECK(published_layers.load(std::memory_order_relaxed) == 29);
     w.close();
     // Map the finished page once more and check what it holds.
-    int fd = -1;
-    HaloTelemShm* final_page = telem_map(path.c_str(), fd, false);
+    HaloTelemShm* final_page = telem_map(path.c_str(), false);
     CHECK(final_page != nullptr);
     if (final_page != nullptr) {
         CHECK(final_page->header.n_layers == 29);
         CHECK(final_page->header.mtp_layer == 28);
         CHECK((final_page->header.flags & kHaloTelemFlagMistral5) != 0);
-        telem_unmap(final_page, fd);
+        telem_unmap(final_page);
     }
     std::remove(path.c_str());
     ::unsetenv("HALO_TELEM_PORT");
