@@ -1,0 +1,79 @@
+Base: 107ff0c6954ec1885970a2fda50bfec1cc302f5d with these tests
+test_plain_batch_windows_skip_logprob_conversion (serve.tests.test_parallel.ParallelService.test_plain_batch_windows_skip_logprob_conversion) ... FAIL
+test_metrics_reads_queue_once_without_rendering_slots (serve.tests.test_stream_work.StreamWork.test_metrics_reads_queue_once_without_rendering_slots) ... FAIL
+test_ordered_spans_visit_each_character_once (serve.tests.test_stream_work.StreamWork.test_ordered_spans_visit_each_character_once) ... FAIL
+test_sample_windows_but_settle_the_final_count (serve.tests.test_stream_work.StreamWork.test_sample_windows_but_settle_the_final_count) ... FAIL
+test_status_reads_the_exact_tail_without_copying_the_rate_window (serve.tests.test_stream_work.StreamWork.test_status_reads_the_exact_tail_without_copying_the_rate_window) ... FAIL
+
+======================================================================
+FAIL: test_plain_batch_windows_skip_logprob_conversion (serve.tests.test_parallel.ParallelService.test_plain_batch_windows_skip_logprob_conversion)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_parallel.py", line 762, in test_plain_batch_windows_skip_logprob_conversion
+    wrap.assert_not_called()
+    ~~~~~~~~~~~~~~~~~~~~~~^^
+  File "unittest/mock.py", line 947, in assert_not_called
+    raise AssertionError(msg)
+AssertionError: Expected 'logprob_token' to not have been called. Called 10 times.
+Calls: [call(111, None),
+ call(107, None),
+ call(44, None),
+ call(32, None),
+ call(100, None),
+ call(111, None),
+ call(110, None),
+ call(101, None),
+ call(46, None),
+ call(257, None)].
+
+======================================================================
+FAIL: test_metrics_reads_queue_once_without_rendering_slots (serve.tests.test_stream_work.StreamWork.test_metrics_reads_queue_once_without_rendering_slots)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_stream_work.py", line 52, in test_metrics_reads_queue_once_without_rendering_slots
+    self.assertEqual(stats.call_count, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_ordered_spans_visit_each_character_once (serve.tests.test_stream_work.StreamWork.test_ordered_spans_visit_each_character_once)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_stream_work.py", line 42, in test_ordered_spans_visit_each_character_once
+    self.assertLessEqual(body.visited, len(body))
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2054 not less than or equal to 80
+
+======================================================================
+FAIL: test_sample_windows_but_settle_the_final_count (serve.tests.test_stream_work.StreamWork.test_sample_windows_but_settle_the_final_count)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_stream_work.py", line 68, in test_sample_windows_but_settle_the_final_count
+    self.assertEqual(svc.history[-1]["draft_len"], 4.0)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 3.0 != 4.0
+
+======================================================================
+FAIL: test_status_reads_the_exact_tail_without_copying_the_rate_window (serve.tests.test_stream_work.StreamWork.test_status_reads_the_exact_tail_without_copying_the_rate_window)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_stream_work.py", line 98, in test_status_reads_the_exact_tail_without_copying_the_rate_window
+    self.assertEqual(svc.rate.visited, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 608 != 1
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.146s
+
+FAILED (failures=5)
+Candidate
+test_plain_batch_windows_skip_logprob_conversion (serve.tests.test_parallel.ParallelService.test_plain_batch_windows_skip_logprob_conversion) ... ok
+test_metrics_reads_queue_once_without_rendering_slots (serve.tests.test_stream_work.StreamWork.test_metrics_reads_queue_once_without_rendering_slots) ... ok
+test_ordered_spans_visit_each_character_once (serve.tests.test_stream_work.StreamWork.test_ordered_spans_visit_each_character_once) ... ok
+test_sample_windows_but_settle_the_final_count (serve.tests.test_stream_work.StreamWork.test_sample_windows_but_settle_the_final_count) ... ok
+test_status_reads_the_exact_tail_without_copying_the_rate_window (serve.tests.test_stream_work.StreamWork.test_status_reads_the_exact_tail_without_copying_the_rate_window) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.140s
+
+OK

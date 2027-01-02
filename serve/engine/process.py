@@ -864,7 +864,8 @@ class ProcessEngine:
                 lp = logprob_line(line.split()[1:])
                 continue
             if line.startswith("T "):
-                on_token(logprob_token(int(line[2:]), lp))
+                t = int(line[2:])
+                on_token(logprob_token(t, lp) if lp is not None else t)
                 lp = None
                 if not stopped and (cancel.is_set() or (stop_when is not None and stop_when())):
                     self._send("STOP")
@@ -1380,10 +1381,12 @@ class ProcessEngine:
                         slot_lp.append(logprob_line(line.split()[2:]))
                         continue
                     if line.startswith("BT "):
-                        self._count_window(len(line.split()) - 2)
-                        lps, slot_lp[:] = list(slot_lp), []
-                        for k, t in enumerate(int(x) for x in line.split()[2:]):   # a window's tokens for this slot, in order
-                            t = logprob_token(t, lps[k] if k < len(lps) else None)
+                        fields = line.split()
+                        self._count_window(len(fields) - 2)
+                        for i in range(2, len(fields)):
+                            t = int(fields[i])
+                            if i - 2 < len(slot_lp):
+                                t = logprob_token(t, slot_lp[i - 2])
                             out.append(t)
                             if cancel.is_set():
                                 if not stop_sent:
@@ -1391,6 +1394,7 @@ class ProcessEngine:
                                     stop_sent = True
                                 continue
                             yield t
+                        slot_lp.clear()
                         if not going_solo and not stop_sent and not cancel.is_set() and \
                                 self._may_go_solo(int(max_new) - len(out), solo_again, embeddings):
                             self._send(f"BSTOP {slot}")         # alone now: continue solo
@@ -1684,7 +1688,8 @@ class ProcessEngine:
                     allow = silence
                     if cancel.is_set():
                         return
-                    yield logprob_token(int(line[2:]), lp)
+                    t = int(line[2:])
+                    yield logprob_token(t, lp) if lp is not None else t
                     lp = None
                 elif line.startswith("PT "):
                     physical, _, _ = self._settled(line, ids)

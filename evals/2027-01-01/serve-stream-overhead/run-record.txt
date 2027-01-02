@@ -1,0 +1,50 @@
+Platform: Linux x86_64, CPython 3.14.9, Ninja 1.13.2, CUDA 13.5.79
+Base: 107ff0c6954ec1885970a2fda50bfec1cc302f5d
+Python SHA256: 3642edb46c7bfad367e99751c422ca6b57977157b78f8f77ee4daa9498c002b5
+Scripted tests only. No model, GPU benchmark, production endpoint or power measurement.
+
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON -DPython3_EXECUTABLE="$(command -v python3)"
+ninja -C build -j4
+Release build: 950/950 steps on the shared native sources. Each candidate reused the build and ran Ninja again.
+The build warned about unused n_expert in src/models/qwen4exp/prefill/layout.cpp:213.
+
+PYTHON="$(command -v python3)" tools/verify.sh build
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary
+The platform check produced the same output on the base. No native source changed.
+CPU: 100% tests passed out of 146 (convert_tests includes four skips).
+
+Server: Ran 1280 tests in 511.360s / OK (skipped=8)
+Tools: Ran 106 tests in 6.355s / OK (skipped=1)
+Converter: Ran 258 tests in 24.295s / OK (skipped=4)
+Migrations: Ran 9 tests in 0.022s / OK
+Long context: Ran 23 tests in 2.336s / OK
+Depth: Ran 10 tests in 0.002s / OK
+
+python3 site/extract.py --check
+python3 site/build.py
+python3 -m unittest discover -s site/tests -v
+built 9 pages from 1551 sourced values
+Rendered site: Ran 45 tests in 0.633s / OK
+
+The local suite above ran on 279caf58. The hosted status test also counted reads from a periodic sampler.
+https://github.com/T-Crypt/halocline/actions/runs/53205414756/job/164761869354
+The HTTP fixture now starts without the sampler. The server code is identical.
+See tests-against-main.txt for the isolated replay.
