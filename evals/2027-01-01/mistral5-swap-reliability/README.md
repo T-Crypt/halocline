@@ -51,14 +51,23 @@ python3 evals/2027-01-01/mistral5-expert-placement/resize_host.py /var/tmp/halo-
 Commands: `ctest --test-dir /mnt/build/m5-fix -L cpu -j 8 --output-on-failure` with
 `TMPDIR=/mnt/build/m5-fix/verify-tmp`, and `python3 -m unittest discover -s serve/tests -t . -q`.
 
-- [CPU ctest](ctest-cpu.txt): 144 of 146 passed. `convert_tests` failed with four import errors for the missing
-  `regex` module; `mistral5_conversation_store_test` hit its 180 s timeout writing to the shared disk. The same test
-  passes alone in 49 s with `TMPDIR` on `/dev/shm` and passes on the origin/main build; see
-  [conversation store](conversation-store.txt). The fixture timeout was raised to 180 s in `a7b61e82`.
-- [Server suite](server-suite.txt): 1266 tests, 6 failures and 24 errors, all missing `regex` or `pypdf` (plus
-  `test_quoted_tool_tags` import). Identical failures occur on the origin/main source; see [main probe](main-probe.txt).
+- [CPU ctest](ctest-cpu.txt) (old run, environment failure): 144 of 146 passed. `convert_tests` failed with four
+  import errors for the missing `regex` module; `mistral5_conversation_store_test` hit its 180 s timeout writing to
+  the shared disk. The same test passes alone in 49 s with `TMPDIR` on `/dev/shm` and passes on the origin/main build;
+  see [conversation store](conversation-store.txt). The fixture timeout was raised to 180 s in `a7b61e82`.
+- [Server suite](server-suite.txt) (old run, environment failure): 1266 tests, 6 failures and 24 errors, all missing
+  `regex` or `pypdf` (plus `test_quoted_tool_tags` import). Invalid evidence: that Python lacked the test packages.
+  Identical failures occurred on the origin/main source; see [main probe](main-probe.txt).
 
-These are environment failures, not regressions from this branch.
+Valid rerun on `7cf5e402` with `/home/tcrypt/.venvs/halo/bin/python3` and `TMPDIR=/var/tmp`:
+
+```sh
+TMPDIR=/var/tmp /home/tcrypt/.venvs/halo/bin/python3 -m unittest discover -s serve/tests -t . -q
+TMPDIR=/var/tmp /home/tcrypt/.venvs/halo/bin/python3 -m unittest discover -s tools/convert -p 'test_*.py' -q
+```
+
+- [Server suite (venv)](server-suite-venv.txt): 1275 tests, OK (skipped=8), 0 failures.
+- [Converter tests (venv)](convert-tests-venv.txt): 258 tests, OK (skipped=1), 0 failures.
 
 ## GPU result pending
 

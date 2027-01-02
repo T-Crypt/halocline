@@ -1,0 +1,2559 @@
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s? done  pp=242/0c  tg=33 2626.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s? done  pp=242/0c  tg=33 2581.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=242/0c  tg=30 3060.5t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=25/0c  tg=30 3134.6t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=25/0c  tg=30 3091.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=242/0c  tg=30 3113.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=242/0c  tg=30 2964.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=242/0c  tg=30 3145.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=242/0c  tg=30 3118.6t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 9 tokens
+[server] s? done  pp=25/0c  tg=30 2752.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 54 tokens
+[server] s? done  pp=242/0c  tg=75 1248.0t/s  ttft=0.0s  end=stop
+[server] live | s1 tg=857/20000 857.5t/s | total 858t/s
+[server] s? done  pp=242/0c  tg=2000 824.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] live | s1 tg=861/20000 862.1t/s | total 862t/s
+[server] live | s1 tg=1987/20000 621.2t/s | total 621t/s
+[server] live | s1 tg=1997/20000 383.9t/s | total 384t/s
+[server] s? done  pp=242/0c  tg=2000 344.7t/s  ttft=0.0s  end=stop
+[server] live | s1 tg=10/20000 5.6t/s | total 6t/s
+[server] s? done  pp=29/0c  tg=17 5.3t/s  ttft=0.2s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] live | s1 tg=860/20000 861.6t/s | total 862t/s
+[server] s? done  pp=242/0c  tg=2000 815.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s1 done  pp=242/0c  tg=33 431.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s1 done  pp=242/0c  tg=33 1469.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s1 done  pp=242/0c  tg=30 2851.3t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 12 tokens
+[server] s1 done  pp=25/0c  tg=33 2516.6t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 9 tokens
+[server] s1 done  pp=25/0c  tg=30 2740.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s1 done  pp=242/0c  tg=30 1904.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s1 done  pp=242/0c  tg=33 2107.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 9 tokens
+[server] s1 done  pp=242/0c  tg=30 3148.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] answer now: closing the thinking after 12 tokens
+[server] s1 done  pp=242/0c  tg=33 2256.0t/s  ttft=0.0s  end=stop
+[server] answer now: closing the thinking after 9 tokens
+[server] s1 done  pp=25/0c  tg=30 2212.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] live | s1 tg=849/20000 849.9t/s | total 850t/s
+[server] live | s1 tg=1986/20000 658.8t/s | total 659t/s
+[server] live | s1 tg=1996/20000 397.9t/s | total 398t/s
+[server] s1 done  pp=242/0c  tg=2000 314.8t/s  ttft=0.0s  end=stop
+[server] live | s1 tg=5/20000 6.2t/s | total 6t/s
+[server] live | s1 tg=15/20000 5.4t/s | total 5t/s
+[server] s1 done  pp=29/0c  tg=17 5.3t/s  ttft=0.2s  end=stop
+[server] thinking budget 15000 tokens, output cap 20000 (answer-room auto)
+[server] live | s1 tg=863/20000 863.7t/s | total 864t/s
+[server] s1 done  pp=242/0c  tg=2000 836.9t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=311/0c  tg=3  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=20 83220.3t/s  ttft=0.0s  end=length
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=20 42345.3t/s  ttft=0.0s  end=length
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=20 64827.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=8  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=27 99338.8t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=2/0c  tg=3  ttft=0.0s  end=stop
+[server] s1 done  pp=2/0c  tg=3  ttft=0.0s  end=stop
+[server] s1 done  pp=2/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=1/0c  tg=1  ttft=0.0s  end=length
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=242/0c  tg=10  ttft=0.0s  end=stop
+[server] s? done  pp=242/0c  tg=10  ttft=0.2s  end=stop
+[server] s? done  pp=242/0c  tg=10  ttft=0.5s  end=stop
+[server] s? done  pp=242/0c  tg=10  ttft=0.3s  end=stop
+[server] s? done  pp=242/0c  tg=10  ttft=0.6s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=241/0c  tg=16 52.9t/s  ttft=0.0s  end=stop
+[server] s? done  pp=242/0c  tg=17 52.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=239/0c  tg=9  ttft=0.0s  end=stop
+[server] s? done  pp=239/0c  tg=9  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=243/0c  tg=19 52.4t/s  ttft=0.0s  end=stop
+[server] s? done  pp=242/0c  tg=34 51.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=244/0c  tg=5  ttft=0.0s  end=cancelled
+[server] s? done  pp=242/0c  tg=16 52.9t/s  ttft=0.1s  end=stop
+[server] s? done  pp=244/0c  tg=21 51.8t/s  ttft=0.0s  end=cancelled
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s? done  pp=244/0c  tg=0  end=cancelled
+[server] s? done  pp=244/0c  tg=25 51.4t/s  ttft=0.0s  end=cancelled
+[server] s? done  pp=244/0c  tg=26 51.3t/s  ttft=0.0s  end=cancelled
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --parallel: expected 1..8, not 0
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --parallel: expected 1..8, not 9
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --parallel: expected a whole number 1..8, not 'x'
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] live | s1 tg=5/200 6.2t/s | total 6t/s
+[server] live | s1 tg=15/200 5.4t/s | total 5t/s
+[server] live | s1 tg=25/200 5.2t/s | total 5t/s
+[server] s? done  pp=247/0c  tg=30 5.2t/s  ttft=0.2s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] live | s1 tg=34/200 34.1t/s | total 34t/s
+[server] live | s1 tg=102/200 33.4t/s | total 33t/s
+[server] live | s1 tg=170/200 33.3t/s | total 33t/s
+[server] s1 done  pp=242/0c  tg=200 33.2t/s  ttft=0.0s  end=length
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] live | s1 tg=34/200 34.1t/s | s2 tg=33/200 33.2t/s | total 67t/s
+[server] live | s1 tg=101/200 33.1t/s | s2 tg=102/200 33.4t/s | total 67t/s
+[server] live | s1 tg=169/200 33.2t/s | s2 tg=168/200 33.1t/s | total 66t/s
+[server] s? done  pp=242/0c  tg=200 33.2t/s  ttft=0.0s  end=length
+[server] s? done  pp=242/0c  tg=200 33.2t/s  ttft=0.0s  end=length
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] live | s1 tg=34/200 34.1t/s | s2 tg=33/200 33.2t/s | total 67t/s
+[server] live | s1 tg=102/200 33.4t/s | s2 tg=101/200 33.1t/s | total 67t/s
+[server] live | s? tg=45/200 33.8t/s | s1 tg=170/200 33.3t/s | s2 tg=125/200 24.5t/s | total 92t/s
+[server] s? done  pp=242/0c  tg=200 33.3t/s  ttft=0.0s  end=length
+[server] live | s1 tg=137/200 33.3t/s | s2 tg=187/200 23.7t/s | total 57t/s
+[server] s? done  pp=242/0c  tg=200 24.2t/s  ttft=0.0s  end=length
+[server] s? done  pp=242/0c  tg=200 33.2t/s  ttft=3.8s  end=length
+[server] thinking budget 40 tokens, output cap 80 (answer-room auto)
+[server] thinking budget 40 tokens, output cap 80 (answer-room auto)
+[server] thinking budget 40 tokens, output cap 80 (answer-room auto)
+[server] thinking budget 40 tokens, output cap 80 (answer-room auto)
+[server] live | s1 tg=34/80 34.1t/s | s2 tg=32/80 34.2t/s | total 68t/s
+[server] live | s? tg=50/80 33.1t/s | s? tg=49/80 33.8t/s | s1 tg=51/80 16.9t/s | s2 tg=50/80 16.9t/s | total 101t/s
+[server] s? done  pp=242/0c  tg=80 20.5t/s  ttft=0.0s  end=length
+[server] s? done  pp=242/0c  tg=80 20.5t/s  ttft=0.0s  end=length
+[server] s? done  pp=242/0c  tg=80 24.3t/s  ttft=1.4s  end=length
+[server] s? done  pp=242/0c  tg=80 24.3t/s  ttft=1.4s  end=length
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --temperature: expected a number >= 0 (0 = greedy), not '-1'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --temperature: expected a number >= 0 (0 = greedy), not 'hot'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --temperature: expected a number >= 0 (0 = greedy), not 'nan'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --top-p: expected 0 < top_p <= 1, not '0'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --top-p: expected 0 < top_p <= 1, not '1.5'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --min-p: expected 0 <= min_p <= 1, not '2'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --top-k: expected an integer >= 0 (0 or -1 = off: every token), not '-2'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --top-k: expected an integer >= 0 (0 or -1 = off: every token), not '2.5'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --presence-penalty: expected a number, not 'inf'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --repetition-penalty: expected a number > 0 (1 = off), not '0'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --penalty-last-n: expected an integer 0..4096 (the engine's penalty window), not '-1'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --penalty-last-n: expected an integer 0..4096 (the engine's penalty window), not '4097'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --seed: expected an integer, not '1.5'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --top-k: expected an integer >= 0 (0 or -1 = off: every token), not '-5'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-budget-tokens: expected a whole number >= 0, not -1
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-budget-tokens: expected a whole number >= 0, not -3072
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-budget-tokens: expected a whole number >= 0, not 'lots'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-budget-tokens: expected a whole number >= 0, not '1.5'
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-budget-tokens: expected a whole number >= 0, not ''
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=240/3c 0.0s  tg=17 175.0t/s  ttft=0.1s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=127 77020.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=127 20542.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=127 79682.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=127 20128.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=127 34213.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=127 39942.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=114 70816.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=114 11743.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=114 52411.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=114 39565.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=114 76848.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=114 33772.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=88 59618.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1194/0c  tg=88 67218.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=88 110508.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=88 70573.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=88 90310.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 400 tokens, output cap 800 (answer-room auto)
+[server] s1 done  pp=1213/0c  tg=88 31068.9t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] s1 done  pp=131063/0c  tg=1  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=200000/0c  tg=8  ttft=0.0s  end=length
+[server] document: "paper.pdf" 2 pages, 0 as images, 86 chars of text, 0.01s
+[server] error: document "p.pdf": image source refused by server policy: peer='' why=peer kind=path
+[server] error: document "paper.pdf": image source refused by server policy: peer='' why=no-peer kind=path
+[server] s1 done  pp=193/0c  tg=3  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=394/0c  tg=9  ttft=0.0s  end=stop
+[server] document: "book.pdf" 4 pages, read 2, 0 as images, 23 chars of text, 0.00s
+[server] document: "book.pdf" 4 pages, read 2-3, 0 as images, 47 chars of text, 0.00s
+[server] document: "book.pdf" 4 pages, read 1,3-4, 0 as images, 36 chars of text, 0.00s
+[server] document: "book.pdf" 4 pages, read 3, 0 as images, 24 chars of text, 0.00s
+[server] document: "book.pdf" 4 pages, read 2, 0 as images, 23 chars of text, 0.00s
+[server] document: "book.pdf" 4 pages, read 1-2, 0 as images, 30 chars of text, 0.00s
+[server] document: "paper.pdf" 2 pages, 0 as images, 86 chars of text, 0.00s
+[server] document: "document" 2 pages, 0 as images, 86 chars of text, 0.00s
+[server] document: "document" 2 pages, 0 as images, 86 chars of text, 0.00s
+[server] document: "paper.pdf" 2 pages, 0 as images, 86 chars of text, 0.00s
+[server] document: "paper.pdf" 2 pages, 0 as images, 86 chars of text, 0.00s
+[server] document: "paper.pdf" 2 pages, 0 as images, 86 chars of text, 0.01s
+[server] document: "deck.pdf" 3 pages, 1 as images, 385 chars of text, 0.02s
+[server] document: "scan.pdf" 3 pages, 1 as images, 19 chars of text, 0.00s
+[server] document: "paper.pdf" 1 pages, 0 as images, 0 chars of text, 0.00s
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported grammar: tools: f.p: the schema is too large: it expands to more than 8 MiB of grammar; use fewer nested anyOf, oneOf or allOf levels
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported grammar: tools: f.p: the schema is too large: it expands to more than 8 MiB of grammar; use fewer nested anyOf, oneOf or allOf levels
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported grammar: tools: f.p: the schema is too large: it expands to more than 8 MiB of grammar; use fewer nested anyOf, oneOf or allOf levels
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds slot 1's context (4096)
+[server] s1 done  pp=5000/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds slot 1's context (4096)
+[server] s1 done  pp=5000/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds slot 1's context (4096)
+[server] s1 done  pp=5000/0c  tg=0  end=error
+[server] error: engine reported verify: a device wait timed out (mid chain: kind 2, line 69, block 3); the window is discarded; restart the engine
+[server] s1 done  pp=74/0c  tg=0  end=error
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 500: 'Internal Server Error'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] error: engine reported verify: a device wait timed out (mid chain: kind 2, line 69, block 3); the window is discarded; restart the engine
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported verify: a device wait timed out (mid chain: kind 2, line 69, block 3); the window is discarded; restart the engine
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] error: engine reported prompt (5000 tokens) + max_new (20) exceeds the context (4096)
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] warning: the engine stopped unexpectedly (exit code -15): unrecoverable verification failure: verify: timed out at layer 18; its GPU waits were released and the GPU finished (#267) (the next request restarts it)
+[server] s1 done  pp=1/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -15), restarting it
+[server] engine running again
+[server] s1 done  pp=1/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] warning: the engine stopped unexpectedly (exit code -15): unrecoverable verification failure: verify: timed out at layer 18; its GPU waits were released and the GPU finished (#267) (the next request restarts it)
+[server] s1 done  pp=27/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -15), restarting it
+[server] engine running again
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] m.halo  grammar=on
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] m.halo  grammar=on
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] m.halo  grammar=off
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] m.halo
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] m.halo  grammar=on
+[server] warning  grammar is on but this engine has no --grammar; requests go without one
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1208/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1154/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2160 tokens, output cap 2880 (answer-room auto)
+[server] s1 done  pp=1208/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2143 tokens, output cap 2857 (answer-room auto)
+[server] s1 done  pp=1231/0c  tg=40 66974.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=169/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=169/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=40 66523.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=40 93675.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 2155 tokens, output cap 2873 (answer-room auto)
+[server] s1 done  pp=1215/0c  tg=12  ttft=0.0s  end=stop
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=host kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=url host='169.254.169.254'
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: refused a request from web page 'https://evil.example' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=origin kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=242/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=285/0c  tg=2  ttft=0.0s  end=length
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=path
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='172.17.0.1' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=path
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='' why=no-peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: refused Host '127.0.0.1\r\n leading fold' from 127.0.0.1 (--api-key KEY, or --allowed-host)
+[server] error: image source refused by server policy: peer='127.0.0.1' why=host kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=host kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: 'utf-8' codec can't encode character '\ud800' in position 3: surrogates not allowed
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='10.1.2.3'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='203.0.113.9' redirect=302 host='127.0.0.1'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='other.example'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='10.1.2.3'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=url host='other.example'
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: the image file does not exist: peer='127.0.0.1'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: the image file does not exist: peer='127.0.0.1'
+[server] error: the image path is not a regular file: peer='127.0.0.1'
+[server] error: the image URL answered HTTP 404: peer='127.0.0.1'
+[server] error: the image URL could not be read: peer='127.0.0.1'
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] error: an image must be a data: URL, an http(s) URL or a local file path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='10.185.74.171' why=peer kind=url host='images.example'
+[server] error: image source refused by server policy: peer='10.185.74.171' why=peer kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=remote-only kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=remote-only kind=url host='127.0.0.1'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=remote-only kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' redirect=302 host='127.0.0.1'
+[server] error: image source refused by server policy: peer='203.0.113.9' why=peer kind=path
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: the image could not be read
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=246/0c  tg=2  ttft=0.0s  end=length
+[server] error: the engine could not be started: [Errno 2] No such file or directory: '/var/tmp/tmpgtz6ti1r/no-such-engine'
+[server] engine log: /var/tmp/tmpgtz6ti1r/engine.log
+[server] error: the engine could not be started: [Errno 2] No such file or directory: '/var/tmp/tmpgtz6ti1r/no-such-engine'
+[server] engine log: /var/tmp/tmpgtz6ti1r/engine.log
+[server] model unloaded, the next request loads it
+[server] s1 done  pp=30/0c  tg=7  ttft=0.0s  end=stop
+[server] s1 done  pp=30/0c  tg=7  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] s1 done  pp=30/0c  tg=7  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] live | s1 tg=97/500 98.0t/s | total 98t/s
+[server] s1 done  pp=243/0c  tg=230 97.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=245/0c  tg=59 98.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=245/0c  tg=53 98.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=244/0c  tg=7  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=245/0c  tg=57 98.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=244/0c  tg=6  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=245/0c  tg=44 99.0t/s  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=245/0c  tg=49 98.6t/s  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=243/0c  tg=33 100.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s? done  pp=245/0c  tg=0  end=cancelled
+[server] s? done  pp=245/0c  tg=0  end=cancelled
+[server] live | s1 tg=97/500 97.4t/s | s2 tg=98/500 98.5t/s | total 196t/s
+[server] s? done  pp=243/0c  tg=230 97.8t/s  ttft=0.0s  end=stop
+[server] s? done  pp=243/0c  tg=230 97.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s? done  pp=245/0c  tg=53 98.9t/s  ttft=0.0s  end=stop
+[server] s? done  pp=245/0c  tg=59 98.9t/s  ttft=0.0s  end=stop
+[server] s? done  pp=244/0c  tg=6  ttft=0.6s  end=cancelled
+[server] s? done  pp=244/0c  tg=7  ttft=0.7s  end=cancelled
+[server] live | s1 tg=45/500 | total 0t/s
+[server] s? done  pp=245/0c  tg=57 98.6t/s  ttft=0.6s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s? done  pp=245/0c  tg=49 99.0t/s  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s? done  pp=245/0c  tg=49 98.9t/s  ttft=0.0s  end=cancelled
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s? done  pp=243/0c  tg=33 101.3t/s  ttft=0.0s  end=stop
+[server] error: the engine exited before it was ready
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 503: 'Service Unavailable'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] error: no model
+[server] error: the engine exited before it was ready
+[server] model unloaded, the next request loads it
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model awake in 0.0 s (driver restore 0.0 s)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=9  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c 0.0s  tg=23 49.4t/s  ttft=0.1s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c 0.0s  tg=23 49.4t/s  ttft=0.1s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c 0.0s  tg=23 49.4t/s  ttft=0.1s  end=stop
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 400: 'Bad Request'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] s1 done  pp=40/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=40/0c 0.0s  tg=10 10000.0t/s  ttft=0.2s  end=stop
+[server] s1 done  pp=40/0c 0.0s  tg=10 10000.0t/s  ttft=0.2s  end=stop
+[server] error: engine reported sampling logprobs: 0 to 20 alternatives
+[server] s1 done  pp=39/0c  tg=0  end=error
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=8 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.1s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.1s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 12102 tokens, output cap 16136 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/3c 0.0s  tg=18 50.0t/s acc=50%  ttft=0.0s  end=stop  hit=90.0%
+[server] error: the prompt and its images do not match
+[server] s1 done  pp=85/0c  tg=6  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] s? done  pp=1/0c  tg=26 173649.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] s? done  pp=1/0c  tg=53 162379.9t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] warning: the engine stopped unexpectedly (exit code 1): the engine exited (code 1) after it reported: verify batch: layer 34 never rang (graph finished) (the next request restarts it)
+[server] s1 done  pp=62/0c 0.0s  tg=4 50.0t/s  ttft=0.0s  end=error
+[server] warning: the engine stopped unexpectedly (exit code 1): the engine exited (code 1) after it reported: verify batch: layer 34 never rang (graph finished) (the next request restarts it)
+[server] s2 done  pp=53/0c 0.0s  tg=1 50.0t/s  ttft=0.1s  end=error
+[server] s1 done  pp=70107/0c 0.0s 14021400t/s  tg=10 50.0t/s  ttft=0.2s  end=stop
+[server] s2 done  pp=60107/0c 0.0s 12021400t/s  tg=10 50.0t/s  ttft=0.2s  end=stop
+[server] s1 done  pp=70463/70116c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=60463/60116c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=70819/70472c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=60819/60472c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71175/70828c 0.0s  tg=10 50.0t/s  ttft=0.2s  end=stop
+[server] s2 done  pp=61175/60828c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=43/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] live | s1 tg=1/64 | total 0t/s
+[server] s1 done  pp=3037/0c 0.0s 303700t/s  tg=10 10000.0t/s  ttft=1.2s  end=stop
+[server] live | s1 tg=1/64 | total 0t/s
+[server] s2 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=0.9s  end=stop
+[server] s3 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=0.7s  end=stop
+[server] s3 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=1.4s  end=stop
+[server] s2 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=1.6s  end=stop
+[server] s1 done  pp=3537/0c 0.0s 235800t/s  tg=10 9000.0t/s  ttft=1.1s  end=stop
+[server] s2 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=1.0s  end=stop
+[server] s3 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=1.2s  end=stop
+[server] s1 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=0.8s  end=stop
+[server] s1 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=0.6s  end=stop
+[server] s1 done  pp=92/0c 0.0s  tg=10 9000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=117/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] error: engine reported request exceeds the context window: prompt (5743 tokens) + max tokens (16) exceeds the context (1024); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s? done  pp=5743/0c  tg=0  end=error
+[server] error: engine reported request exceeds the context window: prompt (5743 tokens) + max tokens (16) exceeds the context (1024); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s? done  pp=5743/0c  tg=0  end=error
+[server] live | s1 tg=1/64 | total 0t/s
+[server] s2 done  pp=54/0c 0.0s  tg=10 10000.0t/s  ttft=1.0s  end=stop
+[server] s1 done  pp=48/0c 0.0s  tg=10 6000.0t/s  ttft=0.0s  end=stop
+[server] s3 done  pp=43/0c 0.0s  tg=10 10000.0t/s  ttft=0.4s  end=stop
+[server] live | s2 tg=1/64 | total 0t/s
+[server] s2 done  pp=3037/0c 0.0s 303700t/s  tg=10 10000.0t/s  ttft=1.6s  end=stop
+[server] s1 done  pp=20107/0c 0.0s 4021400t/s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=20107/0c 0.0s 4021400t/s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=20161/20116c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=20107/19c 0.0s 4017600t/s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=20217/20170c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=20163/19c 0.0s 4028800t/s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=61/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] live | s1 tg=47/64 47.4t/s | total 47t/s
+[server] s1 done  pp=62/0c 0.0s  tg=55 52000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=61/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=62/0c 0.0s  tg=55 52000.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=70107/0c 0.0s 14021400t/s  tg=10 10000.0t/s  ttft=0.2s  end=stop
+[server] s2 done  pp=60107/0c 0.0s 12021400t/s  tg=10 10000.0t/s  ttft=0.2s  end=stop
+[server] s1 done  pp=70463/70116c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=60463/60116c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=70819/70472c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=60819/60472c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71175/70828c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=61175/60828c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71531/71184c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=61531/61184c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71587/71540c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71643/71596c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=71699/71652c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=61584/61540c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=48/0c 0.0s  tg=10 7000.0t/s  ttft=0.0s  end=stop
+[server] s3 done  pp=43/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] live | s2 tg=1/64 | total 0t/s
+[server] s2 done  pp=3037/0c 0.0s 303700t/s  tg=10 10000.0t/s  ttft=1.2s  end=stop
+[server] s1 done  pp=39/0c 0.0s  tg=2 2000.0t/s acc=50% dl=1.0  ttft=0.0s  end=length
+[server] s2 done  pp=39/0c 0.0s  tg=3 3000.0t/s acc=50% dl=2.0  ttft=0.0s  end=length
+[server] s3 done  pp=39/0c 0.0s  tg=4 4000.0t/s acc=50% dl=3.0  ttft=0.0s  end=length
+[server] s4 done  pp=39/0c 0.0s  tg=5 5000.0t/s acc=50% dl=2.0  ttft=0.0s  end=length
+[server] s2 done  pp=39/38c 0.0s  tg=6 6000.0t/s acc=50% dl=2.5  ttft=0.0s  end=length
+[server] s2 done  pp=44/0c 0.0s  tg=10 10000.0t/s acc=20% dl=3.0  ttft=0.1s  end=stop
+[server] s1 done  pp=55/0c 0.0s  tg=55 52000.0t/s acc=30% dl=3.0  ttft=0.0s  end=stop
+[server] s1 done  pp=170/0c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=170/169c 0.0s  tg=10 50.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.0s  end=stop
+[server] live | s1 tg=35/400 36.1t/s | total 36t/s
+[server] s1 done  pp=156/0c 0.0s  tg=55 50.0t/s acc=50% dl=2.5  ttft=0.0s  end=stop
+[server] s1 done  pp=45/0c 0.0s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.3s  end=stop
+[server] s2 done  pp=156/0c 0.0s  tg=55 50.0t/s acc=50% dl=2.5  ttft=0.5s  end=stop
+[server] s2 done  pp=61/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=66/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=62/0c 0.0s  tg=55 51000.0t/s  ttft=0.0s  end=stop
+[server] error: engine reported request exceeds the context window: prompt (5537 tokens) + max tokens (64) exceeds the context (1024); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s? done  pp=5537/0c  tg=0  end=error
+[server] warning: 4 parallel requests asked, the engine runs 2
+[server] warning: 4 parallel requests asked, the engine runs one
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=43/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=54/0c 0.0s  tg=55 50.0t/s  ttft=0.0s  end=stop
+[server] live | s1 tg=1/64 | total 0t/s
+[server] s1 done  pp=3037/0c 0.0s 303700t/s  tg=10 9000.0t/s  ttft=1.0s  end=stop
+[server] s2 done  pp=3037/0c 0.0s 607400t/s  tg=10 10000.0t/s  ttft=2.8s  end=stop
+[server] s2 done  pp=44/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=55/0c 0.0s  tg=55 52000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=97/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=107/0c 0.0s  tg=10 9000.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=91/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] live | s2 tg=1/16 | total 0t/s
+[server] s2 done  pp=3537/0c 0.0s 707400t/s  tg=10 10000.0t/s  ttft=1.7s  end=stop
+[server] s1 done  pp=3037/0c 0.0s 303700t/s  tg=10 10000.0t/s  ttft=2.8s  end=stop
+[server] s2 done  pp=47/0c 0.0s  tg=10 10000.0t/s  ttft=2.1s  end=stop
+[server] s2 done  pp=47/0c 0.0s  tg=10 10000.0t/s  ttft=2.1s  end=stop
+[server] s1 done  pp=43/0c 0.0s  tg=3 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] error: engine reported request exceeds the context window: prompt (1138 tokens) + max tokens (64) exceeds the context (1024); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s? done  pp=1138/0c  tg=0  end=error
+[server] s1 done  pp=43/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=2107/0c 0.0s 421400t/s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s3 done  pp=4107/0c 0.0s 821400t/s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=2160/2116c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=39/0c 0.0s  tg=2 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] s2 done  pp=39/0c 0.0s  tg=3 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] s3 done  pp=39/0c 0.0s  tg=4 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] s4 done  pp=39/0c 0.0s  tg=5 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] s2 done  pp=39/38c 0.0s  tg=6 50.0t/s acc=50%  ttft=0.0s  end=length
+[server] s1 done  pp=50/0c 0.0s  tg=9 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=48/0c 0.5s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.1s  end=stop
+[server] s1 done  pp=55/0c 0.5s  tg=55 50.0t/s acc=50% dl=2.6  ttft=0.0s  end=stop
+[server] s1 done  pp=107/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=97/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=109/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s2 done  pp=91/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=52/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s3 done  pp=42/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s4 done  pp=38/0c 0.0s  tg=10 10000.0t/s  ttft=0.1s  end=stop
+[server] s1 done  pp=47/0c 0.0s  tg=10 9000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.1s  end=stop
+[server] s1 done  pp=55/0c 0.0s  tg=55 49000.0t/s acc=50% dl=3.0  ttft=0.0s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.1s  end=stop
+[server] s1 done  pp=55/0c 0.0s  tg=55 50.0t/s acc=50% dl=2.6  ttft=0.0s  end=stop
+[server] live | s1 tg=50/200 50.5t/s | total 51t/s
+[server] s1 done  pp=53/0c 0.0s  tg=55 50.0t/s acc=50%  ttft=0.0s  end=stop
+[server] s1 done  pp=454/0c 0.0s  tg=55 54000.0t/s acc=50% dl=2.9  ttft=0.1s  end=stop
+[server] s2 done  pp=455/0c 0.0s  tg=55 55000.0t/s acc=50% dl=3.0  ttft=0.5s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s acc=50% dl=3.0  ttft=0.0s  end=stop
+[server] s1 done  pp=156/0c 0.0s  tg=55 51000.0t/s acc=50% dl=2.9  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] live | s1 tg=92/200 78.4t/s | total 78t/s
+[server] s1 done  pp=2/0c  tg=93 78.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=2/0c  tg=6  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=2/0c  tg=9  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] s1 done  pp=2/0c  tg=8  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s? done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] s? done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] s? done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s? done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] thinking budget 32 tokens, output cap 64 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=15  ttft=0.0s  end=stop
+[server] s1 done  pp=251/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=251/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=251/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=251/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=251/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.6s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s1 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=38/0c 0.0s  tg=0  end=cancelled
+[server] s2 done  pp=27/0c 0.0s  tg=1 1000.0t/s  ttft=0.7s  end=length
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=61 36399.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=66 105981.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=59 139024.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=29 161748.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=69 124476.1t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1/0c  tg=66 115535.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=105 105891.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=48 120195.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=135 117499.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] s1 done  pp=1/0c  tg=39 121709.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 350 tokens, output cap 700 (answer-room auto)
+[server] thinking budget 350 tokens, output cap 700 (answer-room auto)
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget 512 tokens, output cap 1023 (answer-room auto)
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room auto)
+[server] thinking budget 12288 tokens, output cap 16384 (answer-room auto)
+[server] thinking budget 98304 tokens, output cap 131072 (answer-room auto)
+[server] thinking budget 16 tokens, output cap 32 (answer-room auto)
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room 1024)
+[server] thinking budget 126976 tokens, output cap 131072 (answer-room 4096)
+[server] thinking budget 130972 tokens, output cap 131072 (answer-room 100)
+[server] thinking budget 8192 tokens, output cap 16384 (answer-room 8192)
+[server] thinking budget 1 tokens, output cap 700 (answer-room 1024)
+[server] thinking budget 1 tokens, output cap 700 (answer-room 700)
+[server] thinking budget 1 tokens, output cap 2 (answer-room 1)
+[server] thinking budget 3072 tokens, output cap 4096 (answer-room 1024)
+usage: python3 -m unittest [-h] [--mock-engine] [--model MODEL]
+                           [--alias ALIAS] [--parallel N]
+                           [--slot-full-context] [--queue-limit N]
+                           [--config FILE] [--vision [MODE|GPU]]
+                           [--image-url-host HOST[:PORT]] [--image-dir DIR]
+                           [--image-remote-only] [--host HOST]
+                           [--script SCRIPT] [--port PORT] [--gpu GPU]
+                           [--tokenizer TOKENIZER] [--open] [--fit-max-tokens]
+                           [--grammar | --no-grammar] [--api-key API_KEY]
+                           [--api-key-file FILE] [--no-api-key]
+                           [--allowed-host NAME] [--cors-origin ORIGIN]
+                           [--max-payload-mib MIB] [--debug] [--request-lines]
+                           [--lazy] [--idle-unload SECONDS]
+                           [--idle-sleep SECONDS] [--temperature N]
+                           [--top-p N] [--top-k N] [--min-p N]
+                           [--presence-penalty N] [--frequency-penalty N]
+                           [--repetition-penalty N] [--penalty-last-n N]
+                           [--seed N] [--min-free-vram-mib MIN_FREE_VRAM_MIB]
+                           [--reasoning-effort {none,low,medium,high,xhigh,max}]
+                           [--reasoning-budget-tokens N]
+                           [--thinking-loop-tokens N]
+                           [--thinking-loop-lines N] [--video-max-tokens N]
+                           [--answer-room auto|N]
+python3 -m unittest: error: argument --reasoning-effort: invalid choice: 'lots' (choose from 'none', 'low', 'medium', 'high', 'xhigh', 'max')
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] error: refused a request from web page 'http://evil.example.com' (--api-key KEY, --allowed-host, --cors-origin)
+[server] warning: the engine stopped while this request waited; it was not sent: the engine ended (no exit status), nothing in its log (the next request restarts it)
+[server] warning: the engine stopped while this request waited; it was not sent: the engine ended (no exit status), nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] error: engine reported refused: images are not enabled
+[server] s1 done  pp=40/0c  tg=0  end=error
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 500: 'Internal Server Error'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] s1 done  pp=30/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] error: engine reported refused: images are not enabled
+[server] s? done  pp=21/0c  tg=0  end=error
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=42/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] warning: the engine stopped unexpectedly (exit code -9): the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=3747/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=45/0c 0.0s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] warning: the engine stopped unexpectedly (exit code -9): the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s1 done  pp=3747/0c 0.0s 749400t/s  tg=0  end=error
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] warning: 4 parallel requests asked, the engine runs one
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] warning: 4 parallel requests asked, the engine runs one
+[server] engine running again
+[server] s1 done  pp=27/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] warning: the engine stopped while this request waited; it was not sent: the engine was killed by SIGKILL, nothing in its log (the next request restarts it)
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] s? done  pp=19/0c  tg=0  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=43/0c 0.0s  tg=10 50.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.3s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.3s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.8s  end=stop
+[server] s3 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.3s  end=stop
+[server] s1 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.3s  end=stop
+[server] s2 done  pp=48/0c 0.0s  tg=10 10000.0t/s  ttft=0.3s  end=stop
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] legend   pp=prompt read  tg=generation  c=cached  acc=drafts accepted  dl=tokens per window  hit=expert cache  pcie=routed experts over PCIe
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=8/0c 0.4s  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c 0.0s  tg=6 133.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c 0.4s  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=251/0c  tg=0  end=cancelled
+[server] s1 done  pp=251/0c  tg=0  end=cancelled
+[server] s1 done  pp=1101/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1121/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1138/0c  tg=5  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=329/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=328/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1193/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1193/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1193/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=1164/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c 0.0s  tg=6 133.3t/s acc=58%  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c 0.0s  tg=6 133.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c 0.0s  tg=6 133.3t/s acc=60%  ttft=0.0s  end=stop  hit=90.0%
+[server] error: engine reported verify: layer 31 never rang (an illegal memory access was encountered)
+[server] s1 done  pp=240/0c  tg=0  end=error
+[server] error: engine reported verify: layer 31 never rang (an illegal memory access was encountered)
+[server] s1 done  pp=240/0c  tg=0  end=error
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] warning: the engine stopped unexpectedly (exit code -9) (the next request restarts it)
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=error
+[server] thinking budget 25 tokens, output cap 50 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=50 44686.8t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=50 94254.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=2004 7451.2t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 9595.2t/s  ttft=0.0s  end=stop
+[server] error: the prompt and its images do not match
+[server] error: the prompt and its images do not match
+[server] warning: the engine stopped unexpectedly (exit code -9) (the next request restarts it)
+[server] s1 done  pp=240/0c  tg=3  ttft=0.0s  end=error
+[server] s1 done  pp=240/0c  tg=30 51.2t/s  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] warning: the engine said nothing for 1 s during the request; the server ended the engine: the engine and the server lost step (engine_silence_s, 0 = wait forever) (the next request restarts it)
+[server] s1 done  pp=27/0c  tg=1  ttft=0.0s  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=27/0c 0.0s  tg=2 2000.0t/s  ttft=0.0s  end=length
+[server] warning: the engine said nothing for 1 s during the request; the server ended the engine: the engine and the server lost step (engine_silence_s, 0 = wait forever) (the next request restarts it)
+[server] s1 done  pp=27/0c  tg=1  ttft=0.0s  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=27/0c 0.0s  tg=2 2000.0t/s  ttft=0.0s  end=length
+[server] warning: the engine did not finish the request after it was stopped (STOP) within 0 s; the server ended the engine: the engine and the server lost step (engine_silence_s, 0 = wait forever) (the next request restarts it)
+[server] s1 done  pp=27/0c  tg=2  ttft=0.0s  end=error
+[server] warning: the engine stopped (exit code -9), restarting it
+[server] engine running again
+[server] s1 done  pp=27/0c 0.0s  tg=2 2000.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=262/0c  tg=8  ttft=0.0s  end=length
+[server] s1 done  pp=262/0c  tg=8  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=50 100390.2t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=50 110202.4t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=50 115101.6t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=50 50087.2t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=1500 12177.3t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=1500 14284.1t/s  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=2004 10239.4t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 11031.5t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10846.2t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 11012.8t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10909.5t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10490.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10587.9t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10920.5t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10353.9t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=2004 10269.8t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=4083/0c  tg=5  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=4083/0c  tg=5  ttft=0.0s  end=length
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+/usr/lib/python3.14/unittest/case.py:615: ResourceWarning: unclosed <socket.socket fd=3, family=2, type=1, proto=0, laddr=('127.0.0.1', 43867)>
+  result = method()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[server] warning: the engine did not start (try 1 of 3), retrying in 0 s
+[server] s1 done  pp=240/0c  tg=2  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c  tg=3  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c  tg=3  ttft=0.0s  end=stop
+[server] s1 done  pp=27/0c  tg=3  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] before_load: /home/tcrypt/.venvs/halo/bin/python3 -c open('/var/tmp/tmpm327zxq5/ran', 'w').close()
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model unloads after 1 s idle
+[server] model unloaded after 1 s idle, the next request loads it
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] model unloaded, the next request loads it
+[server] model unloaded after 1 s idle, the next request loads it
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model unloaded, the next request loads it
+[server] restarting the vision encoder
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] s1 done  pp=2/0c  tg=8  ttft=0.0s  end=disconnect
+[server] s1 done  pp=2/0c  tg=20 101311.7t/s  ttft=0.0s  end=length
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 52383.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 25704.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 113148.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 21971.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=12  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 70676.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 44916.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 102645.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 20842.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 30242.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 33170.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 49384.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 120073.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 120192.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 22958.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 22782.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=29 43394.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=22 112943.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=17 101427.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=17 42799.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=17 82431.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] s1 done  pp=240/0c  tg=17 18918.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=204 87676.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 2850 tokens, output cap 3800 (answer-room auto)
+[server] thinking repeated its last 128 lines (24 distinct), ending it after 1762 tokens
+[server] s1 done  pp=242/0c  tg=1783 12000.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 1488 tokens, output cap 2000 (answer-room auto)
+[server] s1 done  pp=391/0c  tg=204 40963.1t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=256 30799.8t/s  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] thinking budget 1488 tokens, output cap 2000 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=1127 32547.1t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=37 76712.4t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=204 32393.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 1488 tokens, output cap 2000 (answer-room auto)
+[server] thinking repeated one token 256 times, ending it
+[server] s1 done  pp=242/0c  tg=289 56714.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=242/0c  tg=205 79739.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget reached (125 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=146 62131.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] thinking budget reached (250 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=271 52298.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 350 tokens, output cap 700 (answer-room auto)
+[server] thinking budget reached (437 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=458 35220.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 20049.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=29/0c  tg=17 116128.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 924 tokens, output cap 1024 (answer-room 100)
+[server] s1 done  pp=242/0c  tg=756 27825.4t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (100 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=121 33353.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (100 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=121 34109.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 17343.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (100 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=121 33856.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 21954.1t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 17272.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 21264.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 13796.6t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=756 24559.2t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=756 26003.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=756 23625.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 6144 tokens, output cap 8192 (answer-room auto)
+[server] live | s1 tg=4608/8192 4638.4t/s | total 4638t/s
+[server] thinking budget reached (6272 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=6293 3485.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 24784.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] thinking budget reached (250 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=271 49512.4t/s  ttft=0.0s  end=stop
+[server] thinking budget 512 tokens, output cap 1024 (answer-room auto)
+[server] thinking budget reached (640 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=661 22229.6t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=756 19942.2t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=51 36366.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=171/0c  tg=51 39649.6t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (10 tokens), wrapping up
+[server] s1 done  pp=171/0c  tg=31 16788.0t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/3c 0.0s  tg=41 47.4t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] s1 done  pp=242/0c  tg=20 90492.0t/s  ttft=0.0s  end=length
+[server] warning: max tokens reached while thinking, no answer (set reasoning_budget_tokens, or start with --reasoning-budget-tokens)
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=204 61863.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (4096 tokens), wrapping up
+[server] live | s1 tg=6069/16384 6134.7t/s | total 6135t/s
+[server] live | s1 tg=10863/16384 3633.2t/s | total 3633t/s
+[server] s1 done  pp=242/0c  tg=10901 3607.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (4096 tokens), wrapping up
+[server] live | s1 tg=8559/16384 4302.7t/s | total 4303t/s
+[server] s1 done  pp=242/0c  tg=10901 3270.0t/s  ttft=0.0s  end=stop
+[server] error: engine reported request exceeds the context window: prompt (242 tokens) + max tokens (16384) exceeds the context (8192); requests are never truncated. Send a smaller max_tokens (at most 7942 here), or start the server with --fit-max-tokens (or set "fit-max-tokens": true in the "engine" section of the --config file) to shorten it to the room left.
+[server] s1 done  pp=242/0c  tg=0  end=error
+[server] error: engine reported request exceeds the context window: prompt (242 tokens) + max tokens (16384) exceeds the context (8192); requests are never truncated. Send a smaller max_tokens (at most 7942 here), or start the server with --fit-max-tokens (or set "fit-max-tokens": true in the "engine" section of the --config file) to shorten it to the room left.
+[server] s1 done  pp=242/0c  tg=0  end=error
+[server] thinking budget reached (4096 tokens), wrapping up
+[server] live | s1 tg=6015/7942 6071.2t/s | total 6071t/s
+[server] s1 done  pp=242/0c  tg=7942 5395.8t/s  ttft=0.0s  end=length
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 75160.2t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 76192.5t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 84421.4t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=242/0c  tg=204 31497.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 18044.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 2850 tokens, output cap 3800 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=2320 9076.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 1488 tokens, output cap 2000 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=432 35474.0t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 69735.0t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (10 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=31 71128.8t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/3c 0.0s  tg=41 47.4t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 2850 tokens, output cap 3800 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=2544 15050.5t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=29/0c  tg=17 109193.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 60 tokens, output cap 119 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=119 73378.7t/s  ttft=0.0s  end=length
+[server] thinking budget 60 tokens, output cap 119 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=119 88449.8t/s  ttft=0.0s  end=length
+[server] thinking budget 60 tokens, output cap 119 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=119 126938.5t/s  ttft=0.0s  end=length
+[server] thinking budget 60 tokens, output cap 119 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=119 53784.7t/s  ttft=0.0s  end=length
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=103 98723.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=103 34070.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=103 83967.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=103 59107.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=119 41362.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1225/0c  tg=119 57722.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=119 84425.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 250 tokens, output cap 500 (answer-room auto)
+[server] s1 done  pp=1244/0c  tg=119 58098.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=240/5c 0.0s  tg=6 50.0t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=length
+[server] s1 done  pp=240/5c 0.0s  tg=6 50.0t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] s1 done  pp=240/5c 0.0s  tg=6 50.0t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] s1 done  pp=240/5c 0.0s  tg=6 50.0t/s  ttft=0.0s  end=stop  hit=90.0%
+[server] s1 done  pp=240/5c 0.0s  tg=6 50.0t/s  ttft=0.0s  end=stop  hit=90.0%
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] s1 done  pp=240/0c  tg=5  ttft=0.0s  end=length
+/usr/lib/python3.14/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] model asleep in 0.0 s: its VRAM is free, the next request wakes it
+[server] model awake in 0.0 s (driver restore 0.0 s)
+[server] s1 done  pp=240/0c  tg=6  ttft=0.0s  end=stop
+[server] warning: the model stays awake (RAM: 44000 MiB free, 40000 MiB of GPU state to hold and 8192 MiB to keep)
+[server] model asleep in 0.0 s: its VRAM is free, the next request wakes it
+[server] model awake in 0.0 s (driver restore 0.0 s)
+[server] model unloaded, the next request loads it
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=16 20965.0t/s  ttft=0.0s  end=length
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=16 31820.2t/s  ttft=0.0s  end=length
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=16 14643.0t/s  ttft=0.0s  end=length
+[server] s1 done  pp=76/0c  tg=255 61366.0t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=13  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=7  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=13  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=255 53437.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 12125 tokens, output cap 16166 (answer-room auto)
+[server] s1 done  pp=210/0c  tg=275 31621.7t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=26 43257.4t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=76/0c  tg=25 42642.4t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=4/3c 0.0s  tg=37 73619.2t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (30 tokens), wrapping up
+[server] s1 done  pp=4/3c 0.0s  tg=37 83256.0t/s  ttft=0.0s  end=stop
+[server] error: engine reported request exceeds the context window: prompt (4344 tokens) + max tokens (8) exceeds the context (4096); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s1 done  pp=4344/0c  tg=0  end=error
+[server] error: engine reported request exceeds the context window: prompt (4344 tokens) + max tokens (8) exceeds the context (4096); requests are never truncated. Shorten the prompt to leave room for an answer.
+[server] s1 done  pp=4344/0c  tg=0  end=error
+[server] thinking budget 2886 tokens, output cap 3848 (answer-room auto)
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=9  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=8  ttft=0.0s  end=length
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=387/0c  tg=9  ttft=0.0s  end=stop
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=387/0c  tg=9  ttft=0.0s  end=stop
+[server] error: engine reported failed before counting
+[server] s1 done  pp=74/0c  tg=0  end=error
+[server] the model ended while thinking, closing it for an answer
+[server] s1 done  pp=240/0c  tg=8  ttft=0.0s  end=length
+[server] s1 done  pp=1216/0c  tg=252 69821.9t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 38012.0t/s  ttft=0.0s  end=stop
+[server] thinking budget 1488 tokens, output cap 2000 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=204 33968.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget reached (106 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=127 79634.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 100 tokens, output cap 200 (answer-room auto)
+[server] thinking budget reached (125 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=146 72736.5t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 81694.3t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=171/0c  tg=41 77323.1t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=242/0c  tg=41 37029.8t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1159/0c  tg=1  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=56 109860.2t/s  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=25 147686.8t/s  ttft=0.0s  end=length
+[server] s1 done  pp=2/0c  tg=57 56226.6t/s  ttft=0.0s  end=length
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1233/0c  tg=244 52177.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1233/0c  tg=244 31920.7t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1111/0c  tg=53 96149.7t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1111/0c  tg=53 61612.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1233/0c  tg=244 30814.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1233/0c  tg=244 35418.2t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1119/0c  tg=45 97845.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1119/0c  tg=45 37397.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1304/0c  tg=196 63638.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1304/0c  tg=196 60371.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=196 39675.8t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=196 29727.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=196 39163.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=196 60438.4t/s  ttft=0.0s  end=stop
+[server] thinking budget reached (20 tokens), wrapping up
+[server] s1 done  pp=1285/0c  tg=89 39564.7t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1092/0c  tg=5  ttft=0.0s  end=length
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=244 73637.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=244 65268.5t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=244 41932.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=244 62429.7t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1285/0c  tg=244 34444.3t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1092/0c  tg=53 109722.7t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1092/0c  tg=53 78857.1t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1100/0c  tg=45 112548.4t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1100/0c  tg=45 83737.2t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1304/0c  tg=196 33788.9t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=242/0c  tg=196 72673.6t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1304/0c  tg=244 83872.3t/s  ttft=0.0s  end=stop
+[server] thinking budget 200 tokens, output cap 400 (answer-room auto)
+[server] s1 done  pp=1304/0c  tg=244 80041.5t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=1111/0c  tg=53 69555.1t/s  ttft=0.0s  end=stop
+[server] s1 done  pp=294/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=358/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=388/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=358/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=388/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=358/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=388/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=354/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=384/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=354/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=384/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=354/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=384/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=340/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=340/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=340/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=353/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=353/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=353/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=267/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=267/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=267/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=270/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=270/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1235/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1235/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1247/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1254/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1254/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1266/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1254/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1254/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=1266/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=270/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=410/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=410/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=410/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=346/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=346/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=346/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=335/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=335/0c  tg=2  ttft=0.0s  end=length
+[server] s1 done  pp=335/0c  tg=2  ttft=0.0s  end=length
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=path
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: image source refused by server policy: peer='127.0.0.1' why=forwarded kind=url host='169.254.169.254'
+[server] error: the image is larger than 0 MiB
+[server] error: the image is larger than 0 MiB
+[server] error: the image is larger than 0 MiB
+/home/tcrypt/wt-m5-fix/serve/engine/lifeline.py:134: ResourceWarning: unclosed file <_io.TextIOWrapper name=7 encoding='utf-8'>
+  _children[:] = [c for c in _children if c.poll() is None]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/tcrypt/wt-m5-fix/serve/engine/lifeline.py:134: ResourceWarning: unclosed file <_io.TextIOWrapper name=8 encoding='utf-8'>
+  _children[:] = [c for c in _children if c.poll() is None]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/tcrypt/wt-m5-fix/serve/engine/lifeline.py:134: ResourceWarning: unclosed file <_io.TextIOWrapper name=9 encoding='utf-8'>
+  _children[:] = [c for c in _children if c.poll() is None]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/tcrypt/wt-m5-fix/serve/engine/lifeline.py:134: ResourceWarning: unclosed file <_io.TextIOWrapper name=12 encoding='utf-8'>
+  _children[:] = [c for c in _children if c.poll() is None]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[server] error: refused a request from web page 'https://other.example' (--api-key KEY, --allowed-host, --cors-origin)
+[server] vram: 4000 MiB free, expert cache 2000 of 6000 MiB (100 experts)
+[server] vram: 700 MiB free, expert cache 5300 of 6000 MiB (3300 experts)
+----------------------------------------------------------------------
+Ran 1275 tests in 539.671s
+
+OK (skipped=8)
