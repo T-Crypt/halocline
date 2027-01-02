@@ -146,6 +146,34 @@ static int test_port_offset() {
     return (int) (salt % 5000);
 }
 
+static void test_slot_guard_and_old_inflight() {
+    TelemSnapshot sn;
+    sn.res.fill(-1);
+    sn.at_start.fill(-1);
+    sn.usage.fill(0.0f);
+    sn.ram.fill(0);
+    sn.inflight.fill(0);
+    sn.inflight_count = 0;
+    sn.n_layers = 29;
+    sn.n_experts = kTelemExperts;
+    CHECK(!telem_record_slot(sn, 3, 7, 42, 43));
+    CHECK(sn.res[3 * kTelemExperts + 7] == -1);
+    CHECK(telem_record_slot(sn, 3, 7, 42, 42));
+    CHECK(sn.res[3 * kTelemExperts + 7] == 42);
+    CHECK(!telem_record_slot(sn, 29, 7, 42, 42));
+    CHECK(!telem_record_slot(sn, 3, 512, 42, 42));
+    telem_add_swap_inflight(sn, 3, 7, 4, 9, true);
+    CHECK(sn.inflight_count == 2);
+    CHECK(sn.inflight[0] == 3 * kTelemExperts + 7 && sn.inflight[1] == 4 * kTelemExperts + 9);
+    sn.inflight.fill(0);
+    sn.inflight_count = 0;
+    telem_add_swap_inflight(sn, 3, 7, 4, 9, false);
+    CHECK(sn.inflight_count == 1 && sn.inflight[0] == 3 * kTelemExperts + 7);
+    telem_add_inflight(sn, -1, 2);
+    telem_add_inflight(sn, 28, 511);
+    CHECK(sn.inflight_count == 2 && sn.inflight[1] == 28 * kTelemExperts + 511);
+}
+
 static void test_writer_gate_and_lifecycle() {
     const int port = 52000 + test_port_offset();
     const std::string path = telem_path(port);
@@ -423,6 +451,7 @@ static void test_capture_cost_full_size() {
 int main() {
     test_mistralpad_snapshot_pack();
     test_inflight_clamped_to_header_capacity();
+    test_slot_guard_and_old_inflight();
     test_writer_gate_and_lifecycle();
     test_writer_two_threads();
     test_idle_viewer_sees_current_state();

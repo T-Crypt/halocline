@@ -46,6 +46,30 @@ struct TelemSnapshot {
     std::array<uint16_t, halo::core::kHaloTelemInflightMax> inflight{};
 };
 
+/// Record a VRAM slot only when the forward mapping still names that slot for (layer, expert).
+inline bool telem_record_slot(TelemSnapshot& sn, int32_t layer, int32_t expert, int32_t slot, int32_t forward_slot) {
+    if (layer < 0 || layer >= (int32_t) sn.n_layers || expert < 0 || expert >= (int32_t) sn.n_experts) return false;
+    if (forward_slot != slot) return false;
+    sn.res[(size_t) layer * kTelemExperts + (size_t) expert] = slot;
+    return true;
+}
+
+inline void telem_add_inflight(TelemSnapshot& sn, int32_t layer, int32_t expert) {
+    if (layer < 0 || layer >= (int32_t) sn.n_layers || expert < 0 || expert >= (int32_t) sn.n_experts) return;
+    const uint16_t cell = (uint16_t) ((size_t) layer * kTelemExperts + (size_t) expert);
+    for (uint16_t i = 0; i < sn.inflight_count; ++i)
+        if (sn.inflight[i] == cell) return;
+    if (sn.inflight_count >= halo::core::kHaloTelemInflightMax) return;
+    sn.inflight[sn.inflight_count++] = cell;
+}
+
+/// An adaptive swap holds the incoming expert and, when it copies the old expert out, the old expert too.
+inline void telem_add_swap_inflight(TelemSnapshot& sn, int32_t in_layer, int32_t in_expert, int32_t old_layer,
+                                    int32_t old_expert, bool save_old) {
+    telem_add_inflight(sn, in_layer, in_expert);
+    if (save_old) telem_add_inflight(sn, old_layer, old_expert);
+}
+
 /// Values the sampler reads from shared atomics and CUDA, not from model containers.
 struct TelemRuntime {
     char stage[32] = {};

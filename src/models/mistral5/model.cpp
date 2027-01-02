@@ -1316,19 +1316,12 @@ void Model::telem_capture_snapshot(bool force) {
         if (e == kPendingExpertSlot) ++inflight_slots;
         if (l < 0 || l >= layers || e < 0 || e >= kExperts) continue;
         if (!expert_cache.valid() || !expert_cache.slot_backed((int32_t) s)) continue;
-        sn.res[(size_t) l * kTelemExperts + (size_t) e] = (int32_t) s;
+        (void) telem_record_slot(sn, l, e, (int32_t) s, expert_cache.slot_of(l, e));
     }
     sn.slots_inflight = (uint16_t) std::min<uint32_t>(inflight_slots, 65535);
-    const auto add_inflight = [&](int32_t l, int32_t e) {
-        if (l < 0 || l >= layers || e < 0 || e >= kExperts) return;
-        const uint16_t cell = (uint16_t) ((size_t) l * kTelemExperts + (size_t) e);
-        for (uint16_t i = 0; i < sn.inflight_count; ++i)
-            if (sn.inflight[i] == cell) return;
-        if (sn.inflight_count >= halo::core::kHaloTelemInflightMax) return;
-        sn.inflight[sn.inflight_count++] = cell;
-    };
-    for (const AdaptJob& j : adapt_jobs_) add_inflight(j.layer, j.expert);
-    for (const auto& ev : vrefill_pending) add_inflight(ev.layer, ev.expert);
+    for (const AdaptJob& j : adapt_jobs_)
+        telem_add_swap_inflight(sn, j.layer, j.expert, j.old_layer, j.old_expert, j.save_old);
+    for (const auto& ev : vrefill_pending) telem_add_inflight(sn, ev.layer, ev.expert);
     const bool valid_cache = expert_cache.valid();
     sn.arena_reserved_bytes = valid_cache ? expert_cache.reserved_bytes() : 0;
     sn.arena_mapped_bytes = valid_cache ? expert_cache.mapped_bytes() : 0;
