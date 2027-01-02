@@ -1785,6 +1785,14 @@ bool Model::enable_colmajor_down(std::string& err) {
 
 // Give back tail segments of the segmented expert cache until `bytes` more VRAM is free above the reserve.
 bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
+    // Adapt swaps and refills are waited by finish_pending_refills() before this call. Expert uploads and admissions
+    // use each session's upload_stream_ (or its stream_), and the PCIe fetch kernel reads mapped RAM homes directly
+    // on moe_stream_/stream_. All are GPU streams, so complete them before a released home becomes a copy destination.
+    if (cudaDeviceSynchronize() != cudaSuccess) {
+        err = std::string("mistral5: home reader sync failed: ") + cudaGetErrorString(cudaGetLastError());
+        (void) cudaGetLastError();
+        return false;
+    }
     const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
     std::vector<core::ExpertHomePlace> places;
     std::vector<uint8_t> had_home;
@@ -1831,6 +1839,10 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
 
 size_t Model::release_resident_homes() {
     if (!expert_source.complement_ready() || expert_source.homes_bytes() == 0) return 0;
+    if (cudaDeviceSynchronize() != cudaSuccess) {
+        (void) cudaGetLastError();
+        return 0;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     size_t released = 0;
     for (int l = 0; l < planned_cache_layers; ++l)
