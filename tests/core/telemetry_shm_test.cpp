@@ -21,6 +21,9 @@ static void test_layout() {
     CHECK(offsetof(HaloTelemShm, cells) == 1024);
     CHECK(offsetof(HaloTelemShm, prior_bits) == 1024 + 28672);
     CHECK(kHaloTelemPriorBytes * 8 >= 48 * 512);
+    CHECK(offsetof(HaloTelemHeader, mtp_layer) == 0x200);
+    CHECK(offsetof(HaloTelemHeader, inflight_cell) == 0x208);
+    CHECK(kHaloTelemInflightMax == 252);
 }
 
 static void test_pack_and_seqlock() {
@@ -68,6 +71,9 @@ static void test_pack_and_seqlock() {
     CHECK(telem_seq_load(page.header) == 2);
     CHECK(page.header.magic == kHaloTelemMagic);
     CHECK(page.header.version == kHaloTelemVersion);
+    CHECK(page.header.flags == 0);           // qwen4exp leaves the extended fields at zero/sentinel
+    CHECK(page.header.mtp_layer == 0xffffu);
+    CHECK(page.header.slots_inflight == 0 && page.header.inflight_count == 0);
     CHECK(std::strcmp(page.header.stage, "verify window: layer") == 0);
     CHECK(page.header.stage_detail == 2 && page.header.stage_chunk == 4096);
     CHECK(page.header.stage_ticks == 17 && page.header.stage_beats == 9 && page.header.stage_age_ms == 1234);

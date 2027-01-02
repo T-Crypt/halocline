@@ -6,7 +6,9 @@ host memory the engine already holds and sends only what changed.  Everything he
 
 Page layout (mirrors include/halo/core/telemetry_shm.hpp):
 
-    0x000..0x3ff  header: magic, version, seq, viewer_ns, stage, counters, VRAM/RAM figures, vram_per_layer[64]
+    0x000..0x3ff  header: magic, version, flags, seq, viewer_ns, stage, counters, VRAM/RAM figures,
+                  vram_per_layer[64]; 0x200 mtp_layer, 0x202 slots_inflight, 0x204 inflight_count,
+                  0x208 inflight_cell[252] (Mistral 5 layout, flags bit 0)
     0x400..0x73ff cells[28672]   one byte per (layer, expert): bits 7..6 tier, bits 5..0 quantized heat
     0x7400..0x7fff prior_bits[3072] one bit per (layer, expert): resident in VRAM at READY
 
@@ -29,8 +31,14 @@ HEADER_SIZE = 1024
 CELLS_OFF = 1024
 CELLS_MAX = 28672
 PRIOR_OFF = CELLS_OFF + CELLS_MAX          # 29696
-PRIOR_BYTES = 3072                          # 24576 bits: the largest real geometry (48 x 512)
+PRIOR_BYTES = 3072                          # 24576 bits: the largest geometry (48 x 512; Mistral 5 is 29 x 512)
 PRIOR_MAX_BITS = PRIOR_BYTES * 8
+MTP_LAYER_OFF = 0x200
+SLOTS_INFLIGHT_OFF = 0x202
+INFLIGHT_COUNT_OFF = 0x204
+INFLIGHT_CELL_OFF = 0x208
+INFLIGHT_MAX = 252
+FLAG_MISTRAL5 = 1
 SEQ_OFF = 8
 VIEWER_OFF = 16
 STAGE_OFF = 24
@@ -79,6 +87,8 @@ FIELDS = {
     "slots_live": ("u16", 0xFE), "slots_full": ("u16", 0x100),
     "spec_S": ("u16", 0x102), "spec_S_mtp": ("u16", 0x104), "suffix_draft": ("u16", 0x106),
     "draft_policy": ("u16", 0x108), "mtp_max_t": ("u16", 0x10A),
+    "flags": ("u16", 0x06), "mtp_layer": ("u16", MTP_LAYER_OFF),
+    "slots_inflight": ("u16", SLOTS_INFLIGHT_OFF), "inflight_count": ("u16", INFLIGHT_COUNT_OFF),
 }
 
 
@@ -101,6 +111,8 @@ def parse_header(buf: bytes) -> dict:
             out[name] = _u16(buf, off)
     out["vram_per_layer"] = list(struct.unpack_from(f"<{VRAM_PER_LAYER_MAX}H", buf, VRAM_PER_LAYER_OFF))
     out["draft_cost_us"] = list(struct.unpack_from(f"<{DRAFT_COST_MAX}I", buf, DRAFT_COST_OFF))
+    n_inflight = min(int(out["inflight_count"]), INFLIGHT_MAX)
+    out["inflight_cell"] = list(struct.unpack_from(f"<{INFLIGHT_MAX}H", buf, INFLIGHT_CELL_OFF)[:n_inflight])
     return out
 
 
@@ -209,6 +221,7 @@ def build_frame(prev: bytes | None, reading: dict, prev_seq: int | None = None) 
     frame["vram_per_layer"] = reading.get("vram_per_layer", [])[:max(0, min(int(reading.get("n_layers") or 0),
                                                                            VRAM_PER_LAYER_MAX))]
     frame["draft_cost_us"] = reading.get("draft_cost_us", [])[:DRAFT_COST_MAX]
+    frame["inflight_cell"] = list(reading.get("inflight_cell", []))[:INFLIGHT_MAX]
     return frame, payload
 
 

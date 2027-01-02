@@ -12,6 +12,7 @@
 #include "halo/program/community_row.hpp"
 #include "halo/models/qwen4exp/kernels/cvec.hpp"
 #include "halo/core/logit_bias.hpp"
+#include "halo/core/telemetry_writer.hpp"
 #include "halo/program/grammar/guard.hpp"
 #include "halo/core/device.hpp"
 #include "halo/core/diag.hpp"
@@ -253,15 +254,11 @@ private:
     std::vector<int32_t> prof_rank_start{};
     // Console glass-box telemetry page (/dev/shm/halo-telem-<port>, see core/telemetry_shm.hpp).  The poll runs on
     // progress_at: one relaxed viewer load and return when nobody watches; packs host state while a viewer does.
-    halo::core::HaloTelemShm* telem_page_{};
-    std::atomic<uint64_t> telem_stale_v_{0};
-    std::atomic<uint64_t> telem_last_pack_ns_{0};
-    std::atomic_flag telem_busy_ = ATOMIC_FLAG_INIT;
+    halo::core::TelemWriter telem_writer_{};
+    bool telem_hook_{};
     std::array<uint8_t, halo::core::kHaloTelemCells> telem_ram_{};
     std::array<int32_t, halo::core::kHaloTelemCells> telem_res_snap_{};
     std::array<float, halo::core::kHaloTelemCells> telem_use_snap_{};
-    std::thread telem_thread_;
-    std::atomic<bool> telem_stop_{false};
     void telem_init();
     void telem_close();
     void telem_poll();

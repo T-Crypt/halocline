@@ -995,11 +995,12 @@ class TelemetryDeltaCase(unittest.TestCase):
             with self.assertRaises(OSError):
                 TelemetryPage(1, str(link)).close()
 
-    def make_page(self, path, *, n_layers=4, n_experts=8, seq=2, cells=None, vram=None):
+    def make_page(self, path, *, n_layers=4, n_experts=8, seq=2, cells=None, vram=None, flags=0,
+                  mtp_layer=0xFFFF, slots_inflight=0, inflight=None):
         import struct
         from console import telemetry as t
         buf = bytearray(t.PAGE_SIZE)
-        struct.pack_into("<IHH", buf, 0, t.MAGIC, t.VERSION, 0)
+        struct.pack_into("<IHH", buf, 0, t.MAGIC, t.VERSION, flags)
         struct.pack_into("<Q", buf, t.SEQ_OFF, seq)
         stage = b"reading the prompt (batched): layer"
         buf[t.STAGE_OFF:t.STAGE_OFF + len(stage)] = stage
@@ -1016,6 +1017,9 @@ class TelemetryDeltaCase(unittest.TestCase):
         vpl = vram if vram is not None else [1, 2, 3, 4] + [0] * 60
         struct.pack_into("<64H", buf, t.VRAM_PER_LAYER_OFF, *vpl)
         struct.pack_into("<17I", buf, t.DRAFT_COST_OFF, *([0, 1200, 1800] + [0] * 14))
+        struct.pack_into("<HHH", buf, t.MTP_LAYER_OFF, mtp_layer, slots_inflight, len(inflight or []))
+        if inflight:
+            struct.pack_into(f"<{len(inflight)}H", buf, t.INFLIGHT_CELL_OFF, *inflight)
         n = n_layers * n_experts
         buf[t.CELLS_OFF:t.CELLS_OFF + n] = cells if cells is not None else bytes([0x85] * n)
         prior = bytearray((n + 7) // 8)
@@ -1078,6 +1082,44 @@ class TelemetryDeltaCase(unittest.TestCase):
             threading.Timer(0.001, finish).start()
             self.assertIsNotNone(page.read())
             self.assertTrue(done.wait(1))
+            page.close()
+
+    def test_mistral5_header_inflight_and_mtp_layer(self):
+        from console import telemetry as t
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "halo-telem-2")
+            cells = bytearray(29 * 512)
+            cells[3 * 512 + 7] = 0xC0      # VRAM adapted
+            cells[28 * 512 + 511] = 0x80   # VRAM prior
+            cells[0 * 512 + 1] = 0x41      # pinned RAM
+            inflight = [3 * 512 + 7, 28 * 512 + 511]
+            vpl = [0] * 64
+            vpl[3] = 1
+            vpl[28] = 1
+            self.make_page(path, n_layers=29, n_experts=512, cells=bytes(cells), vram=vpl, flags=t.FLAG_MISTRAL5,
+                           mtp_layer=28, slots_inflight=2, inflight=inflight)
+            page = t.TelemetryPage(2, path=path)
+            r = page.read()
+            self.assertIsNotNone(r)
+            self.assertEqual((r["flags"], r["mtp_layer"], r["slots_inflight"], r["inflight_count"]), (1, 28, 2, 2))
+            self.assertEqual(r["inflight_cell"], inflight)
+            self.assertEqual(len(r["_cells"]), 29 * 512)
+            self.assertEqual(r["vram_per_layer"][28], 1)
+            f, payload = t.build_frame(None, r)
+            self.assertEqual(f["flags"], 1)
+            self.assertEqual(f["mtp_layer"], 28)
+            self.assertEqual(f["slots_inflight"], 2)
+            self.assertEqual(f["inflight_cell"], inflight)
+            self.assertEqual(t.apply_frame(f, None), payload)
+            # inflight_count above the header capacity is clipped to 252 entries
+            page.close()
+            self.make_page(path, n_layers=4, n_experts=8, flags=1, mtp_layer=0xFFFF, slots_inflight=300,
+                           inflight=[1, 2, 3])
+            page = t.TelemetryPage(2, path=path)
+            r2 = page.read()
+            self.assertEqual(r2["slots_inflight"], 300)
+            f2, _ = t.build_frame(None, r2)
+            self.assertEqual(f2["inflight_cell"], [1, 2, 3])
             page.close()
 
     def test_bad_magic_is_rejected(self):
@@ -1355,7 +1397,7 @@ class ConceptsCase(unittest.TestCase):
         import re
         from console import telemetry as t
         fields = set(re.findall(r'\bh\.(\w+)', self.deck))
-        extra = {"vram_per_layer", "draft_cost_us", "seq"}
+        extra = {"vram_per_layer", "draft_cost_us", "seq", "inflight_cell"}
         self.assertTrue(fields)
         self.assertEqual(fields - set(t.FIELDS) - extra, set())
 
@@ -1397,7 +1439,10 @@ class ConceptsCase(unittest.TestCase):
     def test_water_column_states_and_delta_recovery(self):
         app = (self.WEB / "app.js").read_text()
         self.assertIn("This engine writes no telemetry page", self.deck)
-        self.assertIn("Only the qwen4exp engine writes the glass-box page", self.deck)
+        self.assertIn("Only the qwen4exp and mistral5 engines write the glass-box page", self.deck)
+        self.assertIn("TIER_M5", self.deck)
+        self.assertIn("inflight_cell", self.deck)
+        self.assertIn("In flight slots", self.deck)
         self.assertIn("Not exported by this engine", self.deck)
         self.assertIn('id="wc-empty-title"', self.html)
         self.assertIn('id="wc-empty-note"', self.html)

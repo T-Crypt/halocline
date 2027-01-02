@@ -54,6 +54,8 @@
     slotCh: new Map(),
   };
   const TIER = ["SSD spill", "Pinned DDR5", "VRAM prior", "VRAM adapted or loaned"];
+  const TIER_M5 = ["Model file (not resident)", "Pinned DDR5", "VRAM prior", "VRAM adapted"];
+  const isM5 = (h) => !!(h && (Number(h.flags) & 1));
   const TIER_VAR = ["--water-ssd", "--water-ram", "--water-vram", "--water-foam"];
   const RIBBON_NAMES = ["Outside VMM arena", "Other programs", "Head slabs", "Tail experts", "Prompt loan", "Dynamic KV", "Free", "Guard"];
   const RIBBON_FALLBACK = ["Outside arena", "Other programs", "Expert cache", "", "", "", "Free", ""];
@@ -197,7 +199,7 @@
   // Which engines write the glass-box page: the qwen4exp engine only in 0.6.0 (docs/console.md).
   function telemWritten(s) {
     const key = archInfo(s).key;
-    return key === "qwen4exp" || key === "unknown";
+    return key === "qwen4exp" || key === "mistral5" || key === "unknown";
   }
   // Why the water column has no page right now: title, note, meta line, hover line and the one-line cursor row.
   function columnEmpty(s) {
@@ -212,7 +214,7 @@
     };
     if (!telemWritten(s)) return {
       title: "This engine writes no telemetry page",
-      note: `${label} runs the ${arch.family} engine. Only the qwen4exp engine writes the glass-box page, so the water column and its live figures stay dashes.`,
+      note: `${label} runs the ${arch.family} engine. Only the qwen4exp and mistral5 engines write the glass-box page, so the water column and its live figures stay dashes.`,
       meta: `No telemetry page from the ${arch.family} engine; the water column stays dashes.`,
       read: "This engine exports no page to inspect",
       cursor: "Not exported by this engine",
@@ -343,12 +345,15 @@
     if (note) {
       let html;
       if (rt.nums && !rt.fallback) {
+        const m5 = isM5(h);
         TN.set("rb.mapped", rt.nums.mapped);
         TN.set("rb.pinned", rt.nums.pinned);
         TN.set("rb.spill", rt.nums.spill);
         TN.set("rb.kvCells", rt.nums.kvCells);
         TN.set("rb.kvCeil", rt.nums.kvCeil);
-        html = `Byte-exact from the telemetry page: ${TS("rb.mapped", "gib")} mapped of ${TS("rb.used", "gib")} used, ${TS("rb.slotsLive", "int")} of ${TS("rb.slotsFull", "int")} slots, pinned RAM ${TS("rb.pinned", "gib")}, SSD spill ${TS("rb.spill", "gib")}. Static trunk, verify scratch, KV and spill bytes are not exported; KV cells ${TS("rb.kvCells", "int")} of ${TS("rb.kvCeil", "int")} ceiling.`;
+        html = m5
+          ? `Byte-exact from the telemetry page: ${TS("rb.mapped", "gib")} mapped of ${TS("rb.used", "gib")} used, ${TS("rb.slotsLive", "int")} of ${TS("rb.slotsFull", "int")} slots, ${n0(h.slots_inflight)} in flight, pinned RAM ${TS("rb.pinned", "gib")}. Static trunk, verify scratch, prompt loan, KV cells and SSD spill are not available from mistral5.`
+          : `Byte-exact from the telemetry page: ${TS("rb.mapped", "gib")} mapped of ${TS("rb.used", "gib")} used, ${TS("rb.slotsLive", "int")} of ${TS("rb.slotsFull", "int")} slots, pinned RAM ${TS("rb.pinned", "gib")}, SSD spill ${TS("rb.spill", "gib")}. Static trunk, verify scratch, KV and spill bytes are not exported; KV cells ${TS("rb.kvCells", "int")} of ${TS("rb.kvCeil", "int")} ceiling.`;
         TN.set("rb.used", rt.nums.total);
         TN.set("rb.slotsLive", rt.nums.slotsLive);
         TN.set("rb.slotsFull", rt.nums.slotsFull);
@@ -497,18 +502,25 @@
     TN.set("wc.xqNow", h.xq_now);
     TN.set("wc.xqSwapped", h.xq_swapped);
     TN.set("wc.nRouted", h.n_routed);
+    TN.set("wc.inflight", h.slots_inflight || 0);
     if (stats) {
+      const m5 = isM5(h);
       const policy = ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-";
       const rows = [
         ["Resident in VRAM", TS("wc.resPct", "pct"), `${TS("wc.resCount", "int")} of ${TS("wc.totalCells", "int")}`],
         ["Prior and adapted", `${TS("wc.prior", "int")} / ${TS("wc.adapted", "int")}`, "prior / adapted experts"],
         ["Pinned DDR5 zone", TS("wc.pinned", "int"), "experts in host RAM"],
-        ["SSD spill floor", TS("wc.spill", "int"), `${TS("wc.ssdBytes", "gib")} exported`],
-        ["Prompt loan", TS("wc.loan", "gib"), "arena bytes on loan"],
-        ["KV cells", TS("wc.kvCells", "int"), h.kv_ceiling ? `of ${TS("wc.kvCeil", "int")} ceiling` : "no ceiling exported"],
-        ["Draft window", h.spec_S ? `S ${h.spec_S}` : "-", h.spec_S ? `MTP ${h.spec_S_mtp || "-"}, ${policy}` : "not exported"],
-        ["xq swap rate", `${TS("wc.swapRate", "n1")} /s`, `in flight ${TS("wc.xqNow", "int")}, total ${TS("wc.xqSwapped", "int")}`],
       ];
+      if (m5) {
+        rows.push(["In flight slots", TS("wc.inflight", "int"), "expert copies pending"]);
+        rows.push(["MTP layer", h.mtp_layer !== 0xffff && h.mtp_layer != null ? `Layer ${h.mtp_layer}` : "not available", "last expert layer"]);
+      } else {
+        rows.push(["SSD spill floor", TS("wc.spill", "int"), `${TS("wc.ssdBytes", "gib")} exported`]);
+      }
+      rows.push(["Prompt loan", m5 ? "not available" : TS("wc.loan", "gib"), m5 ? "no loan tier in mistral5" : "arena bytes on loan"]);
+      rows.push(["KV cells", m5 ? "not available" : TS("wc.kvCells", "int"), m5 ? "not exported by mistral5" : (h.kv_ceiling ? `of ${TS("wc.kvCeil", "int")} ceiling` : "no ceiling exported")]);
+      rows.push(["Draft window", m5 ? "not available" : (h.spec_S ? `S ${h.spec_S}` : "-"), m5 ? "not exported by mistral5" : (h.spec_S ? `MTP ${h.spec_S_mtp || "-"}, ${policy}` : "not exported")]);
+      if (!m5) rows.push(["xq swap rate", `${TS("wc.swapRate", "n1")} /s`, `in flight ${TS("wc.xqNow", "int")}, total ${TS("wc.xqSwapped", "int")}`]);
       const html = rows.map(([label, val, sub]) => `<div class="wc-stat"><span>${esc(label)}</span><b>${val}</b><span>${sub}</span></div>`).join("");
       if (stats.dataset.html !== html) { stats.dataset.html = html; stats.innerHTML = html; }
     }
@@ -533,7 +545,10 @@
     if (!stage || !wrap || !overlay || !t) return;
     const lensName = D.lens === "strat" ? "water column" : D.lens === "canon" ? "canonical id" : "prior drift";
     if (meta) {
-      const txt = `${t.nLayers} layers, ${t.nExperts} experts, ${TN.text("wc.nRouted", "int")} routed per token, lens ${lensName}. Swap rate ${TN.text("wc.swapRate", "n1")} /s, in flight ${TN.text("wc.xqNow", "int")}, swapped ${TN.text("wc.xqSwapped", "int")}, noplace ${n0(h.xq_noplace)}${h.xq_saturated ? ", saturated" : ""}.`;
+      const m5 = isM5(h);
+      const txt = m5
+        ? `${t.nLayers} layers, ${t.nExperts} experts, ${TN.text("wc.nRouted", "int")} routed per token, lens ${lensName}. In flight slots ${TN.text("wc.inflight", "int")}, MTP ${h.mtp_layer !== 0xffff && h.mtp_layer != null ? "layer " + h.mtp_layer : "not available"}, pinned RAM ${h.ram_pinned || 0}.`
+        : `${t.nLayers} layers, ${t.nExperts} experts, ${TN.text("wc.nRouted", "int")} routed per token, lens ${lensName}. Swap rate ${TN.text("wc.swapRate", "n1")} /s, in flight ${TN.text("wc.xqNow", "int")}, swapped ${TN.text("wc.xqSwapped", "int")}, noplace ${n0(h.xq_noplace)}${h.xq_saturated ? ", saturated" : ""}.`;
       if (meta.textContent !== txt) meta.textContent = txt;
     }
     const sparks = E.reduced && D.sparks.length ? D.sparks : (D.sparks.length ? D.sparks : null);
@@ -545,7 +560,8 @@
       fromRGB: D.wcFrom, outRGB: D.wcOut, order: D.order,
       sparks: sparks && D.sparks.length ? D.sparks : null,
       counts: { res: TN.value("wc.resCount") || 0, pin: TN.value("wc.pinned") || 0 },
-      loaned: h.loaned || 0,
+      loaned: isM5(h) ? 0 : (h.loaned || 0),
+      inflight: new Set((h.inflight_cell || []).map(Number)),
     });
   }
 
@@ -563,7 +579,12 @@
     const i = l * t.nExperts + e;
     const cell = t.cells[i] || 0, tier = cell >> 6, heat = cell & 63;
     const priorBit = t.prior && ((t.prior[i >> 3] >> (i & 7)) & 1) === 1;
-    read.innerHTML = `<span>Layer ${l}</span><span>Expert ${e}</span><span class="tier"><i class="sw" style="--c:var(${TIER_VAR[tier]})"></i>${TIER[tier]}</span><span>Heat ${heat} of 63</span><span>Prior ${priorBit ? "yes" : "no"}</span>`;
+    const m5 = isM5(t.header);
+    const tierName = m5 ? TIER_M5[tier] : TIER[tier];
+    const inflight = (t.header.inflight_cell || []).map(Number).includes(i);
+    const mtpTag = m5 && t.header.mtp_layer === l ? "<span>MTP layer</span>" : "";
+    const flightTag = inflight ? "<span>In flight</span>" : "";
+    read.innerHTML = `<span>Layer ${l}</span><span>Expert ${e}</span>${mtpTag}${flightTag}<span class="tier"><i class="sw" style="--c:var(${TIER_VAR[tier]})"></i>${tierName}</span><span>Heat ${heat} of 63</span><span>Prior ${priorBit ? "yes" : "no"}</span>`;
     if (cursor) { cursor.classList.add("on"); cursor.style.transform = `translateX(${Math.round(x)}px)`; }
   }
   function leaveColumn() {
@@ -692,13 +713,14 @@
     const canvas = $("funnel-canvas"), info = $("funnel-info");
     if (!canvas || !info) return;
     const h = D.telem && D.telem.header, e = eng(s);
+    const m5 = isM5(h);
     const list = reqs(s);
     const S = (h && h.spec_S) || e.spec || 0;
     const Smtp = (h && h.spec_S_mtp) || e.mtp_max || S;
-    const policy = h ? ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-" : "-";
+    const policy = m5 ? "not available" : (h ? ["measured", "dense fixed", "sparse fixed"][h.draft_policy] || "-" : "-");
     const drafter = e.drafter || (e.spec ? "MTP" : "-");
     const costs = (h && h.draft_cost_us) || [];
-    const costsTarget = costs.length ? costs.map((v) => Number(v) || 0) : null;
+    const costsTarget = !m5 && costs.length ? costs.map((v) => Number(v) || 0) : null;
     E.retarget(A.costs, costsTarget, DUR);
     const rows = list.filter((q) => q.drafts_offered > 0).slice(-12);
     let bins = null;
@@ -707,7 +729,7 @@
       for (const q of rows) { const f = Math.max(0, Math.min(1, q.drafts_accepted / q.drafts_offered)); bins[Math.min(4, Math.floor(f * 5))]++; }
     }
     E.retarget(A.hist, bins, DUR);
-    const costNow = costs.length > Math.min(S || 8, 16) ? (costs[Math.min(S || 8, 16)] || 0) / 1000 : null;
+    const costNow = !m5 && costs.length > Math.min(S || 8, 16) ? (costs[Math.min(S || 8, 16)] || 0) / 1000 : null;
     const lr = lastLive(s);
     const rAcc = list.slice().reverse().find((q) => q.drafts_offered > 0) || null;
     const draftLen = slots(s).some((x) => x.draft_len != null) ? Math.max(...slots(s).map((x) => x.draft_len || 0)) : null;
@@ -725,7 +747,7 @@
       ["Drafts last request", rAcc ? `${TS("fn.accAcc", "int")} of ${TS("fn.accOff", "int")} kept, ${TS("fn.accPct", "pct")}` : "-"],
       ["Draft length, slots", draftLen != null ? TS("fn.draftLen", "n1") : "-"],
       ["Drafter, policy", `${esc(drafter || "-")}, ${esc(policy)}`],
-      ["Suffix draft", h ? `${n0(h.suffix_draft)} tokens, hits -` : "-"],
+      ["Suffix draft", m5 ? "not available" : (h ? `${n0(h.suffix_draft)} tokens, hits -` : "-")],
       ["Window cost at S", costNow != null && costNow > 0 ? TS("fn.costAtS", "ms") : "-"],
       ["PCIe host to card", lr.pcie_rx != null ? TS("fn.pcie", "mbps") : "-"],
       ["Not exported", "Per-position survival, per-window acceptance histogram, bytes per window"],
@@ -899,10 +921,11 @@
     TN.set("kv.ssdBytes", h ? h.ssd_spill_bytes : null);
     TN.set("kv.ssdExperts", h ? h.ssd_spill_experts : null);
     const row = (label, valHtml) => `<div class="row"><span>${esc(label)}</span><span>${valHtml}</span></div>`;
+    const m5 = isM5(h);
     const gpuRows = [
       slotHtml,
-      row("KV cells", `${TS("kv.kvRes", "int")} resident, ${esc(dash(e.kv))}`),
-      row("KV ceiling", e.elastic_kv_ceiling != null || (h && h.kv_ceiling) ? `${TS("kv.kvCeil", "int")} cells` : "-"),
+      row("KV cells", m5 ? "not available" : `${TS("kv.kvRes", "int")} resident, ${esc(dash(e.kv))}`),
+      row("KV ceiling", m5 ? "not available" : (e.elastic_kv_ceiling != null || (h && h.kv_ceiling) ? `${TS("kv.kvCeil", "int")} cells` : "-")),
       row("Prompt reuse", reuse != null ? `${TS("kv.reusePct", "pct")}, ${TS("kv.reused", "tok")} of ${TS("kv.prompt", "tok")}` : "-"),
     ].join("");
     const parked = [
@@ -914,7 +937,7 @@
     ].join("");
     const nvme = [
       row("Checkpoints", "Not exported"),
-      row("SSD expert spill", h ? `${TS("kv.ssdBytes", "gib")}, ${TS("kv.ssdExperts", "int")} experts` : "-"),
+      row("SSD expert spill", h && !m5 ? `${TS("kv.ssdBytes", "gib")}, ${TS("kv.ssdExperts", "int")} experts` : "not available"),
       row("NVMe capacity, mmap", "Not exported"),
     ].join("");
     const html = `
@@ -1083,13 +1106,15 @@
         : arch.key === "qwen4exp"
           ? `expert hidden ${/35b|a3b/.test(JSON.stringify(sp)) ? 512 : 640}, routed plus 1 shared expert`
           : arch.key === "qwen35" ? "dense SwiGLU FFN, no experts, no router" : "-";
+      const m5 = isM5(h);
       const rows = [
         ["Layers, experts per layer", h ? `${n0(h.n_layers)}, ${n0(h.n_experts)}` : "-"],
         ["Routed experts per token", h ? `${n0(h.n_routed)} of ${n0(h.n_experts)}` : "-"],
-        ["QSA layers, interval", h ? `${n0(h.qsa_layers)}, every ${n0(h.qsa_interval)}` : "-"],
+        ["QSA layers, interval", m5 ? "not available" : (h ? `${n0(h.qsa_layers)}, every ${n0(h.qsa_interval)}` : "-")],
         ["Expert tiers", t ? `${n0(k.resident)} VRAM (${n0(k.prior)} prior, ${n0(k.adapted)} adapted), ${n0(k.pinned)} pinned, ${n0(k.spill)} spill` : "-"],
-        ["SSD spill experts, bytes", h ? `${n0(h.ssd_spill_experts)}, ${gib(h.ssd_spill_bytes)}` : "-"],
-        ["Expert slots live, full", h ? `${n0(h.slots_live)} of ${n0(h.slots_full)}` : (e.expert_slots != null ? `${n0(e.expert_slots)} slots` : "-")],
+        ["SSD spill experts, bytes", m5 ? "not available" : (h ? `${n0(h.ssd_spill_experts)}, ${gib(h.ssd_spill_bytes)}` : "-")],
+        ["Expert slots live, full", h ? (m5 ? `${n0(h.slots_live)} of ${n0(h.slots_full)}, ${n0(h.slots_inflight)} in flight` : `${n0(h.slots_live)} of ${n0(h.slots_full)}`) : (e.expert_slots != null ? `${n0(e.expert_slots)} slots` : "-")],
+        ["MTP layer", m5 ? (h && h.mtp_layer !== 0xffff && h.mtp_layer != null ? `Layer ${n0(h.mtp_layer)}` : "not available") : "-"],
         ["Static architecture", staticNote],
         ["Activation sparsity, residual state", "Not exported (pending)"],
       ];
@@ -1099,8 +1124,9 @@
     const sched = $("xray-sched");
     if (sched) {
       const lr = lastLive(s), sl = slots(s);
+      const m5 = isM5(h);
       const live = [
-        ["Slots live, full", h ? `${n0(h.slots_live)} of ${n0(h.slots_full)}` : "-"],
+        ["Slots live, full", h ? (m5 ? `${n0(h.slots_live)} of ${n0(h.slots_full)}, ${n0(h.slots_inflight)} in flight` : `${n0(h.slots_live)} of ${n0(h.slots_full)}`) : "-"],
         ["Queued requests", lr.queued != null ? n0(lr.queued) : (e.queued != null ? n0(e.queued) : "-")],
         ["Prefill rows in flight", "Not exported"],
         ["Scheduler cursor", "Not exported"],
@@ -1264,31 +1290,33 @@
     };
     for (const [k2, v] of Object.entries(nums)) TN.set(`iso.${k2}`, v);
     const hasTelem = !!h;
+    const m5 = isM5(h);
     const tierRows = (items) => items.map(([label, valHtml, src]) => `<div class="iso-row"><span>${esc(label)}</span><b class="num">${valHtml}</b><span class="iso-src">${esc(src)}</span></div>`).join("");
     const num = (key, kind) => `<span data-tn="iso.${key}" data-tf="${kind}"></span>`;
     const spillShare = h && h.ssd_spill_bytes + (h.ram_pinned || 0) > 0 ? h.ssd_spill_bytes / (h.ssd_spill_bytes + (h.ram_pinned || 0)) : null;
     TN.set("iso.spillShare", spillShare);
+    TN.set("iso.slotsInflight", h ? h.slots_inflight : null);
     const t1 = [
       ["VRAM used of total", (h && h.vram_total) || vramTotal ? `${num("vramUsed", "gib")} of ${num("vramTotal", "gib")}` : "-", h ? "telemetry" : (vramTotal ? "NVML" : "-")],
       ["Arena mapped", hasTelem ? num("vramMapped", "gib") : "-", hasTelem ? "telemetry" : "-"],
       ["Head slabs", hasTelem ? num("head", "gib") : "-", hasTelem ? "telemetry" : "-"],
       ["Elastic zone", hasTelem ? num("elastic", "gib") : "-", hasTelem ? "telemetry" : "-"],
-      ["Tail experts, prompt loan", hasTelem ? `${num("tail", "gib")}, ${num("loan", "gib")}` : "-", hasTelem ? "telemetry" : "-"],
+      ["Tail experts, prompt loan", hasTelem ? (m5 ? `${num("tail", "gib")}, loan not available` : `${num("tail", "gib")}, ${num("loan", "gib")}`) : "-", hasTelem ? "telemetry" : "-"],
       ["Guard reserve", hasTelem ? num("guard", "mib") : "-", hasTelem ? "telemetry" : "-"],
       ["Static trunk, verify scratch", "-", hasTelem ? "not exported" : "-"],
       ["Card static body", card && card.all_but_drafter ? num("cardBody", "gib") : "-", card ? "card" : "-"],
-      ["Expert slots", hasTelem ? `${num("slotsLive", "int")} of ${num("slotsFull", "int")}` : (e.expert_slots != null ? n0(e.expert_slots) : "-"), hasTelem ? "telemetry" : (e.expert_slots != null ? "engine" : "-")],
+      ["Expert slots", hasTelem ? (m5 ? `${num("slotsLive", "int")} of ${num("slotsFull", "int")}, ${num("slotsInflight", "int")} in flight` : `${num("slotsLive", "int")} of ${num("slotsFull", "int")}`) : (e.expert_slots != null ? n0(e.expert_slots) : "-"), hasTelem ? "telemetry" : (e.expert_slots != null ? "engine" : "-")],
     ];
     const t2 = [
       ["Pinned expert RAM", hasTelem ? num("pinnedRam", "gib") : "-", hasTelem ? "telemetry" : "-"],
       ["Host RAM used of total", lr.ram_used != null ? `${num("ramUsed", "gib")} of ${num("ramTotal", "gib")}` : "-", lr.ram_used != null ? "NVML" : "-"],
       ["PCIe 4.0 x16, host to card", lr.pcie_rx != null ? `${TS("iso.pcie", "mbps")}` : "-", lr.pcie_rx != null ? "NVML" : "-"],
-      ["Pinned experts, spill", hasTelem ? `${num("pinnedExperts", "int")} pinned, ${num("spillExpertsCells", "int")} spill` : "-", hasTelem ? "telemetry" : "-"],
+      ["Pinned experts, spill", hasTelem ? (m5 ? `${num("pinnedExperts", "int")} pinned, spill not available` : `${num("pinnedExperts", "int")} pinned, ${num("spillExpertsCells", "int")} spill`) : "-", hasTelem ? "telemetry" : "-"],
       ["CPU expert pool", "-", hasTelem ? "not exported" : "-"],
     ];
     const t3 = [
-      ["SSD expert spill", hasTelem ? `${num("spillBytes", "gib")}, ${num("spillExperts", "int")} experts` : "-", hasTelem ? "telemetry" : "-"],
-      ["Spill share of host bytes", spillShare != null ? num("spillShare", "pct") : "-", hasTelem ? "telemetry" : "-"],
+      ["SSD expert spill", hasTelem && !m5 ? `${num("spillBytes", "gib")}, ${num("spillExperts", "int")} experts` : "-", hasTelem ? (m5 ? "not available" : "telemetry") : "-"],
+      ["Spill share of host bytes", !m5 && spillShare != null ? num("spillShare", "pct") : "-", hasTelem ? (m5 ? "not available" : "telemetry") : "-"],
       ["NVMe capacity, mmap state", "-", hasTelem ? "not exported" : "-"],
       ["PLE store", "-", "not exported"],
     ];

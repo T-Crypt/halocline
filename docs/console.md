@@ -253,3 +253,16 @@ ribbon note, layer spine and Kernel X-Ray). Verification: console tests 60 OK; h
 console and collector with a 10 Hz writer showed the water column drawn for 14 s without a drop to the empty state
 (two tabs, two SSE readers: 31 frames, 0 undecodable); the non-exporting NemoChonk model shows "This engine writes no
 telemetry page". Live on the RTX 4090 with the v0.6.0 QFN engine: loaded in 101 s; `/api/state` telem present in 20/20 samples (`vram_per_layer` 48/48 nonzero, `seq` +20/s); `/api/stream` 6/6 frames with 0 nulls; unload returned the GPU in about 10 s.
+2027-01-01 (Mistral 5 glass-box writer, feat/m5-water-column): the console water column now works for Mistral 5.
+`src/models/mistral5/model.cpp` opens `/dev/shm/halo-telem-<port>` through the shared `halo/core/telemetry_writer.hpp`
+lifecycle (thread, 10 Hz viewer gate, mapping) when `HALO_TELEM_PORT` is set, and packs the 32 KiB page with
+`src/models/mistral5/telemetry_view.hpp`: 28 target MoE layers plus the MTP layer at ordinal 28 (29 x 512 = 14848 cells,
+inside the 28672-cell page and 24576-bit prior map), tiers from VRAM slots and `expert_source.has_resident`, heat from
+`expert_usage`, and header fields `flags` bit 0 (Mistral 5 layout), `mtp_layer`, `slots_inflight` and
+`inflight_cell[252]` for slots marked `kPendingExpertSlot`. Fields with no Mistral 5 meaning stay zero (loaned bytes, KV
+cells, SSD spill, xq counters, QSA fields, draft window/policy/costs); the deck shows them as not available and overlays
+in-flight target cells. Thread safety: the decode thread copies fixed-size state into a seqlock snapshot at a decode
+boundary under `run_mu`, and the sampler thread reads only that snapshot (or takes `run_mu` with `try_lock`); it never
+reads the model's resizable containers. Unwatched cost is one relaxed `viewer_ns` load at the boundary. qwen4exp keeps
+its behavior through the same `TelemWriter`. Host tests: `telemetry_shm_test` and new `telemetry_m5_test` ok; console
+tests updated for the extended header. No GPU run in this change: the live Mistral 5 check belongs to m5-gpu.

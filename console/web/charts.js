@@ -548,6 +548,8 @@
   function waterColumn(canvas, overlay, d) {
     const nL = Math.max(1, d.nLayers | 0), nE = Math.max(1, d.nExperts | 0), n = nL * nE;
     const cells = d.cells, prior = d.prior, pal = waterPalette();
+    const inflight = d.inflight || null;
+    const inflightColor = packABGR(255, 176, 80, 255);
     const dpr = Math.min(devicePixelRatio || 1, 1.5);
     const cw = Math.max(80, canvas.clientWidth || 640), ch = Math.max(80, canvas.clientHeight || 360);
     const W = Math.min(1400, Math.round(cw * dpr)), H = Math.min(900, Math.round(ch * dpr));
@@ -601,6 +603,7 @@
           else if (!vram && bit) c = lost;
           else if (!vram) c = dim(pal[cell], 0.42);
         }
+        if (inflight && inflight.has(i)) c = inflightColor;
         let tr = c & 255, tg = (c >>> 8) & 255, tb = (c >>> 16) & 255;
         if (blending) {
           const o = i * 3;

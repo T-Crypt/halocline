@@ -13,6 +13,9 @@
 #include "halo/core/model_file.hpp"
 #include "halo/core/pcie_probe.hpp"
 #include "halo/core/ram_load.hpp"
+#include "halo/core/progress.hpp"
+#include "halo/core/telemetry_shm.hpp"
+#include "halo/core/telemetry_writer.hpp"
 #include "halo/core/vmm.hpp"
 #include "halo/kernels/bf16_bits.hpp"
 #include "halo/kernels/bf16_proj.hpp"
@@ -56,11 +59,13 @@
 #include "expert_slot_cache.hpp"
 #include "state_slots.hpp"
 #include "reset_extents.hpp"
+#include "telemetry_view.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -933,6 +938,21 @@ struct Model {
     uint64_t use_clock = 0;
     std::unique_ptr<CpuExpertPool> cpu_pool;
     std::mutex run_mu;
+    // Console glass-box telemetry page (/dev/shm/halo-telem-<port>).  The decode thread copies fixed-size state at
+    // a decode boundary under run_mu; the sampler thread reads only that snapshot under a seqlock and never the
+    // model's resizable containers.  With no viewer: one relaxed viewer_ns load at the boundary.
+    halo::core::TelemWriter telem_{};
+    std::atomic<uint64_t> telem_snap_seq_{0};
+    TelemSnapshot telem_snap_{};
+    TelemSnapshot telem_read_{};
+    std::array<uint8_t, (size_t) kTelemCells> telem_start_{};
+    uint64_t telem_last_capture_ns_ = 0;
+    bool telem_hook_ = false;
+    void telem_fill_start_mask();
+    void telem_init();
+    void telem_close();
+    void telem_poll();
+    void telem_capture_snapshot(bool force);
     std::map<std::string, TensorInfo> infos;
     std::map<std::string, const void*> ptrs;
     std::optional<GgufFile> mapped_weights;  // owns the file-backed token rows
@@ -1135,6 +1155,7 @@ struct Model {
     }
 
     ~Model() {
+        telem_close();
         if (refill_thread_.joinable()) refill_thread_.join();
         if (refill_stream_ != nullptr) {
             (void) cudaStreamSynchronize(refill_stream_);
@@ -1239,6 +1260,165 @@ struct Model {
         return blob;
     }
 };
+
+static Model* g_m5_telem_model = nullptr;
+static void m5_telem_progress_hook() {
+    if (g_m5_telem_model != nullptr) g_m5_telem_model->telem_poll();
+}
+
+void Model::telem_fill_start_mask() {
+    telem_start_.fill(0);
+    const int layers = std::min(expert_layers, kTelemMaxLayers);
+    for (size_t s = 0; s < slot_expert.size() && s < slot_layer.size(); ++s) {
+        const int32_t l = slot_layer[s];
+        const int32_t e = slot_expert[s];
+        if (l < 0 || l >= layers || e < 0 || e >= kExperts) continue;
+        if (!expert_cache.valid() || !expert_cache.slot_backed((int32_t) s)) continue;
+        if (expert_cache.slot_of(l, e) != (int32_t) s) continue;
+        telem_start_[(size_t) l * kTelemExperts + (size_t) e] = 1;
+    }
+}
+
+void Model::telem_capture_snapshot(bool force) {
+#if defined(__linux__)
+    halo::core::HaloTelemShm* page = telem_.page();
+    if (page == nullptr) return;
+    uint64_t now = 0;
+    if (!force) {
+        const uint64_t v = halo::core::telem_viewer_load(page->header);
+        if (v == 0) return;   // the one relaxed load with no viewer
+        now = halo::core::telem_now_ns();
+        if (now < v || now - v > halo::core::kHaloTelemViewerMaxAgeNs) return;
+        if (telem_last_capture_ns_ != 0 && now - telem_last_capture_ns_ < 50000000ull) return;
+        telem_last_capture_ns_ = now;
+    }
+    const int layers = std::clamp(expert_layers, 0, kTelemMaxLayers);
+    TelemSnapshot& sn = telem_snap_;
+    const uint64_t s0 = telem_snap_seq_.load(std::memory_order_relaxed) & ~1ull;
+    telem_snap_seq_.store(s0 + 1u, std::memory_order_release);
+    sn.res.fill(-1);
+    sn.at_start.fill(-1);
+    sn.usage.fill(0.0f);
+    sn.ram.fill(0);
+    sn.inflight.fill(0);
+    sn.inflight_count = 0;
+    sn.n_layers = (uint16_t) layers;
+    sn.n_experts = (uint16_t) kExperts;
+    sn.n_routed = (uint16_t) kTopK;
+    sn.mtp_layer = layers > kMtpLayer ? (uint16_t) kMtpLayer : kTelemNoMtpLayer;
+    sn.slots_live = (uint16_t) std::min<int64_t>(std::max<int64_t>(0, expert_cache.slots()), 65535);
+    sn.slots_full = (uint16_t) std::min<int64_t>(std::max<int64_t>(0, expert_cache.full_slots()), 65535);
+    uint32_t inflight_slots = 0;
+    for (size_t s = 0; s < slot_expert.size(); ++s) {
+        const int32_t l = s < slot_layer.size() ? slot_layer[s] : -1;
+        const int32_t e = slot_expert[s];
+        if (e == kPendingExpertSlot) ++inflight_slots;
+        if (l < 0 || l >= layers || e < 0 || e >= kExperts) continue;
+        if (!expert_cache.valid() || !expert_cache.slot_backed((int32_t) s)) continue;
+        sn.res[(size_t) l * kTelemExperts + (size_t) e] = (int32_t) s;
+    }
+    sn.slots_inflight = (uint16_t) std::min<uint32_t>(inflight_slots, 65535);
+    const auto add_inflight = [&](int32_t l, int32_t e) {
+        if (l < 0 || l >= layers || e < 0 || e >= kExperts) return;
+        const uint16_t cell = (uint16_t) ((size_t) l * kTelemExperts + (size_t) e);
+        for (uint16_t i = 0; i < sn.inflight_count; ++i)
+            if (sn.inflight[i] == cell) return;
+        if (sn.inflight_count >= halo::core::kHaloTelemInflightMax) return;
+        sn.inflight[sn.inflight_count++] = cell;
+    };
+    for (const AdaptJob& j : adapt_jobs_) add_inflight(j.layer, j.expert);
+    for (const auto& ev : vrefill_pending) add_inflight(ev.layer, ev.expert);
+    const bool valid_cache = expert_cache.valid();
+    sn.arena_reserved_bytes = valid_cache ? expert_cache.reserved_bytes() : 0;
+    sn.arena_mapped_bytes = valid_cache ? expert_cache.mapped_bytes() : 0;
+    sn.arena_full_bytes = valid_cache ? expert_cache.full_bytes() : 0;
+    const bool segmented = valid_cache && expert_cache.segmented();
+    sn.arena_head_bytes = valid_cache ? (segmented ? expert_cache.head_end_bytes() : sn.arena_mapped_bytes) : 0;
+    sn.arena_elastic_bytes = valid_cache ? expert_cache.elastic_bytes() : 0;
+    sn.arena_tail_expert_bytes =
+        segmented ? std::max<int64_t>(0, sn.arena_mapped_bytes - sn.arena_head_bytes) : 0;
+    sn.ram_pinned_bytes = (int64_t) expert_source.resident_bytes();
+    sn.guard_reserve_bytes = std::max<int64_t>(0, (int64_t) vram_reserve_mib) << 20;
+    const size_t cells = (size_t) layers * (size_t) kExperts;
+    for (size_t i = 0; i < cells; ++i) {
+        const int l = (int) (i / (size_t) kExperts);
+        const int e = (int) (i % (size_t) kExperts);
+        if (i < expert_usage.size()) sn.usage[i] = expert_usage[i];
+        sn.ram[i] = expert_source.has_resident(l, e) ? 1 : 0;
+        sn.at_start[i] = telem_start_[i] ? 1 : -1;
+    }
+    for (size_t i = cells; i < (size_t) kTelemCells; ++i) sn.at_start[i] = -1;
+    telem_snap_seq_.store(s0 + 2u, std::memory_order_release);
+#else
+    (void) force;
+#endif
+}
+
+void Model::telem_init() {
+#if defined(__linux__)
+    if (telem_.active()) return;
+    if (!telem_.open("HALO_TELEM_PORT")) return;
+    telem_hook_ = true;
+    g_m5_telem_model = this;
+    halo::core::progress_hook_fn().store(&m5_telem_progress_hook, std::memory_order_release);
+    telem_capture_snapshot(true);   // initial state before the sampler thread starts
+    telem_.start([this] {
+        {
+            std::unique_lock<std::mutex> lk(run_mu, std::try_to_lock);
+            if (lk.owns_lock()) telem_capture_snapshot(false);
+        }
+        telem_poll();
+    });
+#endif
+}
+
+void Model::telem_close() {
+    if (!telem_.active()) return;
+    telem_.close();
+    if (telem_hook_) {
+        halo::core::progress_hook_fn().store(nullptr, std::memory_order_release);
+        if (g_m5_telem_model == this) g_m5_telem_model = nullptr;
+        telem_hook_ = false;
+    }
+}
+
+void Model::telem_poll() {
+    halo::core::HaloTelemShm* page = telem_.page();
+    if (page == nullptr) return;
+    uint64_t now = 0;
+    if (!telem_.begin_pack(now)) return;
+    TelemSnapshot& rd = telem_read_;
+    bool consistent = false;
+    for (int tries = 0; tries < 4; ++tries) {
+        const uint64_t s1 = telem_snap_seq_.load(std::memory_order_acquire);
+        if (s1 & 1u) continue;
+        rd = telem_snap_;
+        const uint64_t s2 = telem_snap_seq_.load(std::memory_order_acquire);
+        if (s1 == s2) { consistent = true; break; }
+    }
+    if (!consistent) {
+        telem_.abort_pack();
+        return;
+    }
+    TelemRuntime rt{};
+    const halo::core::Progress& pr = halo::core::progress();
+    const char* where = pr.where.load(std::memory_order_relaxed);
+    if (where != nullptr) std::strncpy(rt.stage, where, sizeof(rt.stage) - 1);
+    rt.stage_detail = pr.detail.load(std::memory_order_relaxed);
+    rt.stage_chunk = pr.chunk.load(std::memory_order_relaxed);
+    rt.stage_ticks = pr.ticks.load(std::memory_order_relaxed);
+    rt.stage_beats = pr.beats.load(std::memory_order_relaxed);
+    const int64_t since_ms = pr.since_ms.load(std::memory_order_relaxed);
+    rt.stage_age_ms = since_ms > 0 ? std::max<int64_t>(0, halo::core::progress_now_ms() - since_ms) : -1;
+    size_t free_b = 0, total_b = 0;
+    if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess) {
+        rt.vram_total_bytes = (int64_t) total_b;
+        rt.vram_used_bytes = (int64_t) (total_b - free_b);
+    }
+    telem_pack_snapshot(*page, rd, rt);
+    telem_.end_pack(now);
+}
+
 
 namespace {
 
@@ -3860,6 +4040,7 @@ public:
             if (!apply_dev_moe_mailbox_stats(0, kMoeLayers, total * kTopK)) return false;
         }
         m_->finish_adapt_round();
+        m_->telem_capture_snapshot(false);
         ++timing_tokens_;
         return true;
     }
@@ -4013,6 +4194,8 @@ public:
             }
         }
         m_->cache_ready = true;
+        m_->telem_fill_start_mask();
+        m_->telem_init();
         return true;
     }
 
@@ -9840,6 +10023,7 @@ private:
             profiler_.finish_block((cudaStream_t) stream_, T, wall_total, T > kMaxRows);
         }
         if (is_decode) m_->finish_adapt_round();
+        m_->telem_capture_snapshot(false);
         timing_total_ms_ += 0.0;
         ++timing_tokens_;
         return true;
