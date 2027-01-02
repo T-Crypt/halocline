@@ -485,6 +485,31 @@ int main() {
         check(file != nullptr && x.expert_source.equals_file(0, 0, file),
               "old expert stays readable from the file source");
     }
+    {
+        Model c;
+        c.expert_usage.assign(6, 0.0f);
+        auto usable = [&] {
+            int n = 0;
+            for (int s = 0; s < 6; ++s)
+                if (c.expert_cache.slot_backed(s) && c.slot_expert[(size_t) s] == -1 &&
+                    c.slot_layer[(size_t) s] >= 0 && c.expert_cache.slot_capacity(s) >= 64)
+                    ++n;
+            return n;
+        };
+        std::string e2;
+        check(usable() == 0, "full cache starts with no free slot");
+        check(c.shrink_expert_cache(4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+              "first shrink and regrowth");
+        check(usable() == 2, "first regrowth recovers two usable slots");
+        check(c.shrink_expert_cache(3 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+              "second shrink and regrowth");
+        check(usable() == 3, "second regrowth recovers the third usable slot");
+        for (int round = 0; round < 4; ++round) {
+            check(c.shrink_expert_cache(4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+                  "repeated shrink and regrowth");
+            check(usable() == 3, "repeated regrowth keeps all free slots usable");
+        }
+    }
     if (!failures) std::puts("PASS: shrink, regrow and swap sequence");
     return failures != 0;
 }
