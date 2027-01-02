@@ -1,0 +1,153 @@
+iq3_xxs/q5_0  Flash-Next H=2560 FF=640  seed 21
+  normal  gate/up a 1.134e-02  b 8.466e-03  c 1.134e-02  d 1.304e-02  c-b 1.304e-02  a-c 1.222e-07
+                    e 8.466e-03  e-b 1.848e-07  e-a 1.305e-02
+  normal  down    a 8.048e-03  b 8.048e-03  c 8.048e-03  d 9.470e-08  c-b 0.000e+00  a-c 9.470e-08
+                    e 8.048e-03  e-b 9.470e-08  e-a 0.000e+00
+  normal  full    a 1.325e-02  b 1.133e-02  c 1.325e-02  d 1.580e-02  c-b 1.580e-02  a-c 9.217e-08
+                    e 1.133e-02  e-b 9.342e-08  e-a 1.580e-02
+  outlier gate/up a 4.744e-02  b 1.482e-02  c 4.744e-02  d 4.525e-02  c-b 4.525e-02  a-c 1.134e-07
+                    e 1.482e-02  e-b 1.678e-07  e-a 4.525e-02
+  outlier down    a 9.117e-03  b 9.117e-03  c 9.117e-03  d 9.485e-08  c-b 0.000e+00  a-c 9.485e-08
+                    e 9.117e-03  e-b 9.485e-08  e-a 0.000e+00
+  outlier full    a 4.375e-02  b 1.689e-02  c 4.375e-02  d 4.226e-02  c-b 4.226e-02  a-c 9.228e-08
+                    e 1.689e-02  e-b 9.371e-08  e-a 4.226e-02
+  heavy   gate/up a 2.389e-02  b 1.239e-02  c 2.389e-02  d 2.442e-02  c-b 2.442e-02  a-c 1.358e-07
+                    e 1.239e-02  e-b 1.999e-07  e-a 2.446e-02
+  heavy   down    a 8.731e-03  b 8.731e-03  c 8.731e-03  d 9.439e-08  c-b 0.000e+00  a-c 9.439e-08
+                    e 8.731e-03  e-b 9.439e-08  e-a 0.000e+00
+  heavy   full    a 2.383e-02  b 1.471e-02  c 2.383e-02  d 2.477e-02  c-b 2.477e-02  a-c 9.616e-08
+                    e 1.471e-02  e-b 9.455e-08  e-a 2.482e-02
+iq4_xs/q5_0  Flash-Next H=2560 FF=640  seed 28
+  normal  gate/up a 1.200e-02  b 9.125e-03  c 1.200e-02  d 1.429e-02  c-b 1.429e-02  a-c 1.318e-07
+                    e 9.125e-03  e-b 1.956e-07  e-a 1.429e-02
+  normal  down    a 8.091e-03  b 8.091e-03  c 8.091e-03  d 8.992e-08  c-b 0.000e+00  a-c 8.992e-08
+                    e 8.091e-03  e-b 8.992e-08  e-a 0.000e+00
+  normal  full    a 1.417e-02  b 1.119e-02  c 1.417e-02  d 1.575e-02  c-b 1.575e-02  a-c 9.078e-08
+                    e 1.119e-02  e-b 8.959e-08  e-a 1.577e-02
+  outlier gate/up a 4.301e-02  b 1.646e-02  c 4.301e-02  d 4.091e-02  c-b 4.091e-02  a-c 1.264e-07
+                    e 1.646e-02  e-b 1.937e-07  e-a 4.106e-02
+  outlier down    a 7.679e-03  b 7.679e-03  c 7.679e-03  d 9.269e-08  c-b 0.000e+00  a-c 9.269e-08
+                    e 7.679e-03  e-b 9.269e-08  e-a 0.000e+00
+  outlier full    a 3.744e-02  b 1.682e-02  c 3.744e-02  d 3.572e-02  c-b 3.572e-02  a-c 9.320e-08
+                    e 1.682e-02  e-b 9.198e-08  e-a 3.574e-02
+  heavy   gate/up a 2.292e-02  b 1.273e-02  c 2.292e-02  d 2.320e-02  c-b 2.320e-02  a-c 1.277e-07
+                    e 1.273e-02  e-b 1.954e-07  e-a 2.321e-02
+  heavy   down    a 7.222e-03  b 7.222e-03  c 7.222e-03  d 9.227e-08  c-b 0.000e+00  a-c 9.227e-08
+                    e 7.222e-03  e-b 9.227e-08  e-a 0.000e+00
+  heavy   full    a 2.246e-02  b 1.404e-02  c 2.246e-02  d 2.372e-02  c-b 2.372e-02  a-c 9.227e-08
+                    e 1.404e-02  e-b 9.034e-08  e-a 2.378e-02
+iq3_xxs/iq4_nl  Flash-Next H=2560 FF=640  seed 35
+  normal  gate/up a 1.123e-02  b 8.233e-03  c 1.123e-02  d 1.264e-02  c-b 1.264e-02  a-c 1.225e-07
+                    e 8.233e-03  e-b 1.880e-07  e-a 1.264e-02
+  normal  down    a 8.560e-03  b 8.560e-03  c 8.560e-03  d 9.342e-08  c-b 0.000e+00  a-c 9.342e-08
+                    e 8.560e-03  e-b 9.342e-08  e-a 0.000e+00
+  normal  full    a 1.307e-02  b 1.145e-02  c 1.307e-02  d 1.545e-02  c-b 1.545e-02  a-c 9.233e-08
+                    e 1.145e-02  e-b 9.367e-08  e-a 1.546e-02
+  outlier gate/up a 4.263e-02  b 1.442e-02  c 4.263e-02  d 4.101e-02  c-b 4.101e-02  a-c 1.276e-07
+                    e 1.442e-02  e-b 1.857e-07  e-a 4.102e-02
+  outlier down    a 1.003e-02  b 1.003e-02  c 1.003e-02  d 9.438e-08  c-b 0.000e+00  a-c 9.438e-08
+                    e 1.003e-02  e-b 9.438e-08  e-a 0.000e+00
+  outlier full    a 3.856e-02  b 1.648e-02  c 3.856e-02  d 3.754e-02  c-b 3.754e-02  a-c 9.580e-08
+                    e 1.648e-02  e-b 9.541e-08  e-a 3.759e-02
+  heavy   gate/up a 2.488e-02  b 1.294e-02  c 2.488e-02  d 2.570e-02  c-b 2.570e-02  a-c 1.264e-07
+                    e 1.294e-02  e-b 1.934e-07  e-a 2.567e-02
+  heavy   down    a 8.909e-03  b 8.909e-03  c 8.909e-03  d 8.897e-08  c-b 0.000e+00  a-c 8.897e-08
+                    e 8.909e-03  e-b 8.897e-08  e-a 0.000e+00
+  heavy   full    a 2.233e-02  b 1.437e-02  c 2.233e-02  d 2.414e-02  c-b 2.414e-02  a-c 9.040e-08
+                    e 1.437e-02  e-b 9.051e-08  e-a 2.409e-02
+iq4_xs/iq4_nl  Flash-Next H=2560 FF=640  seed 42
+  normal  gate/up a 1.149e-02  b 9.503e-03  c 1.149e-02  d 1.366e-02  c-b 1.366e-02  a-c 1.293e-07
+                    e 9.503e-03  e-b 1.933e-07  e-a 1.366e-02
+  normal  down    a 7.847e-03  b 7.847e-03  c 7.847e-03  d 9.657e-08  c-b 0.000e+00  a-c 9.657e-08
+                    e 7.847e-03  e-b 9.657e-08  e-a 0.000e+00
+  normal  full    a 1.290e-02  b 1.214e-02  c 1.290e-02  d 1.494e-02  c-b 1.494e-02  a-c 9.500e-08
+                    e 1.214e-02  e-b 9.442e-08  e-a 1.494e-02
+  outlier gate/up a 4.133e-02  b 1.567e-02  c 4.133e-02  d 4.002e-02  c-b 4.002e-02  a-c 1.141e-07
+                    e 1.567e-02  e-b 1.721e-07  e-a 4.016e-02
+  outlier down    a 7.747e-03  b 7.747e-03  c 7.747e-03  d 9.651e-08  c-b 0.000e+00  a-c 9.651e-08
+                    e 7.747e-03  e-b 9.651e-08  e-a 0.000e+00
+  outlier full    a 3.764e-02  b 1.577e-02  c 3.764e-02  d 3.703e-02  c-b 3.703e-02  a-c 9.428e-08
+                    e 1.577e-02  e-b 9.587e-08  e-a 3.724e-02
+  heavy   gate/up a 2.738e-02  b 1.276e-02  c 2.738e-02  d 2.692e-02  c-b 2.692e-02  a-c 1.280e-07
+                    e 1.276e-02  e-b 1.906e-07  e-a 2.694e-02
+  heavy   down    a 7.409e-03  b 7.409e-03  c 7.409e-03  d 9.046e-08  c-b 0.000e+00  a-c 9.046e-08
+                    e 7.409e-03  e-b 9.046e-08  e-a 0.000e+00
+  heavy   full    a 2.588e-02  b 1.367e-02  c 2.588e-02  d 2.608e-02  c-b 2.608e-02  a-c 9.084e-08
+                    e 1.367e-02  e-b 9.143e-08  e-a 2.613e-02
+iq2_s/iq4_nl  Flash-Next H=2560 FF=640  seed 49
+  normal  gate/up a 1.095e-02  b 8.742e-03  c 1.095e-02  d 1.318e-02  c-b 1.318e-02  a-c 1.251e-07
+                    e 8.742e-03  e-b 1.976e-07  e-a 1.319e-02
+  normal  down    a 7.870e-03  b 7.870e-03  c 7.870e-03  d 8.942e-08  c-b 0.000e+00  a-c 8.942e-08
+                    e 7.870e-03  e-b 8.942e-08  e-a 0.000e+00
+  normal  full    a 1.259e-02  b 1.129e-02  c 1.259e-02  d 1.536e-02  c-b 1.536e-02  a-c 9.323e-08
+                    e 1.129e-02  e-b 9.141e-08  e-a 1.537e-02
+  outlier gate/up a 4.474e-02  b 1.513e-02  c 4.474e-02  d 4.268e-02  c-b 4.268e-02  a-c 1.277e-07
+                    e 1.513e-02  e-b 1.892e-07  e-a 4.266e-02
+  outlier down    a 8.484e-03  b 8.484e-03  c 8.484e-03  d 9.072e-08  c-b 0.000e+00  a-c 9.072e-08
+                    e 8.484e-03  e-b 9.072e-08  e-a 0.000e+00
+  outlier full    a 4.076e-02  b 1.603e-02  c 4.076e-02  d 4.034e-02  c-b 4.034e-02  a-c 8.933e-08
+                    e 1.603e-02  e-b 8.938e-08  e-a 4.027e-02
+  heavy   gate/up a 2.949e-02  b 1.335e-02  c 2.949e-02  d 2.874e-02  c-b 2.874e-02  a-c 1.239e-07
+                    e 1.335e-02  e-b 1.890e-07  e-a 2.876e-02
+  heavy   down    a 7.973e-03  b 7.973e-03  c 7.973e-03  d 9.278e-08  c-b 0.000e+00  a-c 9.278e-08
+                    e 7.973e-03  e-b 9.278e-08  e-a 0.000e+00
+  heavy   full    a 2.716e-02  b 1.437e-02  c 2.716e-02  d 2.784e-02  c-b 2.784e-02  a-c 9.280e-08
+                    e 1.437e-02  e-b 9.129e-08  e-a 2.784e-02
+iq2_s/q2_0  Flash-Next H=2560 FF=640  seed 56
+  normal  gate/up a 1.149e-02  b 8.453e-03  c 1.149e-02  d 1.309e-02  c-b 1.309e-02  a-c 1.258e-07
+                    e 8.453e-03  e-b 1.935e-07  e-a 1.309e-02
+  normal  down    a 7.466e-03  b 7.468e-03  c 7.466e-03  d 2.081e-04  c-b 2.081e-04  a-c 3.083e-07
+                    e 7.468e-03  e-b 2.732e-07  e-a 2.081e-04
+  normal  full    a 1.297e-02  b 1.027e-02  c 1.297e-02  d 1.488e-02  c-b 1.488e-02  a-c 3.092e-07
+                    e 1.027e-02  e-b 2.692e-07  e-a 1.490e-02
+  outlier gate/up a 4.367e-02  b 1.616e-02  c 4.367e-02  d 4.159e-02  c-b 4.159e-02  a-c 1.263e-07
+                    e 1.616e-02  e-b 2.038e-07  e-a 4.152e-02
+  outlier down    a 7.976e-03  b 7.981e-03  c 7.976e-03  d 2.516e-04  c-b 2.516e-04  a-c 3.358e-07
+                    e 7.981e-03  e-b 3.110e-07  e-a 2.516e-04
+  outlier full    a 4.057e-02  b 1.631e-02  c 4.057e-02  d 3.935e-02  c-b 3.935e-02  a-c 3.450e-07
+                    e 1.631e-02  e-b 3.051e-07  e-a 3.930e-02
+  heavy   gate/up a 3.250e-02  b 1.500e-02  c 3.250e-02  d 3.089e-02  c-b 3.089e-02  a-c 1.291e-07
+                    e 1.500e-02  e-b 1.955e-07  e-a 3.085e-02
+  heavy   down    a 7.970e-03  b 7.976e-03  c 7.970e-03  d 1.941e-04  c-b 1.941e-04  a-c 2.631e-07
+                    e 7.976e-03  e-b 2.526e-07  e-a 1.941e-04
+  heavy   full    a 3.028e-02  b 1.650e-02  c 3.028e-02  d 2.909e-02  c-b 2.909e-02  a-c 2.815e-07
+                    e 1.650e-02  e-b 2.485e-07  e-a 2.916e-02
+q6_K/q6_K  A3B-Q6_K H=2048 FF=512  seed 63
+  normal  gate/up a 1.187e-02  b 9.216e-03  c 1.187e-02  d 1.323e-02  c-b 1.323e-02  a-c 1.283e-07
+                    e 9.216e-03  e-b 1.782e-07  e-a 1.323e-02
+  normal  down    a 1.758e-02  b 9.417e-03  c 1.758e-02  d 1.772e-02  c-b 1.772e-02  a-c 5.810e-08
+                    e 9.417e-03  e-b 6.835e-08  e-a 1.773e-02
+  normal  full    a 2.049e-02  b 1.274e-02  c 2.049e-02  d 2.200e-02  c-b 2.200e-02  a-c 1.316e-07
+                    e 1.274e-02  e-b 6.846e-08  e-a 2.200e-02
+  outlier gate/up a 3.286e-02  b 1.341e-02  c 3.286e-02  d 3.102e-02  c-b 3.102e-02  a-c 1.242e-07
+                    e 1.341e-02  e-b 1.785e-07  e-a 3.110e-02
+  outlier down    a 1.675e-02  b 9.574e-03  c 1.675e-02  d 1.744e-02  c-b 1.744e-02  a-c 5.695e-08
+                    e 9.574e-03  e-b 6.706e-08  e-a 1.743e-02
+  outlier full    a 3.381e-02  b 1.602e-02  c 3.381e-02  d 3.296e-02  c-b 3.296e-02  a-c 1.032e-07
+                    e 1.602e-02  e-b 6.538e-08  e-a 3.305e-02
+  heavy   gate/up a 2.638e-02  b 1.259e-02  c 2.638e-02  d 2.702e-02  c-b 2.702e-02  a-c 1.280e-07
+                    e 1.259e-02  e-b 1.740e-07  e-a 2.701e-02
+  heavy   down    a 1.943e-02  b 1.004e-02  c 1.943e-02  d 1.963e-02  c-b 1.963e-02  a-c 5.872e-08
+                    e 1.004e-02  e-b 7.008e-08  e-a 1.962e-02
+  heavy   full    a 3.172e-02  b 1.481e-02  c 3.172e-02  d 3.280e-02  c-b 3.280e-02  a-c 1.044e-07
+                    e 1.481e-02  e-b 6.909e-08  e-a 3.274e-02
+q8_0/q8_0  A3B-Q8_0 H=2048 FF=512  seed 70
+  normal  gate/up a 8.630e-03  b 8.630e-03  c 8.630e-03  d 2.392e-07  c-b 0.000e+00  a-c 2.392e-07
+                    e 8.630e-03  e-b 2.392e-07  e-a 0.000e+00
+  normal  down    a 9.370e-03  b 9.370e-03  c 9.370e-03  d 8.562e-08  c-b 0.000e+00  a-c 8.562e-08
+                    e 9.370e-03  e-b 8.562e-08  e-a 0.000e+00
+  normal  full    a 1.199e-02  b 1.199e-02  c 1.199e-02  d 8.616e-08  c-b 0.000e+00  a-c 8.616e-08
+                    e 1.199e-02  e-b 8.616e-08  e-a 0.000e+00
+  outlier gate/up a 1.729e-02  b 1.729e-02  c 1.729e-02  d 2.629e-07  c-b 0.000e+00  a-c 2.629e-07
+                    e 1.729e-02  e-b 2.629e-07  e-a 0.000e+00
+  outlier down    a 9.464e-03  b 9.464e-03  c 9.464e-03  d 8.133e-08  c-b 0.000e+00  a-c 8.133e-08
+                    e 9.464e-03  e-b 8.133e-08  e-a 0.000e+00
+  outlier full    a 1.760e-02  b 1.760e-02  c 1.760e-02  d 8.355e-08  c-b 0.000e+00  a-c 8.355e-08
+                    e 1.760e-02  e-b 8.355e-08  e-a 0.000e+00
+  heavy   gate/up a 1.383e-02  b 1.383e-02  c 1.383e-02  d 2.413e-07  c-b 0.000e+00  a-c 2.413e-07
+                    e 1.383e-02  e-b 2.413e-07  e-a 0.000e+00
+  heavy   down    a 9.571e-03  b 9.571e-03  c 9.571e-03  d 8.227e-08  c-b 0.000e+00  a-c 8.227e-08
+                    e 9.571e-03  e-b 8.227e-08  e-a 0.000e+00
+  heavy   full    a 1.528e-02  b 1.528e-02  c 1.528e-02  d 8.143e-08  c-b 0.000e+00  a-c 8.143e-08
+                    e 1.528e-02  e-b 8.143e-08  e-a 0.000e+00
+native_expert_parity: 0 failures

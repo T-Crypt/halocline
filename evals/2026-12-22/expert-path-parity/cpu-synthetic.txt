@@ -1,0 +1,10 @@
+          avx2 q6_K dot vs double reference: worst error / sum|terms| 1.25e-08
+          gate+up one token one thread: avx2 q6_K 175 us (15.40 GB/s, weights cache-resident)
+  q6_K/q8_0 cpu expert vs float reference: rel 1.38e-02
+          avx2 q2_K dot vs double reference: worst error / sum|terms| 3.10e-08
+          gate+up one token one thread: avx2 q2_K 117 us (9.15 GB/s, weights cache-resident)
+  q2_K/q8_0 cpu expert vs float reference: rel 1.44e-02
+          avx2 q3_K dot vs double reference: worst error / sum|terms| 1.00e-08
+          gate+up one token one thread: avx2 q3_K 154 us (9.14 GB/s, weights cache-resident)
+  q3_K/q8_0 cpu expert vs float reference: rel 1.26e-02
+native_expert_parity: 0 failures

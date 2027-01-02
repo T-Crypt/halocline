@@ -73,6 +73,95 @@ void quantize_q8_K_avx2(const float* x, void* dst, int64_t k) {
     }
 }
 
+namespace {
+
+// roundf for finite t in the quantizer's range: round to nearest even, then move exact half ties away from zero.
+// x + copysign(0.5, x) is not exact: 0.49999997f + 0.5f rounds to 1.0f.
+inline __m256 round_half_away_ps(__m256 t) {
+    const __m256 r = _mm256_round_ps(t, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    const __m256 diff = _mm256_sub_ps(t, r);
+    const __m256 zero = _mm256_setzero_ps();
+    const __m256 pos = _mm256_cmp_ps(t, zero, _CMP_GT_OQ);
+    const __m256 neg = _mm256_cmp_ps(t, zero, _CMP_LT_OQ);
+    const __m256 ph = _mm256_and_ps(_mm256_cmp_ps(diff, _mm256_set1_ps(0.5f), _CMP_EQ_OQ), pos);
+    const __m256 nh = _mm256_and_ps(_mm256_cmp_ps(diff, _mm256_set1_ps(-0.5f), _CMP_EQ_OQ), neg);
+    return _mm256_add_ps(r, _mm256_add_ps(_mm256_and_ps(ph, _mm256_set1_ps(1.0f)),
+                                          _mm256_and_ps(nh, _mm256_set1_ps(-1.0f))));
+}
+
+// 32 values -> GPU q8_1 scale (fp16 bits) and codes, bit-exact with the scalar quant_group.
+void quant_group_avx2(const float* x, uint16_t& d16, int8_t* qs) {
+    const __m256 absmask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7fffffff));
+    const __m256 v0 = _mm256_loadu_ps(x), v1 = _mm256_loadu_ps(x + 8);
+    const __m256 v2 = _mm256_loadu_ps(x + 16), v3 = _mm256_loadu_ps(x + 24);
+    __m256 am = _mm256_max_ps(_mm256_max_ps(_mm256_and_ps(v0, absmask), _mm256_and_ps(v1, absmask)),
+                              _mm256_max_ps(_mm256_and_ps(v2, absmask), _mm256_and_ps(v3, absmask)));
+    __m128 h = _mm_max_ps(_mm256_castps256_ps128(am), _mm256_extractf128_ps(am, 1));
+    h = _mm_max_ps(h, _mm_movehl_ps(h, h));
+    const float amax = _mm_cvtss_f32(_mm_max_ss(h, _mm_movehdup_ps(h)));
+    float d = amax / 127.0f;
+    if (std::fabs(d) > 65504.0f) d = std::copysign(65504.0f, d);
+    d16 = (uint16_t) _cvtss_sh(d, 0);
+    if (amax == 0.f) {
+        _mm256_storeu_si256((__m256i*) qs, _mm256_setzero_si256());
+        return;
+    }
+    if (d == 0.f) {
+        for (int i = 0; i < 32; ++i) qs[i] = x[i] > 0.f ? 127 : x[i] < 0.f ? -127 : 0;
+        return;
+    }
+    const __m256 vd = _mm256_set1_ps(d);
+    const __m256 lo = _mm256_set1_ps(-127.f), hi = _mm256_set1_ps(127.f);
+    __m256i q[4];
+    const __m256 v[4] = {v0, v1, v2, v3};
+    for (int j = 0; j < 4; ++j) {
+        __m256 r = round_half_away_ps(_mm256_div_ps(v[j], vd));
+        r = _mm256_min_ps(_mm256_max_ps(r, lo), hi);
+        q[j] = _mm256_cvttps_epi32(r);
+    }
+    __m256i i0 = _mm256_packs_epi32(q[0], q[1]);
+    __m256i i2 = _mm256_packs_epi32(q[2], q[3]);
+    __m256i i = _mm256_packs_epi16(i0, i2);
+    i = _mm256_permutevar8x32_epi32(i, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+    _mm256_storeu_si256((__m256i*) qs, i);
+}
+
+}  // namespace
+
+void quantize_q8_32_avx2(const float* x, void* dst, int64_t k) {
+    auto* out = (block_q8_32*) dst;
+    for (int64_t b = 0; b < k / 256; ++b)
+        for (int g = 0; g < 8; ++g) {
+            uint16_t d16;
+            quant_group_avx2(x + b * 256 + g * 32, d16, out[b].qs + g * 32);
+            out[b].d[g] = _cvtsh_ss(d16);
+        }
+}
+
+void quantize_q8_0_gpu_avx2(const float* x, void* dst, int64_t k) {
+    uint8_t* out = (uint8_t*) dst;
+    for (int64_t b = 0; b < k / 32; ++b) {
+        uint16_t d16;
+        quant_group_avx2(x + b * 32, d16, (int8_t*) (out + b * 34 + 2));
+        std::memcpy(out + b * 34, &d16, 2);
+    }
+}
+
+void act_quant_actq_gpu_avx2(const float* x, int n, ActQ& a) {
+    a.nchunks = n / 32;
+    for (int k = 0; k < a.nchunks; ++k) {
+        uint16_t d16;
+        int8_t* q = a.q + k * 32;
+        quant_group_avx2(x + k * 32, d16, q);
+        const float s = _cvtsh_ss(d16);
+        int32_t sum = 0;
+        for (int j = 0; j < 32; ++j) sum += q[j];
+        a.scale[k] = s;
+        a.sum[k] = sum;
+        a.hx[k] = s * (float) sum;
+    }
+}
+
 bool iq256_supported(int type) noexcept {
     return type == 16 || type == 17 || type == 18 || type == 21 || type == 22 || type == 23;
 }
@@ -89,6 +178,34 @@ void iq256_rows(int type, const uint8_t* w, size_t row_bytes, int n, const void*
     static const bool vnni = cpu_avxvnni_ok();
     if (vnni) iq256_rows_vnni(type, w, row_bytes, n, act, nt, out, r0, r1);
     else iq256_rows_base(type, w, row_bytes, n, act, nt, out, r0, r1);
+}
+
+void iq32_gu_rows(int type, const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                  float* const* ff, int r0, int r1) {
+    static const bool vnni = cpu_avxvnni_ok();
+    if (vnni) iq32_gu_rows_vnni(type, blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+    else iq32_gu_rows_base(type, blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+}
+
+void iq32_rows(int type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+               int r0, int r1) {
+    static const bool vnni = cpu_avxvnni_ok();
+    if (vnni) iq32_rows_vnni(type, w, row_bytes, n, act, nt, out, r0, r1);
+    else iq32_rows_base(type, w, row_bytes, n, act, nt, out, r0, r1);
+}
+
+void q6k32_gu_rows(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const void* const* act, int nt,
+                   float* const* ff, int r0, int r1) {
+    static const bool vnni = cpu_avxvnni_ok();
+    if (vnni) q6k32_gu_rows_vnni(blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+    else q6k32_gu_rows_base(blob, gu_row, up_off, n, act, nt, ff, r0, r1);
+}
+
+void q6k32_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+                int r0, int r1) {
+    static const bool vnni = cpu_avxvnni_ok();
+    if (vnni) q6k32_rows_vnni(w, row_bytes, n, act, nt, out, r0, r1);
+    else q6k32_rows_base(w, row_bytes, n, act, nt, out, r0, r1);
 }
 
 bool iq4nl256_fits(int n) noexcept { return n > 0 && n % QK4_NL == 0 && n / QK4_NL <= iq4nl_max_blocks; }
