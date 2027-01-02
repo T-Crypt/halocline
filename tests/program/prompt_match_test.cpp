@@ -38,8 +38,10 @@ struct Cpu final : Runtime {
     std::vector<int> ended;
     int prompt_batch_rows() const { return budget; }
     void end_prompt(int b) { ended.push_back(b); }
-    bool read_prompts(std::span<const PromptSlice> parts) {
+    halo::model::Result read_result;
+    halo::model::Result read_prompts(std::span<const PromptSlice> parts) {
         ++passes;
+        if (!read_result.ok()) return read_result;
         int total = 0;
         for (const auto& part : parts) {
             auto& dst = consumed[(size_t) part.slot];
@@ -50,7 +52,7 @@ struct Cpu final : Runtime {
             total += part.rows;
         }
         check(total <= budget, "bound the combined rows");
-        return true;
+        return {};
     }
     bool save_prompt(int b, ConvCheckpoint& ck) {
         check(ck.ids == consumed[(size_t) b], "checkpoint only the consumed prefix");
@@ -265,6 +267,40 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 3;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(3);
+        r.consumed.resize(3);
+        r.budget = 32;
+        r.batch.prefill_first = true;
+        r.decode_time = std::chrono::seconds(1);
+        r.bs[0].active = true;
+        r.bs[0].produced = 3;
+        r.bs[0].t0 = Clock::now();
+        Read(r).enqueue(1, prompt, 0);
+        Read(r).enqueue(2, longer, 0);
+        using halo::model::Status;
+        r.read_result = {Status::RamLimit, "budget", 1};
+        check(r.dispatch() == Flow::next && r.decode_rounds == 1, "RAM refusal preserves the running decoder");
+        check(r.ended == std::vector<int>{2} && !r.bs[2].active && !r.bs[2].cached && r.bs[2].ids.empty(),
+              "only the refused input loses its workspace and incomplete prompt");
+        check(r.bs[1].read_at == 0 && r.consumed[1].empty(), "a refused batch publishes no progress");
+        r.read_result = {};
+        check(r.dispatch() == Flow::next && r.bs[1].decoding(), "peer can finish after refusal");
+        Read(r).enqueue(2, longer, 0);
+        r.read_result = {Status::RamLimit, "budget", 5};
+        check(r.dispatch() == Flow::error, "invalid input index is fatal");
+        r.read_result = {Status::Error, "budget"};
+        check(r.dispatch() == Flow::error && err == "budget", "an identical message cannot mask a hard failure");
+    }
     // Bounded prefill: the row cap and the decode slice decision at its boundaries.
     {
         check(PromptBatch::kPrefillRowCap == 6144 && PromptBatch::kDecodeSlicePermille == 125,

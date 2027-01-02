@@ -132,6 +132,7 @@ int main() {
 
 RESIZE_STUBS = r'''
 #include "halo/core/expert_source.hpp"
+#include "halo/model/adapter.hpp"
 #include "models/mistral5/expert_group.hpp"
 #include <algorithm>
 #include <cstring>
@@ -140,6 +141,8 @@ RESIZE_STUBS = r'''
 #include <string>
 #include <utility>
 #include <vector>
+namespace model = halo::model;
+using model::Result;
 using namespace halo::models::mistral5;
 enum cudaError_t { cudaSuccess, cudaErrorNotReady, failed };
 enum cudaMemcpyKind { cudaMemcpyDeviceToHost, cudaMemcpyHostToDevice };
@@ -265,7 +268,7 @@ struct StubSource {
     }
     void spare_return(int32_t, uint64_t off) { free.emplace_back(off, (uint64_t) kSlotBytes); }
 };
-bool home_experts(StubSource& source, const StubCache&, const std::vector<ExpertHomePlace>& places,
+HOME_STATUS home_experts(StubSource& source, const StubCache&, const std::vector<ExpertHomePlace>& places,
                   const std::function<uint64_t(int32_t)>&, size_t* moved, std::string&) {
     if (moved) *moved = 0;
     for (const auto& p : places) {
@@ -273,7 +276,7 @@ bool home_experts(StubSource& source, const StubCache&, const std::vector<Expert
         source.held[p.layer][p.expert] = true;
         if (moved) ++*moved;
     }
-    return true;
+    return HOME_OK;
 }
 }  // namespace halo::core
 
@@ -309,7 +312,7 @@ struct Model {
     bool finish_pending_refills(std::string&) { return true; }
     bool refill_evicted_slots(std::string&) { return true; }
     bool refill_evicted_slots_async(std::string&) { return true; }
-    bool shrink_expert_cache(int64_t keep_bytes, std::string& err);
+    SHRINK_DECL
     bool grow_expert_cache_to_free(std::string& err, GROW_LAZY_PARAM);
     void queue_proactive_swaps();
     bool finish_adapt_swaps(std::string& err, bool wait);
@@ -331,7 +334,10 @@ int main() {
     m.expert_usage.assign(6, 0.0f);
     CONFIGURE_VICTIMS
     std::string err;
-    check(m.shrink_expert_cache(4 * 64, err), "shrink to four slots");
+    auto shrink = [&](Model& target, int64_t keep, std::string& error) -> bool {
+        SHRINK_BODY
+    };
+    check(shrink(m, 4 * 64, err), "shrink to four slots");
     check(m.slot_expert[4] == -1 && m.slot_expert[5] == -1 && m.slot_layer[4] == -1 && m.slot_layer[5] == -1,
           "shrink clears the reverse mapping of unbacked slots");
     check(m.expert_cache.slot_of(2, 0) < 0 && m.expert_cache.slot_of(2, 1) < 0, "shrink retires residency");
@@ -431,7 +437,7 @@ int main() {
             std::memcpy(w.expert_cache.data[s], w.expert_source.file[l][e], 64);
         }
         std::string e2;
-        check(w.shrink_expert_cache(4 * 64, e2) && w.grow_expert_cache_to_free(e2, LAZY_CALL),
+        check(shrink(w, 4 * 64, e2) && w.grow_expert_cache_to_free(e2, LAZY_CALL),
               "regrowth before the stale-slot byte check");
         std::memset(w.expert_cache.data[4], 0xEE, 64);
         std::memset(w.expert_cache.data[5], 0xEE, 64);
@@ -498,14 +504,14 @@ int main() {
         };
         std::string e2;
         check(usable() == 0, "full cache starts with no free slot");
-        check(c.shrink_expert_cache(4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+        check(shrink(c, 4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
               "first shrink and regrowth");
         check(usable() == 2, "first regrowth recovers two usable slots");
-        check(c.shrink_expert_cache(3 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+        check(shrink(c, 3 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
               "second shrink and regrowth");
         check(usable() == 3, "second regrowth recovers the third usable slot");
         for (int round = 0; round < 4; ++round) {
-            check(c.shrink_expert_cache(4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
+            check(shrink(c, 4 * 64, e2) && c.grow_expert_cache_to_free(e2, LAZY_CALL),
                   "repeated shrink and regrowth");
             check(usable() == 3, "repeated regrowth keeps all free slots usable");
         }
@@ -554,15 +560,29 @@ def run_resize():
     fixture = fixture.replace('ADMIT_SECTION', section('    bool admit_exchanged_slot(', '    bool refill_evicted_slots('))
     if base:
         fixture = fixture.replace('GROW_LAZY_PARAM', 'bool async_refill, bool lazy_refill')
+        fixture = fixture.replace('HOME_STATUS', 'bool')
+        fixture = fixture.replace('HOME_OK', 'true')
+        fixture = fixture.replace(
+            'SHRINK_DECL', 'bool shrink_expert_cache(int64_t keep_bytes, std::string& err);')
         cases = cases.replace('LAZY_CALL', 'false, true')
         cases = cases.replace('CONFIGURE_VICTIMS_W', '')
         cases = cases.replace('CONFIGURE_VICTIMS', '')
+        cases = cases.replace('SHRINK_BODY', 'return target.shrink_expert_cache(keep, error);')
     else:
         fixture = fixture.replace('GROW_LAZY_PARAM', 'bool lazy_refill = false')
+        fixture = fixture.replace('HOME_STATUS', 'HomeStatus')
+        fixture = fixture.replace('HOME_OK', 'HomeStatus::Ok')
+        fixture = fixture.replace('SHRINK_DECL', 'Result shrink_expert_cache(int64_t keep_bytes);')
         cases = cases.replace('LAZY_CALL', 'true')
         cases = cases.replace('CONFIGURE_VICTIMS_W', 'w.adapt_victim_buf.configure({64, 64, 64});')
         cases = cases.replace('CONFIGURE_VICTIMS', 'm.adapt_victim_buf.configure({64, 64, 64});')
-    body = (fixture + section('bool Model::shrink_expert_cache(', 'size_t Model::release_resident_homes()')
+        cases = cases.replace(
+            'SHRINK_BODY',
+            'auto result = target.shrink_expert_cache(keep);\n'
+            '        error = result.message;\n'
+            '        return result.ok();')
+    shrink_start = 'bool Model::shrink_expert_cache(' if base else 'Result Model::shrink_expert_cache('
+    body = (fixture + section(shrink_start, 'size_t Model::release_resident_homes()')
             + section('bool Model::grow_expert_cache_to_free(', 'void Model::queue_proactive_swaps()')
             + section('void Model::queue_proactive_swaps()', 'bool Model::finish_pending_refills(')
             + cases)

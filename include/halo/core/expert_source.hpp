@@ -205,10 +205,12 @@ struct ExpertHomePlace {
     int32_t slot = 0;
 };
 
-/// Copies the listed cache slots that have no resident copy into `source`'s RAM homes and commits them.  Slots
-/// already resident in RAM are skipped.  `blob_bytes(layer)` gives each expert's byte count.  Returns true with
-/// `moved` when every required copy landed; on failure no pending homes remain.
-bool home_experts(FileExpertSource& source, const ExpertCache& cache,
+// Only a budget refusal before reserving any destinations is safe to propagate as a request limit.
+enum class HomeStatus { Ok, RamLimit, Error };
+
+/// Copy nonresident slots into RAM homes and report the committed count in `moved`.
+/// No pending homes remain on failure.
+HomeStatus home_experts(FileExpertSource& source, const ExpertCache& cache,
                   const std::vector<ExpertHomePlace>& places,
                   const std::function<uint64_t(int32_t)>& blob_bytes, size_t* moved, std::string& err);
 
@@ -399,7 +401,7 @@ public:
     // returns the regions no expert uses to the OS.  Only on the main thread between requests, with no swap in flight
     // and no pool, keep-alive or read-ahead thread reading `blob()`; the place space only grows (a freed region's
     // places are not reused).
-    bool homes_take(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err, std::vector<uint8_t*>& dst);
+    HomeStatus homes_take(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err, std::vector<uint8_t*>& dst);
     void homes_commit();
     void homes_abort();
     bool home_release(int64_t layer, int64_t expert);

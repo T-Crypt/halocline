@@ -56,7 +56,7 @@ bool QfnRuntime::home_given_up(int64_t live, std::string& e) {
     }
     if (give.empty()) return true;
     std::vector<uint8_t*> dst;
-    if (!src.homes_take(give, e, dst)) return false;
+    if (src.homes_take(give, e, dst) != halo::core::HomeStatus::Ok) return false;
     for (size_t k = 0; k < give.size(); ++k) {
         const size_t bytes = (size_t) halo::kernels::cpu::expert_layout().blob_bytes(give[k].first);
         if (cudaMemcpyAsync(dst[k], xcache.device_slot(slots[k]), bytes, cudaMemcpyDeviceToHost, 0) != cudaSuccess) {

@@ -5,6 +5,11 @@
 per command or per batch window; `Request::decode_loop` (`decode_loop.hpp`) is instantiated once per model, so a window
 pays no indirect call. `Flow::next` returns to command dispatch; `Flow::error` ends serving; `Flow::quit` runs shutdown.
 
+`Status::RamLimit` identifies a host budget refusal before the forward pass. `batch_index` selects the refused input.
+The server ends only that request with `BDONE ... ram` in a scheduled batch or `ERR` during inline work.
+It does not advance the other inputs in the refused pass. Their next window still starts at the original position.
+The server never classifies errors by matching the message. Invalid indices and execution failures remain fatal.
+
 | Concern | Implementation |
 | --- | --- |
 | Lifecycle and shutdown | `runtime.cpp` |

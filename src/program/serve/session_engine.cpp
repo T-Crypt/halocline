@@ -188,7 +188,7 @@ public:
     }
     int prompt_batch_rows() const { return sessions_[0]->prefill_batch_rows(); }
     void end_prompt(int b) { sessions_[(size_t) b]->end_prompt(); }
-    bool read_prompts(std::span<const PromptSlice> parts);
+    halo::model::Result read_prompts(std::span<const PromptSlice> parts);
     bool save_prompt(int b, ConvCheckpoint& ck);
     void slot_window_begin(int b, SlotWin& w, int limit, int cap_t = 0, const SfxProposal* sfx_hint = nullptr);
     bool slot_window_finish(int b, SlotWin& w);
@@ -674,7 +674,8 @@ public:
         d.history_len = hist_n;
         req_sp.counter = draws_;
         const halo::model::Result r = rt_.session().decode_window(d);
-        if (!r.ok()) error_ = r.message;
+        if (r.ram_limit()) kv_stop = r.message;
+        else if (!r.ok()) error_ = r.message;
         if (draft_log_ && r.ok()) decode_restore_ms_ = rt_.session().last_restore_ms();
         return r.ok();
     }
@@ -1129,7 +1130,7 @@ bool SessionRuntime::slot_window_end(int b, SlotWin& w) {
     return true;
 }
 
-bool SessionRuntime::read_prompts(std::span<const PromptSlice> parts) {
+halo::model::Result SessionRuntime::read_prompts(std::span<const PromptSlice> parts) {
     peers_.clear();
     prompt_reads_.clear();
     for (const auto& part : parts) {
@@ -1144,10 +1145,8 @@ bool SessionRuntime::read_prompts(std::span<const PromptSlice> parts) {
         req.more = req.n_tokens < req.total_tokens;
     }
     auto& lead = *peers_.front();
-    const auto result = parts.size() == 1 ? lead.prefill_chunk(prompt_reads_.front())
-                                          : lead.prefill_batch(peers_.data(), prompt_reads_.data(), (int) parts.size());
-    if (!result.ok()) err = result.message;
-    return result.ok();
+    if (parts.size() == 1) return lead.prefill_chunk(prompt_reads_.front());
+    return lead.prefill_batch(peers_.data(), prompt_reads_.data(), (int) parts.size());
 }
 
 bool SessionRuntime::save_prompt(int b, ConvCheckpoint& ck) {
@@ -1174,6 +1173,12 @@ bool SessionRuntime::next_batch_window() {
     for (int b = 0; b < (int) bs.size(); ++b)
         if (bs[(size_t) b].decoding()) act.push_back(b);
     if (act.empty()) return true;
+    const auto refuse = [&](int b, const std::string& message) {
+        halo::log::warn("halo batch", "slot %d decode refused: %s", b, message.c_str());
+        finish_slot(b, "ram");
+        bs[(size_t) b] = BSlot{};
+        std::fflush(stdout);
+    };
     // Charge only the decode portion, after any prefill in step.
     const auto decode_start = Clock::now();
     const int cap = sessions_[(size_t) act[0]]->batch_rows();
@@ -1183,7 +1188,11 @@ bool SessionRuntime::next_batch_window() {
             set_active(b);
             w.round0 = Clock::now();
             slot_window_begin(b, w, 1 << 20);
-            if (const halo::model::Result r = session().decode_window(w.d); !r.ok()) return failed(r.message);
+            if (const auto r = session().decode_window(w.d); !r.ok()) {
+                if (!r.ram_limit()) return failed(r.message);
+                refuse(b, r.message);
+                continue;
+            }
             if (!slot_window_finish(b, w)) return false;
         }
         reads_.decoded(Clock::now() - decode_start);
@@ -1277,8 +1286,9 @@ bool SessionRuntime::next_batch_window() {
     }
     for (const std::vector<size_t>& group : batch_groups(rows, cap)) {
         const Clock::time_point t0 = Clock::now();
+        halo::model::Result result;
         if (group.size() == 1) {
-            if (const halo::model::Result r = sessions_[(size_t) act[group[0]]]->decode_window(wins[group[0]].d); !r.ok()) return failed(r.message);
+            result = sessions_[(size_t) act[group[0]]]->decode_window(wins[group[0]].d);
         } else {
             std::vector<halo::model::ModelSession*> ss;
             std::vector<halo::model::DecodeRequest> rq;
@@ -1286,7 +1296,12 @@ bool SessionRuntime::next_batch_window() {
                 ss.push_back(sessions_[(size_t) act[i]].get());
                 rq.push_back(wins[i].d);
             }
-            if (const halo::model::Result r = ss[0]->decode_batch(ss.data(), rq.data(), (int) group.size()); !r.ok()) return failed(r.message);
+            result = ss[0]->decode_batch(ss.data(), rq.data(), (int) group.size());
+        }
+        if (!result.ok()) {
+            if (!result.ram_limit(group.size())) return failed(result.message);
+            refuse(act[group[(size_t) result.batch_index]], result.message);
+            continue;   // No output row is valid. The other slots still own their next window.
         }
         int group_rows = 0;
         for (const size_t i : group) group_rows += wins[i].T;
@@ -1634,6 +1649,11 @@ Flow SessionRequest::read_to(int64_t to) {
             }
         }
         if (yielded_at >= 0) { cancelled = true; return Flow::quit; }
+        if (r.ram_limit()) {
+            kv_stop = r.message;
+            cancelled = true;
+            return Flow::quit;   // Finish the workspace and slot view through the stopped-read path.
+        }
         if (!r.ok()) {
             halo::log::error("halo serve", "%s", r.message.c_str());
             std::printf("ERR %s\n", r.message.c_str());

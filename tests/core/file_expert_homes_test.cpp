@@ -81,7 +81,7 @@ int run() {
         size_t moved = 0;
         const std::vector<ExpertHomePlace> places = {{0, 60, cache.slot_of(0, 60)}, {0, 0, cache.slot_of(0, 0)}};
         const auto bytes = [&](int32_t) { return blob; };
-        require(home_experts(src, cache, places, bytes, &moved, err), "home_experts: " + err);
+        require(home_experts(src, cache, places, bytes, &moved, err) == HomeStatus::Ok, "home_experts: " + err);
         require(moved == 1 && src.has_resident(0, 0), "home_experts moved the wrong experts");
         require(src.equals_file(0, 0, src.blob(0, 0)), "home_experts copied the wrong bytes");
         require(src.home_release(0, 0), "release helper home");
@@ -104,7 +104,7 @@ int run() {
             if (!src.has_resident(l, e)) give.emplace_back(l, e);
     require(give.size() == (size_t) (layers * held - 1), "give list");
     std::vector<uint8_t*> dst;
-    require(src.homes_take(give, err, dst), "homes_take: " + err);
+    require(src.homes_take(give, err, dst) == HomeStatus::Ok, "homes_take: " + err);
     for (size_t k = 0; k < give.size(); ++k) std::copy(src.blob(give[k].first, give[k].second),
                                                       src.blob(give[k].first, give[k].second) + blob, dst[k]);
     // (blob() reads the file for these: no copy exists yet)
@@ -128,7 +128,7 @@ int run() {
     std::copy(out_blob.begin(), out_blob.end(), src.exchange_buffer(1));
     require(src.stage_exchange(0, 61, 60, 1), "second stage_exchange");
     std::vector<uint8_t*> none;
-    require(!src.homes_take({{0, 62}}, err, none) && err.find("in flight") != std::string::npos, "take with a swap staged");
+    require(src.homes_take({{0, 62}}, err, none) == HomeStatus::Error && err.find("in flight") != std::string::npos, "take with a swap staged");
     require(src.homes_compact() == 0 && src.homes_bytes() == homed, "compaction with a swap staged");
     require(src.commit_exchanges() == 1, "second commit_exchanges");
 
@@ -145,11 +145,13 @@ int run() {
     // the RAM reserve counts against the budget
     src.set_homes_reserve(~0ull >> 1);
     const uint64_t kept_bytes = src.homes_bytes();
-    require(!src.homes_take({{0, 2}}, err, none) && !err.empty() && src.homes_bytes() == kept_bytes,
+    require(src.homes_take({{0, 2}}, err, none) == HomeStatus::RamLimit && !err.empty() && src.homes_bytes() == kept_bytes,
             "a take that leaves less than the reserve free was accepted");
+    require(src.homes_take({{-1, 2}}, err, none) == HomeStatus::Error && none.empty(),
+            "invalid expert misclassified as a RAM refusal");
     src.set_homes_reserve(0);
     const uint64_t before = src.homes_bytes();
-    require(src.homes_take({{0, 2}}, err, none), "take after the reserve is lifted: " + err);
+    require(src.homes_take({{0, 2}}, err, none) == HomeStatus::Ok, "take after the reserve is lifted: " + err);
     src.homes_abort();
     require(src.homes_bytes() == before && !src.has_resident(0, 2), "an aborted take left a region or a place");
     return 0;

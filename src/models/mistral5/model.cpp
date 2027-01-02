@@ -1030,8 +1030,8 @@ struct Model {
     bool enable_colmajor_down(std::string& err);
     bool load_expert_profile(std::string& err);
     bool prefill_profile_cache(std::string& err);
-    bool lease_expert_vram(int64_t bytes, std::string& err);
-    bool shrink_expert_cache(int64_t keep_bytes, std::string& err);
+    Result lease_expert_vram(int64_t bytes);
+    Result shrink_expert_cache(int64_t keep_bytes);
     size_t release_resident_homes();
     bool grow_expert_cache_to_free(std::string& err, bool lazy_refill = false);
     bool admit_exchanged_slot(int64_t new_layer, int32_t slot, int64_t new_expert, int64_t old_layer,
@@ -1783,8 +1783,7 @@ bool Model::enable_colmajor_down(std::string& err) {
     return true;
 }
 
-// Give back tail segments of the segmented expert cache until `bytes` more VRAM is free above the reserve.
-bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
+Result Model::shrink_expert_cache(int64_t keep_bytes) {
     const int64_t live = expert_cache.slots_after_shrink(keep_bytes);
     std::vector<core::ExpertHomePlace> places;
     std::vector<uint8_t> had_home;
@@ -1798,9 +1797,11 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
         }
     size_t moved = 0;
     const auto bytes = [this](int32_t layer) { return (uint64_t) expert_blob_bytes(layer); };
-    if (!core::home_experts(expert_source, expert_cache, places, bytes, &moved, err)) {
-        err = "mistral5: " + err;
-        return false;
+    std::string err;
+    const auto homes = core::home_experts(expert_source, expert_cache, places, bytes, &moved, err);
+    if (homes != core::HomeStatus::Ok) {
+        const auto status = homes == core::HomeStatus::RamLimit ? model::Status::RamLimit : model::Status::Error;
+        return {status, "mistral5: " + err};
     }
     if (moved > 0)
         halo::log::info("halo mistral5", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", moved,
@@ -1824,9 +1825,9 @@ bool Model::shrink_expert_cache(int64_t keep_bytes, std::string& err) {
     }
     if (!shrunk) {
         (void) expert_source.homes_reclaim();
-        err = "mistral5: " + err;
+        return {model::Status::Error, "mistral5: " + err};
     }
-    return shrunk;
+    return {};
 }
 
 size_t Model::release_resident_homes() {
@@ -1845,8 +1846,9 @@ size_t Model::release_resident_homes() {
     return released;
 }
 
-bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
-    if (bytes <= 0) return true;
+Result Model::lease_expert_vram(int64_t bytes) {
+    std::string err;
+    if (bytes <= 0) return {};
     const int64_t want_free =
         free_floor_bytes_ > 0 ? free_floor_bytes_ : (int64_t) reserve_bytes(std::max(sessions, 1));
     bool settled = false;
@@ -1854,18 +1856,16 @@ bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
             (void) cudaGetLastError();
-            err = "mistral5: cannot read free VRAM";
-            return false;
+            return {model::Status::Error, "mistral5: cannot read free VRAM"};
         }
         const int64_t deficit = bytes + want_free - (int64_t) free_b;
-        if (deficit <= 0) return true;
+        if (deficit <= 0) return {};
         if (!settled) {
-            if (!finish_pending_refills(err)) return false;
+            if (!finish_pending_refills(err)) return {model::Status::Error, err};
             settled = true;
         }
         if (!expert_cache.valid() || !expert_cache.segmented()) {
-            err = "mistral5: the elastic scratch/indexer needs a segmented expert cache";
-            return false;
+            return {model::Status::Error, "mistral5: the elastic scratch/indexer needs a segmented expert cache"};
         }
         const int64_t mapped = expert_cache.mapped_bytes();
         const int64_t floor_slots = std::min<int64_t>(expert_cache.full_slots(), 128);
@@ -1876,18 +1876,21 @@ bool Model::lease_expert_vram(int64_t bytes, std::string& err) {
             keep -= step;
         if (keep < floor_bytes) keep = floor_bytes;
         if (keep >= mapped) {
-            err = "mistral5: the expert cache floor leaves too little VRAM for borrowed buffers";
-            return false;
+            return {model::Status::VramLimit, "mistral5: the expert cache floor leaves too little VRAM for borrowed buffers"};
         }
-        if (!shrink_expert_cache(keep, err)) return false;
+        if (auto loan = shrink_expert_cache(keep); !loan.ok()) return loan;
     }
     size_t free_b = 0, total_b = 0;
-    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) (void) cudaGetLastError();
+    if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return {model::Status::Error, "mistral5: cannot read free VRAM"};
+    }
+    if ((int64_t) free_b >= bytes + want_free) return {};
     err = "mistral5: borrowed buffers need " + std::to_string((bytes + 1048575) >> 20) +
           " MiB above the reserve, " +
           std::to_string((int64_t) free_b > want_free ? ((int64_t) free_b - want_free) >> 20 : 0) +
           " MiB available";
-    return false;
+    return {model::Status::VramLimit, err};
 }
 
 bool Model::grow_expert_cache_to_free(std::string& err, bool lazy_refill) {
@@ -3177,28 +3180,28 @@ public:
         return mtp_kv_cache_ + (size_t) (mtp_streamed() ? kv_resident_ : mtp_cells_) * (size_t) kSparseHeadDim;
     }
 
-    bool ensure_indexer_cells(int64_t cells, std::string& err) {
+    Result ensure_indexer_cells(int64_t cells) {
         cells = std::clamp<int64_t>(cells, 0, max_ctx_);
-        if (cells <= idx_cells_) return true;
-        if (!idx_arena_.valid()) {
-            err = "mistral5: the elastic indexer arena is not open";
-            return false;
-        }
+        if (cells <= idx_cells_) return {};
+        if (!idx_arena_.valid()) return fail("mistral5: the elastic indexer arena is not open");
         const uint64_t bytes = (uint64_t) cells * idx_row_bytes();
         const uint64_t grow = idx_arena_.grow_bytes_for(bytes);
         const int64_t had = idx_cells_;
-        if (grow > 0 && !m_->lease_expert_vram((int64_t) grow, err)) return false;
+        if (grow > 0) {
+            if (auto loan = m_->lease_expert_vram((int64_t) grow); !loan.ok()) return loan;
+        }
+        std::string err;
         if (!idx_arena_.map(bytes, true, err)) {
             err = "mistral5: elastic indexer: " + err;
             std::string regrow;
             (void) m_->grow_expert_cache_to_free(regrow);
-            return false;
+            return fail(err);
         }
         idx_cells_ = cells;
         if (grow > 0)
             halo::log::info("halo mistral5", "elastic indexer: %lld -> %lld cells backed (+%.1f MiB)",
                             (long long) had, (long long) cells, (double) grow / 1048576.0);
-        return true;
+        return {};
     }
 
     bool release_indexer_to_floor(std::string& err) {
@@ -3276,25 +3279,25 @@ public:
         moe_scratch_ = a.moe_scratch;
     }
 
-    bool map_prefill_scratch(int rows, int64_t stage_cells, std::string& err) {
-        if (rows <= kMaxRows) return true;
+    Result map_prefill_scratch(int rows, int64_t stage_cells) {
+        std::string err;
         stage_cells = std::clamp<int64_t>(stage_cells, 0, max_ctx_);
         const bool native_trunk = !m_->native_weights.empty();
         const bool q8_prompt = q8_prefill_ && q8_supported_;
         if (prefill_mapped_ && prefill_rows_mapped_ >= rows) {
-            if (prefill_stage_cells_mapped_ >= stage_cells) return true;
+            if (prefill_stage_cells_mapped_ >= stage_cells) return {};
             // A longer key buffer moves the values and any following scratch, even without a new mapping.
             rows = prefill_rows_mapped_;
         } else if (prefill_mapped_ && !unmap_prefill_scratch(err)) {
-            return false;
+            return fail(err);
         }
         const size_t need = prefill_scratch_vram_bytes(rows, stage_cells, kv_fp8_, native_trunk, q8_prompt);
-        if (!m_->lease_expert_vram((int64_t) prefill_region_.grow_bytes_for(need), err)) return false;
+        if (auto loan = m_->lease_expert_vram((int64_t) prefill_region_.grow_bytes_for(need)); !loan.ok()) return loan;
         if (!prefill_region_.map(need, false, err)) {
             err = "mistral5: prefill scratch: " + err;
             std::string regrow;
             (void) m_->grow_expert_cache_to_free(regrow);
-            return false;
+            return fail(err);
         }
         RowBump b;
         b.base = prefill_region_.array(0);
@@ -3305,12 +3308,12 @@ public:
             std::string ignore;
             (void) prefill_region_.unmap(0, ignore);
             (void) m_->grow_expert_cache_to_free(ignore);
-            return false;
+            return fail(err);
         }
         prefill_mapped_ = true;
         prefill_rows_mapped_ = rows;
         prefill_stage_cells_mapped_ = stage_cells;
-        return true;
+        return {};
     }
 
     int prompt_block_rows(int n_tokens, int64_t stage_cells) const {
@@ -3337,19 +3340,17 @@ public:
         return best;
     }
 
-    bool map_prompt_scratch(int rows, int64_t stage_cells, int& block_rows, std::string& err) {
-        for (;;) {
-            if (rows <= kMaxRows) {
-                block_rows = rows;
-                return true;
-            }
-            if (map_prefill_scratch(rows, stage_cells, err)) {
-                block_rows = std::min(rows, prefill_rows_mapped_);
-                return true;
-            }
-            if (rows <= kMinPrefillRows) return false;
+    Result map_prompt_scratch(int rows, int64_t stage_cells, int& block_rows) {
+        while (rows > kMaxRows) {
+            auto result = map_prefill_scratch(rows, stage_cells);
+            if (result.ok()) break;
+            // Only a capacity limit permits a smaller block. Never mask a failed copy or mapping.
+            if (rows <= kMinPrefillRows || (!result.ram_limit() && result.status != model::Status::VramLimit))
+                return result;
             rows = std::max(rows / 2, kMinPrefillRows);
         }
+        block_rows = rows;
+        return {};
     }
 
     bool unmap_prefill_scratch(std::string& err) {
@@ -4618,7 +4619,12 @@ public:
         if (ok && !idx_arena_.open(kSparseLayers, (uint64_t) max_ctx_ * idx_row_bytes(), alloc_err)) {
             ok = false;
         }
-        if (ok && !ensure_indexer_cells(idx_floor_cells(), alloc_err)) ok = false;
+        if (ok) {
+            if (auto indexer = ensure_indexer_cells(idx_floor_cells()); !indexer.ok()) {
+                alloc_err = std::move(indexer.message);
+                ok = false;
+            }
+        }
         if (ok && !m_->native_experts) {
             ok = pin(kUploadSlots * kBlobBytes, (void**) &upload_host_);
             try {
@@ -4819,10 +4825,7 @@ public:
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         use_rows(decode_rows_);
         if (Result s = settle(r.pos); !s.ok()) return s;
-        {
-            std::string e;
-            if (!ensure_indexer_cells(r.pos + T, e)) return fail(e);
-        }
+        if (auto indexer = ensure_indexer_cells(r.pos + T); !indexer.ok()) return indexer;
         const bool capture = T > 1;
         if (capture) {
             if (gdp_slots_ == nullptr || conv_slots_ == nullptr) return fail("mistral5: no state slots for a verify window");
@@ -4891,7 +4894,10 @@ public:
         const uint64_t layer_bytes =
             lm_layer_buf_ == nullptr ? (uint64_t) kExperts * (uint64_t) m_->expert_slot_bytes_ : 0;
         if (span_bytes + layer_bytes == 0) return true;
-        if (!m_->lease_expert_vram((int64_t) (span_bytes + layer_bytes), err)) return false;
+        if (auto loan = m_->lease_expert_vram((int64_t) (span_bytes + layer_bytes)); !loan.ok()) {
+            err = std::move(loan.message);
+            return false;
+        }
         if (span_bytes > 0 &&
             cudaMalloc((void**) &lm_streams_, (size_t) span_bytes) != cudaSuccess) {
             (void) cudaGetLastError();
@@ -5002,7 +5008,10 @@ public:
             if (r.pos == 0 && !s.reset_state()) return fail("mistral5: clearing the state failed");
             s.use_rows(s.decode_rows_);
             if (Result z = s.settle(r.pos); !z.ok()) return z;
-            if (!s.ensure_indexer_cells(r.pos + r.n_tokens, e)) return fail(e);
+            if (auto indexer = s.ensure_indexer_cells(r.pos + r.n_tokens); !indexer.ok()) {
+                indexer.batch_index = i;
+                return indexer;
+            }
             if (!s.wait_restore_on(stream_) || (&s != this &&
                 (cudaEventRecord(s.decode_setup_done_, s.stream_) != cudaSuccess ||
                  cudaStreamWaitEvent(stream_, s.decode_setup_done_, 0) != cudaSuccess)))
@@ -5011,7 +5020,8 @@ public:
         int block = 0;
         const int64_t stage_cells = kv_streamed() ? extent : 0;
         const int want_rows = prompt_block_rows(rows, stage_cells);
-        if (!map_prompt_scratch(want_rows, stage_cells, block, e)) return fail(e);
+        // The lead owns the shared scratch. No segment has started its forward pass yet.
+        if (auto scratch = map_prompt_scratch(want_rows, stage_cells, block); !scratch.ok()) return scratch;
         std::vector<int32_t> packed((size_t) rows);
         BatchSeg segments[kMaxRows];
         for (int first = 0, offset = 0; first < n;) {
@@ -5066,18 +5076,14 @@ public:
         if (r.pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (!prefill_mapped_) use_rows(decode_rows_);
         if (Result s = settle(r.pos); !s.ok()) return s;
-        {
-            std::string e;
-            if (!ensure_indexer_cells(r.pos + r.n_tokens, e)) return fail(e);
-        }
+        if (auto indexer = ensure_indexer_cells(r.pos + r.n_tokens); !indexer.ok()) return indexer;
         int block_rows = 0;
         {
-            std::string e;
             const int64_t stage_cells = kv_streamed() ? std::min(max_ctx_, r.pos + r.n_tokens) : 0;
             const int want_rows = prompt_block_rows(r.n_tokens, stage_cells);
             if (prefill_auto_rows_)
                 halo::log::info("halo mistral5", "prefill prompt: %d tokens, block %d rows", r.n_tokens, want_rows);
-            if (!map_prompt_scratch(want_rows, stage_cells, block_rows, e)) return fail(e);
+            if (auto scratch = map_prompt_scratch(want_rows, stage_cells, block_rows); !scratch.ok()) return scratch;
         }
         const bool lm_wanted = !m_->native_experts && layer_major_ &&
                                r.n_tokens > 2 * block_rows;
@@ -5089,10 +5095,6 @@ public:
                 for (int span_at = 0; span_at < r.n_tokens;) {
                     const int span_n = std::min(kLayerMajorSpanTokens, r.n_tokens - span_at);
                     const int64_t span_pos = r.pos + span_at;
-                    {
-                        std::string ie;
-                        if (!ensure_indexer_cells(span_pos + span_n, ie)) return fail(ie);
-                    }
                     for (size_t li = 0; li < nlayers; ++li) {
                         const LayerW& b = m_->layers[li];
                         if (b.ffn_kind == 2) {
@@ -5106,8 +5108,6 @@ public:
                         for (int bo = 0; bo < span_n;) {
                             const int bn = std::min(block_rows, span_n - bo);
                             const int64_t bp = span_pos + bo;
-                            std::string fe;
-                            if (!ensure_indexer_cells(bp + bn, fe)) return fail(fe);
                             uint16_t* span_slice = lm_streams_ + (size_t) bo * 3 * (size_t) kH;
                             if (!forward_rows(r.tokens + span_at + bo, bp, bn, false, draft_ && last_layer, false,
                                               nullptr, false, span_slice, (int) li, (int) li + 1)) {
@@ -5149,8 +5149,6 @@ public:
         for (int at = 0; at < r.n_tokens;) {
             const int n = std::min(block_rows, r.n_tokens - at);
             const int64_t p = r.pos + at;
-            std::string e;
-            if (!ensure_indexer_cells(p + n, e)) return fail(e);
             if (!forward_rows(r.tokens + at, p, n, false, draft_, false)) return fail("mistral5: forward failed");
             if (!prompt_history(r, p, n)) return fail("mistral5: the drafter history failed");
             if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the prompt chunk failed");
@@ -5269,9 +5267,9 @@ public:
             s.use_rows(s.decode_rows_);
             if (r.pos == 0 && !s.reset_state()) return fail("mistral5: clearing the state failed");
             if (Result z = s.settle(r.pos); !z.ok()) return z;
-            {
-                std::string e;
-                if (!s.ensure_indexer_cells(r.pos + T, e)) return fail(e);
+            if (auto indexer = s.ensure_indexer_cells(r.pos + T); !indexer.ok()) {
+                indexer.batch_index = i;
+                return indexer;
             }
             const bool capture = T > 1;
             if (capture) {
@@ -5855,19 +5853,17 @@ public:
         if (pos == 0 && !reset_state()) return fail("mistral5: clearing the state failed");
         if (!prefill_mapped_) use_rows(decode_rows_);
         if (Result s = settle(pos); !s.ok()) return s;
+        if (auto indexer = ensure_indexer_cells(pos + n_rows); !indexer.ok()) return indexer;
         int block_rows = 0;
         {
-            std::string e;
             const int64_t stage_cells = kv_streamed() ? std::min(max_ctx_, pos + n_rows) : 0;
             const int want_rows = prompt_block_rows(n_rows, stage_cells);
-            if (!map_prompt_scratch(want_rows, stage_cells, block_rows, e)) return fail(e);
+            if (auto scratch = map_prompt_scratch(want_rows, stage_cells, block_rows); !scratch.ok()) return scratch;
         }
         for (int at = 0; at < n_rows;) {
             const int n = std::min(block_rows, n_rows - at);
             const int64_t p = pos + at;
             const float* emb_rows = rows + (size_t) at * kH;
-            std::string e;
-            if (!ensure_indexer_cells(p + n, e)) return fail(e);
             if (!forward_rows(nullptr, p, n, false, draft_, false, emb_rows)) return fail("mistral5: forward failed");
             if (draft_ && mtp_enabled_ && !update_mtp_history_embed(emb_rows, p, n))
                 return fail("mistral5: the drafter history failed");
@@ -6176,7 +6172,7 @@ private:
             const int64_t floor_slots = std::min<int64_t>(m_->expert_cache.full_slots(), 128);
             const int64_t floor_bytes = m_->expert_cache.bytes_of(floor_slots);
             if (keep < floor_bytes) keep = floor_bytes;
-            if (!m_->shrink_expert_cache(keep, err)) return fail("mistral5: VRAM: " + err);
+            if (auto loan = m_->shrink_expert_cache(keep); !loan.ok()) return loan;
         } else if (mapped < full) {
             const int64_t want = mapped + ((int64_t) free_b - want_free);
             std::string grow_note;
@@ -6483,8 +6479,7 @@ private:
             return fail("mistral5: a parked conversation has other caches");
         if (!ensure_target_state()) return fail("mistral5: cannot order the running state restore");
         if (cudaStreamSynchronize(stream_) != cudaSuccess) return fail("mistral5: the cell restore sync failed");
-        std::string e;
-        if (!ensure_indexer_cells(positions, e)) return fail(e);
+        if (auto indexer = ensure_indexer_cells(positions); !indexer.ok()) return indexer;
         raise_dirty_bounds(positions);
         reuse_state_.reset();
         const auto up = [](void* dev, const core::ConversationBuffer& from, size_t off, size_t bytes) {

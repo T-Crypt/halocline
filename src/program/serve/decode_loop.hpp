@@ -71,6 +71,7 @@ Flow Request::decode_loop(B& b) {
         tier.before_window(T, e0, from_sfx);
         const Clock::time_point tw0 = Clock::now();
         const bool ran = b.run_window(T, e0);
+        if (!ran && !kv_stop.empty()) break;
         if (!ran || b.window_failed()) {
             std::printf("ERR %s\n", b.window_error());
             return Flow::error;

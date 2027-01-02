@@ -1223,30 +1223,30 @@ const uint8_t* FileExpertSource::host_at(uint64_t off, uint64_t bytes) const {
 
 // Main thread only, between requests, after wait_commit / apply_pending / xq_drain: no pool, keep-alive or read-ahead
 // thread reads blob() or the offsets then.  Regions are appended in the offset space (homes_next_ only grows).
-bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err,
+HomeStatus FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>& experts, std::string& err,
                                   std::vector<uint8_t*>& dst) {
     err.clear();
     dst.clear();
-    if (!complement_ready_ || !homes_pending_.empty()) { err = "no resident copy to give homes to"; return false; }
-    if (!staged_.empty()) { err = "an exchange is in flight"; return false; }
+    if (!complement_ready_ || !homes_pending_.empty()) { err = "no resident copy to give homes to"; return HomeStatus::Error; }
+    if (!staged_.empty()) { err = "an exchange is in flight"; return HomeStatus::Error; }
     uint64_t total = 0;
     for (const auto& [l, e] : experts) {
-        if (l < 0 || e < 0 || l >= n_layers_ || e >= n_expert_) { err = "an expert outside the model"; return false; }
+        if (l < 0 || e < 0 || l >= n_layers_ || e >= n_expert_) { err = "an expert outside the model"; return HomeStatus::Error; }
         const uint64_t bytes = layer_blob_bytes_[(size_t) l];
         if (bytes > std::numeric_limits<uint64_t>::max() - total) {
             err = "the experts the cache gives back overflow the byte count";
-            return false;
+            return HomeStatus::Error;
         }
         total += bytes;
     }
-    if (total == 0) return true;
+    if (total == 0) return HomeStatus::Ok;
     // the RAM left over keeps the homes reserve free above the reserve (what the guard stops a request at)
     const uint64_t budget = halo::platform::ram_budget();
     if (total > budget || homes_reserve_ > budget - total) {
         const uint64_t room = budget > homes_reserve_ ? budget - homes_reserve_ : 0;
         err = "the experts the cache gives back need " + std::to_string((total + (1u << 20) - 1) >> 20) +
               " MiB of RAM, and " + std::to_string(room >> 20) + " MiB are free above the RAM floor";
-        return false;
+        return HomeStatus::RamLimit;
     }
     // regions of a bounded size: one that no expert uses any more can then be returned on its own
     constexpr uint64_t kRegionBytes = 96ull << 20;
@@ -1261,7 +1261,7 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
             err = "the RAM homes overflow the offset space";
             dst.clear();
             homes_abort();
-            return false;
+            return HomeStatus::Error;
         }
         detail::HomeRegion r;
         r.bytes = bytes;
@@ -1285,7 +1285,7 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
                 err = "the RAM for the experts the cache gives back could not be allocated";
                 dst.clear();
                 homes_abort();
-                return false;
+                return HomeStatus::Error;
             }
             if (complement_locked_ > 0 || top_locked_ > 0)
                 r.locked = halo::platform::lock_resident_bounded(r.arena, bytes, "expert_source homes").locked_bytes;
@@ -1302,7 +1302,7 @@ bool FileExpertSource::homes_take(const std::vector<std::pair<int32_t, int32_t>>
         }
         k += n;
     }
-    return true;
+    return HomeStatus::Ok;
 }
 
 void FileExpertSource::homes_commit() {
@@ -1368,7 +1368,7 @@ uint64_t FileExpertSource::homes_compact() {
     if (live.empty()) return homes_reclaim();
     std::string err;
     std::vector<uint8_t*> dst;
-    if (!homes_take(live, err, dst)) return 0;
+    if (homes_take(live, err, dst) != HomeStatus::Ok) return 0;
     // the copies are made from the old places; the offsets move only at the commit
     for (size_t k = 0; k < live.size(); ++k) {
         const size_t i = (size_t) live[k].first * (size_t) n_expert_ + (size_t) live[k].second;
@@ -1392,12 +1392,12 @@ uint64_t FileExpertSource::homes_bytes() const {
     return n;
 }
 
-bool home_experts(FileExpertSource& source, const ExpertCache& cache,
+HomeStatus home_experts(FileExpertSource& source, const ExpertCache& cache,
                   const std::vector<ExpertHomePlace>& places,
                   const std::function<uint64_t(int32_t)>& blob_bytes, size_t* moved, std::string& err) {
     if (moved != nullptr) *moved = 0;
     err.clear();
-    if (!source.complement_ready()) return true;
+    if (!source.complement_ready()) return HomeStatus::Ok;
     std::vector<std::pair<int32_t, int32_t>> pairs;
     std::vector<const uint8_t*> src;
     std::vector<uint64_t> sizes;
@@ -1407,22 +1407,22 @@ bool home_experts(FileExpertSource& source, const ExpertCache& cache,
         const uint8_t* slot = cache.device_slot(p.slot);
         if (slot == nullptr) {
             err = "an evicted expert slot is not backed by VRAM";
-            return false;
+            return HomeStatus::Error;
         }
         pairs.emplace_back(p.layer, p.expert);
         src.push_back(slot);
         sizes.push_back(blob_bytes(p.layer));
     }
-    if (pairs.empty()) return true;
+    if (pairs.empty()) return HomeStatus::Ok;
     std::vector<uint8_t*> dst;
-    if (!source.homes_take(pairs, err, dst)) return false;
+    if (const auto status = source.homes_take(pairs, err, dst); status != HomeStatus::Ok) return status;
     for (size_t i = 0; i < pairs.size(); ++i) {
         if (cudaMemcpyAsync(dst[i], src[i], (size_t) sizes[i], cudaMemcpyDeviceToHost, 0) != cudaSuccess) {
             err = std::string("copying an expert to RAM failed: ") + cudaGetErrorString(cudaGetLastError());
             (void) cudaDeviceSynchronize();
             (void) cudaGetLastError();
             source.homes_abort();
-            return false;
+            return HomeStatus::Error;
         }
     }
     if (cudaDeviceSynchronize() != cudaSuccess) {
@@ -1430,11 +1430,11 @@ bool home_experts(FileExpertSource& source, const ExpertCache& cache,
         (void) cudaDeviceSynchronize();
         (void) cudaGetLastError();
         source.homes_abort();
-        return false;
+        return HomeStatus::Error;
     }
     source.homes_commit();
     if (moved != nullptr) *moved = pairs.size();
-    return true;
+    return HomeStatus::Ok;
 }
 
 uint64_t FileExpertSource::top_up(const std::vector<std::pair<int32_t, int32_t>>& rank,

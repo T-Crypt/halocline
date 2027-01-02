@@ -1,0 +1,107 @@
+Base 107ff0c6954ec1885970a2fda50bfec1cc302f5d
+CASE 0
+ERR fixture pressure
+CASE 1
+ERR fixture pressure
+CASE 2
+ERR fixture pressure
+CASE 3
+ERR fixture pressure
+CASE 4
+ERR fixture pressure
+CASE 5
+ERR fixture pressure
+CASE 6
+RESUME 0
+ERR fixture pressure
+CASE 7
+RESUME 0
+PP 5 6 0 2836074.9
+REUSED 0
+ERR fixture pressure
+CASE 8
+RESUME 0
+PP 5 6 0 4578754.6
+REUSED 0
+ERR fixture pressure
+TOTAL 5
+FAIL: packed prompt refusal
+FAIL: single reader refusal
+FAIL: decode group refusal
+halo serve: error: fixture pressure
+FAIL: inline prompt refusal
+FAIL: inline decode refusal
+
+Candidate
+CASE 0
+BDONE 1 0 ram 0 0 0
+BT 2 3
+BDONE 2 1 length 0.0 0 0
+BR 0 4 0.0
+BT 0 3
+BDONE 0 1 length 0.0 0 0
+RESUME 0
+BADM 1 2 6 0
+BR 1 5 0.0
+BT 1 3
+BDONE 1 1 length 0.0 0 0
+CASE 1
+ERR fixture pressure
+CASE 2
+ERR fixture pressure
+CASE 3
+BDONE 0 0 ram 0 0 0
+BT 2 3
+BDONE 2 1 length 0.0 0 0
+RESUME 0
+BADM 1 2 6 0
+BR 1 5 0.0
+BT 1 3
+BDONE 1 1 length 0.0 0 0
+CASE 4
+BDONE 1 0 ram 0.0 0 0
+BT 0 3
+BDONE 0 1 length 0.0 0 0
+BT 2 3
+BDONE 2 1 length 0.0 0 0
+RESUME 0
+BADM 1 2 6 0
+BR 1 5 0.0
+BT 1 3
+BDONE 1 1 length 0.0 0 0
+CASE 5
+ERR fixture pressure
+CASE 6
+RESUME 0
+REUSED 0
+ERR fixture pressure
+RESUME 0
+PP 5 6 0 4194630.9
+REUSED 0
+T 3
+DONE 1 6 0.0 0.0 length 0 0 0 0 0 0 0 0.0 6 0
+CASE 7
+RESUME 0
+PP 5 6 0 3615329.0
+REUSED 0
+ERR fixture pressure
+RESUME 0
+PP 5 6 0 4621072.1
+REUSED 0
+T 3
+DONE 1 6 0.0 0.0 length 0 0 0 0 0 0 0 0.0 6 0
+CASE 8
+RESUME 0
+PP 5 6 0 3993610.2
+REUSED 0
+ERR fixture pressure
+TOTAL 0
+halo batch: warning: slot 1 prompt refused: fixture pressure
+halo batch: warning: slot 0 prompt refused: fixture pressure
+halo batch: warning: slot 1 decode refused: fixture pressure
+halo serve: warning: request stopped after 0 tokens: fixture pressure
+halo serve: prompt 6 tokens = 0 reused + 0 of 6 read in 0 ms (0.0 tok/s), 0 generated in 0 ms (0.0 tok/s), drafts accepted 0 of 0, 0 checkpoints (cancelled)
+halo serve: prompt 6 tokens = 0 reused + 6 read in 0 ms (2010050.3 tok/s), 1 generated in 0 ms (631711.9 tok/s), drafts accepted 0 of 0, 0 checkpoints
+halo serve: warning: request stopped after 0 tokens: fixture pressure
+halo serve: prompt 6 tokens = 0 reused + 6 read in 0 ms (2321083.2 tok/s), 0 generated in 0 ms (0.0 tok/s), drafts accepted 0 of 0, 0 checkpoints
+halo serve: prompt 6 tokens = 0 reused + 6 read in 0 ms (2358490.6 tok/s), 1 generated in 0 ms (1175088.1 tok/s), drafts accepted 0 of 0, 0 checkpoints

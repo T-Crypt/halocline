@@ -67,12 +67,17 @@ struct TokenizerSpec {
 };
 
 /// Outcome of a model operation.
-enum class Status { Ok, NotImplemented, Error };
+enum class Status { Ok, NotImplemented, Error, RamLimit, VramLimit };
 
 struct Result {
     Status status = Status::Ok;
     std::string message;
+    // RamLimit is a refusal before any forward work. Only this input leaves the batch.
+    int batch_index = 0;
     bool ok() const { return status == Status::Ok; }
+    bool ram_limit(size_t inputs = 1) const {
+        return status == Status::RamLimit && !message.empty() && (size_t) batch_index < inputs;
+    }
 };
 
 /// Model-owned load options carried by `LoadRequest::model_options`.

@@ -39,6 +39,11 @@ struct PromptBatch {
             return true;
         }
         const auto start = Clock::now();
+        const auto stop_read = [&](int b, const char* reason) {
+            engine.end_prompt(b);
+            slots[(size_t) b] = Runtime::BSlot{};
+            halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, reason);
+        };
         const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
         bool decoding = false, starting = false, yield = false;
         // Keep the mapped workspace with its current lead even when a lower slot joins.
@@ -57,9 +62,7 @@ struct PromptBatch {
                 starting |= sl.produced < 64;
                 yield |= start < sl.read_after;
             } else if (sl.stop || critical || rt.stdin_lost.load()) {
-                engine.end_prompt(b);
-                sl = Runtime::BSlot{};
-                halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
+                stop_read(b, critical ? "ram" : "cancel");
             } else {
                 int64_t end = sl.p;
                 for (int64_t mark : {sl.read_root, sl.read_tail, sl.read_turn, sl.read_check})
@@ -91,7 +94,18 @@ struct PromptBatch {
         const auto owner = std::find_if(reads.begin(), reads.end(), [lead](const auto& p) { return p.slot == lead; });
         std::iter_swap(reads.begin(), owner);
         const auto before = Clock::now();
-        if (!engine.read_prompts(reads)) return false;
+        const auto result = engine.read_prompts(reads);
+        if (!result.ok()) {
+            if (!result.ram_limit(reads.size())) {
+                rt.err = result.message;
+                return false;
+            }
+            // No input in this pass advanced. Keep peers at their own read positions.
+            const int b = reads[(size_t) result.batch_index].slot;
+            halo::log::warn("halo batch", "slot %d prompt refused: %s", b, result.message.c_str());
+            stop_read(b, "ram");
+            return true;
+        }
         const auto now = Clock::now();
         incumbents.clear();
         if (prefill_first && decoding) {
