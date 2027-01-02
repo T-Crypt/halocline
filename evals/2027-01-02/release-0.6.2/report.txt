@@ -1,0 +1,8 @@
+engine /home/tcrypt/halo-gates/rc062/bin/halocline
+args --model /mnt/models/halocline/packs/NemoChonk-Nano-95B-UD-Q8_K_XL-vision.halo --spec 0 --adapt-swaps 0 --max-context 4096 --kv bf16 --ppl-base /mnt/models/halocline/kld-bases/mistral5/mistral5-bf16-trunk-base.kld --ppl-out /home/tcrypt/halo-gates/logs/kld-m5-q8-bf16-rc062/rows.tsv
+chunks 100  rows 25500
+PPL 6.9265 +/- 0.1074   base PPL 6.9232   ln(PPL/base) 0.00048
+KLD mean 0.00119  median 0.00041  p99 0.0131  max 0.3502
+  per window (100): mean 0.00119  SE 0.00006  95% [0.00108, 0.00130]   (row-iid SE 0.00003, too narrow: rows inside a window are correlated)
+same top-1 98.57%   per window: 98.57%  95% [98.42, 98.72]   mean |dlogp| of the base top-1 0.01587
+T 1  load s 20  run s 796.4  prompt ms/chunk 1093  decode ms/chunk 6871  decode routed experts 7140000: VRAM hits 72.2%, PCIe 27.7%, CPU 0.1%
