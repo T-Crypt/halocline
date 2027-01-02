@@ -46,7 +46,7 @@ class EngineInfo(unittest.TestCase):
                 self.addCleanup(engine.close)
                 self.assertEqual(engine.info["elastic_kv_ceiling"], 50176)      # the startup value
                 self.assertEqual(engine.info["engine"], "fake")
-                out = [t for t in engine.generate([1, 2, 3], 4, {}, threading.Event()) if t is not None]
+                out = [t for t in engine.generate([1, 2, 3], 4, {}, threading.Event()) if isinstance(t, int)]
             self.assertEqual(out, [65, 66])                                      # the tokens, nothing else
             self.assertEqual(engine.last["generated"], 2)
             deadline = time.monotonic() + 10                                     # the line after DONE, between requests

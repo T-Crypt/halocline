@@ -1,0 +1,14 @@
+Console resources after the 0.6.1 merge
+
+Before: 4e16e078 with the new test. The board reader matches 107ff0c6.
+$ python -B -m unittest -v console.tests.test_console.BerthPillCase.test_board_error_closes_the_response
+self.assertTrue(error.closed)
+AssertionError: False is not true
+Ran 1 test in 0.001s
+FAILED (failures=1)
+
+After: the same test passed. The original suite reported eight unclosed databases and one unclosed HTTP error.
+$ python -B -W always::ResourceWarning -m unittest -v console.tests.test_console serve.tests.test_console_page serve.tests.test_console_figures
+Ran 78 tests in 76.948s
+
+OK

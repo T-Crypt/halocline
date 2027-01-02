@@ -5,7 +5,7 @@
     python -m serve.server --config config.json          (each entry of its "models" is one model)
     python -m serve.server --mock-engine --port 8080
 
-The engine boundary is `Engine.generate(prompt_ids, max_new, sampling, cancel)` -> token ids. ProcessEngine keeps
+`Engine.generate(prompt_ids, max_new, sampling, cancel)` yields token IDs, Prefill updates and None for heartbeats. ProcessEngine keeps
 one `halo --serve` process resident; MockEngine is a scripted stand-in for tests. Prompts that do not fit the
 context are rejected with a 400, never truncated.
 """

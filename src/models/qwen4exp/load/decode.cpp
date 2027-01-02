@@ -1,6 +1,9 @@
 #include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "halo/platform/file.hpp"
 #include "context.hpp"
+
+#include <memory>
 
 namespace halo::models::qwen4exp::generate {
 
@@ -46,6 +49,17 @@ int decode(Context& context) {
     auto& phase_tokens = *context.phase_tokens;
     auto& pool = *context.pool;
     auto& spec_pos = *context.spec_pos;
+
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> final_r(nullptr, std::fclose);
+    std::vector<float> residuals;
+    if (!o.dump_final_r.empty()) {
+        final_r.reset(halo::platform::open_file_utf8(o.dump_final_r, "wb"));
+        if (!final_r) {
+            halo::log::error("halo generate", "cannot write %s", o.dump_final_r.c_str());
+            return 1;
+        }
+        residuals.resize((size_t) o.spec * g.hc * g.n_embd);
+    }
 
     // ================================ SPECULATIVE DECODING ================================
     //
@@ -281,10 +295,21 @@ int decode(Context& context) {
             ++accepted_hist[(size_t) a];
             if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
             bool eos = false;
+            const size_t before = produced.size();
             for (int i = 0; i <= a && (int64_t) produced.size() < o.max_new && !eos; ++i) {
                 produced.push_back(outv[(size_t) i]);
                 if (o.suffix_draft > 0) sfx.append(outv[(size_t) i]);
                 eos = o.stop_eos && std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outv[(size_t) i]) != o.eos_ids.end();
+            }
+            if (final_r) {
+                // The last window can cross EOS or the output cap before its accepted drafts end.
+                const size_t count = (produced.size() - before) * g.hc * g.n_embd;
+                if (cudaMemcpy(residuals.data(), ver.final_R_all(), count * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess ||
+                    std::fwrite(residuals.data(), sizeof(float), count, final_r.get()) != count) {
+                    if (adapt_thr.joinable()) adapt_thr.join();
+                    halo::log::error("halo generate", "cannot dump final residuals to %s", o.dump_final_r.c_str());
+                    return 1;
+                }
             }
             if (eos) {
                 if (adapt_thr.joinable()) adapt_thr.join();
@@ -326,9 +351,17 @@ int decode(Context& context) {
         });
     }
 
+    if (final_r && std::fclose(final_r.release()) != 0) {
+        halo::log::error("halo generate", "cannot finish writing %s", o.dump_final_r.c_str());
+        return 1;
+    }
     if (routing != nullptr) {
-        std::fclose(routing);
+        const bool ok = !std::ferror(routing);
         drive.routing = nullptr;
+        if (std::fclose(routing) != 0 || !ok) {
+            halo::log::error("halo generate", "cannot finish writing %s", o.dump_routing.c_str());
+            return 1;
+        }
         cli::print_routing_dump(o.dump_routing, drive.calls);
     }
     if (o.stage_timing) halo::core::stage_timing_report(g.n_layers);

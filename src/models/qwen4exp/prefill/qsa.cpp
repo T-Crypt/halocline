@@ -19,21 +19,35 @@ namespace halo::prefill {
 using namespace detail;
 
 bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
-    // ======================= QSA =======================
-    const core::QsaState& st = ss.qsa_states[qsa_index];
+    const auto* wo = need(v, "attn_output.weight", err);
+    if (!wo) return false;
+    int64_t row = 0;
+    for (const auto& part : parts) {
+        if (!qsa_rows(v, part.session->qsa_states[qsa_index], row, part.pos, part.rows)) return false;
+        row += part.rows;
+    }
+    // bo aliases both 16-bit inputs. Project the packed rows only after every segment has consumed them.
+    if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err)) return false;
+    ++qsa_index;
+    return true;
+}
+
+bool Prefill::Run::Chunk::qsa_rows(const core::LayerView& v, const core::QsaState& st, int64_t row,
+                                  int64_t p0, int64_t T) {
     const core::WeightRef *wq = need(v, "attn_q.weight", err), *wk = need(v, "attn_k.weight", err),
-                          *wv = need(v, "attn_v.weight", err), *wo = need(v, "attn_output.weight", err),
+                          *wv = need(v, "attn_v.weight", err),
                           *wik = need(v, "indexer.k_proj.weight", err),
                           *wiq = need(v, "indexer.q_proj.weight", err),
                           *wqn = need(v, "attn_q_norm.weight", err), *wkn = need(v, "attn_k_norm.weight", err),
                           *wiqn = need(v, "indexer.q_norm.weight", err),
                           *wikn = need(v, "indexer.k_norm.weight", err);
-    if (!wq || !wk || !wv || !wo || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
-    if (!native_proj(m.gemm, wk, m.mixed_h, m.Kc, T, v.name("attn_k.weight"), err)) return false;
-    if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err)) return false;
-    if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
-    if (!bf16_proj(m.gemm, wik, m.mixed_bf, m.idx_raw, T, v.name("indexer.k_proj.weight"), err)) return false;
-    if (!bf16_proj(m.gemm, wiq, m.mixed_bf, m.q_idx, T, v.name("indexer.q_proj.weight"), err)) return false;
+    if (!wq || !wk || !wv || !wik || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
+    const int32_t* steps = m.steps_dev + row * halo::kernels::kStepCount;
+    if (!native_proj(m.gemm, wk, m.mixed_h + row * N, m.Kc, T, v.name("attn_k.weight"), err)) return false;
+    if (!native_proj(m.gemm, wv, m.mixed_h + row * N, m.Vc, T, v.name("attn_v.weight"), err)) return false;
+    if (!native_proj(m.gemm, wq, m.mixed_h + row * N, m.Qf, T, v.name("attn_q.weight"), err)) return false;
+    if (!bf16_proj(m.gemm, wik, m.mixed_bf + row * N, m.idx_raw, T, v.name("indexer.k_proj.weight"), err)) return false;
+    if (!bf16_proj(m.gemm, wiq, m.mixed_bf + row * N, m.q_idx, T, v.name("indexer.q_proj.weight"), err)) return false;
     rms_rows(m.Kc, (const float*) wkn->data, T * 2, 256, 256, EPS, m.cs);
     rope(m.Kc, T, 2, 256, 512, p0, halo::kernels::rope_scaling(), m.cs);
     // KV streaming: this layer's cells [0, p0) come in from the host copy to the staging pool, and the
@@ -84,9 +98,9 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     } catch (const std::exception& e) { err = std::string("prefill indexer: ") + e.what(); return false; }
     for (int64_t t0 = 0; t0 < T; t0 += m.sel_batch) {
         const int64_t nb = std::min(m.sel_batch, T - t0);
-        const int32_t* steps0 = m.steps_dev + t0 * halo::kernels::kStepCount;
+        const int32_t* steps0 = steps + t0 * halo::kernels::kStepCount;
         // the grid reaches the batch's last query's n_bid (they rise with the position)
-        const int64_t active = (int64_t) m.steps_host[(size_t) ((t0 + nb - 1) * halo::kernels::kStepCount +
+        const int64_t active = (int64_t) m.steps_host[(size_t) ((row + t0 + nb - 1) * halo::kernels::kStepCount +
                                                                 halo::kernels::kStepNBid)] + 1;
         // the scores on tensor cores (3xTF32: FP32-level, not bitwise)
         if (!halo::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * iq_stride,
@@ -103,18 +117,16 @@ bool Prefill::Run::Chunk::qsa(const core::LayerView& v) {
     // accuracy but not bitwise (qsa_prompt_attn.hpp). Q4_0 KV (or a shape it does not take): the
     // decode kernel, 32 queries at a time (K8V4 runs the tensor kernel's mode 3: INT8 K,
     // V dequantized from its q4_0 blocks to fp16 at gather)
-    if (!halo::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
+    if (!halo::kernels::qsa_prompt_attn_batch(m.q, pools, m.sel_ids, steps, m.cap, s,
                                                             m.attn, T, m.cs))
         for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
             const int64_t nb = std::min(m.attn_batch, T - t0);
             halo::kernels::qsa_decode_attn_batch(m.q + t0 * QD, pools, m.sel_ids + t0 * m.cap,
-                                                   m.steps_dev + t0 * halo::kernels::kStepCount, m.cap,
+                                                   steps + t0 * halo::kernels::kStepCount, m.cap,
                                                    s, m.attn_scratch, m.attn + t0 * QD, nb, m.cs);
         }
     if (st.kv_rot || st.kv_hybrid) halo::kernels::fwht256_inplace_cuda(m.attn, T * NH, m.cs);
-    gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs);
-    if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err)) return false;
-    ++qsa_index;
+    gate_attn(m.attn, m.Qf, m.attn_h + row * QD, T, m.cs);
     return true;
 }
 

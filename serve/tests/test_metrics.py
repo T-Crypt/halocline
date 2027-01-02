@@ -21,7 +21,7 @@ from serve.util.logbuf import LogBuffer
 from serve.engine.mock import MockEngine
 from serve.engine.process import ProcessEngine
 from serve.handler import serve
-from serve.service import RATE_SAMPLES, REQUESTS_SHOWN, Service
+from serve.service import RATE_SAMPLES, REQUESTS_SHOWN, Service, request_timings
 from serve.util.text import ByteTokenizer
 from serve.engine.vision import gpus_in_play
 from serve.util.telemetry import GPU_KEYS, Telemetry
@@ -213,6 +213,7 @@ class Http(unittest.TestCase):
                 {"id": "r_0004", "time": 4.0, "output_tokens": 0, "decode_tok_s": None, "prompt_tokens": 197798,
                  "reused": 0, "prompt_ms": 9.1}]          # a whole prompt beside one run's read time: no record
         for r in rows:
+            r["timings"] = request_timings(r["prompt_tokens"], r["output_tokens"], r)
             self.svc._note_best(r)
         best = self.call("/metrics")[1]["best"]
         self.assertEqual(best["decode"], {"tok_s": 120.0, "id": "r_0003", "time": 3.0, "output_tokens": 256})
@@ -220,7 +221,7 @@ class Http(unittest.TestCase):
 
     def test_best_belongs_to_the_engine_that_made_it(self):
         self.svc._note_best({"id": "r_0001", "time": 1.0, "output_tokens": 300, "decode_tok_s": 400.0,
-                             "prompt_tokens": 9000, "reused": 0, "prompt_ms": 1000.0})
+                             "timings": request_timings(9000, 300, {"reused": 0, "prompt_ms": 1000.0})})
         self.assertEqual(set(self.call("/metrics")[1]["best"]), {"decode", "prefill"})
         self.engine.gen = 2                       # a restarted engine: another model, other flags, a crash
         self.assertEqual(self.call("/metrics")[1]["best"], {})

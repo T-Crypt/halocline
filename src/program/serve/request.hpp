@@ -146,7 +146,7 @@ protected:
     virtual bool tiers_settle() { return true; }
     virtual bool admit_draft() { return true; }
     virtual void slot_state_back(int) {}
-    virtual bool slot_draft_keep(int) { return true; }
+    virtual bool slot_draft_keep(int, int64_t) { return true; }
     virtual void slot_set_sampling(int) {}
     virtual void slot_init(BSlot&) {}
     virtual bool slot_leave() { return true; }

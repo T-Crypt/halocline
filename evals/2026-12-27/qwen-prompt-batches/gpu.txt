@@ -1,0 +1,199 @@
+ctest --test-dir build -L gpu -j1 --no-tests=error --output-on-failure (in disjoint groups, HALO_QWEN35_PACK set)
+run adapter_builtin_test
+run qsa_prompt_attn_parity
+run qsa_topk_active_parity
+run host_registration_test
+run direct_upload_test
+run checkpoint_transfer_test
+run conversation_snapshot_test
+run native_dense_ple_key_test
+run expert_cache_per_layer_test
+run expert_cache_segmented_test
+run file_expert_homes_test
+run file_expert_repin_test
+run kv_arena_test
+run dense_ops_parity
+run nvfp4_planes_test
+run gdn_seg_split_parity
+run window_gemm_parity
+notrun window_gemm_two_gpu two GPUs needed; skipped
+run narrow_bf16_parity
+run gqa_attn_parity
+run gqa_k8v4_parity
+run gqa_far_parity
+notrun generate_prompt_test SKIP: model pack unavailable
+run iq_parity_fixtures
+run iq_parity
+run mmvq_multi_parity
+run dec_gdn_parity
+run dec_gdn_parity_a3b
+run route_tail_skip_parity
+run route_prior_parity
+run pair_snapshot_parity
+run dense_tc_parity
+run dec_commit_parity
+run dec_commit_finisher
+run dec_commit_lazy
+run iq_multi_parity
+run gdn_chunk_parity
+run hc8_parity
+run native_grouped_parity
+run native_grouped_parity_glue
+run mixed_gu_parity
+run shared_expert_parity
+run dm_route_ada_parity
+run hc_fused_ada_parity
+run hc8_up_b16_parity
+run hc_read_ada_parity
+run hc_read_ada_parity_a3b
+run mid_chain_parity
+run mid_chain_parity_a3b
+run gr_parity
+run gdn_parity
+run s2_gemv_q8_parity
+run sampler_parity
+run sampler_split_parity
+run sampler_drawn_parity
+run logprobs_parity
+run rope_parity
+run quantize_act_parity
+run route_window_parity
+run router_top10_parity
+run native_router_topk_parity
+run s_gemv_parity
+run elementwise_parity
+run bf16_gemv_parity
+run s_gemv_q8k_parity
+run qsa_parity
+run qsa_scores_parity
+run qsa_indexer_16x256_parity
+run qsa_topk_parity
+run kv_q8_parity
+run qsa_dec_attn_parity
+run qsa_decode_attn_groups_parity
+run qsa_dec_fused_parity
+run qsa_seg_parity
+run ple_win_parity
+run ple_key_rows_parity
+run q5k_head_parity
+run q80_proxy_parity
+run q80_proxy_parity_a3b
+run q80_vhead_parity
+run q80_vhead_parity_a3b
+run q6k_head_parity
+run q6k_vhead_parity
+run kv_stream_parity
+run kv_hybrid_parity
+run kv_q4_parity
+run cvec_parity
+run s2_expert_grouped_parity
+run device_memory_test
+run ple_reader_selftest
+run cuda_device_selftest
+run router_dot_parity
+run fp8_gemm_test
+run e4m3_producers_test
+run bf16_chunk_test
+run prefill_fused_moe_test
+run prefill_fused_iq_test
+run prefill_cpu_share_test
+run prefill_route_count_test
+run prefill_layout_nvfp4
+run prefill_layout_mixed
+run prefill_layout_kquant
+run prefill_layout_q2
+run prefill_layout_fused_iq
+run prefill_fused_refusal_test
+run prefill_mmq_iq1s_test
+run prefill_mmq_kq_test
+run prefill_mmq_nvfp4_test
+run prefill_hc_up_mix_test
+run fp4_dense_tma_test
+run silu_parity
+run iq1s_parity
+run dec_moe_parity_nvfp4
+run dec_moe_parity_kq
+run dec_moe_parity_a3b
+run native_expert_parity_q4_K_q5_1
+run native_expert_parity_q4_K_q8_0
+run native_expert_parity_q5_K_q8_0
+run native_expert_parity_q6_K_q8_0
+run native_expert_parity_q8_0_q8_0
+run native_expert_parity_q4_K_q5_0
+run native_expert_parity_q5_0_q8_0
+run native_expert_parity_q2_K_q8_0
+run native_expert_parity_q3_K_q8_0
+run native_expert_parity_q5_1_min
+run native_expert_parity_q5_0_offset
+run native_expert_parity_bf16_embd
+run native_expert_parity_q6k_embd
+run native_expert_parity_q8_embd_hot
+run native_expert_parity_nvfp4
+run qwen35_checkpoint_round_trip
+run qwen35_mtp_cache_test
+run qwen35_draft_head_test
+Counter({'run': 131, 'notrun': 2})
+
+compute-sanitizer --tool TOOL --error-exitcode 99 build/TEST
+The initial QSA initcheck reported reads of unused padding in the fixture cudaMemcpy.
+The fixture now copies only the selected IDs and checks an offset step table. The following results use that test.
+gdn_seg_split_parity memcheck
+========= COMPUTE-SANITIZER
+n_embd 5120 segments 1 1: bitwise
+n_embd 5120 segments 5 3: bitwise
+n_embd 5120 segments 8 8: bitwise
+n_embd 5120 segments 2 14: bitwise
+n_embd 5120 segments 16: bitwise
+n_embd 5120 segments 4 4 4: bitwise
+n_embd 5120 segments 9 7: bitwise
+n_embd 2560 segments 1 1: bitwise
+n_embd 2560 segments 5 3: bitwise
+n_embd 2560 segments 8 8: bitwise
+n_embd 2560 segments 2 14: bitwise
+n_embd 2560 segments 16: bitwise
+n_embd 2560 segments 4 4 4: bitwise
+n_embd 2560 segments 9 7: bitwise
+n_embd 5120 segments 1 1, dst, silu, in place: bitwise
+n_embd 5120 segments 5 3, dst, silu, in place: bitwise
+n_embd 5120 segments 8 8, dst, silu, in place: bitwise
+n_embd 5120 segments 2 14, dst, silu, in place: bitwise
+n_embd 5120 segments 16, dst, silu, in place: bitwise
+n_embd 5120 segments 4 4 4, dst, silu, in place: bitwise
+n_embd 5120 segments 9 7, dst, silu, in place: bitwise
+n_embd 2560 segments 6 3, dst, in place: bitwise
+PASS
+========= ERROR SUMMARY: 0 errors
+gdn_seg_split_parity initcheck
+========= COMPUTE-SANITIZER
+n_embd 5120 segments 1 1: bitwise
+n_embd 5120 segments 5 3: bitwise
+n_embd 5120 segments 8 8: bitwise
+n_embd 5120 segments 2 14: bitwise
+n_embd 5120 segments 16: bitwise
+n_embd 5120 segments 4 4 4: bitwise
+n_embd 5120 segments 9 7: bitwise
+n_embd 2560 segments 1 1: bitwise
+n_embd 2560 segments 5 3: bitwise
+n_embd 2560 segments 8 8: bitwise
+n_embd 2560 segments 2 14: bitwise
+n_embd 2560 segments 16: bitwise
+n_embd 2560 segments 4 4 4: bitwise
+n_embd 2560 segments 9 7: bitwise
+n_embd 5120 segments 1 1, dst, silu, in place: bitwise
+n_embd 5120 segments 5 3, dst, silu, in place: bitwise
+n_embd 5120 segments 8 8, dst, silu, in place: bitwise
+n_embd 5120 segments 2 14, dst, silu, in place: bitwise
+n_embd 5120 segments 16, dst, silu, in place: bitwise
+n_embd 5120 segments 4 4 4, dst, silu, in place: bitwise
+n_embd 5120 segments 9 7, dst, silu, in place: bitwise
+n_embd 2560 segments 6 3, dst, in place: bitwise
+PASS
+========= ERROR SUMMARY: 0 errors
+qsa_topk_active_parity memcheck
+========= COMPUTE-SANITIZER
+PASS: 16 top-k active-bound cases, selected IDs bitwise identical
+========= ERROR SUMMARY: 0 errors
+qsa_topk_active_parity initcheck
+========= COMPUTE-SANITIZER
+PASS: 16 top-k active-bound cases, selected IDs bitwise identical
+========= ERROR SUMMARY: 0 errors

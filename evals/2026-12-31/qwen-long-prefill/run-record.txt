@@ -1,0 +1,82 @@
+Linux x86-64, Ryzen 9 7950X3D, CPU mask 2-7,10-15. One RTX 4090 at 450 W, sm_89.
+Release, GCC 16.2.1, CUDA 13.5.79, WERROR=ON, BUILD_TESTING=ON.
+
+Each lease starts one native engine. Repetitions use separate processes in one measurement window.
+The lease number gives the order across models. Gaps in this directory belong to the other PR.
+The main phase means the primary test plan, not a build of the upstream main branch.
+Within a launch, A runs 8K, 16K and 32K in sequence. B and C run 64K and 128K separately.
+K means 1,024 tokens. A fresh prompt has zero reuse, not necessarily a cold process.
+For a continuation, append the exact answer including its stop ID, then the next 4,096 IDs.
+The last output ID has not entered the cache. The last input ID starts decode.
+Thus the measured continuation reads exactly 4,096 rows. BADM reports the submitted and reused counts.
+M and N submit a 4K prompt and the target together beside two and four existing streams, respectively.
+The driver submits the arrivals after every existing stream emits at least 96 tokens.
+Whole output bursts can cross that threshold. The traces record the actual counts.
+
+Group time runs from the first native submission to the last completion in the group.
+Target first-token time starts at its own submission. It excludes tokenization, handle creation, model loading and HTTP.
+The worst gap spans consecutive output bursts of an existing stream and intersects the target's first-token wait.
+Results report the median of each metric per case. worst_gap_peak_s is the largest gap across repetitions.
+Both rates use the interval from target admission to its final BR progress record, including intervening decode.
+The target rate counts only the target's newly read rows. The existing rate counts tokens emitted by all original streams.
+That denominator continues if a stream finishes early. It is not the speed of uninterrupted decode.
+The first arrival is the 4K prompt in mixed bursts, otherwise the target. Shared pass counts include the other prompt.
+
+Run bash steps.sh in this directory with Python 3.11 or later. No GPU or model is required.
+verify.py checks the native trace and compares every measurement and median with the two CSV files.
+starts.jsonl records the native argv, binary SHA-256, service start, restart counters, recovery and load per launch.
+BIN, PACK and PROFILE replace local paths. The compressed JSON lines pair lease numbers with traces, logs or memory samples.
+Trace times use monotonic nanoseconds. START and SUBMIT are driver markers. Other lines are native output.
+Memory fields: monotonic ns, available RAM, free VRAM, scope anonymous and shared memory, GPU temperature and clock flags.
+Memory uses MiB and temperature uses degrees Celsius. Samples approximately every half second can miss shorter peaks.
+For live replay, use the matching pack and binary on an idle card with a new output directory.
+The replay script writes trace, engine.log and rows.json. It does not stop or restart services.
+
+Measured source: 5e4e300a852e4d8a952e7f1108957c63205308cf with isolated scheduler variants.
+The r1024w1 binary and the unmodified PR binary have identical SHA-256 digests:
+10ea7b5988ea0769ab515f35e8e57db7fa5accda1b76b0d8f190b0a162562014
+Dense: Qwen3.8-27B UD-Q4_K_XL, qwen38-27b.halo, 18622458969 bytes.
+Sparse: Qwen3.8 Flash-Next, QFN-UD-IQ4_XS-draft64.halo, 97645345643 bytes.
+Expert profile: data/profiles/qwen4exp-48x512.prof, SHA-256 c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50.
+Both packs used INT8 target KV. Flash-Next used 6,411 GPU experts, no SSD spill and no adaptive swaps.
+The sparse prefill limit was 8,192 rows for every schedule, not the earlier crossover's 4,096.
+
+The three primary schedules ran in opposite orders for A to C. Flash-Next r1024w1 ran separately in leases 79 to 84.
+Use the actual launch order in starts.jsonl. The 128K fresh arrivals joined at 96 tokens for dense and 97 for sparse.
+The mixed bursts are exploratory. The existing dense streams had different token counts at submission.
+Results include completed groups outside the ring phase when both submission waves pass the timing check.
+Each wave must admit all its slots before the first progress record for that wave.
+In lease 62 (main), both waves passed at 16K. At 32K, only the arrivals passed.
+This excludes the 32K group from that launch, not its 16K group or the other schedules.
+
+Dense D uses 253,952 prompt tokens, leaving space for generation within 262,144 cells.
+Leases 58 and 71 failed the VRAM checks for dense D and N before READY. See engine.jsonl.xz.
+Leases 93 and 94 used a 32,768-token window for the FP16 draft cache.
+Lease 94 reached BR 1 253951 and then reported 'ERR qwen35: the drafter failed'. See traces.jsonl.xz.
+The cause is unresolved. Both waves passed the timing check in lease 93, but the ring phase is excluded.
+That phase had no completed drain control. The script filters by phase, not by searching for matching runs.
+Leases 95 to 100 form separate comparisons with a full-context INT8 draft cache and fewer target KV cells on GPU.
+No failed launch contributes a timing. These settings are not a fix for the drafter error.
+
+Flash-Next stopped at 128K. Its minimum available host RAM was 3,762 MiB in measurements.csv.
+Projected extra pinned KV for two 262,144-cell slots instead of 139,264 cells each:
+2 * (262144 - 139264) * 12 * 1056 / 1048576 = 2970 MiB.
+That would leave 792 MiB at the observed minimum, below the 1,400 MiB test guard.
+This is a projection, not a failed launch or a model limit.
+See docs/models/qwen38-flash-next.md for the layer count and src/program/cli/help.cpp for INT8 row size.
+
+The original build replaced commands.cpp.o in libserve_shared.a and relinked the executable.
+variants.json lists digests and parameters in TRIAL_ROWS, TRIAL_WINDOWS, TRIAL_PERMILLE order.
+For an equivalent build, use a disposable checkout at the measured revision and a separate build directory per triple.
+Set EVAL to this evidence directory. The example builds r8192t125. The old ratio builder targets a different revision.
+cd "$TREE"
+xz -dc "$EVAL/../../2026-12-29/qwen-ratios/policy.patch.xz" | patch --batch --fuzz=0 src/program/serve/commands.cpp
+sha256sum src/program/serve/commands.cpp
+Expected: a7dbdcfd3a061d122acc2c1454fa75e3da9dd7022fa5e68f334b836f8e4f10d2
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DWERROR=ON -DBUILD_TESTING=ON \
+  '-DHALO_MODELS=qwen4exp;qwen35' '-DCMAKE_CXX_FLAGS=-DTRIAL_ROWS=8192 -DTRIAL_WINDOWS=0 -DTRIAL_PERMILLE=125'
+cmake --build build --target halocline
+
+Example: replay Flash-Next lease 26. Dense uses no profile. Supply a dash instead for dense.
+cd "$EVAL"
+taskset -c 2-7,10-15 python3 -B replay.py 26 "$BINARY" "$PACK" "$PROFILE" "$OUT"

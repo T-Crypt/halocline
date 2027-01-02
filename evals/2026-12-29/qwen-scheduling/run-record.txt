@@ -1,0 +1,22 @@
+Linux x86-64. Ryzen 9 7950X3D. RTX 4090 at 450 W. CPU affinity: 2-7,10-15.
+Release build, sm_89, WERROR=ON, CUDA 13.5.79, GCC 16.2.1.
+Contributor host, not the reference machine.
+MAIN b9c031e065d1a01c826af8b1005be8af56f9b927 tree bbb156a43fc83451b83e498156982e4407e2c009
+SHA-256 7a4d53d13de355f0fa21eccd18c3573eb2ab64159fdbd7f80427267ad6a4ccbc
+REVIEW 9372cf0b845ff97691113a8ae5019c800bcc52fb tree 44edfe37608dab3c6b1e3a670025510693b97ead
+SHA-256 0b54954ecb0c987e072354c0dc7464712ce3f6a891ac3d2a10abfda4cb2311a2
+FIRST c21aebd34484c9f2dbb5acf8c8b23495d2b04810 tree d8a7da1e357eb022ba6bc23b813adce67c3f03a7
+SHA-256 2850e26bc1c61aed05d498a96080cb548efa01d3a4b8017dbce3979ff1f6c825
+BOUND a32c2382ca988a58e027d66ba1fa8bacfaa1808b tree 14c0205805b226f404bb75870b2000e8448e9cd4
+SHA-256 167cb51e49b3a14d549e5cfbbce74536e929e30d228e6dce79fbd9a88a1000e4
+DENSE a32c2382ca988a58e027d66ba1fa8bacfaa1808b tree 14c0205805b226f404bb75870b2000e8448e9cd4
+SHA-256 95bb1db732c8a73a44468f26014ab845aa02306e32e688292a25b1ffaabb39a4
+A MAIN, B REVIEW, C FIRST, D BOUND. DENSE is the packed dense fixture.
+Input SHA-256:
+Dense pack   94c5108818988986db57e6ac996785135f426b6ac4054b14d79b6e61ccb8b235
+Sparse pack  d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Dense base   9ffb3bd9ca44bd10b7fbf1f52b6691aad929778704299f084e65fdd19e482f30
+Sparse base  c4e0221632607324d314556b8813d772867c300454ecdea37f1bf9d5555cf1a9
+Expert map   c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50
+starts.jsonl records UTC, load, free memory, restarts and command arguments.
+SRC denotes source trees. PACKS denotes the model directory. OUT denotes a fresh result directory.

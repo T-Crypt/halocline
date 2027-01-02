@@ -1,0 +1,50 @@
+Parent e9d51bfc74a48880071371224dae556689eb7436 with the new tests, then the updated tree.
+Scripted engine clocks. These are not performance results.
+
+test_final_read_is_sampled_once_even_if_decode_waits (serve.tests.test_prefill.PrefillRequests.test_final_read_is_sampled_once_even_if_decode_waits) ... FAIL
+[server] s2 done  pp=8193/512c 0.2s 30724t/s  tg=0  end=disconnect
+test_single_block_between_samples (serve.tests.test_prefill.PrefillRequests.test_single_block_between_samples) ... [server] s2 done  pp=8193/512c 0.5s 15362t/s  tg=1 100.0t/s  ttft=0.0s  end=length
+FAIL
+
+======================================================================
+FAIL: test_final_read_is_sampled_once_even_if_decode_waits (serve.tests.test_prefill.PrefillRequests.test_final_read_is_sampled_once_even_if_decode_waits)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_prefill.py", line 141, in test_final_read_is_sampled_once_even_if_decode_waits
+    self.assertEqual(svc.metrics()['live']['prefill_tok_s_mean'], 4096)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: None != 4096
+
+======================================================================
+FAIL: test_single_block_between_samples (serve.tests.test_prefill.PrefillRequests.test_single_block_between_samples)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_prefill.py", line 159, in test_single_block_between_samples
+    self.assertEqual(svc.metrics()['history']['prefill_tok_s_mean'], [None, 15360, 0])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [None, 0.0, 0.0] != [None, 15360, 0]
+
+First differing element 1:
+0.0
+15360
+
+- [None, 0.0, 0.0]
+?        ^^   --
+
++ [None, 15360, 0]
+?        ^^^^
+
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.010s
+
+FAILED (failures=2)
+test_final_read_is_sampled_once_even_if_decode_waits (serve.tests.test_prefill.PrefillRequests.test_final_read_is_sampled_once_even_if_decode_waits) ... [server] s2 done  pp=8193/512c 2.0s 3840t/s  tg=1 100.0t/s  ttft=0.0s  end=length
+ok
+test_single_block_between_samples (serve.tests.test_prefill.PrefillRequests.test_single_block_between_samples) ... [server] s2 done  pp=8193/512c 0.5s 15362t/s  tg=1 100.0t/s  ttft=0.0s  end=length
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.010s
+
+OK

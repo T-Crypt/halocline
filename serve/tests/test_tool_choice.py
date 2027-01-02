@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from serve.engine.mock import MockEngine  # noqa: E402
 from serve.frontend import ChatTemplate, forced_call, tool_choice_of  # noqa: E402
 from serve.handler import serve  # noqa: E402
+from serve.prompt import Prefill  # noqa: E402
 from serve.service import REASONING_CLOSE, Service  # noqa: E402
 from serve.util.text import ByteTokenizer  # noqa: E402
 
@@ -32,6 +33,7 @@ class CallingEngine(MockEngine):
 
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None):
         self.prompts.append(list(ids))
+        yield Prefill(len(ids) - 1, len(ids), 0, 50, 20 * (len(ids) - 1), True)
         prompt = self.tok.decode(ids)
         if prompt.endswith("<function="):
             text = "search>\n" + ARGS

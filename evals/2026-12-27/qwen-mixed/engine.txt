@@ -1,0 +1,107 @@
+dA1
+dB1
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+dC1
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+dC2
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+dB2
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+dA2
+sA1
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 3.5[5.0x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 15.7[2.5x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+sB1
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sC1
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sC2
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sB2
+halo generate: PCIe probe: 19.9 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 19.9[5.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sA2
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 5.9[5.0x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.4[2.5x16] 3.5[2.5x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+sC3
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 12.4[5.0x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sB3
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 11.1[5.0x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sB4
+halo generate: PCIe probe: 26.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 7.3[5.0x16] 26.8[16.0x16] 26.8[16.0x16] 26.8[16.0x16]) -> pcie_frac 0.55 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows
+sC4
+halo generate: PCIe probe: 6.8 GB/s host->device (best of 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16] 6.8[5.0x16]) -> pcie_frac 0.19 (default 0.55)
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo verify: warning: the staged share is off: the PCIe probe reads 6.8 GB/s (below 8 GB/s)
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch: prefill 3 slots, 4096 rows
+halo batch: prefill 3 slots, 3126 rows

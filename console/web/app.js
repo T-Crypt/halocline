@@ -329,9 +329,9 @@
       const rd = (st.slots || []).find((x) => x.state === "prefill");
       const busy = a.state === "ready" && ((live.state && live.state !== "idle") || rd);
       let sub = STATE_TEXT[a.state] || a.state;
-      const lastRow = S.live[S.live.length - 1] || {};
-      if (busy) sub = rd ? `reading the prompt, ${pct(rd.prompt_tokens ? rd.prefill_done / rd.prompt_tokens : null)}${lastRow.prefill_tok_s ? `, ${n0(lastRow.prefill_tok_s)} t/s` : ""}`
-        : live.tok_s ? `generating, ${n1(live.tok_s)} t/s` : "generating";
+      const pre = live.prefill_tok_s_mean;
+      if (busy) sub = rd ? `reading the prompt · ${pct(rd.prompt_tokens && rd.prefill_done != null ? rd.prefill_done / rd.prompt_tokens : null)}${pre != null ? ` · ${n0(pre)} t/s` : ""}`
+        : live.tok_s ? `generating · ${n1(live.tok_s)} t/s` : live.phase || "generating";
       if (a.state === "loading" && a.percent != null) sub = `Loading ${Math.round(a.percent)}%`;
       setOnAir(busy ? "busy" : a.state, a.label, sub);
       bar.hidden = a.state !== "loading"; bar.classList.remove("indet");
@@ -347,29 +347,28 @@
   function renderOverview(st) {
     const m = st.metrics, live = m?.live || {}, best = m?.best || {};
     const xs = S.live.map((r) => r.t);
-    const dec = live.state && live.state !== "idle" && live.phase !== "prefill" ? live.tok_s : null;
-    const lastDec = lastReq(m)?.decode_tok_s;
+    const lr = m?.requests?.[0];
+    const dec = live.tok_s, lastDec = lr?.decode_tok_s;
     $("o-dec").innerHTML = dec != null ? `${n1(dec)}<span class="u">tok/s</span>` : lastDec != null ? `${n1(lastDec)}<span class="u">last</span>` : "-";
     $("o-dec").classList.toggle("dim", dec == null);
-    $("o-dec-mean").textContent = n1(live.tok_s_mean ?? lastReq(m)?.decode_tok_s);
+    $("o-dec-mean").textContent = n1(live.tok_s_mean ?? lastDec);
     const sb = S.stats[st.active] || {};
     $("o-dec-best").textContent = n1(Math.max(best.decode?.tok_s || 0, sb.decode_best || 0) || null);
     $("o-dec-sub").textContent = st.active ? label(st.active) : "tokens / s";
     HC.line($("o-dec-chart"), { xs, series: [{ name: "Decode", color: css("--accent"), values: S.live.map((r) => r.state ? r.tok_s || 0 : null) }], compact: true, unit: "t/s" });
-    const lr = lastReq(m);
     const lastPre = lr?.timings?.prompt_per_second;
     const reading = (st.slots || []).find((x) => x.state === "prefill");
-    const nowPre = reading ? (S.live[S.live.length - 1] || {}).prefill_tok_s : null;
+    const nowPre = live.prefill_tok_s_mean;
     $("o-pre").innerHTML = nowPre ? `${n0(nowPre)}<span class="u">tok/s</span>` : lastPre != null ? `${n0(lastPre)}<span class="u">last</span>` : "-";
     $("o-pre").classList.toggle("dim", !nowPre);
-    if (reading) $("o-pre-last").textContent = `${tok(reading.prefill_done)} of ${tok(reading.prompt_tokens)} read`;
-    if (!reading) $("o-pre-last").textContent = lr ? `${tok(lr.timings?.prompt_n ?? lr.prompt_tokens)} read in ${secs((lr.prompt_ms || 0) / 1000)}` : "-";
+    $("o-pre-last").textContent = nowPre != null && reading ? `${tok(reading.prefill_done)} of ${tok(reading.prompt_tokens)} read`
+      : lastPre != null ? `${tok(lr.timings.prompt_n)} read in ${secs(lr.timings.prompt_ms / 1000)}` : "-";
     $("o-pre-best").textContent = n0(Math.max(best.prefill?.tok_s || 0, sb.prefill_best || 0) || null);
-    HC.line($("o-pre-chart"), { xs, series: [{ name: "Prefill", color: css("--accent-2"), values: S.live.map((r) => r.state ? r.prefill_tok_s || 0 : null), bars: true }], compact: true, unit: "t/s" });
+    HC.line($("o-pre-chart"), { xs, series: [{ name: "Prefill", color: css("--accent-2"), values: S.live.map((r) => r.state ? r.prefill_tok_s : null), bars: true }], compact: true, unit: "t/s" });
 
     // the request: context fill, draft acceptance, prefix-cache hit
     const slot = (st.slots || []).find((s) => s.is_processing) || (st.slots || [])[0];
-    $("o-phase").textContent = (st.slots || []).some((x) => x.state === "prefill") ? "reading the prompt"
+    $("o-phase").textContent = reading ? "reading the prompt"
       : live.state && live.state !== "idle" ? (live.phase || live.state) : "idle";
     const ctx = slot && slot.n_ctx ? slot.ctx_used / slot.n_ctx : null;
     HC.gauge($("g-ctx"), { value: ctx, label: "Context", text: ctx == null ? "-" : pct(ctx), sub: slot ? `${tokc(slot.ctx_used)} of ${tokc(slot.n_ctx)}` : "", color: css("--accent"), term: "context" });
@@ -385,11 +384,10 @@
     renderCardMeters(st);
     renderStrip(st, $("o-fleet"), false);
     renderSlots(st);
-    renderReqs($("o-reqs"), reqsOf(m).slice(-8).reverse(), false);
+    renderReqs($("o-reqs"), (m?.requests || []).slice(0, 8), false);
   }
   // the engine lists its requests newest first; the page works oldest first
-  const reqsOf = (m) => (m?.requests || []).slice().sort((a, b) => a.time - b.time);
-  const lastReq = (m) => { const r = reqsOf(m); return r.length ? r[r.length - 1] : null; };
+  const reqsOf = (m) => (m?.requests || []).slice().reverse();
 
   function renderCardMeters(st) {
     const r = S.live[S.live.length - 1] || {};

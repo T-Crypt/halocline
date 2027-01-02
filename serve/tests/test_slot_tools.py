@@ -31,9 +31,14 @@ class SlotTools(unittest.TestCase):
         partial = '[TOOL_CALLS]edit[ARGS]' + args
         svc = service(partial + '"}')
         svc.engine.script.insert(len(svc.tok.encode(partial, parse_special=True)), None)
+        svc.engine.script.insert(1, None)
         slots = self.slots(svc)
         events = svc.run([1], True, TOOLS, 100, {}, threading.Event())
         self.addCleanup(events.close)
+        self.assertEqual(next(events), ("ping", None))
+        first = slots()[0]
+        self.assertEqual((first["parser_state"], first["tool"], first["tool_argument_chars"]), ("call", None, 0))
+        self.assertEqual(svc.metrics()["live"]["phase"], "writing a tool call")
         self.assertEqual(next(events), ("ping", None))
         active, idle = slots()
         self.assertEqual((active["state"], active.get("parser_state"), active.get("tool"), active.get("tool_argument_chars")),

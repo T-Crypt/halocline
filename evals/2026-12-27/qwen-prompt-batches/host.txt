@@ -1,0 +1,70 @@
+Base 7556bf5bbea5e621d5be37094930460f606e30ae. Only the new assertions were present on the base.
+Native regression: build/prompt_match_test
+Base:
+FAIL: admission must not read the prompt inline
+FAIL: admission must not read the prompt inline
+FAIL: two live slots before the first forward pass
+FAIL: reserve the final token for decode
+Change:
+BADM 0 2 8 0
+BADM 1 2 6 0
+BR 0 2 0.0
+BR 1 4 0.0
+BR 1 5 0.0
+BR 0 7 0.0
+BDONE 0 0 cancel 0 0 0
+
+python -m unittest -v serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress
+Base:
+test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress) ... [server] live | s1 tg=2/64 0.4t/s | total 0t/s
+[server] s1 done  pp=348/0c 0.0s  tg=10 9000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=758/0c  tg=10  ttft=5.0s  end=stop
+FAIL
+
+======================================================================
+FAIL: test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "serve/tests/test_parallel.py", line 408, in test_cold_prompts_share_the_read_phase_and_report_independent_progress
+    self.assertLess(time.monotonic(), deadline, slots)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 331529.934491318 not less than 331529.932595125 : [{'id': 0, 'n_ctx': 4096, 'is_processing': True, 'state': 'decoding', 'api': 'openai', 'model': 'halo', 'tok_s': 0.2, 'generated': 1, 'max_tokens': 64, 'prompt_tokens': 348, 'prefill_done': 348, 'reused': None, 'ttft_s': 0.0, 'draft_len': None, 'ctx_used': 349, 'drafts_offered': None, 'drafts_accepted': None}, {'id': 1, 'n_ctx': 4096, 'is_processing': True, 'state': 'prefill', 'api': 'openai', 'model': 'halo', 'tok_s': 0.0, 'generated': 0, 'max_tokens': 64, 'prompt_tokens': 758, 'prefill_done': None, 'reused': None, 'ttft_s': None, 'draft_len': None, 'ctx_used': 758, 'drafts_offered': None, 'drafts_accepted': None}]
+
+----------------------------------------------------------------------
+Ran 1 test in 5.569s
+
+FAILED (failures=1)
+Change:
+test_cold_prompts_share_the_read_phase_and_report_independent_progress (serve.tests.test_parallel.ParallelService.test_cold_prompts_share_the_read_phase_and_report_independent_progress) ... [server] s1 done  pp=348/0c 0.2s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+[server] s2 done  pp=758/0c 0.2s 3790t/s  tg=10 10000.0t/s  ttft=0.0s  end=stop
+ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.676s
+
+OK
+
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DBUILD_TESTING=ON -DWERROR=ON -DPython3_EXECUTABLE="$PYTHON"
+ninja -C build -j5
+PYTHON="$PYTHON" tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+
+server: Ran 1187 tests in 478.105s OK (skipped=5)
+tools: Ran 102 tests in 3.585s OK (skipped=1)
+converter: Ran 178 tests in 3.270s OK (skipped=4)
+migration: Ran 9 tests in 0.020s OK
+long-context: Ran 22 tests in 1.898s OK
+depth KLD: Ran 10 tests in 0.001s OK
+CPU: 113 tests passed.

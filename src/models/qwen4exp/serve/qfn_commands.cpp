@@ -10,7 +10,13 @@
 
 namespace halo::models::qwen4exp::serve {
 
-bool QfnRuntime::next_batch_window() { return batch_step(); }
+bool QfnRuntime::next_batch_window() {
+    if (!prompts.step(*this)) {
+        std::printf("ERR prompt batch: %s\n", err.c_str());
+        return false;
+    }
+    return batch_step();
+}
 
 void QfnRuntime::script_command(const std::string& line) {
     char* e1 = nullptr;
@@ -132,7 +138,8 @@ void QfnRuntime::print_info() {
                     o.batch > 0 ? (" batch_slots=" + std::to_string(o.batch) +
                                    " slot_cache=" + std::to_string(o.prompt_cache > 0 ? 1 : 0) +
                                    " slot0_solo=" + std::to_string(slot0_is_solo ? 1 : 0) +
-                                   " solo_any_slot=" + std::to_string(slot0_is_solo ? 1 : 0)).c_str() : "",
+                                   " solo_any_slot=" + std::to_string(slot0_is_solo ? 1 : 0) +
+                                   (batches_prompts() ? " batch_prefill=1" : "")).c_str() : "",
                     quant_label.c_str(), gpu_ids.c_str());
         // whether the in-engine encoder reads video (FFmpeg found at run time), for the server's start line
         if (o.vision_in_engine) {

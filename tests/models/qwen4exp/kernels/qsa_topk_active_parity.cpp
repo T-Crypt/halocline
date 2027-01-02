@@ -44,22 +44,25 @@ bool check(Case c) {
     float* ds = nullptr;
     int32_t *dt = nullptr, *da = nullptr, *db = nullptr;
     ck(cudaMalloc(&ds, scores.size() * sizeof(float)));
-    ck(cudaMalloc(&dt, steps.size() * sizeof(int32_t)));
+    // A later prompt starts at an offset in the packed step table.
+    const size_t offset = 3 * k::kStepCount;
+    ck(cudaMalloc(&dt, (offset + steps.size()) * sizeof(int32_t)));
     ck(cudaMalloc(&da, (size_t)(c.queries * cap) * sizeof(int32_t)));
     ck(cudaMalloc(&db, (size_t)(c.queries * cap) * sizeof(int32_t)));
     ck(cudaMemcpy(ds, scores.data(), scores.size() * sizeof(float), cudaMemcpyHostToDevice));
     ck(cudaMemcpy(dt, steps.data(), steps.size() * sizeof(int32_t), cudaMemcpyHostToDevice));
     // No bound: the exact capacity-based dispatch used by captured decode.
     k::qsa_block_topk(ds, dt, c.queries, stride, cap, s, da, nullptr);
-    k::qsa_block_topk(ds, dt, c.queries, stride, cap, s, db, nullptr, active);
+    ck(cudaMemcpy(dt + offset, steps.data(), steps.size() * sizeof(int32_t), cudaMemcpyHostToDevice));
+    k::qsa_block_topk(ds, dt + offset, c.queries, stride, cap, s, db, nullptr, active);
     ck(cudaDeviceSynchronize());
-    std::vector<int32_t> a((size_t)(c.queries * cap)), b(a.size());
-    ck(cudaMemcpy(a.data(), da, a.size() * sizeof(int32_t), cudaMemcpyDeviceToHost));
-    ck(cudaMemcpy(b.data(), db, b.size() * sizeof(int32_t), cudaMemcpyDeviceToHost));
+    std::vector<int32_t> a((size_t) cap), b(a.size());
     bool ok = true;
     for (int64_t i = 0; i < c.queries; ++i) {
         const int64_t w = steps[(size_t)(i * k::kStepCount + k::kStepWidth)];
-        if (!std::equal(a.begin() + i * cap, a.begin() + i * cap + w, b.begin() + i * cap)) {
+        ck(cudaMemcpy(a.data(), da + i * cap, (size_t) w * sizeof(int32_t), cudaMemcpyDeviceToHost));
+        ck(cudaMemcpy(b.data(), db + i * cap, (size_t) w * sizeof(int32_t), cudaMemcpyDeviceToHost));
+        if (!std::equal(a.begin(), a.begin() + w, b.begin())) {
             std::fprintf(stderr, "FAIL ctx=%lld queries=%lld mode=%d row=%lld\n",
                          (long long)c.ctx, (long long)c.queries, c.mode, (long long)i);
             ok = false;

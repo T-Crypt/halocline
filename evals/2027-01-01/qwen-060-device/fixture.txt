@@ -1,0 +1,44 @@
+Original CTest, qwen4exp_batch_prefill_test: exit 8
+AssertionError: late prompt did not overlap the first stream
+Original mixed prompt, output limit 32:
+0.0099 BADM 0 2 301 0
+0.7080 BR 0 300 697.7
+0.7313 BT 0 7028
+0.7555 BT 0 290
+0.7600 BADM 1 2 3073 0
+1.2280 BR 1 1024 467.9
+1.2513 BT 0 823
+1.2756 BT 0 362
+1.2954 BT 0 2129
+1.3204 BT 0 198
+1.3448 BT 0 220
+1.3697 BT 0 248046
+1.3697 BDONE 0 8 stop 662.1 0 0
+2.0582 BR 1 3072 1298.1
+2.0727 BT 1 382
+2.0727 BDONE 1 1 length 14.4 0 0
+Original mixed prompt, output limit 512:
+0.0097 BADM 0 2 301 0
+0.6915 BR 0 300 681.7
+0.7163 BT 0 7028
+0.7398 BT 0 290
+0.7445 BADM 1 2 3073 0
+1.2190 BR 1 1024 474.5
+1.2426 BT 0 823
+1.2671 BT 0 362
+1.2873 BT 0 2129
+1.3083 BT 0 198
+1.3320 BT 0 220
+1.3535 BT 0 248046
+1.3546 BDONE 0 8 stop 662.1 0 0
+2.0418 BR 1 3072 1297.3
+2.0566 BT 1 382
+2.0566 BDONE 1 1 length 14.7 0 0
+Revised CTest, qwen4exp_batch_prefill_test: exit 0
+mixed=False rows=[1500, 1500] tokens=[1, 1] intervening_windows=0
+mixed=True rows=[300, 3072] tokens=[272, 1] intervening_windows=2
+PASS: Flash-Next burst and bounded mixed reads
+
+The additional full-model memcheck attempt reached the lease deadline. No result for this invocation.
+compute-sanitizer --tool memcheck --error-exitcode 99 PR/build/qwen35_prefill_batch_test
+TimeoutError: lease deadline

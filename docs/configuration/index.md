@@ -175,7 +175,7 @@ stays fixed, and wide selections use multiple attention passes without shortenin
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `prefill` | engine | `auto`, `auto:N` (N = 8192, 16384 or 32768), or tokens | `auto` | Flash-Next and Mistral5. Mistral5 takes `auto`, `auto:8192`, `auto:16384`, or 8 to 16,384 rows. The planned block is capped at 16,384 rows; while any decoder is active a scheduled prefill read takes at most 6,144 rows and the decoders earn a decode slice of 12.5% of that read's elapsed time (`kPrefillRowCap`, `kDecodeSlicePermille` in `src/program/serve/prompt_batch.hpp`). With no active decoder the full block applies. |
+| `prefill` | engine | `auto`, `auto:N` (N = 8192, 16384 or 32768), or tokens | `auto` | Flash-Next and Mistral5. Mistral5 takes `auto`, `auto:8192`, `auto:16384`, or 8 to 16,384 rows. The planned block is capped at 16,384 rows; while any decoder is active a scheduled prefill read takes at most 6,144 rows and the decoders earn a decode slice of 12.5% of that read's elapsed time (`kPrefillRowCap`, `kDecodeSlicePermille` in `src/program/serve/prompt_batch.hpp`). With no active decoder the full block applies. Both Qwen engines cap a shared read at 1,024 rows while a slot decodes. |
 | `prefill-cpu-share` | engine | 0 to 1 | 0.6 Flash-Next, 0.70 Mistral5 | Share of streamed prompt experts the CPU computes. Fixed, so output is the same run to run. When omitted, Mistral5 uses 1.0 for prompt blocks of at most 128 rows, 0.6 for 129 to 255 rows, and 0.70 otherwise. An explicit value applies to all prompt sizes. |
 | `short-read` | engine | tokens | 64 (`0` = off) | Flash-Next and Mistral5. A fresh text part of at most N tokens bypasses the scheduled prompt batch and reads through decode/verify windows when the session has a window wider than one row. It does not wait for prefill-first and does not evict a decoding slot. `0` disables it. |
 
@@ -213,7 +213,7 @@ non-drafting rate. Output is unchanged either way.
 
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `parallel` | entry | 1..8 | 1 | Serve N requests at once. Sets the engine's `batch`. Each slot holds `max-context / N`; with `kv-resident`, each slot keeps only those cells in VRAM. Mistral5 shares the VRAM expert cache and prompt workspace. It packs up to 8 decode rows. With `kv-resident`, each slot keeps the specified target cells in VRAM, pins its tail and maps its indexer from a 4,096-cell floor. |
+| `parallel` | entry | 1..8 | 1 | Serve N requests at once. Sharing prompt rows can delay the first reply. Unless `slot-full-context` is on, each slot holds `max-context / N`; with `kv-resident`, each slot keeps only those cells in VRAM. Mistral5 shares the VRAM expert cache and prompt workspace. It packs up to 8 decode rows. With `kv-resident`, each slot keeps the specified target cells in VRAM, pins its tail and maps its indexer from a 4,096-cell floor. |
 | `slot-full-context` | entry | switch | off | Give every slot the whole `max-context`, at N times the KV. |
 
 2026-12-29: `queue-limit` bounds the requests waiting for a turn or a free slot on both the single-stream path and `--parallel`. The default 16 awaits a measured burst.

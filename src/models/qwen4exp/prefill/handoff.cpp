@@ -18,7 +18,7 @@ int Prefill::Run::Chunk::finish() {
     }
     owner.stats_.tokens += T;
     core::progress_at("reading the prompt (batched): finishing the chunk from token", p0);
-    if (owner.on_chunk) {
+    if (run.parts.empty() && owner.on_chunk) {
         if (cudaStreamSynchronize(m.cs) != cudaSuccess) {
             err = std::string("prefill: ") + cudaGetErrorString(cudaGetLastError());
             return -1;

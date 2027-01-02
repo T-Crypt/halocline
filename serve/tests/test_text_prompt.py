@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from serve.engine.process import ProcessEngine
-from serve.prompt import PromptText, primed, tokens_known
+from serve.prompt import Prefill, PromptText, primed, tokens_known
 from serve.util.text import ByteTokenizer
 
 FAKE = r'''
@@ -79,7 +79,7 @@ class TextPrompt(unittest.TestCase):
             engine, seen = self.engine(d)
             self.assertEqual(engine.info.get("text_prompt"), 1)
             got = list(engine.generate(prompt, 100, {}, threading.Event()))
-            self.assertEqual([t for t in got if t is not None], [7])
+            self.assertEqual(got, [None, Prefill(4, 4, 0, 0, 100, True), 7])
             raw = seen.read_bytes()
         nbytes = len(text.encode())
         a = len("héllo ".encode())

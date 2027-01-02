@@ -15,6 +15,7 @@ from serve.engine.mock import MockEngine  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.handler import serve  # noqa: E402
 from serve.live import AnswerNowRefused, LiveRequests  # noqa: E402
+from serve.prompt import Prefill  # noqa: E402
 from serve.service import REASONING_CLOSE, Service  # noqa: E402
 from serve.util.text import ByteTokenizer  # noqa: E402
 
@@ -43,6 +44,7 @@ class SlowThinker(MockEngine):
 
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None):
         self.soft.ev = stop_soon
+        yield Prefill(len(ids) - 1, len(ids), 0, 50, 20 * (len(ids) - 1), True)
         yield from super().generate(ids, max_new, sampling, cancel, embeddings)
 
     def _run(self, ids, max_new, sampling, cancel, embeddings=None):

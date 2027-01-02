@@ -1,0 +1,23 @@
+Linux x86-64, Ryzen 9 7950X3D. CPU affinity: 2-7,10-15.
+NVIDIA GeForce RTX 4090, 450 W. Release, sm_89, WERROR=ON. CUDA 13.5.79, GCC 16.2.1.
+Contributor measurements, not the maintainer’s reference machine.
+A251: PR base. P251: reviewed engine and server. All timings and quality rows use these production sources.
+Dense: Qwen3.8-27B UD-Q4_K_XL. Sparse: Qwen3.8 Flash-Next UD-IQ4_XS draft64. INT8 KV.
+Input SHA-256:
+Dense pack   94c5108818988986db57e6ac996785135f426b6ac4054b14d79b6e61ccb8b235
+Sparse pack  d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Dense base   9ffb3bd9ca44bd10b7fbf1f52b6691aad929778704299f084e65fdd19e482f30
+Sparse base  c4e0221632607324d314556b8813d772867c300454ecdea37f1bf9d5555cf1a9
+Expert map   c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50
+Dense fixture before the loader fix: a2d5598a3947835ba6e79d7c42425742d9bfb72bafd083342e25877ded3923b8
+Dense fixture after the loader fix: bbef2961d2cc5c7f3613d69b4f2c535f73b5d4e1b4996df3ec15a0221b881787
+
+A251 7556bf5bbea5e621d5be37094930460f606e30ae tree 8b87b56754134ec481df8826841669cab4ccadf1
+A251 SHA-256 a43a8848a74216ef397030f05843317d61295cd12c8c78a1837a1b00381005f7
+A251_BENCH SHA-256 98f756daa298c9d1cbcc56db8eb3261fc83d19c8396dd8822244c08e4b81e289
+P251 9372cf0b845ff97691113a8ae5019c800bcc52fb tree 44edfe37608dab3c6b1e3a670025510693b97ead
+P251 SHA-256 0b54954ecb0c987e072354c0dc7464712ce3f6a891ac3d2a10abfda4cb2311a2
+P251_BENCH SHA-256 0ae0b9bedff3fb65f14d61af9f0bc1b6740231853b523ffbcc6f51a5c21ab2e2
+
+starts.jsonl: UTC, load, resources and commands at admission. Load can affect host work and elapsed time.
+SRC names the source roots above. PACKS contains the model files. OUT is a fresh output directory.

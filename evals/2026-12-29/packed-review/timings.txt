@@ -1,0 +1,113 @@
+Batch: model arm case input/s median_first_ms last_first_ms mean_group_ms output/s overlap_tokens/s longest_gap_ms
+dense A1 burst 2849.07 1426.05 1427.84 5374.68 95.26 - -
+dense A1 mixed 3622.86 2169.98 2171.21 5842.50 87.63 - -
+dense A1 solo 3585.70 285.86 285.86 1145.62 111.73 - -
+dense A1 staggered 3618.83 1996.49 1996.50 8647.59 103.61 2.00 1981.76
+dense B1 burst 3684.53 1102.24 1104.07 4937.38 103.70 - -
+dense B1 mixed 3684.37 2133.14 2134.96 5629.69 90.95 - -
+dense B1 solo 3564.21 287.58 287.58 1150.40 111.27 - -
+dense B1 staggered 3629.27 1990.75 1990.76 8641.71 103.68 2.01 1975.80
+dense B2 burst 3143.33 1292.49 1294.17 5301.61 96.57 - -
+dense B2 mixed 3673.73 2139.91 2141.15 5567.98 91.95 - -
+dense B2 solo 3561.11 287.83 287.83 1151.04 111.20 - -
+dense B2 staggered 3625.88 1992.61 1992.62 8535.06 104.98 2.01 1978.07
+dense A2 burst 3499.48 1160.76 1162.46 4986.18 102.68 - -
+dense A2 mixed 3607.71 2179.00 2180.33 5951.25 86.03 - -
+dense A2 solo 3567.33 287.33 287.33 1148.30 111.47 - -
+dense A2 staggered 3599.49 2007.22 2007.23 8443.00 106.12 1.99 1992.47
+dense A burst 3140.96 1161.91 1427.84 5180.43 98.83 - -
+dense A mixed 3615.27 2171.21 2180.33 5896.88 86.83 - -
+dense A solo 3576.49 286.59 287.33 1146.96 111.60 - -
+dense A staggered 3609.14 2001.86 2007.23 8545.29 104.85 2.00 1992.47
+dense B burst 3392.49 1192.69 1294.17 5119.49 100.01 - -
+dense B mixed 3679.04 2134.41 2141.15 5598.84 91.45 - -
+dense B solo 3562.66 287.71 287.83 1150.72 111.24 - -
+dense B staggered 3627.57 1991.68 1992.62 8588.39 104.33 2.01 1978.07
+sparse A1 burst 1441.72 2821.62 2821.62 9015.88 56.79 - -
+sparse A1 mixed 2460.67 3196.69 3196.69 9235.94 55.44 - -
+sparse A1 solo 1702.58 602.03 602.03 2318.81 55.20 - -
+sparse A1 staggered 2725.54 2650.84 2650.85 15008.18 59.70 0.38 2650.84
+sparse B1 burst 2746.67 1481.06 1481.07 6820.79 75.06 - -
+sparse B1 mixed 3618.35 2173.91 2173.92 7517.17 68.11 - -
+sparse B1 solo 1694.84 604.78 604.78 2372.05 53.96 - -
+sparse B1 staggered 3538.08 2042.06 2042.07 14264.63 62.81 0.49 2042.06
+sparse B2 burst 2804.85 1450.33 1450.34 6776.34 75.56 - -
+sparse B2 mixed 3624.45 2170.25 2170.26 7521.28 68.07 - -
+sparse B2 solo 1674.57 612.10 612.10 2382.66 53.72 - -
+sparse B2 staggered 3532.14 2045.50 2045.50 14328.93 62.53 0.49 2045.49
+sparse A2 burst 1434.35 2836.13 2836.13 8772.47 58.36 - -
+sparse A2 mixed 2461.20 3196.00 3196.00 9270.60 55.23 - -
+sparse A2 solo 1687.53 607.40 607.40 2325.12 55.05 - -
+sparse A2 staggered 2713.09 2663.02 2663.02 15057.51 59.51 0.38 2663.01
+sparse A burst 1438.03 2821.62 2836.13 8894.17 57.57 - -
+sparse A mixed 2460.94 3196.00 3196.69 9253.27 55.33 - -
+sparse A solo 1695.02 604.71 607.40 2321.97 55.13 - -
+sparse A staggered 2719.30 2656.93 2663.02 15032.84 59.60 0.38 2663.01
+sparse B burst 2775.45 1465.67 1481.07 6798.57 75.31 - -
+sparse B mixed 3621.40 2172.08 2173.92 7519.23 68.09 - -
+sparse B solo 1684.64 608.44 612.10 2377.35 53.84 - -
+sparse B staggered 3535.11 2043.78 2045.50 14296.78 62.67 0.49 2045.49
+
+Server admission: model arm tag mean_first_ms mean_total_ms mean_prompt_ms mean_decode_ms
+dense A1 SGEN 354.94 1213.61 332.60 880.20
+dense B1 BGEN 341.18 1200.16 318.90 880.60
+dense B2 BGEN 292.14 1151.62 269.90 881.10
+dense A2 SGEN 483.15 1342.83 460.80 881.40
+dense A SGEN 419.05 1278.22 396.70 880.80
+dense B BGEN 316.66 1175.89 294.40 880.85
+sparse A1 SGEN 994.40 2756.73 974.60 1778.20
+sparse B1 BGEN 1016.71 2919.93 981.60 1933.00
+sparse B2 BGEN 994.95 2771.97 970.90 1795.40
+sparse A2 SGEN 1057.51 2936.91 1037.60 1896.90
+sparse A SGEN 1025.95 2846.82 1006.10 1837.55
+sparse B BGEN 1005.83 2845.95 976.25 1864.20
+
+Bench: model arm fixture windows ms/window passes/s tokens finishes
+dense A1 conv 421 26.5169 37.7118 1200 length
+dense A1 struct 1811 27.2571 36.6877 7230 stop
+dense A1 prose 497 26.4272 37.8399 1200 length
+dense A1 all 2729 26.9918 37.0484 9630 length,stop,length
+dense B1 conv 421 26.6378 37.5407 1200 length
+dense B1 struct 1811 27.2958 36.6357 7230 stop
+dense B1 prose 497 26.4445 37.8151 1200 length
+dense B1 all 2729 27.0392 36.9833 9630 length,stop,length
+dense B2 conv 422 26.5192 37.7085 1200 length
+dense B2 struct 1811 27.2601 36.6836 7230 stop
+dense B2 prose 496 26.4276 37.8392 1200 length
+dense B2 all 2729 26.9942 37.0449 9630 length,stop,length
+dense A2 conv 419 26.8174 37.2892 1200 length
+dense A2 struct 1811 27.2951 36.6366 7230 stop
+dense A2 prose 494 26.4095 37.8651 1200 length
+dense A2 all 2724 27.0610 36.9535 9630 length,stop,length
+dense A conv 840 26.6668 37.4998 2400 length,length
+dense A struct 3622 27.2761 36.6621 14460 stop,stop
+dense A prose 991 26.4184 37.8525 2400 length,length
+dense A all 5453 27.0264 37.0009 19260 length,stop,length,length,stop,length
+dense B conv 843 26.5784 37.6245 2400 length,length
+dense B struct 3622 27.2780 36.6596 14460 stop,stop
+dense B prose 993 26.4361 37.8271 2400 length,length
+dense B all 5458 27.0167 37.0141 19260 length,stop,length,length,stop,length
+sparse A1 conv 394 20.1480 49.6328 820 stop
+sparse A1 struct 1902 53.6435 18.6416 7230 stop
+sparse A1 prose 566 21.0191 47.5758 1200 length
+sparse A1 all 2862 42.5804 23.4850 9250 stop,stop,length
+sparse B1 conv 394 20.2315 49.4279 820 stop
+sparse B1 struct 1902 54.4380 18.3695 7230 stop
+sparse B1 prose 566 21.3300 46.8822 1200 length
+sparse B1 all 2862 43.1813 23.1582 9250 stop,stop,length
+sparse B2 conv 394 20.2952 49.2728 820 stop
+sparse B2 struct 1902 54.0373 18.5057 7230 stop
+sparse B2 prose 566 20.7505 48.1915 1200 length
+sparse B2 all 2862 42.8093 23.3594 9250 stop,stop,length
+sparse A2 conv 394 20.2992 49.2629 820 stop
+sparse A2 struct 1902 53.4632 18.7045 7230 stop
+sparse A2 prose 566 20.9498 47.7331 1200 length
+sparse A2 all 2862 42.4677 23.5473 9250 stop,stop,length
+sparse A conv 788 20.2236 49.4472 1640 stop,stop
+sparse A struct 3804 53.5534 18.6730 14460 stop,stop
+sparse A prose 1132 20.9845 47.6543 2400 length,length
+sparse A all 5724 42.5240 23.5161 18500 stop,stop,length,stop,stop,length
+sparse B conv 788 20.2633 49.3502 1640 stop,stop
+sparse B struct 3804 54.2376 18.4374 14460 stop,stop
+sparse B prose 1132 21.0403 47.5279 2400 length,length
+sparse B all 5724 42.9953 23.2584 18500 stop,stop,length,stop,stop,length

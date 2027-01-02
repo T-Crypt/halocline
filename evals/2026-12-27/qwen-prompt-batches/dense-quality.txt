@@ -1,0 +1,19 @@
+dense
+dense-a.tsv 168c3a432d3b2f0a4020f517181c5311f9a25a974a51776dadb42d33c42366b7
+chunks 100  rows 25500
+PPL 6.7336 +/- 0.1027   base PPL 6.7411   ln(PPL/base) -0.00111
+KLD mean 0.00582  median 0.00230  p99 0.0601  max 2.9746
+  per window (100): mean 0.00582  SE 0.00036  95% [0.00512, 0.00652]   (row-iid SE 0.00017, too narrow: rows inside a window are correlated)
+same top-1 96.67%   per window: 96.67%  95% [96.43, 96.92]   mean |dlogp| of the base top-1 0.03815
+dense-b.tsv 168c3a432d3b2f0a4020f517181c5311f9a25a974a51776dadb42d33c42366b7
+chunks 100  rows 25500
+PPL 6.7336 +/- 0.1027   base PPL 6.7411   ln(PPL/base) -0.00111
+KLD mean 0.00582  median 0.00230  p99 0.0601  max 2.9746
+  per window (100): mean 0.00582  SE 0.00036  95% [0.00512, 0.00652]   (row-iid SE 0.00017, too narrow: rows inside a window are correlated)
+same top-1 96.67%   per window: 96.67%  95% [96.43, 96.92]   mean |dlogp| of the base top-1 0.03815
+rows 25500: identical 25500 (100.00%), same top-1 25500, max |dNLL| 0.000000, max |dKLD| 0.000000, first difference none
+changed top-1 0 of 25500 (0.00%)  95% [0.00%, 0.00%]  right to wrong 0  wrong to right 0  wrong to another wrong 0  total 0  direction sign-flip p=1.000
+|dNLL| median 0.000000  p99 0.000000  max 0.000000
+per window (100): dKLD mean +0.00000  SE 0.00000  95% [+0.00000, +0.00000]   sign-flip p=1.000   (row-iid: +0.00000 +/- 0.00000, z 0.00, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00000 95% [+0.00000, +0.00000]  p99 +0.00000 95% [+0.00000, +0.00000]
+truncation bias (mean KLD over chunk halves): first half A +0.00596 B +0.00596 dKLD +0.00000 (12700 rows); second half A +0.00568 B +0.00568 dKLD +0.00000 (12800 rows)

@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-import urllib.error
-import urllib.request
+
+from console.supervisor import get_json
 
 FIELDS = ("state", "priority", "pinned", "turn_s", "age_s", "used_bytes", "needs_bytes", "training", "position",
           "estimate_s", "engine")
@@ -81,13 +81,7 @@ def parse_board(doc: dict, name: str) -> dict | None:
 
 def _gateway_board(fleet) -> dict | None:
     key = fleet.gateway_key() if hasattr(fleet, "gateway_key") else None
-    url = fleet.gateway.rstrip("/") + "/v1/berth/board"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
-    try:
-        with urllib.request.urlopen(req, timeout=2.0) as r:
-            return json.loads(r.read())
-    except (OSError, ValueError, urllib.error.HTTPError):
-        return None
+    return get_json(fleet.gateway.rstrip("/") + "/v1/berth/board", key=key)
 
 
 def _cli_status(berth: str) -> dict | None:

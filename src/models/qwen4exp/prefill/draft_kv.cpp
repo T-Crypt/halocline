@@ -20,13 +20,14 @@
 namespace halo::prefill {
 using namespace detail;
 
-bool Prefill::draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
+bool Prefill::draft_kv(core::MtpDrafter& mtp, int store, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
                        std::string& err) {
     Impl& m = *impl_;
     // A ring (KV streaming: the drafter's window, page p in slot p % n_slots over a host copy) takes the same appends
     // with its own page table and host copy, as a streamed main layer does; the cells written are those the window can
     // still reach (r0 below), which the ring holds, so no two of them share a slot..
-    core::QsaState& st = mtp.kv_state_rw();
+    if (!mtp.use_store(store, err)) return false;
+    core::QsaState& st = mtp.current_kv();
     if (n <= 0 || m.g == nullptr || m.region == nullptr || (st.kv_mode != 0 && st.kv_mode != 2) ||
         st.kv_hybrid || mtp.device() != m.device)
         return false;

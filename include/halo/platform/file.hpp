@@ -22,8 +22,8 @@
 namespace halo::platform {
 
 
-/// Opens `path` as `mode` spells it ("rb", "wb", "ab"). nullptr on failure. `mode` is passed through as given: text
-/// or binary stays the caller's choice, because the serve protocol and the dump files depend on which one they get.
+/// Opens `path` for reading, writing or appending. New output files use mode 0600 before the umask.
+/// Existing files keep their permissions. Returns nullptr on failure.
 std::FILE* open_file_utf8(const std::string& path, const std::string& mode);
 
 /// Opens `path` read-only and binary, for positional reads. A descriptor; -1 on failure, with errno set on Linux.

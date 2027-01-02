@@ -6,6 +6,8 @@ reply segment, engines that take ids), and `+` gives the id list those paths ext
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from serve.engine.errors import QueueFull, split_err
 
 
@@ -56,6 +58,20 @@ def overflow_error(n: int, max_new: int, ctx: int) -> ExceedsContext:
     return ExceedsContext("request exceeds the context window: "
                           f"prompt ({n} tokens) + max tokens ({max_new}) exceeds the context "
                           f"({ctx}); requests are never truncated. {advice}", n, ctx)
+
+
+class Prefill(NamedTuple):
+    """One request's progress. Position includes the cached prefix, rate excludes it."""
+    position: int
+    total: int
+    reused: int
+    ms: float
+    rate: float | None
+    complete: bool = False
+
+    @property
+    def tokens(self) -> int:
+        return self.position - self.reused
 
 
 class PromptBudget:

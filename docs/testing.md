@@ -30,6 +30,12 @@ their GPU checks. `window_gemm_two_gpu` needs two cards, and a pack test skips w
 summary lists every skip by name. The 2026-12-17 build had 129 GPU tests and 7 skips (four sm_120-only kernels, two
 GPUs, a 27B pack and generate/prompt).
 
+Use `ctest --test-dir build -N -L gpu` to list the GPU tests in your build.
+Report skipped tests separately from passes. Check `build/Testing/Temporary/LastTest.log` for the reasons.
+`window_gemm_two_gpu` needs two GPUs. `generate_prompt_test` needs `models/Qwen3.8-FN-NVFP4.basalt`.
+Set `HALO_QWEN35_PACK` to the 27B pack for the dense tests.
+Set `HALO_QWEN4EXP_PACK` to the Flash-Next pack for `qwen4exp_batch_prefill_test`.
+
 ## What the gates do not cover yet
 
 Each row is a gate that is missing or has been run once. "Blocks" says what cannot be claimed until it runs.

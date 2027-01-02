@@ -18,26 +18,29 @@ each slot holds `max-context / N` tokens (`--parallel 4 --max-context 262144` gi
 under 256). A request longer than its slot is refused with a 400 that names the length. `--slot-full-context` gives every
 slot the whole `--max-context`, at N times the KV cache.
 
-A prompt is read on its own thread beside the decoding slots. A waiting request whose prompt is under half the running
-read's length takes precedence: the read gives way at its next chunk boundary, at most twice, and continues in its
-reserved slot.
+Check `engine.batch_prefill` in `/metrics`. A value of `1` permits concurrent text prompts to share a forward pass.
+Each slot keeps its own positions, recurrent state, attention cache and draft history.
+Check `prefill_done` in `/slots` for prompt progress and `generated` for decode progress.
+After the last prompt block, `waiting` means the slot awaits its first output token.
+The first decode window consumes the last prompt token.
+The engine logs `halo batch: prefill N slots, M rows` when a pass serves multiple prompts.
+
+Each prompt receives part of the row budget. This can delay the first reply in a burst.
+With active decoders, Qwen reads up to 1,024 prompt rows per pass. Mistral 5 reads up to 6,144.
+Mistral 5 allocates 12.5% of that read time to the decoders that waited.
+This limits work, not elapsed time. Smaller passes can increase the time to finish the group.
+When no slot can decode, scheduled reads use the full available budget.
+Prompt boundaries can change rounding and the choice between nearly equal tokens.
+Inline reads keep their own chunk, budget and yield rules. They do not join the scheduled batch.
+Media and scoring requests keep their inline paths.
+On Flash-Next, `--short-read N` reads a fresh text part of at most N tokens through inline decode windows.
+It does not evict or preempt a decoding slot. Dense Qwen does not support short reads.
 
 Mistral5 enables MTP drafting (`--spec 4`) when one slot is active. With two or more active slots it skips MTP
 drafting because verification rows cost as much as fresh batch rows on the shared MoE cache; pair throughput stays
 at the non-drafting rate and output is unchanged.
 
-On Mistral5, `batch_prefill=1` in `/metrics` under `engine` means text prompts can share a forward pass.
-Each slot keeps its own position, cache and checkpoints. Mistral5 uses the planned prompt block, capped at 16,384 rows per pass.
-With an active decoder, the `r6144t125` scheduler bounds a scheduled prefill read to 6,144 rows (`kPrefillRowCap` in
-`src/program/serve/prompt_batch.hpp`) and gives the decoder a slice of 12.5% of that read's elapsed time
-(`kDecodeSlicePermille`); with no active decoder the full planned block applies. The earlier prefill-first description
-is in [prefill-first scheduling](mistral5-performance.md#prefill-first-scheduling).
-Inline reads keep their own chunk, budget and yield rules; they do not join the scheduled batch.
-Sharing rows can delay the first reply in a burst. Different chunk boundaries can affect rounding and close token choices.
-The engine logs `halo batch: prefill N slots, M rows` when several slots share a pass.
-Check `prefill_done` and `generated` in `/slots` for progress. A slot in `prefill` is not waiting for admission.
-After the last prompt block, `waiting` means the slot awaits its first output token.
-The first decode window consumes the last prompt token.
+The Mistral5 prompt block holds up to 16,384 rows. Each slot keeps its own checkpoints.
 
 Solo cache continuations, media, control vectors and layer-major evaluation keep their inline paths.
 `--short-read N` bypasses the scheduled batch for a fresh text part of at most N tokens. It runs through the inline decode/verify path on Mistral5; it does not wait for the scheduled prompt batch, and it does not evict or preempt a decoding slot. This exception applies only to those short parts.
@@ -89,6 +92,11 @@ read the vision projector inside it.
 
 The server's address serves a page, updated every second from `/metrics`, `/slots` and `/api/logs`: GPU load, power, VRAM and temperature,
 RAM and disk, decode and prefill rates with 60 s charts, slots, the newest requests, and the console lines.
+
+- `live.prefill_tok_s_mean` sums active read rates, excluding cached tokens. It is `null` without a measured active read.
+- The chart samples once per second. Without a live rate, it shows reads completed since the previous sample once.
+  A gap means no measurement yet. Zero means no prompt read.
+- `Prefill · Last request` uses `timings.prompt_per_second` from the newest completed request. Missing timings never borrow another request's rate.
 
 `GET /slots` reports `parser_state` during generation (`reasoning`, `content` or `call`). Otherwise it returns `null`.
 During a call, `tool` shows the declared name when available. `tool_argument_chars` counts JSON characters so far.

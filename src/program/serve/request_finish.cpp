@@ -39,6 +39,11 @@ void Request::start_slot(BSlot& sl) {
 Flow Request::queue_prompt() {
     const int b = runtime_.admit_slot;
     BSlot& sl = runtime_.bs[(size_t) b];
+    if (in_slot) slot_state_back(b);
+    if (!slot_draft_keep(b, read_from)) {
+        std::printf("ERR %s\n", runtime_.err.c_str());
+        return Flow::error;
+    }
     p = n - 1;
     x = ids32.back();
     ids32.pop_back();
@@ -150,7 +155,7 @@ Flow Request::complete() {
         }
         if (cont && in_slot) {   // the slot holds the prompt already; only its draft K/V is staged
             slot_state_back(runtime_.admit_slot);
-            if (!slot_draft_keep(runtime_.admit_slot)) {
+            if (!slot_draft_keep(runtime_.admit_slot, (int64_t) runtime_.live.size())) {
                 halo::log::error("halo serve", "batch admission failed: %s", runtime_.err.c_str());
                 cont = false;
             }
@@ -218,7 +223,7 @@ Flow Request::complete() {
             sb.cached = runtime_.live_ok && runtime_.o.prompt_cache > 0;
             sb.idle_busy = runtime_.busy_now();
             if (sb.cached) sb.checks = std::move(runtime_.checks);
-            if (sb.cached && !slot_draft_keep(slot_b)) {
+            if (sb.cached && !slot_draft_keep(slot_b, (int64_t) runtime_.live.size())) {
                 runtime_.err.clear();
                 sb.cached = false;
             }

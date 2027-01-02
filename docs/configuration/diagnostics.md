@@ -65,12 +65,16 @@ projections still run the separate `bf16_proj` kernels.
 
 | Flag | Binary | What it does |
 |---|---|---|
-| `--dump-residual`, `--dump-mixed`, `--dump-final-r` | CLI | Flash-Next. Write residual or head inputs as f32, for bisecting. |
+| `--dump-residual`, `--dump-mixed` | CLI | Flash-Next. Write the last residual or head input as f32. |
+| `--dump-final-r FILE` | CLI | Flash-Next. Write one `hc × n_embd` f32 residual per generated token without a header. This copies data from the GPU and can slow decoding. |
 | `--dump-routing` | CLI | Flash-Next. Routed expert ids and weights per layer and position. |
 | `--spec-oracle FILE` | CLI | Flash-Next. With `--spec N` on a pack without a drafter: draft from an expected continuation. The verify exactness test. |
 | `--prefill-until P` | CLI | Flash-Next. Batch the first P prompt positions; run the rest teacher-forced. |
 | `--spec-corrupt N` | CLI | Flash-Next. Replace every Nth draft with a wrong token, to test rejection. |
 | `--force-zero-doorbell` | serve | Flash-Next. Scheduling test on a card that cannot hold every expert. The output is wrong by design. |
+
+New dump files, draft logs and image or video embedding files use owner-only permissions on Linux.
+Existing files keep their permissions. Use a private destination because these files can contain request data.
 
 ## Experts and n-gram table
 

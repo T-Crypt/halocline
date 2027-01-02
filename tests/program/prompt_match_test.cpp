@@ -265,6 +265,72 @@ void replay(int spare, const Ids& other, int64_t expected, const char* label, bo
 }  // namespace
 
 int main() {
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 2;
+        opts.prompt_cache = 2;
+        opts.max_context = 64;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(2);
+        Read(r).enqueue(0, prompt, 0);
+        Read(r).enqueue(1, longer, 0);
+        check(r.bs[0].active && r.bs[1].active, "two live slots before the first forward pass");
+        check(r.bs[0].p == 7 && r.bs[1].p == 5 && r.bs[1].x == 4, "reserve the final token for decode");
+        r.bs[0].read_root = 2;
+        check(r.batch.step(r) && r.passes == 1 && r.bs[0].read_at == 2 && r.bs[1].read_at == 4,
+              "share one pass and redistribute rows at the root checkpoint");
+        check(r.dispatch() == Flow::next && r.passes == 2 && r.decode_rounds == 1 &&
+              r.bs[0].decoding() && r.bs[1].decoding(), "both reach decode");
+        check(r.consumed[0] == Ids(prompt.begin(), prompt.end() - 1) &&
+              r.consumed[1] == Ids(longer.begin(), longer.end() - 1), "preserve both prompts in order");
+        r.bs[0].read_at = 0;
+        r.bs[0].stop = true;
+        check(r.batch.step(r) && !r.bs[0].active && !r.bs[0].cached && r.bs[1].decoding() && r.passes == 2,
+              "cancel only the reading slot without publishing unprocessed tokens");
+        r.in_lines.push_back({0, "BSTOP 1"});
+        check(r.dispatch() == Flow::next && r.dispatch() == Flow::next && !r.bs[1].active && r.decode_rounds == 1,
+              "a cancelled decoder must not start another window");
+        r.bs[0].active = true;
+        r.bs[0].produced = 3;
+        r.bs[0].t0 = Clock::now();
+        r.stdin_lost.store(true);
+        check(r.dispatch() == Flow::next && !r.bs[0].active && r.decode_rounds == 1,
+              "end of input stops decode before another window");
+    }
+    {
+        halo::program::CommonOptions opts;
+        opts.batch = 4;
+        opts.max_context = 65536;
+        halo::core::ModelFile file;
+        std::string err;
+        const int64_t vocab = 7;
+        std::optional<halo::program::grammar::PackVocab> tables;
+        Cpu r(opts, file, err, vocab, tables);
+        r.bs.resize(4);
+        r.consumed.resize(4);
+        r.budget = 16384;
+        opts.prompt_cache_every = 0;  // Measure the row budget without the 16K checkpoint split.
+        Read(r).enqueue(1, Ids(32769, 1), 0);
+        Read(r).enqueue(2, Ids(32769, 2), 0);
+        check(r.dispatch() == Flow::next && r.decode_rounds == 0 && r.bs[1].read_at == 8192 && r.bs[2].read_at == 8192,
+              "a burst can take the full budget");
+        r.bs[0].active = true;
+        check(r.dispatch() == Flow::next && r.decode_rounds == 1 && r.bs[1].read_at == 8704 && r.bs[2].read_at == 8704,
+              "one bounded read before the first decode window");
+        r.bs[0].produced = 128;
+        r.bs[0].read_after = {};
+        check(r.dispatch() == Flow::next && r.decode_rounds == 2 && r.bs[1].read_at == 9216 && r.bs[2].read_at == 9216,
+              "a running stream advances after each shared pass");
+        r.bs[0] = Runtime::BSlot{};
+        check(r.dispatch() == Flow::next && r.decode_rounds == 2 && r.bs[1].read_at == 17408 && r.bs[2].read_at == 17408,
+              "restore the full budget when decode ends");
+        check(r.dispatch() == Flow::next && r.dispatch() == Flow::next && r.passes == 6 && r.decode_rounds == 3 &&
+              r.bs[1].decoding() && r.bs[2].decoding(), "resume decode as soon as readers finish");
+    }
     // Bounded prefill: the row cap and the decode slice decision at its boundaries.
     {
         check(PromptBatch::kPrefillRowCap == 6144 && PromptBatch::kDecodeSlicePermille == 125,
@@ -286,7 +352,8 @@ int main() {
         halo::core::ModelFile file;
         std::string err;
         std::optional<halo::program::grammar::PackVocab> tables;
-        Cpu r(opts, file, err, 7, tables);
+        const int64_t vocab = 7;
+        Cpu r(opts, file, err, vocab, tables);
         check(r.text_tokenizer.load(R"({"x":0,"a":1,"b":2,"c":3,"d":4,"ab":5,"cd":6})", "a b\nc d", "[]", err), "load bytes");
         r.conversations.emplace(0, 0);
         r.bs.resize(2);

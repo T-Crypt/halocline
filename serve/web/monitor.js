@@ -45,8 +45,8 @@ function liveItems(live, eng, last) {
   if (st === "generating") {
     items.push({ k: T("decode", "Decode"), v: `${rate(live.tok_s)}<small>tok/s</small>`, sub: `mean ${rate(live.tok_s_mean)} tok/s since the first token` });
   }
-  if (st === "reading" || st === "generating") {
-    items.push({ k: T("prefill", "Prefill"), v: `${num(live.prefill_tok_s_mean) ? fmt(live.prefill_tok_s_mean) : "-"}<small>tok/s</small>`, sub: "mean over newly read tokens" });
+  if (st === "reading" || num(live.prefill_tok_s_mean)) {
+    items.push({ k: T("prefill", "Prefill"), v: `${fmt(live.prefill_tok_s_mean)}<small>tok/s</small>`, sub: "total across active reads, excluding cached tokens" });
   }
   if (num(live.generated) && num(live.max_tokens)) {
     items.push({ k: "Output", v: `${fmt(live.generated)}<small>/ ${fmt(live.max_tokens)} tok</small>`, wide: true,
@@ -98,8 +98,7 @@ function drawDetail() {
     html($("#detail"), `<div class="empty">${selected ? "That request is no longer kept." : "Select a request to see the figures the server recorded for it."}</div>`);
     return;
   }
-  const t = r.timings || {}, read = num(r.prompt_tokens) && num(r.reused) ? r.prompt_tokens - r.reused : null;
-  const pre = num(read) && read > 0 && num(r.prompt_ms) && r.prompt_ms > 0 ? read / (r.prompt_ms / 1000) : null;
+  const t = r.timings || {};
   const acc = num(r.drafts_offered) && r.drafts_offered > 0 && num(r.drafts_accepted) ? r.drafts_accepted / r.drafts_offered : null;
   const rows = [
     fact("Wall clock", secs(r.duration_s)),
@@ -108,9 +107,9 @@ function drawDetail() {
     fact(T("ttft", "First token"), secs(r.ttft_s)),
     fact("Prompt", num(r.prompt_tokens) ? fmt(r.prompt_tokens) : "-", "tok"),
     fact(T("reuse", "Reused"), num(r.reused) ? fmt(r.reused) : null, "tok"),
-    fact("Read", read != null ? fmt(read) : null, "tok"),
+    fact("Read", fmt(t.prompt_n), "tok"),
     fact("Prompt time", secs(num(r.prompt_ms) ? r.prompt_ms / 1000 : null)),
-    fact(T("prefill", "Prefill"), num(pre) ? fmt(pre) : null, "tok/s"),
+    fact(T("prefill", "Prefill"), fmt(t.prompt_per_second), "tok/s"),
     fact("Output", num(r.output_tokens) ? fmt(r.output_tokens) : null, "tok"),
     fact(T("decode", "Decode"), rate(r.decode_tok_s), "tok/s"),
     fact("Per token", num(t.predicted_per_token_ms) ? t.predicted_per_token_ms.toFixed(2) : null, "ms"),

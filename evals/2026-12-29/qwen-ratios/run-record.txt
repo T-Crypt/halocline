@@ -1,0 +1,15 @@
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7 and 10-15. One RTX 4090, 450 W.
+Contributor machine, not the reference host. Release, CUDA sm_89, CUDA 13.5.79, GCC 16.2.1.
+BUILD_TESTING=ON, WERROR=ON. All engines use the source tree of 6176ea145a1acfe2820bd1fa686607c3797f2dbe.
+The diagnostic builds replace only commands.cpp.o in libserve_shared.a before linking.
+manifest.json records flags, SHA-256 hashes of the source inputs, archive members and each executable.
+The r1024w1 binary is identical to the unmodified PR binary:
+167cb51e49b3a14d549e5cfbbce74536e929e30d228e6dce79fbd9a88a1000e4
+The pack and profile inputs match ../qwen-scheduling/run-record.txt.
+Dense: qwen38-27b.halo, 18622458969 bytes.
+Flash-Next: QFN-UD-IQ4_XS-draft64.halo, 97645345643 bytes.
+Profile: data/profiles/qwen4exp-48x512.prof, SHA-256 c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50.
+Each native engine starts once and serves staggered then mixed. See ../qwen-scheduling/cases.py for its arguments.
+starts.jsonl records launch arguments, UTC, free memory, load, service start, restart count and recovery for each group of launches.
+QWEN denotes the PR checkout, EVAL the scripts, TRIAL the builds, PACKS the models and OUT the run directory.
+The restart counter increments once per lease, not once per engine. Later launches can already see that increment.

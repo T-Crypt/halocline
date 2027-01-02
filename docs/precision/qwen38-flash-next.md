@@ -60,3 +60,10 @@ K 6144 for the parity test, so the FP8 prompt product decodes to FP16 and runs F
 - The weight quant's share of the KLD is not isolated. The four KV formats span 0.0065 KLD and the whole build reads
   0.0820 ([`halocline-kv-kld`](../../evals/2026-11-17/halocline-kv-kld/)).
 - The `hc_*` BF16 cast is interim.
+
+## Packed prompt reads
+
+The [paired decode check](../../evals/2027-01-01/qwen-060-device/) compares serial generation with two packed prompts and separate continuation requests.
+With INT8 KV and fixed expert placement, serial and packed reads scored PPL 3.2327 and 3.2314.
+Mean KLD against BF16 was 0.08170 and 0.08185 respectively. Top-1 agreement was 90.50% and 90.45% on the same 100 chunks.
+The top prediction differed between paths on 885 of 25,500 rows. The paired interval for mean KLD change includes zero.

@@ -112,3 +112,10 @@ the 262K profile's gate, which uses the same bases ([`halocline-long-context`](.
 
 Rotated 4-bit K and V at 261,119 has not run: that protocol needs 262,152 cells, past the model's 262,144. The profile
 itself serves 262,144 and found a needle at 252,483 tokens.
+
+## Packed prompt reads
+
+The [paired decode check](../../evals/2027-01-01/qwen-060-device/) compares serial generation with two packed prompts and separate continuation requests.
+With INT8 KV, serial and packed reads scored PPL 6.7336 and 6.7334 on the same 100 chunks.
+Mean KLD against BF16 was 0.00582 and 0.00583 respectively. Both had 96.67% top-1 agreement after rounding.
+The top prediction differed between paths on 312 of 25,500 rows. The paired interval for mean KLD change includes zero.

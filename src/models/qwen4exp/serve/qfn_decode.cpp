@@ -1,5 +1,6 @@
 // src/models/qwen4exp/serve/qfn_decode.cpp - Flash-Next's side of the window loop: verify windows, drafts, adaptive rounds.
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "halo/platform/file.hpp"
 #include "qfn_request.hpp"
 #include "../../../program/serve/decode_loop.hpp"
 
@@ -9,14 +10,14 @@ namespace {
 // --draft-log FILE: one line per window (T, accepted, draft probabilities, ms) for draft-policy study
 FILE* draft_log_file() {
     static FILE* const f = halo::core::diagnostics().draft_log.empty() ? nullptr
-        : std::fopen(halo::core::diagnostics().draft_log.c_str(), "a");
+        : halo::platform::open_file_utf8(halo::core::diagnostics().draft_log, "a");
     return f;
 }
 // spec_log: per window, the target's sampling distribution at each verified row beside the draft head's top-4
 // of the draft that row checks, for offline tree-draft studies (written next to --draft-log as FILE.tk)
 FILE* tk_log_file() {
     static FILE* const f = halo::core::exp_flag("spec_log", 0) != 0 && !halo::core::diagnostics().draft_log.empty()
-        ? std::fopen((halo::core::diagnostics().draft_log + ".tk").c_str(), "a") : nullptr;
+        ? halo::platform::open_file_utf8(halo::core::diagnostics().draft_log + ".tk", "a") : nullptr;
     return f;
 }
 }  // namespace

@@ -987,7 +987,8 @@ void chunk_start(Model& m, SessionState& st, const int32_t* tokens, const float*
     if (mtp_cache(st)) cudaMemcpyAsync(b.cat, b.tmp, (size_t) T * H * sizeof(float), cudaMemcpyDeviceToDevice, s);
 }
 
-void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps, bool read_last) {
+void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps,
+                  bool read_last, std::span<const BatchSeg> parts) {
     const Geometry& g = m.g;
     const Weights& w = m.w;
     const cudaStream_t s = st.stream;
@@ -1007,21 +1008,45 @@ void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1
                 return;
             }
     };
-    prefetch_from(l0);
+    const bool packed = !parts.empty();
+    const BatchSeg single{&st, T, pos};
+    if (!packed) {
+        parts = {&single, 1};
+        prefetch_from(l0);
+    }
+    ChunkScratch& b = m.cs;
+    float* const x = b.x;
+    int32_t* const positions = b.pos;
+    int32_t* const bounds = b.bounds;
     size_t next_target = 0;
     if (taps)
         while (next_target < taps->target_layers.size() && taps->target_layers[next_target] < l0) ++next_target;
     for (int il = l0; il < l1; ++il) {
         const Layer& L = w.layers[(size_t) il];
         const bool unread = il == g.n_layers - 1 && !last_read;
-        if (L.kind == Mixer::Gdn) {
-            chunk_gdn(m, st, L, m.gdn_index[(size_t) il], T, s);
-        } else {
-            const int ai = m.attn_index[(size_t) il];
-            chunk_attn(m, L, st.kc[(size_t) ai], st.vc[(size_t) ai], T, pos, s, st.kq[(size_t) ai], unread,
-                       st.far_kv[(size_t) ai], st.k8v4[(size_t) ai], st.q4[(size_t) ai]);
-            if (!unread) prefetch_from(il + 1);
+        int row = 0;
+        for (size_t j = 0; j < parts.size(); ++j) {
+            const auto& part = parts[j];
+            SessionState& owner = *part.st;
+            if (packed) {
+                b.x = reinterpret_cast<float*>(bf(x) + (size_t) row * g.n_embd);
+                b.pos = positions + 3 * row;
+                b.bounds = b.tok + 2 * j;
+            }
+            if (L.kind == Mixer::Gdn) {
+                chunk_gdn(m, owner, L, m.gdn_index[(size_t) il], part.T, s);
+            } else {
+                const int ai = m.attn_index[(size_t) il];
+                if (packed && !unread) stage_prefetch(m, owner.far_kv[(size_t) ai], part.pos, s);
+                chunk_attn(m, L, owner.kc[(size_t) ai], owner.vc[(size_t) ai], part.T, part.pos, s,
+                           owner.kq[(size_t) ai], unread, owner.far_kv[(size_t) ai], owner.k8v4[(size_t) ai], owner.q4[(size_t) ai]);
+                if (!packed && !unread) prefetch_from(il + 1);
+            }
+            row += part.T;
         }
+        b.x = x;
+        b.pos = positions;
+        b.bounds = bounds;
         if (unread) break;
         chunk_ffn(m, L, T, s);
         if (taps && next_target < taps->target_layers.size() && taps->target_layers[next_target] == il)
@@ -1040,10 +1065,9 @@ void chunk_tap(Model& m, SessionState& st, int T, const BlockDrafter& taps, size
     if (j > 0) kernels::add_scaled(b.dacc, b.tmp, nullptr, (int64_t) T * H, s);
 }
 
-void block_ctx_chunk(Model& m, SessionState& st, const float* dacc, int n, int64_t pos) {
+void block_ctx_chunk(Model& m, SessionState& st, const float* dacc, int n, int64_t pos, cudaStream_t s) {
     const BlockDrafter& bd = m.w.dflash;
     ChunkScratch& b = m.cs;
-    const cudaStream_t s = st.stream;
     const int H = m.g.n_embd;
     kernels::rms_norm_rows(dacc, bd.hidden_norm, b.xn, n, H, bd.eps, s);
     chunk_act(m, b.xn, bd.layers[0].k.type, H, n, s);
@@ -1060,13 +1084,12 @@ void block_ctx_chunk(Model& m, SessionState& st, const float* dacc, int n, int64
     }
 }
 
-bool chunk_finish(Model& m, SessionState& st, int T, int64_t pos, std::string& err) {
+bool chunk_finish(Model& m, SessionState& st, int T, int64_t pos, cudaStream_t s, std::string& err) {
     const Geometry& g = m.g;
     const Weights& w = m.w;
     ChunkScratch& b = m.cs;
-    const cudaStream_t s = st.stream;
     const int H = g.n_embd;
-    if (m.o.drafter == Drafter::Block) block_ctx_chunk(m, st, b.dacc, T, pos);   // the chunk's rows become its context
+    if (m.o.drafter == Drafter::Block) block_ctx_chunk(m, st, b.dacc, T, pos, s);
     if (!cuda_ok("dense chunk", err)) return false;
     if (!mtp_cache(st)) return true;
     // the drafter's pairs (main's normed row at cell c, the input row at c + 1): the waiting tail first
@@ -1078,7 +1101,7 @@ bool chunk_finish(Model& m, SessionState& st, int T, int64_t pos, std::string& e
     // the embeddings moved past the normed rows: emb rows [T][H] at b.cat, normed rows at b.hn (+H when no tail)
     const int n = tail ? T : T - 1;
     if (n <= 0) return true;
-    return mtp_chunk(m, st, tail ? b.hn : b.hn + H, nullptr, tail ? b.cat : b.cat + H, n, tail ? pos - 1 : pos, err);
+    return mtp_chunk(m, st, tail ? b.hn : b.hn + H, tail ? b.cat : b.cat + H, n, tail ? pos - 1 : pos, s, err);
 }
 
 bool forward_chunk(Model& m, SessionState& st, const int32_t* tokens, const float* rows, int T, int64_t pos,
@@ -1086,7 +1109,39 @@ bool forward_chunk(Model& m, SessionState& st, const int32_t* tokens, const floa
     if (!m.ensure_chunk(err)) return false;
     chunk_start(m, st, tokens, rows, T, pos3);
     chunk_layers(m, st, T, pos, 0, m.g.n_layers, m.o.drafter == Drafter::Block ? &m.w.dflash : nullptr);
-    return chunk_finish(m, st, T, pos, err);
+    return chunk_finish(m, st, T, pos, st.stream, err);
+}
+
+bool forward_prompts(Model& m, std::span<const BatchSeg> parts, const int32_t* tokens, const int32_t* pos3, std::string& err) {
+    if (!m.ensure_chunk(err)) return false;
+    SessionState& lead = *parts.front().st;
+    int32_t bounds[2 * kBatch]{};
+    int rows = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        bounds[2 * i + 1] = parts[i].T;
+        rows += parts[i].T;
+    }
+    chunk_start(m, lead, tokens, nullptr, rows, pos3);
+    // The embedding gather has consumed the token buffer. Each mixer needs its own MMQ row bounds.
+    static_assert(kChunk >= 2 * kBatch);
+    auto& b = m.cs;
+    if (cudaMemcpyAsync(b.tok, bounds, 2 * parts.size() * sizeof(int32_t), cudaMemcpyHostToDevice, lead.stream) != cudaSuccess) {
+        err = "dense: the prompt bounds upload failed";
+        return false;
+    }
+    chunk_layers(m, lead, rows, 0, 0, m.g.n_layers, m.o.drafter == Drafter::Block ? &m.w.dflash : nullptr, false, parts);
+    const auto base = b;
+    size_t off = 0;
+    for (const auto& part : parts) {
+        b.x = reinterpret_cast<float*>(bf(base.x) + off);
+        if (base.cat) b.cat = base.cat + off;
+        if (base.dacc) b.dacc = base.dacc + off;
+        const bool ok = chunk_finish(m, *part.st, part.T, part.pos, lead.stream, err);
+        b = base;
+        if (!ok) return false;
+        off += (size_t) part.T * m.g.n_embd;
+    }
+    return true;
 }
 
 bool block_ctx_window(Model& m, SessionState& st, int n, int64_t pos, std::string& err) {
@@ -1228,14 +1283,12 @@ bool block_draft_batch(Model& m, SessionState* const* sts, const int32_t* anchor
     return cuda_ok("block drafter", err);
 }
 
-bool mtp_chunk(Model& m, SessionState& st, const float* hid, const int32_t* tok, const float* emb, int n, int64_t c0,
-               std::string& err) {
+bool mtp_chunk(Model& m, SessionState& st, const float* hid, const float* emb, int n, int64_t c0,
+               cudaStream_t s, std::string& err) {
     const Geometry& g = m.g;
     const Mtp& d = m.w.mtp;
     ChunkScratch& b = m.cs;
-    const cudaStream_t s = st.stream;
     const int H = g.n_embd;
-    (void) tok;
     // the input [n][2H] goes to b.qkv-sized phase memory: b.g holds n_ff >= 2H floats per row
     float* cat = b.g;
     mtp_input(m, emb, hid, cat, n, s);

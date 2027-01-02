@@ -1,0 +1,684 @@
+{
+  "revision": "6176ea145a1acfe2820bd1fa686607c3797f2dbe",
+  "base_engine": "167cb51e49b3a14d549e5cfbbce74536e929e30d228e6dce79fbd9a88a1000e4",
+  "inputs": {
+    "commands.cpp": "a7dbdcfd3a061d122acc2c1454fa75e3da9dd7022fa5e68f334b836f8e4f10d2",
+    "policy_test.cpp": "b7e4b43852035f18628fc424bf0985e52519eabf56809501d2361ced2769c6c1",
+    "policy_test.o": "9aac4bae8eb5b9230d991bcbcb064dfca31b8db63b52eb08a6dd6c6ab75107eb"
+  },
+  "original": [
+    [
+      "commands.cpp.o",
+      "deae4dbb2f95f59aab01866b7ed637b1ca41106c6b5617bfa3b86f1f518546b1"
+    ],
+    [
+      "probe_rates.cpp.o",
+      "c540c6e1020e4e17a0fab71368d0206ac5ae5c7f8fab05c9308e9fae45decc82"
+    ],
+    [
+      "protocol.cpp.o",
+      "85ba1338386089e607b443692e38b012db87273db4e53c5ed3f8e592da19d642"
+    ],
+    [
+      "runtime.cpp.o",
+      "213c0dee00bc3098f7561db19fe032aad6fdaec737bb8962018d9acd627366cd"
+    ],
+    [
+      "request.cpp.o",
+      "c63480d941ba19ba71804d5a38bbe7576092bc6e61c57bb4de0b213421de8c5d"
+    ],
+    [
+      "request_finish.cpp.o",
+      "d47b0c8288e56a3f80dfcec4f8b9089e5a04ea6feedf7a73ae6e218c2a60a4ab"
+    ],
+    [
+      "request_image.cpp.o",
+      "cb166e78e7cbbed6194752abd2f57de846f758a4b1859f36541dc70d58c78ba1"
+    ],
+    [
+      "request_parse.cpp.o",
+      "444216daac29d725d488e9686601149daac76c02edb4880a8bf6a92b7a1ff58d"
+    ],
+    [
+      "request_prefill.cpp.o",
+      "3ad86d35904847644a15adda09e5812cc50b267d70d41f81688cd78a44c8e21b"
+    ],
+    [
+      "request_restore.cpp.o",
+      "116880c39b21831db10db29897aee7182d05431292767783c13c3c572e0b0fdb"
+    ],
+    [
+      "prompt_handles.cpp.o",
+      "7890f1541eeb03ecd5d73688a12161542a8cf9d29c3b2a860b36fd6a4a8a7749"
+    ],
+    [
+      "session_engine.cpp.o",
+      "27aa80e5905710763b67f5e83c75a517b270ad8db52b8fead82e1fceccc2e77d"
+    ],
+    [
+      "tokens.cpp.o",
+      "f6ce5357709d2924e59516f18144db3ab9cb4ceb7d77f3400ae0e55bce4fbbaa"
+    ],
+    [
+      "help.cpp.o",
+      "ba975da2c4d77741089ade963c7ccf73d76226996dafabbeb325c75612d5d0a7"
+    ]
+  ],
+  "arms": {
+    "drain": {
+      "parameters": [
+        0,
+        0,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=0",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "7484a350cba99299078860cfe5119e42dea3840fb62d910a6a44555e1e289354",
+      "archive": "6929d804dcee1f601e70b6eb75db5d5a8eb5fb2d594ef17a6ff241fbc1375f6b",
+      "exe": "06a32f73ef78e4c0c6b935ec7bc4f6cf46185a1eb81c72d298e75c0dae365380"
+    },
+    "r512w1": {
+      "parameters": [
+        512,
+        1,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=1",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "8ef3a282365a932b2139b4f5e28b9e89e2f6ca571ca27296543d7b422577a11e",
+      "archive": "b8d69f5b8c101803b47d7e5973163e44c164ea16860aeb924c17aa8894cabf15",
+      "exe": "a1646f83b850e0850cfb3f6312bc0e378a576b6311e7332bef597c4eb4e405fe"
+    },
+    "r512w2": {
+      "parameters": [
+        512,
+        2,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=2",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "d0c2cc883ebec28b6a17146ad7d2ff1d2b1e42aa733eeb5fec7409d8e74ddeca",
+      "archive": "d0b149686d626acd1b6fd4347ad34ce1419707757704909f9c0d14f4eac40bf4",
+      "exe": "418abd1f7c02b3618754164fb1cddd3e04e431389e9364e95d7d8dddeec19b1e"
+    },
+    "r512w4": {
+      "parameters": [
+        512,
+        4,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=4",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "6e7f12060324a3c6aa53ded33e81a8b85b0acf4c2b80a6abcf7de8aeb6bd5e63",
+      "archive": "2ec710a473ce0358ba65893cd37cc79f1e0d064049a71f35f78694ca3ba5be8c",
+      "exe": "987177087030f4ab69e2c14582e71c04705e3a87b8f539b27a6d227a1bc3964d"
+    },
+    "r512w8": {
+      "parameters": [
+        512,
+        8,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=8",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "cb782fce14bc30a37dab813364243ff7eff11c51d427b6e924149c058d02e40f",
+      "archive": "e11f484455fc1e1122080cbaed260dab70222f3936c6a6aaf5bfd35633cd41fb",
+      "exe": "07ca858d681d8ba37b14e1ea7294c30c2c2a326daf0dd8ac080ae6989656a8cb"
+    },
+    "r512t125": {
+      "parameters": [
+        512,
+        0,
+        125
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=125"
+      ],
+      "member": "0b4821fbf362f3f0f4226871f08e9b816a98429c79b1f06020f07a5d8b49852e",
+      "archive": "f6312951f261ea946d284bedf0a101f9c35b06ea3c23467bf0e116c7e9790a25",
+      "exe": "1301ae4000e677c5dcaafa3a198f567fd8423e39803edfe22dc91af6c34a58a8"
+    },
+    "r512t250": {
+      "parameters": [
+        512,
+        0,
+        250
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=250"
+      ],
+      "member": "fb6cf56dc120f5e0efaa82826a9638cdd7929d9d3f2bbd8c1103e0e83252bf48",
+      "archive": "65c22c78b57dae155d946d94f724782a3f4fdcd2eb92be5ef3f47326843b1125",
+      "exe": "3115a7ccf8fca55e426e6fc36fb0894ac8cc7368be34080195d1b6fac087c1bd"
+    },
+    "r512t500": {
+      "parameters": [
+        512,
+        0,
+        500
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=500"
+      ],
+      "member": "387dfaa2441f7fd94cdbc30b43660244b8e37ddae79763be95cef26d7bab40cd",
+      "archive": "f7b661e58f71da6d51ed0134a6dcc641a544eac0eada9cb493c4258cb9126762",
+      "exe": "059d86a2d4d2c275b76af423d6b039fd6d3cc91732d8212eff2f9d68cf410b6b"
+    },
+    "r512t1000": {
+      "parameters": [
+        512,
+        0,
+        1000
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=512",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=1000"
+      ],
+      "member": "4eecdb6f5b6634eb72ed16505af26bd81f572757efd563ff502fe019f93b299b",
+      "archive": "4384230a2347d0eadf951793e4df498f4b418cce53047dd7d130d57fbd200099",
+      "exe": "c95bc2e1a0654c9ac1d57ef1a2007604554347add471fa14eed7ed71c77121f4"
+    },
+    "r1024w1": {
+      "parameters": [
+        1024,
+        1,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=1",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "deae4dbb2f95f59aab01866b7ed637b1ca41106c6b5617bfa3b86f1f518546b1",
+      "archive": "a79787fea74d96aa28eec64227e473a4ddd37d812de20a23be64c6945601df0e",
+      "exe": "167cb51e49b3a14d549e5cfbbce74536e929e30d228e6dce79fbd9a88a1000e4"
+    },
+    "r1024w2": {
+      "parameters": [
+        1024,
+        2,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=2",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "6544262cd5831b8306206a4333cf8c1791982962b43825bafcc14c44a85106e2",
+      "archive": "8f69e005b81e8c5d65d5e9ae653747b668189bb9d178740d65af7307dbbfa819",
+      "exe": "d5b4265e032e2c89738d9101ca98fb9b7edd75c32118fb9eb5af71b66e07317d"
+    },
+    "r1024w4": {
+      "parameters": [
+        1024,
+        4,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=4",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "65f230cd285d56594509ec2d60b8cc151b834d8b4c0125761244db3dd5373f7d",
+      "archive": "17fc824024c845e5671abcde694afc5dd545cfcea4dfe726faf611a17f31aee8",
+      "exe": "925d88ac24e0a62112ee8cb558ebc360ac9ca5af093cfc3bb188ae27cc025915"
+    },
+    "r1024w8": {
+      "parameters": [
+        1024,
+        8,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=8",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "e7252611cca6d6ae260ca213c161cd8a6716f5e60a070d3293041ca2091fd801",
+      "archive": "a18302efd9c0998c28c970d4a31e1a8a6473cb2250933bc9449a9bd9bf1b8d72",
+      "exe": "272ae972e5494c7d63b694ee976a5162913183fe0c214d30fceffed7765984db"
+    },
+    "r1024t125": {
+      "parameters": [
+        1024,
+        0,
+        125
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=125"
+      ],
+      "member": "b1ddfb44d2ac57137012caf2f7a4e159ef11e554531a9d16f0a43dc496eac3e8",
+      "archive": "38bfe9faefe80d80bee962b175a1232827b676c1ff766c361f180baa51797497",
+      "exe": "e64afe63153182bf8972067ee1e09a24f06de7f65e993104c3b229f90bd8c8ee"
+    },
+    "r1024t250": {
+      "parameters": [
+        1024,
+        0,
+        250
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=250"
+      ],
+      "member": "9b3ee6a61b9a66f4f490ad200c636eb8b01d1d09033e0c5f17bc9f5a672db9e1",
+      "archive": "487173cc1953c12c7f5bd3660784bc4dcf1e15891aff61c0fbeaee159f0f90ea",
+      "exe": "56d1d717cc49af81f35999e7a8d67a807cafa9c3b19035b86aba9ae231a1cb9e"
+    },
+    "r1024t500": {
+      "parameters": [
+        1024,
+        0,
+        500
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=500"
+      ],
+      "member": "87f0e23b21ddd656e7d4bd91cab764985fc5396a550875b1294a6e7dcf8cd11c",
+      "archive": "19413594ef2dc52feb0a5fe0819b27ef4d1546ea720885c656c7c97891e91f7e",
+      "exe": "949a3eb239a1c4c2cadb8e3b5ead381ade33189ddc368bc94c461cff15ab3252"
+    },
+    "r1024t1000": {
+      "parameters": [
+        1024,
+        0,
+        1000
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=1024",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=1000"
+      ],
+      "member": "941a5e0ce39605caeef34a39787914faa45f263a0c5bd94ff99484fca31db785",
+      "archive": "67ed7dcb39e757d89d4ab97ae6362fdacf213fc575163c6ffd87a25c5fbb75c4",
+      "exe": "de11149ba6f955ce05b55480593f3353a1219f36e05749b797c3368cbb3e43aa"
+    },
+    "r2048w1": {
+      "parameters": [
+        2048,
+        1,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=1",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "01ece7c9f672128db5cc934fe13d431484b89f28588854018a34aa857eb38e77",
+      "archive": "33dc195b20dba92adef72d5e78eb0d7dfa201999bd75f411e493c34d7017c3d3",
+      "exe": "3cb9106ffba951fc377de5354d88beffbba21d0bad7e3c0d2b707700c06b6575"
+    },
+    "r2048w2": {
+      "parameters": [
+        2048,
+        2,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=2",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "35b621439d92e4074e6ee877e0132c49f44ce300eee71d0f842d89a5a088408f",
+      "archive": "52f0e3d21fbd1198b0fa56f87e2dfcf1527b1c49e1870db837125f442a08ecc6",
+      "exe": "6cc3cd5bdd1eecde0e4918f53c07ff764bf1ceac0b50a152951065d82cb32f79"
+    },
+    "r2048w4": {
+      "parameters": [
+        2048,
+        4,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=4",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "2d656a0eb858a80a39d65d8a785a6c3fcae3552b7de7aba65f8924a53d5b11b3",
+      "archive": "7a64543acf725ebb4f485febc7760f6e7e1b3c297a93beede4fd76ea122983ea",
+      "exe": "85ebc1dc358be72692411fcfb13853e4bda25f24e98d38a5f485d9d7d2696627"
+    },
+    "r2048w8": {
+      "parameters": [
+        2048,
+        8,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=8",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "fef1bbe2cdf25160a0a101aa40cb1aca2cf2da6cb16630157703d70df6ad062d",
+      "archive": "62a95be3e64ca01b1aba1844200a823574b8878cd9867f62f1692b88ac4d6487",
+      "exe": "51d88f088902438a25eacf531a3ce8f2606c20c2603100e008f48355e00062d8"
+    },
+    "r2048t125": {
+      "parameters": [
+        2048,
+        0,
+        125
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=125"
+      ],
+      "member": "378506187a07e501aaca0e29c960b68ea8f83280745afd804c93ab9eb53ca2c9",
+      "archive": "743f93f4ffd8cf81a5c0720a017d0fce2d7d67a6df02c82feb03c6ce75ca0b81",
+      "exe": "8db7428a0a69bd9046296721e2b910430e2319769eb468c9d158765a4df1ad9f"
+    },
+    "r2048t250": {
+      "parameters": [
+        2048,
+        0,
+        250
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=250"
+      ],
+      "member": "d374db2a00856e46cd35b70310f18654a36b0d2b997a4c2c34785407e4ffc031",
+      "archive": "e49c3208ea044d7a78313a98af6e941f7ae93d5b8dbfaeed85c47706af4b5ba2",
+      "exe": "45b791695763ee2f95065e7afbd8a35990acfce5a85c9fbeb89ac6b4bcc5cb0d"
+    },
+    "r2048t500": {
+      "parameters": [
+        2048,
+        0,
+        500
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=500"
+      ],
+      "member": "52bc906690ce858ec51d7596ea0323ec65efbac5751cc888a2382ecb1578d3a3",
+      "archive": "cea1d264465eb68c54d4cba6e2453c9a129c9957af0f68ce25df9d8c05ccd4e0",
+      "exe": "9d7e175e8d6187ef966a91071082e4afed682f6709fe58de8cb0a366584da9d7"
+    },
+    "r2048t1000": {
+      "parameters": [
+        2048,
+        0,
+        1000
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=2048",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=1000"
+      ],
+      "member": "37808518529928da9e9d05fe88e4c585987d8b71b06ba8cc17b6f84aeee173ed",
+      "archive": "ed8395c2d0b324c77cb25adda805b4c96338e92089a17172bcdd5ebc3dcedc13",
+      "exe": "a67cafbb7d591bc3e94508f222753dd84ad2d88c128636bcc74dcb000fad3535"
+    },
+    "r3072w1": {
+      "parameters": [
+        3072,
+        1,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=1",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "798894686b1ad51dcb91213c0baedcefbca2ae8c25e3503c856beb7a490ee50d",
+      "archive": "b4e9a9e817d254921361f14844419f059f9f64f94885d0bd1766da1c21360494",
+      "exe": "846f464d30113ff92189f8e6f32b68ecb1321f442f04cbc6f3afb2f658c7b7b4"
+    },
+    "r3072w2": {
+      "parameters": [
+        3072,
+        2,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=2",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "00adc4ec2074b0e2d8379471f893da93f72b743ba26f6f9331b5346f3814cb27",
+      "archive": "91d7fbe654f52c5377d806475e61ca4db8f06a0f696807a85bfc58a1c56a55c0",
+      "exe": "fc07b5fe2a1da235fdadeffb7229b92fce62c6f1826a391ed6894a5787f3f8f2"
+    },
+    "r3072w4": {
+      "parameters": [
+        3072,
+        4,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=4",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "d86c7f8e02ae093f82d98f465cbf62949e472c57ba9954a9c20ca390f9fcd836",
+      "archive": "4dd47d2f7befe7dcaee289e418e559a9c839b9a8ccdaf58c576b18f420825d1f",
+      "exe": "baf2413d90dcd5e29dab411b0d2ff5cd8123c5eb2ad39097cf1dc62706fbd87d"
+    },
+    "r3072w8": {
+      "parameters": [
+        3072,
+        8,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=8",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "9c5d023fc4185b27e0832888e4501f677cb62ef99f8e6b615ea97af948c7b4b1",
+      "archive": "7dd155f432f3596360576384295b761afbadb7b7eb73629b48ba3deb915a67a7",
+      "exe": "caa1041c8e253e8b5cdb269f9e768f4aab0766a8c65d511b210a6aa7097c7d32"
+    },
+    "r3072t125": {
+      "parameters": [
+        3072,
+        0,
+        125
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=125"
+      ],
+      "member": "b08a630f7a465a8f7a07bfc92e7d1380a038bbf3365d92ee8a00bf2d6695c2d3",
+      "archive": "31baae4125cd7d2a5248b5ce1bd55ce057eeb64a6e5ec560c07787958101bd87",
+      "exe": "17d91625b8831502450edced60f8fd7298c1ab4fd07a825bb224c6706f1450c3"
+    },
+    "r3072t250": {
+      "parameters": [
+        3072,
+        0,
+        250
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=250"
+      ],
+      "member": "d77215137e1eb38df816a33f594055a100d162befb38e1bf6747dbf21f3b4462",
+      "archive": "57319486c53521030b75f15a1dfd01c8d88ea751745602e25227628ed22ec0be",
+      "exe": "c661348ddaafa976e50faf3bda12b42c34424e5d3e24e9eb4b237391c6ed6cd8"
+    },
+    "r3072t500": {
+      "parameters": [
+        3072,
+        0,
+        500
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=500"
+      ],
+      "member": "dec7e9c8d88154b9288f887e988563f40bd5e56311ad7992b4c21f3f1a30e4fd",
+      "archive": "529a338760329cdb97a81e3ba2c166af536e0987e7d9636250f2ea4a8309e603",
+      "exe": "78343240c90eebd3dc39525f2333c34c6c4e39225f27329d78363594aca95902"
+    },
+    "r3072t1000": {
+      "parameters": [
+        3072,
+        0,
+        1000
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=3072",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=1000"
+      ],
+      "member": "bde1b09af75f246441c99d122330fffcbc4228ebcd83ec5482eae533cd2622c1",
+      "archive": "62002307183dcadcf0e8c859a7a115105386c2bb69e0884e9c2de97390006722",
+      "exe": "b1655d5b34313687b6863a3d8bdaf1fc4effbc5d822352a61d11c4e14bae64f0"
+    },
+    "r4096w1": {
+      "parameters": [
+        4096,
+        1,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=1",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "dafcc0c6d81288201c47ee040e945447221793651f3a89caa99ee1fea24f8c21",
+      "archive": "c785d3c16ffc33f565c2432bd4d0ab55f2db2175850006a438b44510c43bbf3b",
+      "exe": "ffda85dadf7a3e0a8e5a46c04acbe965dea3a5f6209e8b20b4186150df966273"
+    },
+    "r4096w2": {
+      "parameters": [
+        4096,
+        2,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=2",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "c42219f502fec78e396535b1c2e86d88151ab353568c7db09dd3f02d48794490",
+      "archive": "b2e52b114790b8b47437bcc520ad61b35117c38db7b25502db5554afa2b9a5f4",
+      "exe": "cdbe158153f1570e092c8c9c9ce2ab4848e56f7fed6695f36fbb7173d3192e60"
+    },
+    "r4096w4": {
+      "parameters": [
+        4096,
+        4,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=4",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "0172702b6743fa7a17594df0df7b3e690d15ebc7422723002046de2a9e2a9cf4",
+      "archive": "0c9bcd30919cd6879b4d99b1eb90d0a2e552d296c80e10015cd89f9132693daf",
+      "exe": "e70fa6bd0bd7f41597afd64b1dc1ff924aab977d12e61de7cb4df44c136812df"
+    },
+    "r4096w8": {
+      "parameters": [
+        4096,
+        8,
+        0
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=8",
+        "-DTRIAL_PERMILLE=0"
+      ],
+      "member": "c6ec894ff245552e872e730bee9ee95785ad80a2e0d3c2ff5b89bbe697e55187",
+      "archive": "4185f2d813c3ae6c3a874089a6ee852797485b8aa55e16815eb7a18eb4e569fe",
+      "exe": "fbed47b8763af7ba939e31dc1f23764f307c16d14b32ae080a3cb7938af6f903"
+    },
+    "r4096t125": {
+      "parameters": [
+        4096,
+        0,
+        125
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=125"
+      ],
+      "member": "1a8465e2270449905b3e26240ee10168aacad013d46dad135c57228362a69b22",
+      "archive": "85c4fca3c1cc99813cef5a1ff6b1dce2ac3878c3fa372e586d8304c560ffcedb",
+      "exe": "5c170ee6f65549cb9074b3ef779788d44792417d76c0bd8083241cc027aced35"
+    },
+    "r4096t250": {
+      "parameters": [
+        4096,
+        0,
+        250
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=250"
+      ],
+      "member": "e2d86e23a6ffebde3a8c49cc79e32ac606652571af2d5d8a88d4c2841c2c52ae",
+      "archive": "6994710a6134c81090289c6962780c9458897104595a9996b4582d63f81f8353",
+      "exe": "c15dc1a94d208d1b147a502aaab3ccbc3117fc6b4f35d21c7782366dbfa7b048"
+    },
+    "r4096t500": {
+      "parameters": [
+        4096,
+        0,
+        500
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=500"
+      ],
+      "member": "2da06923027fce5bc9da92cd22fb9aae43a2757d9907b4219a5651614b7278dc",
+      "archive": "2946b4b54292c7331dbc21e1c31d424a75972ca950a57a5190840fd5c20019fc",
+      "exe": "57caa2124a73a73e3c7cc89ad950bf8fe1b7522d47b77782a32e1fa9131390d3"
+    },
+    "r4096t1000": {
+      "parameters": [
+        4096,
+        0,
+        1000
+      ],
+      "flags": [
+        "-DTRIAL_ROWS=4096",
+        "-DTRIAL_WINDOWS=0",
+        "-DTRIAL_PERMILLE=1000"
+      ],
+      "member": "9b367a9e839331240b5271b002fa191778db1bede0111d5b6279f62f410d4c21",
+      "archive": "0c0190b09b1e194a34ba6306e156e8cf107e60272d4dc81e0c84aeb88dc5321f",
+      "exe": "80a921ce442076a72f4a419c1fc0f2ede2b2f1b2b8cbabe290e150a48f5a776c"
+    }
+  }
+}

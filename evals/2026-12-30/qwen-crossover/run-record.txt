@@ -1,0 +1,15 @@
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7 and 10-15. One RTX 4090 at 450 W, sm_89.
+Release, GCC 16.2.1, CUDA 13.5.79, WERROR=ON, BUILD_TESTING=ON.
+Measured source: 6176ea145a1acfe2820bd1fa686607c3797f2dbe with diagnostic variants from ../../2026-12-29/qwen-ratios/.
+The binaries predate the later file-output and checkpoint edits. The measurements are not a rebuild of 5b0a9b5b.
+The original PR binary matches r1024w1: 167cb51e49b3a14d549e5cfbbce74536e929e30d228e6dce79fbd9a88a1000e4.
+Dense: Qwen3.8-27B UD-Q4_K_XL, qwen38-27b.halo, 18622458969 bytes.
+Sparse: Qwen3.8 Flash-Next, QFN-UD-IQ4_XS-draft64.halo, 97645345643 bytes.
+Profile: data/profiles/qwen4exp-48x512.prof, SHA-256 c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50.
+Both packs used INT8 KV. Flash-Next used 6,998 GPU expert slots with no adaptive swaps or SSD spill.
+starts.jsonl records native arguments, load, service start, restart count, recovery, probe and binary digest per job.
+BIN, PACK and PROFILE replace local paths. Several jobs can share one lease and recovery.
+Set TREE to a clean checkout at the measured revision with the Release Ninja build and prompt_match_test ready.
+Set DEST to a new directory outside that checkout. Run this command from the evidence directory.
+
+python3 -B ../../2026-12-29/qwen-ratios/build.py "$TREE" "$DEST" drain r1024w1 r1024t125 r3072w1 r4096w1 r4096t125 r4096t1000

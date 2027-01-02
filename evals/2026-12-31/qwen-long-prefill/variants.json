@@ -1,0 +1,52 @@
+{
+  "drain": {
+    "parameters": [
+      0,
+      0,
+      0
+    ],
+    "member": "7484a350cba99299078860cfe5119e42dea3840fb62d910a6a44555e1e289354",
+    "archive": "eafbe67c9f1d9ea7cc8e3c03ecbeb05235ff9a42c6223120a34a3841c98a7606",
+    "exe": "1326a67fc17c5bb987cef99d324ba1350464318628d77b8bdd87d3ed19da96ff"
+  },
+  "r1024w1": {
+    "parameters": [
+      1024,
+      1,
+      0
+    ],
+    "member": "deae4dbb2f95f59aab01866b7ed637b1ca41106c6b5617bfa3b86f1f518546b1",
+    "archive": "3fcecfc6b2d078b669cad3de06c8ab45762be3576a8e7f61746835e480b50e19",
+    "exe": "10ea7b5988ea0769ab515f35e8e57db7fa5accda1b76b0d8f190b0a162562014"
+  },
+  "r4096t125": {
+    "parameters": [
+      4096,
+      0,
+      125
+    ],
+    "member": "1a8465e2270449905b3e26240ee10168aacad013d46dad135c57228362a69b22",
+    "archive": "4ef703d8577aa57a83aaf56624cb697ab73375948e0444a68b46ddcd9be28ede",
+    "exe": "9543cc8e374f921420e497049a7077d6c877dad199bc5a5902cf4bb691449f48"
+  },
+  "r4096w1": {
+    "parameters": [
+      4096,
+      1,
+      0
+    ],
+    "member": "dafcc0c6d81288201c47ee040e945447221793651f3a89caa99ee1fea24f8c21",
+    "archive": "7db43d5c8b92cf8d5aabed2a020069955b5fdbc820df722382dd8253f2678117",
+    "exe": "c9e276d4198856ae0ed363b063c107dc86f4b8d877dc40fb29e61e18d1aa74ef"
+  },
+  "r8192t125": {
+    "parameters": [
+      8192,
+      0,
+      125
+    ],
+    "member": "3337d2f22518f42850ada7716d6d8633748543ca9a90247672139c6445ee9fc6",
+    "archive": "5ed6d3b0ccd4b958c05078e0ca7c4d140923d298348c139d71636dde1d1678c2",
+    "exe": "3ed92e2a4b10ce3ac650731269922fd9fe774af3497040ce5806f8d965667dfb"
+  }
+}

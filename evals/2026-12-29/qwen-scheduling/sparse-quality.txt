@@ -1,0 +1,13 @@
+chunks 100  rows 25500
+PPL 3.2244 +/- 0.0412   base PPL 3.2733   ln(PPL/base) -0.01504
+KLD mean 0.08159  median 0.01931  p99 0.9291  max 5.2817
+  per window (100): mean 0.08159  SE 0.00271  95% [0.07629, 0.08690]   (row-iid SE 0.00123, too narrow: rows inside a window are correlated)
+same top-1 90.37%   per window: 90.37%  95% [89.71, 91.04]   mean |dlogp| of the base top-1 0.14705
+
+Compared with the earlier packed run in ../packed-review/:
+rows 25500: identical 25500 (100.00%), same top-1 25500, max |dNLL| 0.000000, max |dKLD| 0.000000, first difference none
+changed top-1 0 of 25500 (0.00%)  95% [0.00%, 0.00%]  right to wrong 0  wrong to right 0  wrong to another wrong 0  total 0  direction sign-flip p=1.000
+|dNLL| median 0.000000  p99 0.000000  max 0.000000
+per window (100): dKLD mean +0.00000  SE 0.00000  95% [+0.00000, +0.00000]   sign-flip p=1.000   (row-iid: +0.00000 +/- 0.00000, z 0.00, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00000 95% [+0.00000, +0.00000]  p99 +0.00000 95% [+0.00000, +0.00000]
+truncation bias (mean KLD over chunk halves): first half A +0.08479 B +0.08479 dKLD +0.00000 (12700 rows); second half A +0.07843 B +0.07843 dKLD +0.00000 (12800 rows)

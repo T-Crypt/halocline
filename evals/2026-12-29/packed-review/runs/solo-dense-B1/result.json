@@ -1,0 +1,48 @@
+{
+  "actual_copy_answer": "101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132",
+  "admission": "ProcessEngine.generate",
+  "admission_wall_ms": 0.484516,
+  "command_tags": [
+    "BGEN"
+  ],
+  "decode_wall_ms": 858.899231,
+  "engine_decode_ms": 880.6,
+  "engine_info": {
+    "batch_prefill": 1,
+    "batch_slots": 4,
+    "slot0_solo": 1,
+    "slot_cache": 0,
+    "solo_any_slot": 1,
+    "text_prompt": 1
+  },
+  "engine_output_tokens": 128,
+  "engine_prefill_ms": 318.9,
+  "engine_prompt_tokens": 1025,
+  "exact_expected": true,
+  "expected_copy_answer": "101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132",
+  "first_token_id": 16,
+  "first_token_ms": 341.183832,
+  "first_token_text": "1",
+  "fixture": "solo/1025",
+  "generation_commands": [
+    {
+      "at_ms": 0.484516,
+      "slot": 0,
+      "tag": "BGEN"
+    }
+  ],
+  "max_context": 4096,
+  "max_new": 192,
+  "model": "dense",
+  "natural_stop_reason": "stop",
+  "output_length": 128,
+  "prefill_wall_ms": 340.699316,
+  "prompt_tokens": 1025,
+  "raw_trace": "trace.jsonl",
+  "reasoning": false,
+  "request_wall_ms": 1200.159688,
+  "slot": 0,
+  "status": "ok",
+  "temperature": 0,
+  "timing_basis": "prefill is first generation command to first token; decode is first token to last DONE/BDONE"
+}

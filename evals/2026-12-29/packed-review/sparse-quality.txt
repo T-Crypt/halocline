@@ -1,0 +1,13 @@
+Published serial control: evals/2026-12-27/qwen-prompt-batches/sparse-rows.tsv.xz
+Packed prefill followed by teacher forcing: sparse-packed.tsv.xz
+chunks 100  rows 25500
+PPL 3.2244 +/- 0.0412   base PPL 3.2733   ln(PPL/base) -0.01504
+KLD mean 0.08159  median 0.01931  p99 0.9291  max 5.2817
+  per window (100): mean 0.08159  SE 0.00271  95% [0.07629, 0.08690]   (row-iid SE 0.00123, too narrow: rows inside a window are correlated)
+same top-1 90.37%   per window: 90.37%  95% [89.71, 91.04]   mean |dlogp| of the base top-1 0.14705
+rows 25500: identical 2 (0.01%), same top-1 24597, max |dNLL| 3.516370, max |dKLD| 2.190838, first difference chunk 0 pos 256
+changed top-1 903 of 25500 (3.54%)  95% [3.24%, 3.87%]  right to wrong 381  wrong to right 380  wrong to another wrong 142  total 903  direction sign-flip p=1.000
+|dNLL| median 0.013544  p99 0.761015  max 3.516370
+per window (100): dKLD mean -0.00065  SE 0.00045  95% [-0.00154, +0.00023]   sign-flip p=0.925   (row-iid: -0.00065 +/- 0.00044, z -1.47, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean -0.00065 95% [-0.00154, +0.00023]  p99 -0.00004 95% [-0.03062, +0.05315]
+truncation bias (mean KLD over chunk halves): first half A +0.08541 B +0.08479 dKLD -0.00062 (12700 rows); second half A +0.07911 B +0.07843 dKLD -0.00068 (12800 rows)

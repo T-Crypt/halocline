@@ -171,6 +171,11 @@ if(BUILD_TESTING)
   target_link_libraries(qwen35_checkpoint_round_trip PRIVATE model_qwen35 ${_gpu_runtime_target})
   halo_gpu_test(NAME qwen35_checkpoint_round_trip COMMAND qwen35_checkpoint_round_trip)
   set_tests_properties(qwen35_checkpoint_round_trip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+  # real dense-Qwen sessions through the shared prefill-batch interface
+  add_executable(qwen35_prefill_batch_test tests/models/qwen35/prefill_batch_test.cpp)
+  target_link_libraries(qwen35_prefill_batch_test PRIVATE model_qwen35 ${_gpu_runtime_target})
+  halo_gpu_test(NAME qwen35_prefill_batch_test COMMAND qwen35_prefill_batch_test)
+  set_tests_properties(qwen35_prefill_batch_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   # the matrix types and shapes the 27B reads, and the re-convert refusal for a pack older than NVFP4_PLANES (host only)
   add_executable(qwen35_linear_types_test tests/models/qwen35/linear_types_test.cpp)
   target_include_directories(qwen35_linear_types_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -697,6 +702,13 @@ if(HALO_STDIN_STOP_MODEL AND Python3_Interpreter_FOUND)
                    ${HALO_STDIN_STOP_ARGS})
   set_property(TEST stdin_stop_test APPEND PROPERTY LABELS gpu)
   set_tests_properties(stdin_stop_test PROPERTIES TIMEOUT 600)
+endif()
+if(HALO_MODEL_QWEN4EXP AND Python3_Interpreter_FOUND)
+  add_test(NAME qwen4exp_batch_prefill_test
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/program/qwen4exp_batch_prefill_test.py
+                   --engine $<TARGET_FILE:halocline>)
+  set_property(TEST qwen4exp_batch_prefill_test APPEND PROPERTY LABELS gpu)
+  set_tests_properties(qwen4exp_batch_prefill_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
 endif()
 
 # the engine enforces a request grammar on what it samples (runs the real engine on a model pack:

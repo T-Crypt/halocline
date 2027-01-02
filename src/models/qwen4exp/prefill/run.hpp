@@ -48,6 +48,7 @@ struct Prefill::Run {
     const bool single_chunk = n <= m.T;
     // the first chunk may be shorter (head_chunk_); the rest are m.T long
     const int64_t head = n > m.T ? std::min(owner.head_chunk_, m.T) : 0;
+    std::span<const Segment> parts;
     const cudaStream_t cs = (cudaStream_t) m.cs;
     const bool ple_on = ss.ple.ready() && LB <= 1 && 1 < LE;
     // the PLE block batched over the chunk: a BF16 or GGUF-native key (else token by token)
@@ -67,10 +68,12 @@ struct Prefill::Run::Chunk {
     bool inputs();
     bool ple_land();
     bool ple_layer(int64_t l);
+    bool ple_rows(int64_t row, int64_t count, float* hist);
     bool start_stream();
     bool layer(int64_t l);
     bool gdn(const core::LayerView& v);
     bool qsa(const core::LayerView& v);
+    bool qsa_rows(const core::LayerView& v, const core::QsaState& st, int64_t row, int64_t p0, int64_t T);
     bool moe(int64_t l, const core::LayerView& v);
     bool shared_expert(const core::LayerView& v, const core::WeightRef* wgi, const core::WeightRef* wsg,
                        const core::WeightRef* wsu, const core::WeightRef* wsd);
@@ -107,6 +110,8 @@ struct Prefill::Run::Chunk {
     decltype(Run::owner)& owner = run.owner;
     int64_t c0;
     const int64_t T, p0;
+    const Segment single{&ss, nullptr, p0, T, 0, 0, 0};
+    const std::span<const Segment> parts = run.parts.empty() ? std::span<const Segment>(&single, 1) : run.parts;
     bool ple_pending = ple_on;
     int64_t qsa_index = 0, gdn_index = 0;
     // this chunk's stream - every non-resident expert of every layer, layer by layer in id order (entry

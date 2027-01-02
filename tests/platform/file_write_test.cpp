@@ -83,6 +83,27 @@ int main() {
     check(fd >= 0 && pwrite_all(fd, data.data(), 100, 0), "a second file");
     close_fd(fd);
     check(mode_of(a) == 0600 && mode_of(b) == 0600, "written files are owner-only");
+    const std::string stream = dir + "/stream";
+    const auto put = [&](const char* mode, char byte) {
+        std::FILE* file = open_file_utf8(stream, mode);
+        if (!file) return false;
+        const bool ok = std::fputc(byte, file) == byte;
+        return std::fclose(file) == 0 && ok;
+    };
+    ::umask(0);
+    check(put("wb", 'A') && mode_of(stream) == 0600, "new binary output is private even with umask zero");
+    check(put("a", 'B') && put("ab", 'C'), "text and binary append");
+    char bytes[3] = {};
+    fd = open_fd_utf8(stream);
+    check(fd >= 0 && pread_all(fd, bytes, sizeof bytes, 0) && std::memcmp(bytes, "ABC", 3) == 0,
+          "append preserves the previous contents");
+    close_fd(fd);
+    check(put("wb", 'D') && file_size(stream, size) && size == 1, "binary output truncates the old file");
+    check(remove_file(stream) && put("a", 'E') && mode_of(stream) == 0600, "new append log is private");
+    check(remove_file(stream) && put("ab", 'F') && mode_of(stream) == 0600, "new binary append log is private");
+    remove_file(stream);
+    check(!open_file_utf8(dir, "wb"), "opening a directory for output fails");
+    ::umask(022);
     std::vector<DirFile> files;
     check(list_files(dir, files) && files.size() == 2 && find(files, "a.bin") && find(files, "b.bin") &&
               find(files, "a.bin")->bytes == data.size() && find(files, "b.bin")->bytes == 100,

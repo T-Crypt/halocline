@@ -1,0 +1,16 @@
+2724e065c34348a22f7fbf400a9835f08855618406d4c1b700b0d6303e8dc496  evals/2026-12-29/qwen-ratios/build.py
+3538dd1924afd247fb373f9e9fedb8048199cb66a53a2a61533426180679edf7  evals/2026-12-29/qwen-ratios/score.py
+fef82be64fa052079f554764fbd616b534c912e575f5624e3c18fd680d569e44  evals/2026-12-29/qwen-ratios/confirm.py
+8e910a7fc61700f0f1926f5b8bd306c2ac84dbfef69fd450b0e925fdb9ccb3f7  evals/2026-12-29/qwen-ratios/replay.py
+0ebc9a346ed44764312cc28373dc48c1bb975f4dca9da4c770d2cd14bf29bd16  evals/2026-12-29/qwen-ratios/manifest.json
+03083e7f5b7523c6b9f7cfdbba2726f814d62a2ea061d529ed8918ae2474c4fb  evals/2026-12-29/qwen-ratios/policy.patch.xz
+f7f1b1c85bf87f0efc8c63fd162adc7ec12b470b903f4810465cf741833ab7d1  evals/2026-12-29/qwen-ratios/test.patch.xz
+ac1f86a91cdb06377dcfbb9dca2a8dbe80ffadff6a841d2d0c9379388ffd3d1b  evals/2026-12-29/qwen-ratios/order.txt
+1f3075732312ee21fcb6323d915b0654caecc3251d0e6f6d361b36ce1ea3f075  evals/2026-12-29/qwen-ratios/confirmation-order.txt
+a3061c47f2798f4d099da70f7c7d43ae500d54ffdfc8457275b9bd403b6059da  evals/2026-12-29/qwen-ratios/starts.jsonl
+d0eeec4e244a045a89093002f3f2c0f707d5e90e0152d202f8f3cdcbae18866c  evals/2026-12-29/qwen-ratios/steps.sh
+8d5c91b15163d9bfea4a40db5af1516fdf5ba0d3cb7ab8535fce41c37c5dcb03  evals/2026-12-29/qwen-scheduling/cases.py
+f0349c805e6b680da810675bc6799fb3ac5f9063b2ce783055f734b95842fffb  evals/2026-12-27/qwen-mixed/workload.py
+700cafe0f95b5598bac835f31df75333a388d172510374b775ab1fc4fcacb6b0  evals/2026-12-27/qwen-prompt-batches/requests.py
+f596d9d8bc88ee1d706026b074904f32a807f11c9d4092ff9f200a2a942ff101  serve/engine/modelfile.py
+c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50  data/profiles/qwen4exp-48x512.prof

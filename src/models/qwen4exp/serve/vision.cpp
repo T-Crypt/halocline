@@ -1,6 +1,7 @@
 // src/models/qwen4exp/serve/vision.cpp - vision operations for the persistent engine.
 #include "halo/models/qwen4exp/shared_names.hpp"
 #include "qfn_state.hpp"
+#include "halo/platform/file.hpp"
 #include "halo/vision/video.hpp"
 
 #include <future>
@@ -229,7 +230,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
         const Job& j = jobs[i];
         const auto ti = Clock::now();
         const int nx = j.sz.w / 32, ny = j.sz.h / 32, n = nx * ny, n_embd = (int) g.n_embd;
-        std::FILE* fo = std::fopen(j.out.c_str(), "wb");
+        std::FILE* fo = halo::platform::open_file_utf8(j.out, "wb");
         if (!fo) { ok = false; eerr = "cannot write " + j.out; break; }
         const size_t per = j.patches.size() / (size_t) j.groups;
         for (int gi = 0; ok && gi < j.groups; ++gi) {
@@ -241,7 +242,7 @@ void QfnRuntime::enc_command(const std::string& cmd) {
                                std::fwrite(out.data(), sizeof(float) * (size_t) n_embd, (size_t) n, fo) == (size_t) n;
             if (!wrote) { ok = false; eerr = "short write to " + j.out; }
         }
-        std::fclose(fo);
+        if (std::fclose(fo) != 0 && ok) { ok = false; eerr = "cannot write " + j.out; }
         if (!ok) break;
         groups += j.groups;
         char line[96];

@@ -1,0 +1,33 @@
+file_write temp_dir takes $TMPDIR, no trailing slash        -> ok
+file_write temp_dir refuses a relative $TMPDIR              -> ok
+file_write temp_dir refuses a missing $TMPDIR               -> ok
+file_write temp_dir is /tmp without $TMPDIR                 -> ok
+file_write nested directories are made                      -> ok
+file_write making them again is fine                        -> ok
+file_write new directories are owner-only                   -> ok
+file_write an existing directory keeps its mode             -> ok
+file_write a file is created for writing                    -> ok
+file_write writes land at their offsets, out of order       -> ok
+file_write the writes are flushed to the device             -> ok
+file_write the file has the bytes written                   -> ok
+file_write they read back the same                          -> ok
+file_write a second file                                    -> ok
+file_write written files are owner-only                     -> ok
+file_write new binary output is private even with umask zero -> FAILED
+file_write text and binary append                           -> ok
+file_write append preserves the previous contents           -> ok
+file_write binary output truncates the old file             -> ok
+file_write new append log is private                        -> FAILED
+file_write new binary append log is private                 -> FAILED
+file_write opening a directory for output fails             -> ok
+file_write the listing names both with their sizes          -> ok
+file_write a write time is on the listing's clock           -> ok
+file_write a rename replaces the file there                 -> ok
+file_write the replaced file has the moved bytes            -> ok
+file_write a file is touched                                -> ok
+file_write the volume reports free space                    -> ok
+file_write a file is removed                                -> ok
+file_write the directory is empty again                     -> ok
+file_write unbuffered aligned writes                        -> ok
+file_write an unbuffered file is owner-only                 -> ok
+file_write: FAILED

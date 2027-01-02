@@ -27,6 +27,7 @@ from serve.engine.mock import MockEngine  # noqa: E402
 from serve.engine.process import ProcessEngine  # noqa: E402
 from serve.engine.progress import start_failure_hint  # noqa: E402
 from serve.handler import serve  # noqa: E402
+from serve.prompt import Prefill  # noqa: E402
 from serve.service import CTX_SLACK, Service, prompt_tokens_seen, request_timings  # noqa: E402
 from serve.util.text import ByteTokenizer, control_literals  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -2087,10 +2088,10 @@ class CancelledRead(unittest.TestCase):
     """A request cancelled mid-read is recorded with the tokens the engine read, not the whole prompt."""
 
     def test_parse_done_read_field(self):
-        e = SimpleNamespace()
-        ProcessEngine._parse_done(e, "DONE 0 98179 17565.0 0.0 cancel 0 0 0 0 0 0 0 0.0 12288")
+        e = ProcessEngine.__new__(ProcessEngine)
+        e._parse_done("DONE 0 98179 17565.0 0.0 cancel 0 0 0 0 0 0 0 0.0 12288")
         self.assertEqual((e.last["prompt_tokens"], e.last["prompt_read"], e.last["finish"]), (98179, 12288, "cancel"))
-        ProcessEngine._parse_done(e, "DONE 0 98179 17565.0 0.0 cancel 0 0 0 0 0 0 0 0.0")
+        e._parse_done("DONE 0 98179 17565.0 0.0 cancel 0 0 0 0 0 0 0 0.0")
         self.assertNotIn("prompt_read", e.last)
 
     def test_prompt_tokens_seen(self):
@@ -2150,15 +2151,11 @@ class LiveRate(unittest.TestCase):
             return json.loads(r.read())
 
     def test_the_reading_line_shows_the_average_speed(self):
-        from types import SimpleNamespace
         st = {"started": time.time() - 10, "first_token": None, "prompt_tokens": 3905}
-        for eng, want in ((SimpleNamespace(progress=(2048, 3905), prefill_tok_s_mean=410.2),
-                           "[server] s1 read  pp=2048/3905 410t/s 10s"),
-                          (SimpleNamespace(progress=(2048, 3905), prefill_tok_s_mean=None),
-                           "[server] s1 read  pp=2048/3905 10s"),
-                          (SimpleNamespace(progress=None, prefill_tok_s_mean=410.2),
-                           "[server] s1 read  pp=3905 10s")):
-            self.svc.engine = eng
+        for read, want in ((Prefill(2048, 3905, 0, 4993, 410.2), "[server] s1 read  pp=2048/3905 410t/s 10s"),
+                           (Prefill(2048, 3905, 0, 0, None), "[server] s1 read  pp=2048/3905 10s"),
+                           (None, "[server] s1 read  pp=3905 10s")):
+            st["prefill"] = read
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.svc._progress(0, st=st)
             self.assertIn(want, out.getvalue())
@@ -2263,15 +2260,8 @@ class LiveRate(unittest.TestCase):
         self.assertEqual(out.getvalue().count("[server] live |"), 2)
 
     def test_live_progress_lines(self):
-        from types import SimpleNamespace
-        eng = ProcessEngine.__new__(ProcessEngine)
-        eng.progress, eng.prefill_tok_s_mean = None, None
-        eng._note_live("PL 1600 3838 3900 410.3")
-        self.assertEqual((eng.progress, eng.prefill_tok_s_mean), ((1600, 3838), 410.3))
-        eng._note_live("PL garbage")
-        self.assertEqual(eng.progress, (1600, 3838))
-        st = {"started": time.time() - 6, "first_token": None, "prompt_tokens": 3838}
-        self.svc.engine = SimpleNamespace(progress=eng.progress, prefill_tok_s_mean=eng.prefill_tok_s_mean)
+        st = {"started": time.time() - 6, "first_token": None, "prompt_tokens": 3838,
+              "prefill": Prefill(1600, 3838, 0, 3900, 410.3)}
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(self.svc._progress(time.time() - 2, st=st) > 0, True)
             self.svc._progress(time.time() - 6, st=st)
@@ -2287,30 +2277,22 @@ class LiveRate(unittest.TestCase):
         engine.lines = queue.Queue()
         engine.can_stop = False
         engine.max_context = 262144
-        engine.prefill_tok_s_mean = 9999.0
+        engine.info, engine.last = {}, {}
+        engine.lines.put("RESUME 8000")
         engine.lines.put("PP 10000 12000 2000 1000.0")  # 8000 cached, 2000 newly read in two seconds
+        engine.lines.put("T 120")
         engine.lines.put("DONE 1 12000 4000 10 stop 0 0 8000")
-        gen = engine.generate([1], 1, {}, threading.Event())
-        self.assertIsNone(next(gen))
-        self.assertEqual(engine.progress, (10000, 12000))
-        self.assertEqual(engine.prefill_tok_s_mean, 1000.0)
         self.svc.engine = engine
-        self.svc.status.update(busy=True, first_token=None)
+        gen = self.svc.run([1] * 12000, False, None, 1, {}, threading.Event())
+        self.assertEqual(next(gen)[0], "ping")
+        self.assertEqual(self.svc.slot_table()[0][0]["prefill_done"], 10000)
         self.assertEqual(self.metrics()["live"]["prefill_tok_s_mean"], 1000.0)
         self.assertNotIn("prefill_tok_s", self.metrics()["live"])
-        self.assertEqual(self.svc._prefill_tok_s_mean(), 1000.0)
-        self.svc.status.update(first_token=time.time(), generated=1)
-        self.assertEqual(self.svc._prefill_tok_s_mean(), 0.0)
-        self.assertEqual(list(gen), [])
-        timings = request_timings(12000, 1, engine.last)
+        self.assertEqual(self.svc.telemetry_extra()["prefill_tok_s_mean"], 1000.0)
+        self.assertEqual(next(gen)[0], "event")
+        self.assertEqual(self.svc.telemetry_extra()["prefill_tok_s_mean"], 0.0)
+        timings = list(gen)[-1][1]["timings"]
         self.assertEqual(timings["prompt_per_second"], 1000.0)
-        engine.lines.put("PP 8000 12000")
-        engine.lines.put("DONE 0 12000 0 0 stop 0 0 12000")
-        gen = engine.generate([1], 1, {}, threading.Event())
-        next(gen)
-        self.assertIsNone(engine.prefill_tok_s_mean)
-        list(gen)
-        self.svc.status["busy"] = False
         self.assertIsNone(self.metrics()["live"]["prefill_tok_s_mean"])
 
     def test_the_live_number_is_a_rate(self):
@@ -3768,14 +3750,16 @@ class SilentEngine(unittest.TestCase):
         engine.lines.put("RESUME 0")
         engine.lines.put("PP 100 300 1000 100.0")
         self.later(engine, 1.0, "PP 200 300 2000 100.0", "T 7", "DONE 1 300 2000 1 length")
-        self.assertEqual(list(engine.generate([1], 10, {}, threading.Event())), [None, None, 7])
+        self.assertEqual(list(engine.generate([1], 10, {}, threading.Event())),
+                         [Prefill(100, 300, 0, 1000, 100), Prefill(200, 300, 0, 2000, 100), 7])
         engine.proc.kill.assert_not_called()
 
     def test_a_long_first_chunk_is_allowed(self):
         # 100 prompt tokens at the slowest prompt reading (50 tok/s): 2 s on top of the silence before the first PP
         engine = self.bare(0.3)
         self.later(engine, 1.0, "PP 100 100 1000 100.0", "DONE 0 100 1000 0 length")
-        self.assertEqual(list(engine.generate([1] * 100, 10, {}, threading.Event())), [None])
+        self.assertEqual(list(engine.generate([1] * 100, 10, {}, threading.Event())),
+                         [Prefill(100, 100, 0, 1000, 100, True)])
         engine.proc.kill.assert_not_called()
 
     def test_a_stop_never_acknowledged(self):

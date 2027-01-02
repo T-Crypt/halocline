@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -252,6 +253,7 @@ struct BatchSeg {
     int64_t pos = 0;
 };
 bool forward_batch(Model& m, const BatchSeg* segs, int S, const int32_t* tokens, const int32_t* pos3, std::string& err);
+bool forward_prompts(Model& m, std::span<const BatchSeg> parts, const int32_t* tokens, const int32_t* pos3, std::string& err);
 /// Runs a prompt chunk; rows are token embeddings, or `rows` (fp32 [T][n_embd]) when given.  `pos3` [T][3].
 bool forward_chunk(Model& m, SessionState& st, const int32_t* tokens, const float* rows, int T, int64_t pos,
                    const int32_t* pos3, std::string& err);
@@ -262,13 +264,14 @@ void chunk_start(Model& m, SessionState& st, const int32_t* tokens, const float*
 /// Layers [l0, l1) of the chunk in m.cs; with `taps`, the block drafter's features of its target layers in the range
 /// into cs.dacc (the first target layer's written, the later ones' added).  The last layer's rows are made in full when
 /// something reads them (`read_last`, a drafter), else only its cells.
-void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps, bool read_last = false);
+void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps,
+                  bool read_last = false, std::span<const BatchSeg> parts = {});
 /// The block drafter's feature projection j of the rows in cs.x into cs.dacc (j == 0 writes it, later ones add).
 void chunk_tap(Model& m, SessionState& st, int T, const BlockDrafter& taps, size_t j);
 /// After the last layer: the block drafter's context from cs.dacc, or the MTP history.
-bool chunk_finish(Model& m, SessionState& st, int T, int64_t pos, std::string& err);
+bool chunk_finish(Model& m, SessionState& st, int T, int64_t pos, cudaStream_t stream, std::string& err);
 /// The block drafter's context cells at positions pos .. pos + n - 1 from n rows of features `dacc` (device).
-void block_ctx_chunk(Model& m, SessionState& st, const float* dacc, int n, int64_t pos);
+void block_ctx_chunk(Model& m, SessionState& st, const float* dacc, int n, int64_t pos, cudaStream_t stream);
 
 /// The commit of the last window's first n rows into the recurrent state.
 void commit_window(Model& m, SessionState& st, int n, cudaStream_t s);
@@ -289,9 +292,8 @@ bool block_draft_batch(Model& m, SessionState* const* sts, const int32_t* anchor
 /// into lp_row (row_logprobs layout, device).  n <= kWindow.
 bool mtp_window(Model& m, SessionState& st, const float* hid, const int32_t* tok, int n, int64_t c0, float* out,
                 float* lp_row, std::string& err);
-/// The drafter's history over a prompt chunk's pairs (n <= kChunk), KV only: hidden rows `hid`, next tokens `tok`
-/// (device ids) or next rows `emb` (device [n][n_embd]).
-bool mtp_chunk(Model& m, SessionState& st, const float* hid, const int32_t* tok, const float* emb, int n, int64_t c0,
-               std::string& err);
+/// Drafter history over the hidden and embedding rows of one prompt segment.
+bool mtp_chunk(Model& m, SessionState& st, const float* hid, const float* emb, int n, int64_t c0,
+               cudaStream_t stream, std::string& err);
 
 }  // namespace halo::dense

@@ -21,7 +21,26 @@ namespace halo::platform {
 // ----------------------------------------------------------------------------------------------- POSIX
 
 std::FILE* open_file_utf8(const std::string& path, const std::string& mode) {
-    return std::fopen(path.c_str(), mode.c_str());
+    if (mode == "r" || mode == "rb" || mode == "r+b") return std::fopen(path.c_str(), mode.c_str());
+    const bool append = mode == "a" || mode == "ab";
+    if (!append && mode != "w" && mode != "wb") {
+        errno = EINVAL;
+        return nullptr;
+    }
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | (append ? O_APPEND : 0), 0600);
+    if (fd < 0) return nullptr;
+    std::FILE* stream = ::fdopen(fd, mode.c_str());
+    if (stream) {
+        if (append) return stream;
+        // fdopen does not truncate. Wait for it to succeed before discarding existing bytes.
+        struct stat st {};
+        if (::fstat(fd, &st) == 0 && (!S_ISREG(st.st_mode) || ::ftruncate(fd, 0) == 0)) return stream;
+    }
+    const int error = errno;
+    if (stream) std::fclose(stream);
+    else close_fd(fd);
+    errno = error;
+    return nullptr;
 }
 
 int open_fd_utf8(const std::string& path) {

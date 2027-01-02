@@ -1,5 +1,6 @@
 #include "halo/core/start_refusal.hpp"
 #include "halo/models/qwen4exp/shared_names.hpp"
+#include "halo/platform/file.hpp"
 #include "context.hpp"
 
 namespace halo::models::qwen4exp::generate {
@@ -91,7 +92,7 @@ int token_path(Context& context) {
                                  "the host through the doorbell the pool reads. Drop --no-pool.").c_str());
             return 2;
         }
-        routing = std::fopen(o.dump_routing.c_str(), "wb");
+        routing = halo::platform::open_file_utf8(o.dump_routing, "wb");
         if (routing == nullptr) {
             halo::log::error("halo generate", "cannot write %s", o.dump_routing.c_str());
             return 1;

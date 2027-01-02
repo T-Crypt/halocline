@@ -30,7 +30,7 @@ class GatedEngine(ProcessEngine):
     def __init__(self, tok, loaded=False):
         self.reply = MockEngine(tok, "Hello.", max_context=4096)
         self.max_context, self.info, self.last = 4096, {}, {}
-        self.asleep, self.unloaded, self.progress, self.restore_s = False, not loaded, None, 0.0
+        self.asleep, self.unloaded, self.restore_s = False, not loaded, 0.0
         self.up = loaded
         self.go, self.entered, self.fail = threading.Event(), threading.Event(), None
         self.load_status = {"percent": 42, "gib": {"cuda0": 12.3, "ram": 4.0}}

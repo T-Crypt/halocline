@@ -19,7 +19,7 @@ class SleepyEngine(ProcessEngine):
     def __init__(self, tok):
         self.reply = MockEngine(tok, "Hello.", max_context=4096)
         self.max_context, self.info, self.last = 4096, {}, {}
-        self.asleep, self.unloaded, self.progress, self.restore_s = False, False, None, 0.0
+        self.asleep, self.unloaded, self.restore_s = False, False, 0.0
         self.sleeps, self.wakes, self.closes = 0, 0, 0
 
     def alive(self):

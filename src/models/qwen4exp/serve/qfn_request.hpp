@@ -11,6 +11,7 @@ namespace halo::models::qwen4exp::serve {
 class QfnRequest final : public Request {
 public:
     explicit QfnRequest(QfnRuntime& runtime) : Request(runtime), runtime_(runtime) {}
+    bool read_prompts(std::span<const Runtime::PromptSlice> parts);
 
     static constexpr bool kSpeculates = true;
     // ---- the window loop's calls; defined in the one file that instantiates it
@@ -179,6 +180,10 @@ private:
     float default_relax() const override;
     Flow prepare_image() override;
     bool prompt_begin() override;
+    bool batch_prefill() const override {
+        return runtime_.admit_slot >= 0 && !geni && !req_score && !ppl && !resumed_chunk && runtime_.batches_prompts() &&
+               n - 1 - read_from > runtime_.o.short_read && !runtime_.halted();
+    }
     Flow set_sampling() override;
     void limit_parts() override;
     Flow read_to(int64_t to) override;
@@ -189,7 +194,7 @@ private:
     bool tiers_settle() override;
     bool admit_draft() override;
     void slot_state_back(int slot) override;
-    bool slot_draft_keep(int slot) override;
+    bool slot_draft_keep(int slot, int64_t positions) override;
     void slot_set_sampling(int slot) override;
     void slot_init(BSlot& sl) override;
     bool slot_leave() override;

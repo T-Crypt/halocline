@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from serve.engine.process import ProcessEngine  # noqa: E402
+from serve.prompt import Prefill  # noqa: E402
 
 
 class ControlCancelTest(unittest.TestCase):
@@ -19,10 +20,6 @@ class ControlCancelTest(unittest.TestCase):
         eng.sent = []
         eng._send = eng.sent.append
         eng._ctl_mode = "solo"
-        eng._ctl_result = None
-        eng.progress = None
-        eng.prefill_tok_s_mean = None
-        eng._last_done = None
         eng._parse_done = lambda line: None
         return eng
 
@@ -30,12 +27,12 @@ class ControlCancelTest(unittest.TestCase):
         cancel = threading.Event()
         eng = self._engine(["PP 256 4096 1 100.0", "PP 512 4096 2 100.0", "PP 768 4096 3 100.0", "DONE 0"])
         gen = eng._control(cancel, lambda t: None)
-        self.assertIsNone(next(gen))               # first PP line, nothing cancelled yet
+        self.assertEqual(next(gen), Prefill(256, 4096, 0, 1, 100))
         self.assertEqual(eng.sent, [])
         cancel.set()
-        self.assertIsNone(next(gen))               # the next PP line: STOP goes out now
+        self.assertEqual(next(gen), Prefill(512, 4096, 0, 2, 100))
         self.assertEqual(eng.sent, ["STOP"])
-        self.assertIsNone(next(gen))
+        self.assertEqual(next(gen), Prefill(768, 4096, 0, 3, 100))
         self.assertEqual(eng.sent, ["STOP"])       # once
 
     def test_no_stop_without_cancel(self):

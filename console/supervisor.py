@@ -71,22 +71,26 @@ class EngineRun:
         if log_path.exists() and log_path.stat().st_size > LOG_FILE_MAX:
             log_path.replace(log_path.with_suffix(".log.1"))
         self.log_file = open(log_path, "a", buffering=1, encoding="utf-8", errors="replace")
-        self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(mask_args(argv))}\n")
-        self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, env=env, start_new_session=True,
-                                     cwd=model.release if os.path.isdir(model.release) else None)
+        try:
+            self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(mask_args(argv))}\n")
+            self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, env=env, start_new_session=True,
+                                         cwd=model.release if os.path.isdir(model.release) else None)
+        except BaseException:
+            self.log_file.close()
+            raise
         self.on_line = on_line
         threading.Thread(target=self._read, daemon=True, name=f"out-{model.name}").start()
 
     def _read(self):
-        for raw in self.proc.stdout:
-            line = raw.decode("utf-8", "replace").rstrip("\n")
-            self.log_file.write(line + "\n")
-            self.on_line(self.model.name, line)
-        self.exit_code = self.proc.wait()
-        self.ended_at = time.time()
-        self.log_file.write(f"=== exit {self.exit_code}\n")
-        self.log_file.close()
+        with self.log_file as log, self.proc.stdout as output:
+            for raw in output:
+                line = raw.decode("utf-8", "replace").rstrip("\n")
+                log.write(line + "\n")
+                self.on_line(self.model.name, line)
+            self.exit_code = self.proc.wait()
+            self.ended_at = time.time()
+            log.write(f"=== exit {self.exit_code}\n")
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -290,7 +294,8 @@ class Supervisor:
                 raw = r.read()
                 code = r.status
         except urllib.error.HTTPError as e:
-            raw, code = e.read(), e.code
+            with e:
+                raw, code = e.read(), e.code
         except OSError as e:
             return 0, {"error": {"message": f"berth gateway: {e}"}}
         try:

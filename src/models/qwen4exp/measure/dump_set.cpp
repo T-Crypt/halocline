@@ -8,6 +8,7 @@
 #include "halo/models/qwen4exp/decode/session.hpp"    // SessionState
 #include "halo/log.hpp"
 #include "halo/models/qwen4exp/options.hpp"
+#include "halo/platform/file.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -28,13 +29,16 @@ int write_host_dumps(const HostDumpContext& c, std::string& err) {
             halo::log::error("halo generate", "reading mixed back failed");
             return 1;
         }
-        std::FILE* mf = std::fopen(o.dump_mixed.c_str(), "wb");
+        std::FILE* mf = halo::platform::open_file_utf8(o.dump_mixed, "wb");
         if (mf == nullptr) {
             halo::log::error("halo generate", "cannot write %s", o.dump_mixed.c_str());
             return 1;
         }
-        std::fwrite(mx.data(), sizeof(float), mx.size(), mf);
-        std::fclose(mf);
+        const bool wrote = std::fwrite(mx.data(), sizeof(float), mx.size(), mf) == mx.size();
+        if (std::fclose(mf) != 0 || !wrote) {
+            halo::log::error("halo generate", "short write to %s", o.dump_mixed.c_str());
+            return 1;
+        }
         double s2 = 0, mag = 0;
         for (float v : mx) { s2 += (double) v * (double) v; mag += std::fabs((double) v); }
         std::printf("%-24s %s (n_embd %lld, rms %.5g, mean|.| %.5g)\n", "mixed dumped", o.dump_mixed.c_str(),
@@ -48,15 +52,18 @@ int write_host_dumps(const HostDumpContext& c, std::string& err) {
             halo::log::error("halo generate", "reading R back failed");
             return 1;
         }
-        std::FILE* rf = std::fopen(o.dump_residual.c_str(), "wb");
+        std::FILE* rf = halo::platform::open_file_utf8(o.dump_residual, "wb");
         if (rf == nullptr) {
             halo::log::error("halo generate", "cannot write %s", o.dump_residual.c_str());
             return 1;
         }
         const int32_t hdr[2] = {(int32_t) g.hc, (int32_t) g.n_embd};
-        std::fwrite(hdr, sizeof hdr, 1, rf);
-        std::fwrite(R.data(), sizeof(float), R.size(), rf);
-        std::fclose(rf);
+        const bool wrote = std::fwrite(hdr, sizeof hdr, 1, rf) == 1 &&
+                           std::fwrite(R.data(), sizeof(float), R.size(), rf) == R.size();
+        if (std::fclose(rf) != 0 || !wrote) {
+            halo::log::error("halo generate", "short write to %s", o.dump_residual.c_str());
+            return 1;
+        }
         double mag = 0, mx = 0;
         int bad = 0;
         for (float v : R) {

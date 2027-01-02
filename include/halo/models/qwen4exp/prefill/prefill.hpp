@@ -20,6 +20,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,7 +52,7 @@ public:
     /// scratch - call it from on_chunk.  false with `err` empty: not applicable here (a hybrid K/V, another
     /// device, too little scratch), the caller runs the drafter's own pass.  Not bit-identical to that pass: the
     /// drafts may differ, never the target's tokens' logits.
-    bool draft_kv(core::MtpDrafter& mtp, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
+    bool draft_kv(core::MtpDrafter& mtp, int store, const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0,
                   std::string& err);
     Prefill();
     ~Prefill();
@@ -115,6 +116,17 @@ public:
     /// Positions [pos0, pos0 + n) holding `tokens`; `ss.ple_prev` must be the two tokens before pos0 (oldest
     /// first, -1 for none) and is advanced to the last two of these.
     bool run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
+
+    struct Segment {
+        core::SessionState* session;
+        const int32_t* tokens;
+        int64_t pos, rows;
+        int slot;
+        int32_t next;
+        int64_t prompt_length;
+    };
+    /// One chunk of text rows from distinct slots. Each slot supplies its own successor for the draft layer.
+    bool run_batch(std::span<const Segment> parts, core::MtpDrafter* mtp, std::string& err);
 
     /// For the next `run` (which must start at `run_pos0`): once its first chunk's n-gram rows have landed, the rows of
     /// `tokens[from, to)` (the prompt's later parts) are read into the row cache on a thread, so the runs that read

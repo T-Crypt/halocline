@@ -478,6 +478,42 @@ public:
         return {};
     }
 
+    int prefill_batch_rows() const override { return kChunk; }
+
+    Result prefill_batch(model::ModelSession* const* peers, const model::PrefillRequest* reqs, int n) override {
+        if (n < 1 || n > kBatch || !peers || !reqs || peers[0] != this) return fail("invalid prompt batch");
+        Session* sessions[kBatch];
+        int rows = 0;
+        for (int i = 0; i < n; ++i) {
+            Session* se = dynamic_cast<Session*>(peers[i]);
+            const auto& r = reqs[i];
+            if (!se || &se->m_ != &m_ || std::find(sessions, sessions + i, se) != sessions + i ||
+                !r.tokens || r.n_tokens < 1 || r.n_tokens > kChunk - rows || r.pos < 0 || r.pos > m_.o.max_context - r.n_tokens)
+                return fail("invalid prompt segment");
+            sessions[i] = se;
+            rows += r.n_tokens;
+        }
+        if (n == 1) return prefill_chunk(reqs[0]);
+        BatchSeg parts[kBatch];
+        int32_t tokens[kChunk], pos3[3 * kChunk];
+        int at = 0;
+        for (int i = 0; i < n; ++i) {
+            auto& se = *sessions[i];
+            const auto& r = reqs[i];
+            if (Result z = se.settle(r.pos); !z.ok()) return z;
+            parts[i] = {&se.st_, r.n_tokens, r.pos};
+            std::copy_n(r.tokens, r.n_tokens, tokens + at);
+            for (int t = 0; t < r.n_tokens; ++t, ++at)
+                std::fill_n(pos3 + 3 * at, 3, (int32_t) (r.pos + t + se.st_.rope_delta));
+        }
+        for (int i = 1; i < n; ++i)
+            if (cudaStreamSynchronize(sessions[i]->st_.stream) != cudaSuccess) return fail("prompt setup failed");
+        std::string err;
+        if (!forward_prompts(m_, {parts, (size_t) n}, tokens, pos3, err)) return fail(err);
+        if (cudaStreamSynchronize(st_.stream) != cudaSuccess) return fail("prompt batch failed");
+        return {};
+    }
+
     Result prefill_chunk(const model::PrefillRequest& r) override {
         if (r.pos + r.n_tokens > m_.o.max_context) return fail(m_.o.arch + ": the prompt passes the context");
         if (Result s = settle(r.pos); !s.ok()) return s;
@@ -593,7 +629,9 @@ public:
             const int64_t W = block_ ? std::min<int64_t>(m_.w.dflash.window, st_.dctx_cap) : 0;
             const int64_t valid = std::clamp<int64_t>(pos - st_.dctx_from, 0, std::min<int64_t>(W, pos));
             const int64_t head[4] = {st_.rope_delta, pos, st_.tail_cell, valid};
-            s.head.assign((const uint8_t*) head, (const uint8_t*) head + sizeof head);
+            static_assert(sizeof head == kHeadBytes);
+            s.head.resize(kHeadBytes);
+            std::memcpy(s.head.data(), head, sizeof head);
         } else {
             s.head.assign(kHeadBytes, 0);
         }

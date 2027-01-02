@@ -26,7 +26,7 @@ bool Prefill::Run::Chunk::inputs() {
         batched = false;
     for (int64_t t = 0; batched && t < T; ++t) {
         const int64_t tok = tokens[c0 + t];
-        if ((owner.embd_rows && owner.embd_rows[p0 + t]) || tok < 0 || (wemb && tok >= wemb->ne1)) batched = false;
+        if ((run.parts.empty() && owner.embd_rows && owner.embd_rows[p0 + t]) || tok < 0 || (wemb && tok >= wemb->ne1)) batched = false;
         else m.tok_host[(size_t) t] = (int32_t) tok;
     }
     if (batched) {
@@ -49,7 +49,7 @@ bool Prefill::Run::Chunk::inputs() {
         }
     }
     for (int64_t t = 0; !batched && t < T; ++t) {
-        const float* row = owner.embd_rows ? owner.embd_rows[p0 + t] : nullptr;
+        const float* row = run.parts.empty() && owner.embd_rows ? owner.embd_rows[p0 + t] : nullptr;
         if (row) {
             if (cudaMemcpyAsync(m.emb + t * N, row, (size_t) N * 4, cudaMemcpyHostToDevice, m.cs) != cudaSuccess) {
                 err = "prefill: the image embedding upload failed";
@@ -67,9 +67,12 @@ bool Prefill::Run::Chunk::inputs() {
         ple_next = std::async(std::launch::async, [&run = run, c0 = c0, b = ple_buf] {
             return run.ple_gather(c0, b, run.ple_next_err);
         });
-    for (int64_t t = 0; t < T; ++t) { prev[0] = prev[1]; prev[1] = (int32_t) tokens[c0 + t]; }
-    // ---- the QSA step records of every position in the chunk
-    for (int64_t t = 0; t < T; ++t) halo::kernels::qsa_step_fill(m.steps_host.data() + t * halo::kernels::kStepCount, p0 + t, s);
+    if (run.parts.empty())
+        for (int64_t t = 0; t < T; ++t) { prev[0] = prev[1]; prev[1] = (int32_t) tokens[c0 + t]; }
+    int64_t row = 0;
+    for (const auto& part : parts)
+        for (int64_t t = 0; t < part.rows; ++t, ++row)
+            halo::kernels::qsa_step_fill(m.steps_host.data() + row * halo::kernels::kStepCount, part.pos + t, s);
     cudaMemcpyAsync(m.steps_dev, m.steps_host.data(), (size_t) T * halo::kernels::kStepCount * 4,
                     cudaMemcpyHostToDevice, m.cs);
     for (int64_t l = 0; l < LB; ++l) (core::is_qsa_layer(g, l) ? qsa_index : gdn_index) += 1;

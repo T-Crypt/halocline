@@ -484,7 +484,7 @@ int QfnRuntime::init_conversations() {
         std::vector<int32_t> nxt((size_t) T);
         for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) cur[(size_t) (p0 + t + 1)];
         // batched through the prompt path when it can
-        const bool batched = mtp_on && sp.draft_kv(mtp, R_rows, nxt.data(), T, p0, e);
+        const bool batched = mtp_on && sp.draft_kv(mtp, mtp.main_store(), R_rows, nxt.data(), T, p0, e);
         if (!e.empty() || (mtp_on && !batched && !mtp.prefill(R_rows, nxt.data(), T, p0, e))) return false;
         // progress for the server window: PP <position reached> <prompt tokens> <ms> <fresh tokens/s>
         const int64_t done = p0 + T;

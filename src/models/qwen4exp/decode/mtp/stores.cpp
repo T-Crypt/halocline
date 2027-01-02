@@ -154,11 +154,4 @@ bool MtpDrafter::ring_to_host(std::string& err) {
     return true;
 }
 
-QsaState& MtpDrafter::kv_state_rw() {
-    std::string e;
-    if (!use_main(e)) halo::log::error("halo mtp", "%s", e.c_str());
-    return st_;
-}
-
-
 }

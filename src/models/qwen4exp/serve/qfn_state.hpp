@@ -2,7 +2,7 @@
 #pragma once
 
 #include "halo/models/qwen4exp/shared_names.hpp"
-#include "../../../program/serve/state.hpp"
+#include "../../../program/serve/prompt_batch.hpp"
 #include "qfn_runtime.hpp"
 #include "halo/model/adapter.hpp"
 #include "../../../program/cli/tokens.hpp"
@@ -150,6 +150,11 @@ public:
     void print_info() override;
     void at_exit() override;
     bool next_batch_window() override;
+    int prompt_batch_rows() const;
+    bool batches_prompts() const { return o.batch > 1 && prompt_batch_rows() >= o.batch; }
+    bool read_prompts(std::span<const PromptSlice> parts);
+    bool save_prompt(int b, ConvCheckpoint& ck);
+    void end_prompt(int) {}  // The workspace loan ends with the whole pass in read_prompts.
     void script_command(const std::string& line) override;
     void probe_command(const std::string& line, std::string& e) override;
     void sleep_command(bool down, std::string& e) override;
@@ -167,6 +172,7 @@ private:
     using Context::n_vocab;
     using Context::grammar_vocab;
     friend class Request;
+    PromptBatch prompts;
     halo::prefill::Prefill sp{};
     void* borrow{};
     uint64_t borrow_bytes{};

@@ -4,6 +4,43 @@
 
 namespace halo::models::qwen4exp::serve {
 
+int QfnRuntime::prompt_batch_rows() const {
+    if (!slot0_is_solo || (mtp_on && mtp.main_store() == 0) || halo::kernels::cvec().loaded()) return 0;
+    return (int) std::min<int64_t>(read_cap(), kReadAlone);
+}
+
+bool QfnRuntime::save_prompt(int b, ConvCheckpoint& ck) {
+    return gpu_sync_ok() && halo::core::conversation_checkpoint_save(ck, *bslot_ss[0][(size_t) b], g, err);
+}
+
+bool QfnRuntime::read_prompts(std::span<const PromptSlice> parts) {
+    if (ba_job) { ba_thr.join(); ba_job = false; }
+    return QfnRequest(*this).read_prompts(parts);
+}
+
+bool QfnRequest::read_prompts(std::span<const Runtime::PromptSlice> parts) {
+    auto& rt = runtime_;
+    if (!rt.ver.wait_commit(rt.err) || !rt.xq_drain()) return false;
+    std::vector<halo::prefill::Prefill::Segment> segments;
+    segments.reserve(parts.size());
+    int64_t total = 0;
+    for (const auto& part : parts) {
+        const auto& sl = rt.bs[(size_t) part.slot];
+        const int64_t end = sl.read_at + part.rows;
+        segments.push_back({rt.bslot_ss[0][(size_t) part.slot].get(), sl.ids.data() + sl.read_at, sl.read_at,
+                            part.rows, part.slot, end == sl.p ? sl.x : sl.ids[(size_t) end], sl.p + 1});
+        total += part.rows;
+    }
+    if (!lend(total, rt.err)) return false;
+    if (!rt.o.no_pool) {
+        rt.sp.set_cpu_pool(&rt.pool);
+        rt.sp.set_cpu_share(rt.o.prefill_cpu_share);
+    }
+    const bool ok = rt.sp.run_batch(segments, rt.batch_spec ? &rt.mtp : nullptr, rt.err);
+    rt.sp.set_cpu_pool(nullptr);
+    return ok && refill(rt.err);
+}
+
 bool QfnRequest::prompt_begin() {
     ov_copied = false;
 

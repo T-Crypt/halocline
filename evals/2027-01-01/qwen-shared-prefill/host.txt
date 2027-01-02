@@ -1,0 +1,72 @@
+Test and libraries: 593772137fe2dd433111a0a7b5fe62080abdbb23
+Base header: 31939a67385f172bc1b05f032a7dd65ba3ecefe3
+
+Base header, exit 1 (failed assertions):
+FAIL: a cancelled decoder must not start another window
+FAIL: end of input stops decode before another window
+FAIL: one bounded read before the first decode window
+FAIL: a running stream advances after each shared pass
+FAIL: restore the full budget when decode ends
+FAIL: resume decode as soon as readers finish
+
+Merged header, exit 0 (Qwen fixture output):
+BADM 1 2 32769 0
+BADM 2 2 32769 0
+BR 1 8192 0.2
+BR 2 8192 0.0
+BR 1 8704 0.2
+BR 2 8704 0.0
+BR 1 9216 0.2
+BR 2 9216 0.0
+BR 1 17408 0.2
+BR 2 17408 0.0
+BR 1 25600 0.2
+BR 2 25600 0.1
+BR 1 32768 0.3
+BR 2 32768 0.1
+halo batch: prefill 2 slots, 16384 rows
+halo batch: prefill 2 slots, 1024 rows
+halo batch: prefill 2 slots, 1024 rows
+halo batch: prefill 2 slots, 16384 rows
+halo batch: prefill 2 slots, 16384 rows
+halo batch: prefill 2 slots, 14336 rows
+
+Server progress and concurrency fixtures:
+test_bad_or_missing_final_read_cannot_become_a_record: ok
+test_cached_read_with_thinking_budget_reaches_the_answer_pass: ok
+test_critical_ram_after_prefill_ends_the_request: ok
+test_final_read_is_sampled_once_even_if_decode_waits: ok
+test_invalid_timing_during_drain_releases_control: ok
+test_partial_cancellation_counts_only_read_rows: ok
+test_reused_thread_waits_without_a_rate: ok
+test_single_block_between_samples: ok
+test_solo_read_starts_without_the_previous_position: ok
+test_waiting_and_decoding_peers_do_not_contribute: ok
+test_cold_prompts_share_the_read_phase_and_report_independent_progress: ok
+test_a_long_read_gives_way_a_bounded_number_of_times: ok
+test_reads_that_gave_way_in_every_slot_do_not_stall: ok
+Ran 13 tests in 7.530s
+
+OK
+
+Release, sm_89, WERROR=OFF. Build: exit 0.
+tools/verify.sh build: exit 1
+FAIL  platform boundary
+      platform boundary: include/halo/core/telemetry_shm.hpp has 7 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: src/models/qwen4exp/serve/telemetry.cpp has 2 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+      platform boundary: tests/core/telemetry_shm_test.cpp has 1 raw OS/platform hits, allowed 0.
+        Move the call behind src/platform (see CONTRIBUTING.md).
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: 1 failed: platform boundary

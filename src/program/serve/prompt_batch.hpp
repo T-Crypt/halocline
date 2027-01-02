@@ -34,12 +34,13 @@ struct PromptBatch {
     bool step(Engine& engine) {
         Runtime& rt = engine;
         auto& slots = rt.bs;
-        if (std::none_of(slots.begin(), slots.end(), [](const auto& sl) { return sl.read_at >= 0; })) {
+        const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
+        const bool stopping = critical || rt.stdin_lost.load();
+        if (!stopping && std::none_of(slots.begin(), slots.end(), [](const auto& sl) { return sl.read_at >= 0 || sl.stop; })) {
             incumbents.clear();
             return true;
         }
         const auto start = Clock::now();
-        const bool critical = halo::platform::ram_guard_level() == halo::platform::RamLevel::Critical;
         bool decoding = false, starting = false, yield = false;
         // Keep the mapped workspace with its current lead even when a lower slot joins.
         const int first = reads.empty() ? 0 : reads.front().slot;
@@ -49,14 +50,15 @@ struct PromptBatch {
             auto& sl = slots[(size_t) b];
             if (!sl.active) continue;
             if (sl.decoding()) {
-                if (prefill_first && (sl.stop || critical || rt.stdin_lost.load())) {
+                if (sl.stop || stopping) {
                     rt.finish_slot(b, critical ? "ram" : "cancel");
+                    if (stopping) sl = Runtime::BSlot{};
                     continue;
                 }
                 decoding = true;
                 starting |= sl.produced < 64;
                 yield |= start < sl.read_after;
-            } else if (sl.stop || critical || rt.stdin_lost.load()) {
+            } else if (sl.stop || stopping) {
                 engine.end_prompt(b);
                 sl = Runtime::BSlot{};
                 halo::protocol::emit("BDONE %d 0 %s 0 0 0\n", b, critical ? "ram" : "cancel");
@@ -79,6 +81,7 @@ struct PromptBatch {
         }
         int left = (int) reads.size();
         int budget = prefill_rows(engine.prompt_batch_rows(), prefill_first && decoding);
+        if (!prefill_first && decoding) budget = std::min(budget, 1024);
         if (budget < left) { rt.err = "insufficient prompt rows for the active slots"; return false; }
         // Give unused rows to longer reads regardless of which slot owns the next checkpoint.
         const int lead = reads.front().slot;

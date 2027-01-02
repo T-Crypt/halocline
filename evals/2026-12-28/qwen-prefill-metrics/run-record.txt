@@ -1,0 +1,33 @@
+Parent: e9d51bfc74a48880071371224dae556689eb7436
+Server tree: cdc5e69a201221b90ab9888a3c6510873b3235dd
+Console tree: fb519b85cea3718e0c72da4228f3b76335be17d2
+Linux x86_64, Python 3.14.9, GNU 16.2.1, CUDA toolkit 13.5.79.
+No model, GPU test, benchmark or quality run. The protocol clocks in checks.txt are synthetic.
+Run steps.sh from the checkout with PYTHON set to an interpreter with the test dependencies.
+
+cmake -S . -B build -G Ninja -DWERROR=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache -DPython3_EXECUTABLE="$PYTHON" -DBUILD_TESTING=ON
+cmake --build build --parallel 2
+[787/787] Linking CXX executable tools/vision/vision_cuda_parity
+Exit 0. No compiler warnings.
+
+PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -m unittest discover -s console/tests -t . -v
+Ran 41 tests in 75.336s
+OK
+
+PYTHONDONTWRITEBYTECODE=1 PYTHON="$PYTHON" tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+CPU tests: 113 passed out of 113 registered.

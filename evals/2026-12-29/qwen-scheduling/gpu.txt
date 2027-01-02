@@ -1,0 +1,4 @@
+PASS: dense-Qwen real prefill batch
+mixed=False rows=[1500, 1500] tokens=[1, 1] intervening_windows=0
+mixed=True rows=[300, 3072] tokens=[32, 1] intervening_windows=2
+PASS: Flash-Next burst and bounded mixed reads

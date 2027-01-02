@@ -1,0 +1,57 @@
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7,10-15, RTX 4090 at 450 W.
+Release, sm_89, WERROR=ON, BUILD_TESTING=ON, CUDA 13.5.79, GCC 16.2.1.
+Pack, profile and base digests: ../qwen-prompt-batches/run-record.txt.
+A: main 7556bf5bbea5e621d5be37094930460f606e30ae. Same native executable as the prior comparison.
+B: 7e229aca7e41bfa44ef6916e0f76cdcff969b45c. Only native change since 653c6cce: CLI help.
+C: this scheduler change, built before commit.
+Engine SHA-256:
+A e71035883a1b1008d3510e2f29d0fa8ed3f7188dec9be8a7b4c287490a0ba4a9
+B a29267344fc6c5d88489d5ac0840f788aa36bc1b354cbd9d9c31a992adca4c2e
+C 8f94945293ccb16e7fa27e14be53aed5400977434355f0c409af4dbed316a737
+Fixture SHA-256 (json.dumps of fixtures(pack)): 3ad38d5d94e3382e29412fc9207e71230458aa1cdf556c8f949a2085f9ec3f77
+The two packs produced identical fixture IDs. The comparison used fixed expert placement without SSD spill.
+The startup probe set pcie_frac to 0.55 except on sC4 (0.19). Host load can affect CPU work and wall time.
+All 2768 linked device instruction sections matched across A, B and C.
+The earlier BF16 results cover the unchanged single-request numerical paths only. No new quality sweep ran.
+
+build/prompt_match_test
+B with the prefill-only assertion:
+FAIL: do not charge a decode interval for a prefill-only pass
+Intermediate global deadline with slot replacement:
+FAIL: a new decoder does not inherit its predecessor's interval
+C: exit 0. The new slot resumes the pending reads.
+halo batch: prefill 4 slots, 6 rows
+halo batch: prefill 3 slots, 6 rows
+halo batch: prefill 3 slots, 6 rows
+
+ninja -C build -j4: 217 executables, no warnings.
+tools/verify.sh build
+PASS  platform boundary
+PASS  model layering
+PASS  engine log lines (stderr)
+PASS  build structure (.cu includes)
+PASS  server suite
+PASS  tool tests
+PASS  converter tests
+PASS  migration tests
+PASS  long-context gate tests
+PASS  depth KLD tests
+PASS  every test carries a cpu or gpu label
+PASS  cpu suite (ctest -L cpu)
+verify: all passed
+CPU: 113
+Ran 1187 tests in 479.196s OK (skipped=5)
+Ran 102 tests in 4.367s OK (skipped=1)
+Ran 178 tests in 3.487s OK (skipped=4)
+Ran 9 tests in 0.019s OK
+Ran 22 tests in 1.914s OK
+Ran 10 tests in 0.001s OK
+
+ctest --test-dir build -L gpu -j1 --no-tests=error --output-on-failure
+Disjoint selections with HALO_QWEN35_PACK set. The count includes the IQ fixture prerequisite.
+ctest -L gpu -j1: 131 passed, 2 skipped, 0 failed.
+window_gemm_two_gpu requires a second GPU. generate_prompt_test requires the NVFP4 pack.
+gdn_seg_split_parity memcheck --error-exitcode 99: 0 errors
+gdn_seg_split_parity initcheck --error-exitcode 99: 0 errors
+qsa_topk_active_parity memcheck --error-exitcode 99: 0 errors
+qsa_topk_active_parity initcheck --error-exitcode 99: 0 errors

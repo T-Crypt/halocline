@@ -1,0 +1,68 @@
+dense A1
+halo batch: slot 0 takes 961 tokens (copied in 0.0 ms)
+halo batch: slot 1 takes 992 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 1024 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 1088 tokens (copied in 0.0 ms)
+halo batch: slot 0 takes 641 tokens (copied in 0.0 ms)
+halo batch: slot 1 takes 2050 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 2412 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 2760 tokens (copied in 0.0 ms)
+dense B1
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+dense B2
+halo batch: prefill 4 slots, 4064 rows
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+dense A2
+halo batch: slot 0 takes 961 tokens (copied in 0.0 ms)
+halo batch: slot 1 takes 992 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 1024 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 1088 tokens (copied in 0.0 ms)
+halo batch: slot 0 takes 641 tokens (copied in 0.0 ms)
+halo batch: slot 1 takes 2050 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 2412 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 2760 tokens (copied in 0.0 ms)
+sparse A1
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: slot 0 takes 961 tokens (copied in 0.3 ms)
+halo batch: slot 1 takes 992 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 1024 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 1088 tokens (copied in 0.0 ms)
+halo batch spec: 1.00 tokens/window/slot (3.99 slots/window, 4.00 rows/window), drafts 0 accepted of 1, draft 0.17 ms/window (0.04 ms/slot-window), 82.6 tokens/s
+halo batch: slot 0 takes 641 tokens (copied in 0.1 ms)
+halo batch: slot 1 takes 2050 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 2412 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 2760 tokens (copied in 0.1 ms)
+halo batch spec: 1.00 tokens/window/slot (3.99 slots/window, 4.00 rows/window), drafts 0 accepted of 1, draft 0.17 ms/window (0.04 ms/slot-window), 83.9 tokens/s
+sparse B1
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch spec: 1.00 tokens/window/slot (4.00 slots/window, 4.00 rows/window), drafts 0 accepted of 0, draft 0.15 ms/window (0.04 ms/slot-window), 93.8 tokens/s
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch spec: 1.14 tokens/window/slot (3.48 slots/window, 3.98 rows/window), drafts 63 accepted of 64, draft 0.47 ms/window (0.13 ms/slot-window), 68.5 tokens/s
+sparse B2
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: prefill 4 slots, 4064 rows
+halo batch spec: 1.00 tokens/window/slot (4.00 slots/window, 4.00 rows/window), drafts 0 accepted of 0, draft 0.16 ms/window (0.04 ms/slot-window), 92.0 tokens/s
+halo batch: prefill 4 slots, 4096 rows
+halo batch: prefill 3 slots, 3766 rows
+halo batch spec: 1.14 tokens/window/slot (3.48 slots/window, 3.98 rows/window), drafts 63 accepted of 64, draft 0.47 ms/window (0.13 ms/slot-window), 69.5 tokens/s
+sparse A2
+halo generate: resident RAM mode: 42.02 GiB of experts in RAM (page-locked), 6998 in the GPU cache; adaptive swaps off
+halo generate: experts live in VRAM 16.0 GiB (28%), RAM 40.2 GiB (72%), file (SSD) 0.0 GiB (0%); 56.2 GiB in all
+halo batch: slot 0 takes 961 tokens (copied in 0.3 ms)
+halo batch: slot 1 takes 992 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 1024 tokens (copied in 0.0 ms)
+halo batch: slot 3 takes 1088 tokens (copied in 0.0 ms)
+halo batch spec: 1.00 tokens/window/slot (3.99 slots/window, 4.00 rows/window), drafts 0 accepted of 1, draft 0.18 ms/window (0.04 ms/slot-window), 83.4 tokens/s
+halo batch: slot 0 takes 641 tokens (copied in 0.1 ms)
+halo batch: slot 1 takes 2050 tokens (copied in 0.0 ms)
+halo batch: slot 2 takes 2412 tokens (copied in 0.1 ms)
+halo batch: slot 3 takes 2760 tokens (copied in 0.0 ms)
+halo batch spec: 1.00 tokens/window/slot (3.99 slots/window, 4.00 rows/window), drafts 0 accepted of 1, draft 0.17 ms/window (0.04 ms/slot-window), 85.4 tokens/s

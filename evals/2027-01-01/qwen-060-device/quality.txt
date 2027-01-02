@@ -1,0 +1,43 @@
+d-a.tsv.xz
+chunks 100  rows 25500
+PPL 6.7336 +/- 0.1027   base PPL 6.7411   ln(PPL/base) -0.00111
+KLD mean 0.00582  median 0.00230  p99 0.0601  max 2.9746
+  per window (100): mean 0.00582  SE 0.00036  95% [0.00512, 0.00652]   (row-iid SE 0.00017, too narrow: rows inside a window are correlated)
+same top-1 96.67%   per window: 96.67%  95% [96.43, 96.92]   mean |dlogp| of the base top-1 0.03815
+
+d-b.tsv.xz
+chunks 100  rows 25500
+PPL 6.7334 +/- 0.1027   base PPL 6.7411   ln(PPL/base) -0.00114
+KLD mean 0.00583  median 0.00232  p99 0.0593  max 3.5523
+  per window (100): mean 0.00583  SE 0.00037  95% [0.00512, 0.00655]   (row-iid SE 0.00019, too narrow: rows inside a window are correlated)
+same top-1 96.67%   per window: 96.67%  95% [96.42, 96.92]   mean |dlogp| of the base top-1 0.03801
+
+d-b.tsv.xz minus d-a.tsv.xz
+rows 25500: identical 0 (0.00%), same top-1 25188, max |dNLL| 0.926124, max |dKLD| 0.577613, first difference chunk 0 pos 256
+changed top-1 312 of 25500 (1.22%)  95% [1.08%, 1.37%]  right to wrong 148  wrong to right 147  wrong to another wrong 17  total 312  direction sign-flip p=1.000
+|dNLL| median 0.010138  p99 0.166606  max 0.926124
+per window (100): dKLD mean +0.00001  SE 0.00005  95% [-0.00009, +0.00012]   sign-flip p=0.413   (row-iid: +0.00001 +/- 0.00005, z 0.26, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00001 95% [-0.00009, +0.00012]  p99 -0.00073 95% [-0.00328, +0.00395]
+truncation bias (mean KLD over chunk halves): first half A +0.00596 B +0.00591 dKLD -0.00006 (12700 rows); second half A +0.00568 B +0.00576 dKLD +0.00008 (12800 rows)
+
+s-a.tsv.xz
+chunks 100  rows 25500
+PPL 3.2327 +/- 0.0413   base PPL 3.2733   ln(PPL/base) -0.01247
+KLD mean 0.08170  median 0.01928  p99 0.9231  max 6.6294
+  per window (100): mean 0.08170  SE 0.00270  95% [0.07640, 0.08700]   (row-iid SE 0.00123, too narrow: rows inside a window are correlated)
+same top-1 90.50%   per window: 90.50%  95% [89.86, 91.14]   mean |dlogp| of the base top-1 0.14711
+
+s-b.tsv.xz
+chunks 100  rows 25500
+PPL 3.2314 +/- 0.0413   base PPL 3.2733   ln(PPL/base) -0.01288
+KLD mean 0.08185  median 0.01932  p99 0.9451  max 7.0337
+  per window (100): mean 0.08185  SE 0.00270  95% [0.07656, 0.08713]   (row-iid SE 0.00126, too narrow: rows inside a window are correlated)
+same top-1 90.45%   per window: 90.45%  95% [89.80, 91.10]   mean |dlogp| of the base top-1 0.14722
+
+s-b.tsv.xz minus s-a.tsv.xz
+rows 25500: identical 3 (0.01%), same top-1 24615, max |dNLL| 3.638336, max |dKLD| 3.410476, first difference chunk 0 pos 256
+changed top-1 885 of 25500 (3.47%)  95% [3.18%, 3.78%]  right to wrong 384  wrong to right 372  wrong to another wrong 129  total 885  direction sign-flip p=0.718
+|dNLL| median 0.013397  p99 0.761304  max 3.638336
+per window (100): dKLD mean +0.00015  SE 0.00061  95% [-0.00105, +0.00136]   sign-flip p=0.407   (row-iid: +0.00015 +/- 0.00045, z 0.34, too narrow)
+block bootstrap (2000 resamples over 100 chunks, seed 20261218): dKLD mean +0.00015 95% [-0.00110, +0.00125]  p99 +0.02193 95% [-0.02002, +0.05389]
+truncation bias (mean KLD over chunk halves): first half A +0.08466 B +0.08543 dKLD +0.00077 (12700 rows); second half A +0.07876 B +0.07830 dKLD -0.00046 (12800 rows)

@@ -21,14 +21,19 @@ bool Prefill::Run::ple_gather(int64_t c0, int buf, std::string& e) {
     if (!ss.ple.ready()) return true;
     const int64_t T = chunk_len(c0);
     auto at = [&](int64_t i) { return i < 2 ? prev0[i] : (int32_t) tokens[i - 2]; };   // prev0, then the tokens
-    int32_t pv[2] = {at(c0), at(c0 + 1)};
-    for (int64_t t = 0; t < T; ++t) {
-        const int32_t tok = (int32_t) tokens[c0 + t];
-        halo::kernels::ngram_rows(&tok, pv, 1, ss.ple.consts,
-                                    m.ple_rows[buf].data() + t * halo::kernels::PLE_N_HEADS);
-        pv[0] = pv[1];
-        pv[1] = tok;
-    }
+    int64_t row = 0;
+    auto gather = [&](int32_t older, int32_t newer, int64_t count) {
+        int32_t pv[2] = {older, newer};
+        for (int64_t t = 0; t < count; ++t, ++row) {
+            const int32_t tok = (int32_t) tokens[c0 + row];
+            halo::kernels::ngram_rows(&tok, pv, 1, ss.ple.consts,
+                                      m.ple_rows[buf].data() + row * halo::kernels::PLE_N_HEADS);
+            pv[0] = pv[1];
+            pv[1] = tok;
+        }
+    };
+    if (parts.empty()) gather(at(c0), at(c0 + 1), T);
+    else for (const Segment& part : parts) gather(part.session->ple_prev[0], part.session->ple_prev[1], part.rows);
     return ss.ple.table->gather_rows(m.ple_rows[buf].data(), (size_t) T, m.ple_emb_host[buf], e);
 }
 
@@ -58,7 +63,7 @@ bool Prefill::Run::Chunk::ple_land() {
         });
     }
     ple_buf ^= 1;
-    if (m.warm.pending && m.warm.run_pos0 == pos0) {
+    if (run.parts.empty() && m.warm.pending && m.warm.run_pos0 == pos0) {
         m.warm.pending = false;
         m.warm.fut = std::async(std::launch::async, [&m = m, sess = m.ss] {
             try {
@@ -85,16 +90,26 @@ bool Prefill::Run::Chunk::ple_land() {
 }
 
 bool Prefill::Run::Chunk::ple_layer(int64_t l) {
-    if (l == 1 && ple_on && ple_batch) {
+    if (l != 1 || !ple_on) return true;
+    int64_t row = 0;
+    for (const Segment& part : parts) {
+        if (!ple_rows(row, part.rows, part.session->ple_hist)) return false;
+        row += part.rows;
+    }
+    return true;
+}
+
+bool Prefill::Run::Chunk::ple_rows(int64_t row, int64_t count, float* hist) {
+    if (ple_batch) {
         // the whole chunk at once, in sub-batches carved from the idle scratch region: the key and value
         // projections as GEMMs (a token at a time they re-read the whole BF16 key per token), the rest with the per-token kernels' arithmetic (native_ple_postops_batch)
         const auto tp = Clock::now();
         const halo::kernels::PleWeights& pw = ss.ple.w;
         const int64_t HD = halo::kernels::ple_hc_dim();
         const uint64_t per_token = (uint64_t) (3 * HD + N + 4) * 4 + (uint64_t) N * 2 + 4096;
-        const int64_t SB = std::min<int64_t>(T, (int64_t) (m.region_bytes / per_token));
-        for (int64_t s0 = 0; s0 < T; s0 += SB) {
-            const int64_t nb = std::min(SB, T - s0);
+        const int64_t SB = std::min<int64_t>(count, (int64_t) (m.region_bytes / per_token));
+        for (int64_t s0 = row; s0 < row + count; s0 += SB) {
+            const int64_t nb = std::min(SB, row + count - s0);
             uint8_t* q = m.region;
             auto carve_f = [&](size_t n) { float* p = (float*) q; q += (n * 4 + 255) & ~(size_t) 255; return p; };
             float* key = carve_f((size_t) nb * HD);
@@ -114,22 +129,22 @@ bool Prefill::Run::Chunk::ple_layer(int64_t l) {
             }
             m.gemm.bf16(e16, pw.value_bf16, val, nb, N, N);
             try {
-                halo::kernels::native_ple_postops_batch(key, m.R + s0 * D, val, ss.ple.hist, pw, qn, gated,
+                halo::kernels::native_ple_postops_batch(key, m.R + s0 * D, val, hist, pw, qn, gated,
                                                           gate, (int) nb, m.cs);
             } catch (const std::exception& e) { err = std::string("prefill PLE: ") + e.what(); return false; }
         }
         owner.stats_.ms_ple += ms_since(tp);
-    } else if (l == 1 && ple_on) {
+    } else {
         const auto tp = Clock::now();
-        for (int64_t t = 0; t < T; ++t) {
+        for (int64_t t = row; t < row + count; ++t) {
             halo::kernels::PleOut po;
             po.normalized = m.ple_norm;
             po.result = m.R + t * D;
             try {
-                halo::kernels::ple_block(m.ple_emb + t * N, m.R + t * D, ss.ple.hist, ss.ple.w, po,
+                halo::kernels::ple_block(m.ple_emb + t * N, m.R + t * D, hist, ss.ple.w, po,
                                            ss.ple.scratch, m.cs);
             } catch (const std::exception& e) { err = std::string("prefill PLE: ") + e.what(); return false; }
-            halo::kernels::ple_history_advance(ss.ple.hist, m.ple_norm, m.cs);
+            halo::kernels::ple_history_advance(hist, m.ple_norm, m.cs);
         }
         owner.stats_.ms_ple += ms_since(tp);
     }

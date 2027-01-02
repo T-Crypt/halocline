@@ -1,0 +1,25 @@
+Both engines: strict Release build. No device code changed in this follow-up.
+The original dense fixture passed the container directly to GgufFile. It failed before running parity.
+The raw Unsloth GGUF also failed. The adapter expected blk.64.attn_qkv.weight.
+Source GGUF SHA-256: 2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211
+The corrected fixture at 760c5edc registers the .halo file's GGUF view, as checkpoint_round_trip does.
+Only the fixture translation unit was recompiled, with -Wall -Wextra -Werror. The libraries are from 9372cf0b.
+The Flash-Next test runs the original 9372cf0b executable.
+
+gpu-dense-B 2026-12-29T00:42:34.995708+00:00
+SRC/p251/build/qwen35_prefill_batch_test PACKS/qwen38-27b.halo
+
+terminate called after throwing an instance of 'std::runtime_error'
+  what():  not a GGUF file (bad magic)
+
+gpu-dense-GGUF 2026-12-29T00:45:07.148408+00:00
+SRC/p251/build/qwen35_prefill_batch_test PACKS/Qwen3.8-27B-UD-Q4_K_XL.gguf
+FAIL: load or prepare real dense-Qwen sessions: qwen35: the pack has no blk.64.attn_qkv.weight
+
+gpu-dense-fixed 2026-12-29T01:27:49.130552+00:00
+SRC/fixed/qwen35_prefill_batch_test PACKS/qwen38-27b.halo
+PASS: dense-Qwen real prefill batch
+
+gpu-sparse-B 2026-12-29T00:46:57.104649+00:00
+python3 -B SRC/p251/tests/program/qwen4exp_batch_prefill_test.py --engine SRC/p251/build/bin/halocline --model PACKS/QFN-UD-IQ4_XS-draft64.halo
+PASS: Flash-Next drains scheduled prompt reads before decode

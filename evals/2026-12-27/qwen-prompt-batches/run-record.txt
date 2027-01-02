@@ -1,0 +1,45 @@
+Contributor measurements, not a reference-machine result.
+Linux x86-64, Ryzen 9 7950X3D, CPUs 2-7 and 10-15, one RTX 4090 (sm_89), 450 W limit.
+Release, WERROR=ON, CUDA 13.5.79, driver 620.85.02, GCC 16.2.1.
+The build produced all 217 executables. The incremental build before measurement completed 113 of 113 steps.
+The GPU selection includes the CPU prerequisite iq_parity_fixtures.
+The skips require a second GPU and the specific NVFP4 pack for generate_prompt_test.
+
+Build A: 7556bf5bbea5e621d5be37094930460f606e30ae
+Build B: 653c6cce883e9bd448b73a9850c4041a6306e4bf
+The bench commit stamp identifies the checkout at compile time, before the B commit. Both stamps read 7556bf5bbe.
+These SHA-256 values identify the actual executables:
+A engine  e71035883a1b1008d3510e2f29d0fa8ed3f7188dec9be8a7b4c287490a0ba4a9
+B engine  b9fb402b843699e59302b9f599a2ece4a868084b3d0f1492959cbedf3dde2519
+A bench   80690b5a114e226d575c4276131f3b42a40fdd19c4a575943ac47b81d33bcb52
+B bench   8da5b501878cb33af20ae9aedb634c40d1e0d00a2262a860b2b3c6d7a4b46eaf
+
+Dense: Qwen3.8-27B UD-Q4_K_XL, BF16 vision projection, lossless conversion check.
+https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/tree/4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+Sparse: Qwen3.8 Flash-Next UD-IQ4_XS, QFN-UD-IQ4_XS-draft64.halo.
+BF16 bases: https://huggingface.co/datasets/jesdga/basalt-kld-bases/tree/a65bae55f703e9c6dab6e9f335146c532fb7dd95
+Input SHA-256:
+Dense pack   94c5108818988986db57e6ac996785135f426b6ac4054b14d79b6e61ccb8b235
+Sparse pack  d9d32b6e7e4f84fb518b9c357b2c6b3093ef40595d1f5ff2820f60ea987aefa7
+Dense base   9ffb3bd9ca44bd10b7fbf1f52b6691aad929778704299f084e65fdd19e482f30
+Sparse base  c4e0221632607324d314556b8813d772867c300454ecdea37f1bf9d5555cf1a9
+Expert map   c31d790ae2274ad370e5181e680dd6b65c404bf393a3f6d7d8d5f05afd1feb50
+
+Commands and fixtures: steps.sh and requests.py. Each timed arm used one fresh process, without service restarts inside the arm.
+starts.txt gives UTC admission times and host load averages before launch. Host load can affect wall times and CPU expert work.
+Memory samples in hosts.jsonl and decode.jsonl cover the device, not just the process, at approximately 0.8 s intervals.
+The sparse runs used --expert-cache 6000 and --adapt-swaps 0. The engine reported 6998 GPU expert slots and no SSD spill.
+An initial control with --expert-cache 6740 lacked scratch space. The timing comparison excludes it.
+The first dense decode attempt used 4096 context cells. The struct fixture requires 98 + 8192 cells.
+The timing comparison uses 8448 cells for every decode run. Batch and quality use 4096.
+
+The quality runs followed tools/ppl_gate.py with --spec 5, --t 3 and --prompt-cache 0.
+Each request fed 257 tokens and scored 255 positions. The jobs split only at chunk boundaries for the comparison.
+Dense A: [0,39), [39,69), [69,100). Dense B: [0,33), [33,66), [66,100).
+Sparse A and B: [0,25), [25,60), [60,100).
+The first dense A job reached its time limit during chunk 39. We discarded 134 partial rows and repeated that chunk.
+We checked each chunk, position and target against the base before running tools/ppl_gate.py --diff.
+
+After the measurements, the help text changed to clarify the cost per slot.
+Only that string and the GNU build ID differ in the rebuilt engine. The benchmark executable is unchanged.
+Rebuilt engine SHA-256: a29267344fc6c5d88489d5ac0840f788aa36bc1b354cbd9d9c31a992adca4c2e

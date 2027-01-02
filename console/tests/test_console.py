@@ -68,8 +68,10 @@ class ConsoleCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
-        cls.con.sup.shutdown()
+        cls.httpd.server_close()
         cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def get(self, path):
@@ -83,7 +85,8 @@ class ConsoleCase(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=120) as r:
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b"{}")
+            with e:
+                return e.code, json.loads(e.read() or b"{}")
 
     def state_of(self, name):
         return next(m["state"] for m in self.get("/api/state")["models"] if m["name"] == name)
@@ -120,6 +123,7 @@ class ConsoleCase(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError, msg=bad) as cm:
                 urllib.request.urlopen(self.base + bad, timeout=5)
             self.assertEqual(cm.exception.code, 404)
+            cm.exception.close()
 
     def test_3_control_refuses_other_sites(self):
         code, _ = self.post("/api/models/ModelA/load", headers={"Origin": "http://evil.example"})
@@ -335,6 +339,7 @@ class FakeBerth:
         for name in list(self.procs):
             self.stop(name)
         self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 # an engine that only knows its own slots: the mock engine takes no --parallel (an engine flag needs a model file)
@@ -384,9 +389,11 @@ class ParallelCase(unittest.TestCase):
         httpd = serve(self.con, "127.0.0.1", port)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{port}"
+        self.addCleanup(self.con.history.db.close)
+        self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
-        self.addCleanup(self.con.col.stopping.set)
         self.addCleanup(self.con.sup.shutdown)
+        self.addCleanup(self.con.col.stopping.set)
         if berth:
             for m in fleet.models:
                 argv = self.con.sup.argv(m)
@@ -529,8 +536,10 @@ class KeyedEngineCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
-        cls.con.sup.shutdown()
+        cls.httpd.server_close()
         cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def get(self, path, headers=None):
@@ -718,6 +727,7 @@ class FailedStartCase(unittest.TestCase):
             while sup.state["A"] != "failed" and time.time() < end:
                 time.sleep(0.1)
             self.assertEqual(sup.errors.get("A"), "exited with code 78: needs 24310 MiB")
+            self.assertTrue(sup.runs["A"].proc.stdout.closed)
 
 
 class PageCase(unittest.TestCase):
@@ -813,7 +823,8 @@ class GatewayModeCase(unittest.TestCase):
                 else:                                 # a chat request: answered as the gateway would, by the engine
                     req = urllib.request.Request(f"http://127.0.0.1:{case.pe}{self.path}", data=json.dumps(body).encode(),
                                                  headers={"Content-Type": "application/json"})
-                    out = urllib.request.urlopen(req, timeout=60).read()
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        out = r.read()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
@@ -837,11 +848,15 @@ class GatewayModeCase(unittest.TestCase):
         for p in cls.procs.values():
             p.terminate(); p.wait(10)
         cls.httpd.shutdown(); cls.gw.shutdown()
-        cls.con.sup.stopping.set(); cls.con.col.stopping.set()
+        cls.httpd.server_close(); cls.gw.server_close()
+        cls.con.col.stopping.set()
+        cls.con.sup.shutdown()
+        cls.con.history.db.close()
         cls.tmp.cleanup()
 
     def state(self):
-        return json.load(urllib.request.urlopen(self.base + "/api/state", timeout=10))["models"][0]
+        with urllib.request.urlopen(self.base + "/api/state", timeout=10) as r:
+            return json.load(r)["models"][0]
 
     def wait(self, want, timeout=60):
         end = time.time() + timeout
@@ -852,7 +867,8 @@ class GatewayModeCase(unittest.TestCase):
     def test_load_alias_request_and_stop(self):
         req = urllib.request.Request(self.base + "/api/models/Sparse/load", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
-        self.assertEqual(urllib.request.urlopen(req, timeout=10).status, 202)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(r.status, 202)
         self.wait("ready")
         self.assertEqual(self.calls[0], ("/v1/berth/switch", {"engine": "halocline", "model": "Sparse"}, "Bearer sekrit"))
         # an alias reaches the engine renamed (it answers only to its own name); berth saw only the switch
@@ -870,11 +886,13 @@ class GatewayModeCase(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=60) as r:
             self.assertEqual(r.status, 200)
         self.assertEqual([c[0] for c in self.calls], ["/v1/berth/switch"])
-        ids = {m["id"] for m in json.load(urllib.request.urlopen(self.base + "/v1/models", timeout=10))["data"]}
+        with urllib.request.urlopen(self.base + "/v1/models", timeout=10) as r:
+            ids = {m["id"] for m in json.load(r)["data"]}
         self.assertEqual(ids, {"Sparse", "router-halocline"})
         req = urllib.request.Request(self.base + "/api/models/Sparse/unload", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10)
+        with urllib.request.urlopen(req, timeout=10):
+            pass
         self.wait("unloaded")
         self.assertEqual(self.calls[-1][:2], ("/v1/berth/stop", {"engine": "halocline"}))
 
@@ -884,7 +902,8 @@ class GatewayModeCase(unittest.TestCase):
                                      data=json.dumps({"model": "Sparse", "max_tokens": 4,
                                                       "messages": [{"role": "user", "content": "hi"}]}).encode(),
                                      headers={"Content-Type": "application/json"})
-        self.assertEqual(urllib.request.urlopen(req, timeout=90).status, 200)
+        with urllib.request.urlopen(req, timeout=90) as r:
+            self.assertEqual(r.status, 200)
         self.assertEqual(self.calls[n][0], "/v1/berth/switch")
 
 
@@ -895,26 +914,43 @@ class PrefillPointsCase(unittest.TestCase):
         from console.collector import Collector
         col = Collector.__new__(Collector)
         import collections
-        col.seen, col.prefill_done = collections.defaultdict(set), []
+        col.seen = collections.defaultdict(set)
         old = {"id": "r_1", "time": 1.0, "timings": {"prompt_per_second": 900.0, "prompt_n": 50}}
         self.assertEqual(col._new_prefill("M", {"requests": [old]}), [])          # already there at start: marked only
         new = {"id": "r_2", "time": 2.0, "timings": {"prompt_per_second": 4500.0, "prompt_n": 38000}}
         cached = {"id": "r_3", "time": 3.0, "timings": {"prompt_per_second": None, "prompt_n": 0}}
         self.assertEqual(col._new_prefill("M", {"requests": [cached, new, old]}), [4500.0])
         self.assertEqual(col._new_prefill("M", {"requests": [cached, new, old]}), [])
-        self.assertEqual([v for _, v in col.prefill_done], [4500.0])
+        self.assertEqual(col._new_prefill("N", {"requests": []}), [])
+        self.assertEqual(col._new_prefill("N", {"requests": [new]}), [4500.0])
 
 
 class ReadRateCase(unittest.TestCase):
-    def test_rate_from_slot_progress(self):
-        from console.collector import Collector
-        col = Collector.__new__(Collector)
-        col.read_prev = {}
-        slot = {"id": 0, "state": "prefill", "prefill_done": 10000, "prompt_tokens": 133000}
-        self.assertIsNone(col._read_rate("M", [slot], 100.0))                   # first look: no rate yet
-        self.assertEqual(col._read_rate("M", [{**slot, "prefill_done": 13000}], 101.0), 3000.0)
-        self.assertIsNone(col._read_rate("M", [{**slot, "state": "decoding"}], 102.0))
-        self.assertEqual(col.read_prev, {})
+    def test_collector_uses_engine_rates_not_poll_deltas(self):
+        from types import SimpleNamespace
+        from console import collector
+        model = SimpleNamespace(name='M', port=43210, base='fixture', engine_key=lambda: None)
+        sup = SimpleNamespace(active=lambda: 'M', state={'M': 'ready'}, fleet={'M': model})
+        with mock.patch.object(collector.Collector, '_loop', lambda self: None):
+            col = collector.Collector(sup, telemetry=FakeTelemetry())
+        live = {'state': 'reading', 'phase': 'reading the prompt', 'prefill_tok_s_mean': 4000.0}
+        history = {'prefill_tok_s_mean': [None]}
+        slot = {'id': 0, 'state': 'prefill', 'prefill_done': 10000}
+        data = {'fixture/metrics': {'engine': {}, 'live': live, 'history': history}, 'fixture/slots': [slot]}
+        with mock.patch.object(collector.telem, 'try_open', return_value=None), \
+                mock.patch.object(collector, 'fetch_json', side_effect=lambda url, **kw: (200, data[url])), \
+                mock.patch.object(collector, 'get_json', side_effect=lambda url, **kw: data[url]):
+            col.tick(1.0)
+            live.update(state='generating', phase='answering')
+            slot['prefill_done'] += 12000
+            col.tick(2.0)
+            live['prefill_tok_s_mean'] = None
+            col.tick(3.0)
+            slot['state'] = 'decoding'
+            for i, sample in enumerate((2500.0, 0.0), 4):
+                history['prefill_tok_s_mean'].append(sample)
+                col.tick(float(i))
+        self.assertEqual([r['prefill_tok_s'] for r in col.live], [4000.0, 4000.0, None, 2500.0, 0.0])
 
 
 class SpecsCase(unittest.TestCase):
@@ -947,7 +983,9 @@ class EngineKeyCase(unittest.TestCase):
 
     def setUp(self):
         import tempfile
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
         self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir)})
         self.env.start()
         os.environ.pop("HALOCLINE_API_KEY", None)
@@ -1350,6 +1388,15 @@ class BerthPillCase(unittest.TestCase):
         self.assertIsNone(berth.parse_status(doc, "unknown"))
         waiting = berth.parse_status({"waiting": [{"engine": "e", "state": "waiting", "position": 2}]}, "e")
         self.assertEqual((waiting["state"], waiting["position"]), ("waiting", 2))
+
+    def test_board_error_closes_the_response(self):
+        from types import SimpleNamespace
+        from console import berth
+        fleet = SimpleNamespace(gateway="http://127.0.0.1", models=[SimpleNamespace(name="Sparse", lease="halo")])
+        with urllib.error.HTTPError(fleet.gateway, 501, "unsupported", {}, io.BytesIO()) as error:
+            with mock.patch.object(urllib.request, "urlopen", side_effect=error):
+                self.assertEqual(berth.read_pills(fleet), {})
+            self.assertTrue(error.closed)
 
     def test_board_holder_and_read_pills(self):
         from console import berth

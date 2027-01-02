@@ -1,0 +1,10 @@
+model,case,rep,reason
+dense,work-rolling,1,trigger
+dense,work-rolling,2,trigger
+sparse,e10752-together,1,"admission,state"
+sparse,u6144-together,1,"admission,state"
+sparse,u9216-together,1,"admission,state"
+sparse,work-rolling,2,startup
+sparse,work-together,2,startup
+sparse,review-rolling,2,startup
+sparse,review-together,2,startup

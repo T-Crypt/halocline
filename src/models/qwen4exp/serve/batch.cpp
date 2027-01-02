@@ -44,7 +44,7 @@ bool QfnRuntime::batch_step() {
     std::vector<uint8_t> kv_wait(bs.size(), 0);
     if (kv_floor > 0)
         for (int b = 0; b < (int) bs.size(); ++b) {
-            if (!bs[(size_t) b].active) continue;
+            if (!bs[(size_t) b].decoding()) continue;
             halo::core::SessionState& u = *bslot_ss[0][(size_t) b];
             const int64_t backed = halo::core::session_kv_cells(u), at = bs[(size_t) b].p;
             if (at + 2 * MR + 64 <= backed) continue;
@@ -68,7 +68,7 @@ bool QfnRuntime::batch_step() {
             if (at + 2 * MR > backed) kv_wait[(size_t) b] = 1;
         }
     for (int b = 0; b < (int) bs.size() && S < MR; ++b)
-        if (bs[(size_t) b].active && !kv_wait[(size_t) b]) {
+        if (bs[(size_t) b].decoding() && !kv_wait[(size_t) b]) {
             rows[S] = b;
             pos[S] = bs[(size_t) b].p;
             lens[S] = 1;
